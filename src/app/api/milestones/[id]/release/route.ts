@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/api-auth";
 import { getServiceClient } from "@/lib/supabase-client";
-import { MilestoneRowError, releaseStageRow } from "@/lib/milestone/rows";
+import { MilestoneRowError, releaseStageRow, settleContractIfComplete } from "@/lib/milestone/rows";
 import type { Type1SubjectivePass } from "@/base/money/type1-settlement";
 
 /**
@@ -27,8 +27,17 @@ export const POST = withAuth(
       return NextResponse.json({ error: "请求体须为 JSON" }, { status: 400 });
     }
     try {
-      const r = await releaseStageRow(getServiceClient(), rowId, user.id, undefined, { pass: pass ?? null });
-      return NextResponse.json(r);
+      const svc = getServiceClient();
+      const r = await releaseStageRow(svc, rowId, user.id, undefined, { pass: pass ?? null });
+      // 3B Task4：全部分期放完 → 终局结算（split_records + SETTLED + 通知），幂等可重入
+      let contractSettled = false;
+      try {
+        const settled = await settleContractIfComplete(svc, rowId);
+        contractSettled = settled.settled;
+      } catch (settleErr) {
+        console.error("[milestones/release] settleContractIfComplete failed:", settleErr);
+      }
+      return NextResponse.json({ ...r, contractSettled });
     } catch (e) {
       if (e instanceof MilestoneRowError) {
         return NextResponse.json({ error: e.message }, { status: e.status });

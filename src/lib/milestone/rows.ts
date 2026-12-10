@@ -51,6 +51,7 @@ interface StageContract {
   customer_id: string;
   provider_id: string;
   dispute_status?: string | null;
+  fund_status?: string | null;
 }
 
 /** 争议冻结态：OPEN / PENDING_REVIEW 期间阶段钱一律不动（M4）。 */
@@ -62,6 +63,17 @@ function assertNoOpenDispute(contract: StageContract): void {
       "DISPUTE_OPEN",
       409,
       `争议处理中（${contract.dispute_status}），阶段流转冻结`,
+    );
+  }
+}
+
+/** 3B Task4：未全款托管（HELD）不得交验/放款（fund_status 缺省的历史夹具不拦截）。 */
+function assertEscrowed(contract: StageContract): void {
+  if (contract.fund_status && contract.fund_status !== "HELD") {
+    throw new MilestoneRowError(
+      "CONTRACT_NOT_ESCROWED",
+      409,
+      `合同未托管（${contract.fund_status}），阶段流转冻结`,
     );
   }
 }
@@ -81,7 +93,7 @@ async function loadRowAndContract(
   }
   const { data: contract } = await svc
     .from("contracts")
-    .select("customer_id, provider_id, dispute_status")
+    .select("customer_id, provider_id, dispute_status, fund_status")
     .eq("id", r.contract_id)
     .single();
   const c = contract as StageContract | null;
@@ -127,6 +139,7 @@ export async function submitStageRow(
   }
   const { row, contract } = await loadRowAndContract(svc, rowId);
   assertNoOpenDispute(contract);
+  assertEscrowed(contract);
   if (callerId !== contract.provider_id) {
     throw new MilestoneRowError("FORBIDDEN", 403, "仅服务方可提交阶段验收");
   }
@@ -176,6 +189,7 @@ export async function releaseStageRow(
   }
   const { row, contract } = await loadRowAndContract(svc, rowId);
   assertNoOpenDispute(contract);
+  assertEscrowed(contract);
   if (!opts.system && callerId !== contract.customer_id) {
     throw new MilestoneRowError("FORBIDDEN", 403, "仅需求方可验收放款");
   }
@@ -389,4 +403,123 @@ export async function sweepMilestoneTimeouts(
     }
   }
   return out;
+}
+
+/**
+ * 终局结算（3B Task4）：全部分期行 RELEASED 后一次性收官——
+ * 按 wallet_logs 实得合计落 split_records（服务方实得 + 平台余项=佣金/通道/质管
+ * 合并口径），合同 fund_status → SETTLED，通知双方。逐期放款的钱包记账已在
+ * releaseStageRow 完成，本函数不二次入钱包账。幂等：已 SETTLED 直返。
+ */
+export async function settleContractIfComplete(
+  svc: Svc,
+  rowIdOrContractId: string,
+): Promise<{ settled: boolean; contractId?: string; providerNetYuan?: number; platformFeeYuan?: number }> {
+  // 入参兼容行 id 与合同 id：先按行查合同，查不到按合同 id 直查。
+  let contractId = rowIdOrContractId;
+  const { data: rowHit } = await svc
+    .from("milestone_schedules")
+    .select("contract_id")
+    .eq("id", rowIdOrContractId)
+    .maybeSingle();
+  if (rowHit) contractId = (rowHit as { contract_id: string }).contract_id;
+
+  const { data: contract } = await svc
+    .from("contracts")
+    .select("id, customer_id, provider_id, fund_status, amount")
+    .eq("id", contractId)
+    .maybeSingle();
+  const c = contract as {
+    id: string; customer_id: string | null; provider_id: string | null;
+    fund_status: string | null; amount: number | null;
+  } | null;
+  if (!c) return { settled: false };
+  if (c.fund_status === "SETTLED") return { settled: false, contractId };
+  if (c.fund_status !== "HELD") return { settled: false, contractId };
+
+  const { data: rows } = await svc
+    .from("milestone_schedules")
+    .select("status")
+    .eq("contract_id", contractId);
+  const list = (rows ?? []) as Array<{ status: string }>;
+  if (list.length === 0 || list.some((r) => r.status !== "RELEASED")) {
+    return { settled: false, contractId };
+  }
+
+  const { data: paidLogs } = await svc
+    .from("wallet_logs")
+    .select("amount")
+    .eq("order_id", contractId)
+    .eq("type", "milestone_payout");
+  const providerNetCents = ((paidLogs ?? []) as Array<{ amount: number }>).reduce(
+    (sum, l) => sum + Math.round(Number(l.amount) * 100),
+    0,
+  );
+  const totalCents = Math.round(Number(c.amount ?? 0) * 100);
+  const platformCents = Math.max(0, totalCents - providerNetCents);
+
+  const outBase = contractId.slice(0, 24);
+  const splitRows = [
+    ...(providerNetCents > 0
+      ? [{
+          split_no: `sp-${outBase}-prov`.slice(0, 32),
+          order_no: contractId,
+          out_order_no: `${outBase}-prov`.slice(0, 40),
+          receiver_mchid: "PROVIDER",
+          receiver_type: "PROVIDER",
+          split_amount: providerNetCents,
+          status: "SUCCESS",
+          retry_count: 0,
+        }]
+      : []),
+    ...(platformCents > 0
+      ? [{
+          split_no: `sp-${outBase}-plat`.slice(0, 32),
+          order_no: contractId,
+          out_order_no: `${outBase}-plat`.slice(0, 40),
+          receiver_mchid: "PLATFORM",
+          receiver_type: "PLATFORM",
+          split_amount: platformCents,
+          status: "SUCCESS",
+          retry_count: 0,
+        }]
+      : []),
+  ];
+  if (splitRows.length > 0) {
+    const { error: splitErr } = await svc.from("split_records").insert(splitRows);
+    if (splitErr && !String(splitErr.message).includes("duplicate") && String(splitErr.code) !== "23505") {
+      throw new MilestoneRowError("SPLIT_FAILED", 500, splitErr.message);
+    }
+  }
+
+  const { data: flipped } = await svc
+    .from("contracts")
+    .update({
+      fund_status: "SETTLED",
+      completed_at: new Date().toISOString(),
+    })
+    .eq("id", contractId)
+    .eq("fund_status", "HELD")
+    .select("id");
+  if (!flipped || (flipped as unknown[]).length === 0) {
+    return { settled: false, contractId };
+  }
+
+  const notes = [c.customer_id, c.provider_id]
+    .filter((v): v is string => !!v)
+    .map((user_id) => ({
+      user_id,
+      title: "合同已结算",
+      content: "全部阶段已验收放款，合同进入已结算状态，感谢使用平台。",
+      type: "contract_settled",
+    }));
+  if (notes.length > 0) {
+    await svc.from("notifications").insert(notes).then(() => {}, () => {});
+  }
+  return {
+    settled: true,
+    contractId,
+    providerNetYuan: providerNetCents / 100,
+    platformFeeYuan: platformCents / 100,
+  };
 }

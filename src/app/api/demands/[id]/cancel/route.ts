@@ -16,25 +16,26 @@ export const POST = withAuth(async (req, user, ...args) => {
 
   const { data: demand } = await svc
     .from("demands")
-    .select("id, status, demander_id, client_id, customer_id, matched_provider_id, fee_status, city_tier, estimated_arrival_min, assigned_at")
+    .select("id, status, demander_id, client_id, customer_id, matched_provider_id, fee_status, city_tier, estimated_arrival_min, assigned_at, timeslot_start")
     .eq("id", id)
     .single();
   const d = demand as {
     id: string; status: string; demander_id: string; client_id: string;
     customer_id: string; matched_provider_id: string | null; fee_status?: string;
     city_tier?: number; estimated_arrival_min?: number | null; assigned_at?: string | null;
+    timeslot_start?: string | null;
   } | null;
   if (!d) return NextResponse.json({ error: "需求不存在" }, { status: 404 });
   const isOwner = d.demander_id === user.id || d.client_id === user.id || d.customer_id === user.id;
   if (!isOwner) return NextResponse.json({ error: "仅发单方可取消" }, { status: 403 });
 
-  // 未匹配：P5b 作废路径。
-  if (!d.matched_provider_id && (d.status === "OPEN" || d.status === "MATCHED")) {
+  // 未匹配：P5b 作废路径（3B：BOOKED 预约未接单同走此路，修复预约单取消 409）
+  if (!d.matched_provider_id && (d.status === "OPEN" || d.status === "MATCHED" || d.status === "BOOKED")) {
     const { error } = await svc
       .from("demands")
       .update({ status: "CANCELLED" })
       .eq("id", id)
-      .in("status", ["OPEN", "MATCHED"]);
+      .in("status", ["OPEN", "MATCHED", "BOOKED"]);
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
     const r = await voidUnmatchedDemand(svc, { id, fee_status: d.fee_status });
     return NextResponse.json({ success: true, customRefunded: r.customRefunded, compensation: 0 });
@@ -68,24 +69,76 @@ export const POST = withAuth(async (req, user, ...args) => {
     arrived: d.status === "ARRIVED",
   });
 
+  // 3B H9：有合同时补偿额改走统一规则核（与合同取消/争议终止同核）；
+  // 3 分钟冷静期免费口径保留（comp.free 时为 0）。无合同/解析失败回落 ETA 基准。
+  let finalCompensation = comp.amount;
+  let refundSource: "contract-rules" | "eta-benchmark" = "eta-benchmark";
+  if (!comp.free) {
+    try {
+      const { data: contractRow } = await svc
+        .from("contracts")
+        .select("id, protocol_id, ammo_id, amount, fund_status")
+        .eq("demand_id", id)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      const crow = contractRow as {
+        id?: string; protocol_id?: string | null; ammo_id?: string | null;
+        amount?: number | null; fund_status?: string | null;
+      } | null;
+      if (crow?.protocol_id || crow?.ammo_id) {
+        const { getProtocol } = await import("@/base/order/protocol-definitions");
+        const def =
+          (crow.protocol_id ? getProtocol(crow.protocol_id) : undefined) ??
+          (crow.ammo_id ? getProtocol(crow.ammo_id) : undefined);
+        if (def) {
+          const { calculateUnifiedRefund, demandStatusToServiceStage } =
+            await import("@/base/money/refund-unified");
+          const u = calculateUnifiedRefund({
+            protocolDef: def,
+            serviceStage: demandStatusToServiceStage(d.status),
+            amountYuan: Number(crow.amount ?? 0) || 0,
+            startsAtMs: d.timeslot_start ? Date.parse(d.timeslot_start) : null,
+          });
+          finalCompensation = u.provider;
+          refundSource = "contract-rules";
+        }
+      }
+    } catch (unifiedErr) {
+      console.error("[demands/cancel] unified refund calc failed, eta-benchmark fallback:", unifiedErr);
+    }
+  }
+
   const { error: cancelError } = await svc
     .from("demands")
     .update({
       status: "CANCELLED",
-      // 应收记账（实收在 escrow 支付时并入；平台零垫付）。
-      comp_due: comp.amount,
+      // 应收记账（实收在托管支付时并入；平台零垫付）。
+      comp_due: finalCompensation,
     })
     .eq("id", id)
     .in("status", ["ASSIGNED", "DEPARTED", "ARRIVED"]);
   if (cancelError) return NextResponse.json({ error: cancelError.message }, { status: 500 });
+
+  // 3B：未付款合同同步作废（仅 PENDING_HELD——已托管 HELD 的走合同取消/争议路径不动）
+  try {
+    await svc
+      .from("contracts")
+      .update({ fund_status: "CANCELLED", negotiation_status: "VOIDED" })
+      .eq("demand_id", id)
+      .eq("fund_status", "PENDING_HELD");
+  } catch (voidErr) {
+    console.error("[demands/cancel] linked contract void failed:", voidErr);
+  }
 
   // 定制行同步作废（溢价未发生；平台 1 元/项按"已匹配取消不退"保留应收）。
   await voidUnmatchedDemand(svc, { id, fee_status: d.fee_status }, { keepFees: true });
 
   return NextResponse.json({
     success: true,
-    compensation: comp.amount,
+    compensation: finalCompensation,
     free: comp.free,
     arrived: d.status === "ARRIVED",
+    refundSource,
   });
 });

@@ -88,18 +88,26 @@ export async function POST(request: Request) {
         }[]
         const multi = stages.filter((s) => s && Number.isInteger(s.weightPct) && s.weightPct > 0 && s.weightPct < 100)
         if (multi.length > 0) {
-          const { stageAmounts } = await import("@/base/stages/plan")
-          const amounts = stageAmounts(total, multi)
-          const { error: msError } = await svc.from("milestone_schedules").insert(
-            multi.map((s, i) => ({
-              contract_id: notifyOrderId,
-              title: s.title,
-              amount: amounts[i],
-              step_number: i + 1,
-              status: "PENDING",
-            })),
-          )
-          if (msError) throw msError
+          // 3B：接单时已预建分期行（assign 同步生成）——已存在则跳过物化防重复双行
+          const { data: existingRows } = await svc
+            .from("milestone_schedules")
+            .select("id")
+            .eq("contract_id", notifyOrderId)
+            .limit(1)
+          if (!existingRows || existingRows.length === 0) {
+            const { stageAmounts } = await import("@/base/stages/plan")
+            const amounts = stageAmounts(total, multi)
+            const { error: msError } = await svc.from("milestone_schedules").insert(
+              multi.map((s, i) => ({
+                contract_id: notifyOrderId,
+                title: s.title,
+                amount: amounts[i],
+                step_number: i + 1,
+                status: "PENDING",
+              })),
+            )
+            if (msError) throw msError
+          }
         }
       }
     }

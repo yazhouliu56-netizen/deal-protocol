@@ -27,10 +27,18 @@ vi.mock("@/lib/gang-rules", () => ({
 vi.mock("@/ammo/registry", () => ({
   resolveAmmoByFreeText: () => null,
   getAmmoById: () => ({ supplyCluster: "C1" }),
+  // contract-builder → protocol-definitions 顶层需要以下两名（空表即可，兜底条款照常生成）
+  DYNAMIC_AMMO_POOL: new Map(),
+  OFFICIAL_AMMO: {},
 }))
 
 vi.mock("@/lib/platform/config", () => ({
   getConfig: async () => ({ fees: {} }),
+}))
+
+// 3B：智能协议生成走网关——考卷内强制无 provider，触发结构化兜底合成（确定性、无网络）
+vi.mock("@/adapters/ai/gateway/engine", () => ({
+  completeText: async () => ({ ok: false, content: "", detail: "mock-no-provider" }),
 }))
 
 const routeFrom = vi.fn()
@@ -42,6 +50,7 @@ vi.mock("@/lib/supabase-route-client", () => ({
 
 vi.mock("@/lib/supabase-client", () => ({
   getServiceClient: () => ({ from: svcFrom }),
+  getSupabase: () => ({ from: svcFrom }),
 }))
 
 const { POST } = await import("./route")
@@ -62,6 +71,8 @@ let demandRow: Record<string, unknown> | null;
 let activeRows: Record<string, unknown>[] | { __throw: true };
 let updateCalls: number;
 let notified: unknown[];
+let contractRows: Record<string, unknown>[];
+let milestoneRows: unknown[];
 
 function makeReq(): Request {
   return new Request("http://localhost:3000/api/demands/d-1/assign", { method: "POST" });
@@ -70,6 +81,8 @@ function makeReq(): Request {
 function mockAll() {
   updateCalls = 0;
   notified = [];
+  contractRows = [];
+  milestoneRows = [];
   let eqCalls = 0;
   routeFrom.mockImplementation((table: string) => {
     if (table === "profiles") {
@@ -104,12 +117,56 @@ function mockAll() {
   svcFrom.mockImplementation((table: string) => {
     if (table === "profiles") {
       return {
-        select: () => ({ eq: () => ({ single: async () => ({ data: FULL_PROFILE, error: null }) }) }),
+        select: () => ({
+          eq: () => ({
+            single: async () => ({ data: FULL_PROFILE, error: null }),
+            maybeSingle: async () => ({ data: { ...FULL_PROFILE, name: "阿强" }, error: null }),
+          }),
+        }),
+      };
+    }
+    if (table === "protocols") {
+      return {
+        select: () => ({
+          eq: () => ({
+            maybeSingle: async () => ({
+              data: {
+                category_fields: {
+                  stages: [
+                    { title: "上门服务", weightPct: 40, acceptance: "到场" },
+                    { title: "完工交付", weightPct: 60, acceptance: "验收通过" },
+                  ],
+                  ammoId: "housekeeping-v1",
+                  bizParams: { note: "自带工具" },
+                },
+                core_fields: { description: "厨房保洁" },
+                category: "家政保洁",
+              },
+              error: null,
+            }),
+          }),
+        }),
       };
     }
     if (table === "contracts") {
       return {
         select: () => ({ eq: () => ({ limit: async () => ({ data: [], error: null }) }) }),
+        insert: (row: Record<string, unknown>) => {
+          contractRows.push(row);
+          return {
+            select: () => ({
+              single: async () => ({ data: { id: "c-1" }, error: null }),
+            }),
+          };
+        },
+      };
+    }
+    if (table === "milestone_schedules") {
+      return {
+        insert: async (rows: unknown) => {
+          milestoneRows.push(rows);
+          return { error: null };
+        },
       };
     }
     if (table === "demands") {
@@ -212,5 +269,47 @@ describe("POST assign · 撞单保护（R-0928-12）", () => {
     mockAll();
     const res = await POST(makeReq());
     expect(res.status).toBe(200);
+  });
+
+  it("3B 禁接己单：demander 即接单者 → 403 SELF_GRAB_FORBIDDEN 不写库", async () => {
+    demandRow = { ...demandRow, demander_id: "provider-1", protocol_id: "p-1", price: 200 };
+    mockAll();
+    const res = await POST(makeReq());
+    const json = (await res.json()) as { code?: string };
+    expect(res.status).toBe(403);
+    expect(json.code).toBe("SELF_GRAB_FORBIDDEN");
+    expect(updateCalls).toBe(0);
+    expect(contractRows).toHaveLength(0);
+  });
+
+  it("3B 接单建合同：PENDING_HELD＋DRAFT＋分期行，网关无 provider 时兜底合成", async () => {
+    demandRow = { ...demandRow, protocol_id: "p-1", price: 200, description: "厨房保洁" };
+    mockAll();
+    const res = await POST(makeReq());
+    const json = (await res.json()) as {
+      success: boolean; contractId: string | null; agreementSource: string | null;
+    };
+    expect(res.status).toBe(200);
+    expect(json.success).toBe(true);
+    expect(json.contractId).toBe("c-1");
+    expect(json.agreementSource).toBe("structured-fallback");
+    expect(contractRows).toHaveLength(1);
+    const crow = contractRows[0] as Record<string, unknown>;
+    expect(crow.fund_status).toBe("PENDING_HELD");
+    expect(crow.negotiation_status).toBe("DRAFT");
+    expect(crow.negotiation_round).toBe(0);
+    expect(crow.provider_id).toBe("provider-1");
+    expect(crow.customer_id).toBe("demander-1");
+    expect(crow.amount).toBe(200);
+    expect(crow.protocol_id).toBe("protocol_housekeeping");
+    const terms = JSON.parse(String(crow.terms)) as { stages: Array<{ amountYuan: number }>; generatedBy: string };
+    expect(terms.generatedBy).toBe("structured-fallback");
+    expect(terms.stages).toHaveLength(2);
+    expect(terms.stages[0].amountYuan + terms.stages[1].amountYuan).toBe(200);
+    expect(milestoneRows).toHaveLength(1);
+    const ms = milestoneRows[0] as Array<Record<string, unknown>>;
+    expect(ms).toHaveLength(2);
+    expect(ms[0].contract_id).toBe("c-1");
+    expect(ms[0].status).toBe("PENDING");
   });
 });

@@ -345,7 +345,7 @@ export async function completeText(
       provider,
       opts.task,
       opts.messages,
-      Math.min(remain, PER_ATTEMPT_MS),
+      Math.min(remain, (opts.timeoutMs ?? 8000) >= 20_000 ? 10_000 : PER_ATTEMPT_MS),
       { temperature: opts.temperature, maxTokens: opts.maxTokens }
     );
     if (!res) {

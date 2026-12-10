@@ -30,6 +30,28 @@ export const PATCH = withAuth(async (req, user, ...args) => {
   }
 
   const supabase = await getRouteClient()
+
+  // 3B Task4：履约推进前置托管校验——关联合同必须已全款托管 HELD（无合同/未托管一律冻结推进）
+  const { data: contractRow } = await supabase
+    .from("contracts")
+    .select("fund_status")
+    .eq("demand_id", demandId)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle()
+  const fundStatus = (contractRow as { fund_status?: string } | null)?.fund_status
+  if (fundStatus !== "HELD") {
+    return NextResponse.json(
+      {
+        error: "CONTRACT_NOT_ESCROWED",
+        message: fundStatus
+          ? "合同尚未全款托管（或已终局），不可推进履约"
+          : "未找到已生成合同，请先由服务方接单生成智能协议",
+      },
+      { status: 409 },
+    )
+  }
+
   const updatePayload: Record<string, unknown> = { status: nextStatus }
   if (nextStatus === DEMAND_STATUSES.COMPLETED) {
     updatePayload.certificate_images = imageUrls

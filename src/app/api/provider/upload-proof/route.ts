@@ -31,8 +31,11 @@ export const POST = withAuth(async (req, user) => {
   }
 
   const timestamp = new Date().toISOString()
-  const rawPayload = JSON.stringify({ contractId, imageData: imageData.slice(0, 100), description, timestamp })
-  const hash = sha256Hex(rawPayload)
+  // 3B H10 修复：真实 SHA-256（64 位 hex）替代旧 32 位小哈希冒充；
+  // 哈希仍覆盖整图数据，但存证 payload 只存摘要与元信息，绝不塞整图。
+  const imageHash = await sha256Hex(typeof imageData === 'string' ? imageData : JSON.stringify(imageData))
+  const rawPayload = JSON.stringify({ contractId, imageHash, description, timestamp })
+  const hash = await sha256Hex(rawPayload)
 
   const { data: prev } = await svc
     .from('evidence_log')
@@ -46,7 +49,14 @@ export const POST = withAuth(async (req, user) => {
   const { error: insertError } = await svc.from('evidence_log').insert({
     order_id: contractId,
     event_type: 'proof_upload',
-    payload: { imageData, description, timestamp, uploadedBy: user.id },
+    payload: {
+      photoHash: hash,
+      imageSha256: imageHash,
+      imageBytes: typeof imageData === 'string' ? imageData.length : undefined,
+      description,
+      timestamp,
+      uploadedBy: user.id,
+    },
     hash,
     prev_hash: prevHash,
     captured_by: user.id,
@@ -65,7 +75,7 @@ export const POST = withAuth(async (req, user) => {
   })
 })
 
-function sha256Hex(data: string): string {
-  let hash = 0; for (let i = 0; i < data.length; i++) { const c = data.charCodeAt(i); hash = ((hash << 5) - hash) + c; hash |= 0 }
-  return Math.abs(hash).toString(16).padStart(8, '0')
+async function sha256Hex(data: string): Promise<string> {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(data))
+  return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('')
 }

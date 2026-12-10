@@ -1,63 +1,326 @@
-import { callLLM } from '@/lib/llm-adapter'
-import { appendEvidence } from '@/modules/m11-evidence-log/evidence-chain'
-import type { ProtocolJSON } from '@/lib/contracts'
+/**
+ * 《智能协议》生成引擎（3B Task2 双保险，整合激活）：
+ * - 保险 1（AI 主引擎）：统一网关 judge 复杂任务链生成人话版 Markdown 正文
+ *   （金额/阶段/退款数字一律以给定结构化数据为准，LLM 不得改数）；
+ * - 保险 2（结构化兜底合成器）：任一失败（超时/无 provider/JSON 坏）毫秒级
+ *   切入确定性模板合成——条款 JSON 始终由协议投影（refundRules/evidence/佣金）
+ *   与阶段计划确定性组装，任何情况都产出完整协议，绝不抛错卡死接单。
+ *
+ * generateFormalContractDoc 为存量兼容面（按 protocol 行生成文档+哈希存证）；
+ * 接单主链走 generateSmartAgreement 并把 terms 落 contracts.terms。
+ */
+import { completeText } from "@/adapters/ai/gateway/engine";
+import { appendEvidence } from "@/modules/m11-evidence-log/evidence-chain";
+import type { ProtocolJSON } from "@/lib/contracts";
+import {
+  defaultSingleStage,
+  stageAmounts,
+  validateStagePlan,
+  type StagePlanItem,
+} from "@/base/stages/plan";
+
+type ProtoDef = NonNullable<ReturnType<typeof import("@/base/order/protocol-definitions").getProtocol>>;
+
+export interface SmartAgreementInput {
+  demandTitle: string;
+  description?: string | null;
+  category?: string | null;
+  bizParams?: Record<string, unknown> | null;
+  startsAt?: string | null;
+  amountYuan: number;
+  stages: StagePlanItem[];
+  ammoId?: string | null;
+  /** 期望的协议定义 id（protocol_housekeeping 等）；缺省由 ammoId/category 派生。 */
+  protocolDefId?: string | null;
+  customerName?: string | null;
+  providerName?: string | null;
+}
+
+export interface SmartTermsStage {
+  title: string;
+  weightPct: number;
+  acceptance: string;
+  amountYuan: number;
+}
+
+export interface SmartTerms {
+  title: string;
+  category: string | null;
+  amountYuan: number;
+  startsAt: string | null;
+  bizParams: Record<string, unknown> | null;
+  stages: SmartTermsStage[];
+  refundRules: unknown[];
+  evidence: Array<{ type: string; label: string; required: boolean }>;
+  commission: { platform: number; satisfactionHold: number };
+  deliveryStandards: string[];
+  customNotes: string | null;
+  arbitrationAgreement: boolean;
+  generatedBy: "llm" | "structured-fallback";
+  ammoId: string | null;
+  protocolDefId: string;
+}
+
+export interface SmartAgreementResult {
+  markdown: string;
+  terms: SmartTerms;
+  source: "llm" | "structured-fallback";
+  latencyMs: number;
+}
+
+/** ammoId → 可被 getProtocol 解析的协议定义 id（官方三弹直映射，其余按动态投影约定）。 */
+export function deriveProtocolDefId(
+  ammoId?: string | null,
+  category?: string | null,
+): string {
+  const known: Record<string, string> = {
+    "housekeeping-v1": "protocol_housekeeping",
+    "meetup-social-v1": "protocol_meetup",
+    "companion-v1": "protocol_dating",
+  };
+  if (ammoId && known[ammoId]) return known[ammoId];
+  if (ammoId) return `protocol_${ammoId}`;
+  const c = category ?? "";
+  if (/约会|陪玩|dating/i.test(c)) return "protocol_dating";
+  if (/社交|组局|拼桌|拼局/.test(c)) return "protocol_meetup";
+  return "protocol_housekeeping";
+}
+
+async function resolveProtocolDef(
+  input: SmartAgreementInput,
+): Promise<{ defId: string; def?: ProtoDef }> {
+  const defId = input.protocolDefId ?? deriveProtocolDefId(input.ammoId, input.category);
+  try {
+    const { getProtocol } = await import("@/base/order/protocol-definitions");
+    const direct = getProtocol(defId);
+    if (direct) return { defId: direct.id, def: direct };
+    if (input.ammoId) {
+      const byAmmo = getProtocol(input.ammoId);
+      if (byAmmo) return { defId: byAmmo.id, def: byAmmo };
+    }
+  } catch {
+    // 注册表不可用 → def 缺省，条款以空规则兜底（生成不中断）
+  }
+  return { defId };
+}
+
+function buildTerms(
+  input: SmartAgreementInput,
+  defId: string,
+  def: ProtoDef | undefined,
+  generatedBy: "llm" | "structured-fallback",
+  deliveryStandards: string[],
+): SmartTerms {
+  const stages = validateStagePlan(input.stages).length === 0 ? input.stages : defaultSingleStage();
+  const amounts = stageAmounts(input.amountYuan, stages);
+  return {
+    title: input.demandTitle,
+    category: input.category ?? null,
+    amountYuan: input.amountYuan,
+    startsAt: input.startsAt ?? null,
+    bizParams: input.bizParams ?? null,
+    stages: stages.map((s, i) => ({ ...s, amountYuan: amounts[i] ?? 0 })),
+    refundRules: (def?.refundRules ?? []) as unknown[],
+    evidence: (def?.evidence ?? []).map((e) => ({
+      type: e.type,
+      label: e.label,
+      required: e.required,
+    })),
+    commission: {
+      platform: def?.funding.fees.platform_commission ?? 0.15,
+      satisfactionHold: def?.funding.fees.satisfaction_hold ?? 0,
+    },
+    deliveryStandards,
+    customNotes: null,
+    arbitrationAgreement: false,
+    generatedBy,
+    ammoId: input.ammoId ?? null,
+    protocolDefId: defId,
+  };
+}
+
+function renderRefundLines(rules: unknown[]): string {
+  if (!rules.length) return "- 按平台标准规则退款（未服务全退）";
+  return rules
+    .map((r) => {
+      const row = r as { stage?: number; customerGets?: string; providerRatio?: number; providerMax?: number; withinHours?: number };
+      const head = `阶段${row.stage ?? "?"}${row.withinHours ? `（开始前${row.withinHours}小时内）` : ""}`;
+      if (row.customerGets === "all") return `- ${head}：客户全退`;
+      const parts: string[] = [];
+      if (row.providerRatio !== undefined) parts.push(`服务方得 ${Math.round(row.providerRatio * 100)}%`);
+      if (row.providerMax !== undefined) parts.push(`上限 ¥${row.providerMax}`);
+      return `- ${head}：${parts.join("，") || "按比例结算"}，其余退客户`;
+    })
+    .join("\n");
+}
+
+function buildFallbackMarkdown(input: SmartAgreementInput, terms: SmartTerms): string {
+  const stageLines = terms.stages
+    .map((s, i) => `${i + 1}. ${s.title}（¥${s.amountYuan}，验收标准：${s.acceptance}）`)
+    .join("\n");
+  const evidenceLines = terms.evidence.length
+    ? terms.evidence.map((e) => `- ${e.label}${e.required ? "（必填）" : ""}`).join("\n")
+    : "- 完工照片";
+  return `# 智能协议 · ${terms.title}
+
+订单金额：¥${terms.amountYuan}${terms.startsAt ? `\n约定开始：${terms.startsAt}` : ""}${input.description ? `\n需求描述：${input.description}` : ""}
+
+## 交付与验收
+${stageLines}
+
+## 款项托管与结算
+全款先行托管至平台，验收通过后按阶段放款至服务方；平台抽佣 ${Math.round(terms.commission.platform * 100)}%。
+
+## 取消与退款（违约规则）
+${renderRefundLines(terms.refundRules)}
+
+## 履约证据
+${evidenceLines}
+
+## 争议处理
+发生争议时，平台依据本协议、履约证据与双方约定进行裁决；双方确认本协议即视为同意平台仲裁条款。
+
+（本协议由平台结构化模板即时合成，编号条款与正式合同同等效力。）`;
+}
+
+async function tryLlmMarkdown(
+  input: SmartAgreementInput,
+  terms: SmartTerms,
+): Promise<{ markdown: string; deliveryStandards: string[] } | null> {
+  const systemPrompt = `你是 OTO 本地服务平台的智能协议起草师。根据给定的结构化条款数据生成人话版协议 Markdown 正文。
+铁律：金额、阶段、退款数字必须与给定数据逐字一致，严禁改动任何数字或新增收费项；只输出 JSON {"markdown":"...","deliveryStandards":["交付标准一句话",...]}，不要 markdown 围栏包裹整个 JSON。`;
+  const userPrompt = [
+    `订单标题：${input.demandTitle}`,
+    input.description ? `需求描述：${input.description}` : "",
+    input.customerName ? `需求方：${input.customerName}` : "",
+    input.providerName ? `服务方：${input.providerName}` : "",
+    `协议金额（元）：${terms.amountYuan}`,
+    terms.startsAt ? `约定开始：${terms.startsAt}` : "",
+    `阶段计划：${terms.stages.map((s) => `${s.title}=¥${s.amountYuan}(${s.acceptance})`).join("；")}`,
+    `退款规则：${renderRefundLines(terms.refundRules)}`,
+    `证据要求：${terms.evidence.map((e) => e.label).join("、") || "完工照片"}`,
+    `平台抽佣：${Math.round(terms.commission.platform * 100)}%`,
+    input.bizParams ? `动态约定参数：${JSON.stringify(input.bizParams).slice(0, 600)}` : "",
+    "请据此写完整协议正文（含交付验收、托管结算、违约退款、证据、争议五部分），正文控制在 900 字以内。",
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  const outcome = await completeText({
+    task: "judge",
+    messages: [
+      { role: "system", content: systemPrompt },
+      { role: "user", content: userPrompt },
+    ],
+    temperature: 0.3,
+    maxTokens: 2048,
+    timeoutMs: 20_000,
+  });
+  if (!outcome.ok) return null;
+  try {
+    const fence = outcome.content.match(/```(?:json)?\s*([\s\S]*?)```/);
+    const parsed = JSON.parse(fence ? fence[1] : outcome.content) as {
+      markdown?: unknown;
+      deliveryStandards?: unknown;
+    };
+    if (typeof parsed.markdown !== "string" || parsed.markdown.trim().length < 120) return null;
+    const standards = Array.isArray(parsed.deliveryStandards)
+      ? parsed.deliveryStandards.filter((s): s is string => typeof s === "string").slice(0, 10)
+      : [];
+    return { markdown: parsed.markdown, deliveryStandards: standards };
+  } catch {
+    return null;
+  }
+}
+
+/** 双保险主入口：永不抛错。LLM 失败 → 结构化合成兜底。 */
+export async function generateSmartAgreement(
+  input: SmartAgreementInput,
+): Promise<SmartAgreementResult> {
+  const startedAt = Date.now();
+  const { defId, def } = await resolveProtocolDef(input);
+  const baseStandards = (validateStagePlan(input.stages).length === 0 ? input.stages : defaultSingleStage()).map(
+    (s) => s.acceptance,
+  );
+
+  let terms = buildTerms(input, defId, def, "structured-fallback", baseStandards);
+  try {
+    const llm = await tryLlmMarkdown(input, terms);
+    if (llm) {
+      if (llm.deliveryStandards.length > 0) {
+        terms = { ...terms, generatedBy: "llm", deliveryStandards: llm.deliveryStandards };
+      } else {
+        terms = { ...terms, generatedBy: "llm" };
+      }
+      return { markdown: llm.markdown, terms, source: "llm", latencyMs: Date.now() - startedAt };
+    }
+  } catch {
+    /* 保险 2 无缝切换 */
+  }
+  return {
+    markdown: buildFallbackMarkdown(input, terms),
+    terms,
+    source: "structured-fallback",
+    latencyMs: Date.now() - startedAt,
+  };
+}
+
+/* ---------------- 存量兼容面：正式合同文档 + 哈希存证 ---------------- */
 
 interface ContractDoc {
-  markdown: string
-  html: string
-  hash: string
+  markdown: string;
+  html: string;
+  hash: string;
 }
 
 async function sha256Hex(data: string): Promise<string> {
-  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(data))
-  return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('')
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(data));
+  return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 export async function generateFormalContractDoc(
   protocol: Partial<ProtocolJSON> & { id?: string; demander_id?: string },
 ): Promise<ContractDoc | null> {
-  if (!protocol.id) return null
+  if (!protocol.id) return null;
 
-  const systemPrompt = `You are a legal contract generator for an O2O service platform.
-Generate a formal Chinese service contract document in Markdown.
-Include: service standard, pricing & refund terms, safety disclaimer, liability clause, and dispute resolution.
-Output ONLY the Markdown document, no commentary.`
+  const catFields = (protocol.category_fields ?? {}) as Record<string, unknown>;
+  const stages = Array.isArray(catFields.stages)
+    ? (catFields.stages as StagePlanItem[])
+    : defaultSingleStage();
+  const amount = Number(catFields.budget ?? (protocol as unknown as Record<string, unknown>).final_price ?? 0) || 0;
 
-  const userPrompt = `Generate a formal service contract based on:
-Category: ${protocol.category ?? 'N/A'}
-Core fields: ${JSON.stringify(protocol.core_fields ?? {}, null, 2)}
-Category fields: ${JSON.stringify(protocol.category_fields ?? {}, null, 2)}
-Risk tier: ${protocol.risk_tier ?? 'low'}
-Status: ${protocol.status ?? 'pending'}`
-
-  let markdown: string
-  try {
-    markdown = await callLLM([
-      { role: 'system', content: systemPrompt },
-      { role: 'user', content: userPrompt },
-    ])
-  } catch {
-    return null
-  }
-
-  if (!markdown || markdown.length < 50) return null
+  const { markdown, terms } = await generateSmartAgreement({
+    demandTitle: String(catFields.title ?? protocol.category ?? "服务订单"),
+    description: String((protocol.core_fields as Record<string, unknown> | undefined)?.description ?? ""),
+    category: protocol.category ?? null,
+    bizParams: (catFields.bizParams as Record<string, unknown>) ?? null,
+    startsAt: typeof catFields.startsAt === "string" ? catFields.startsAt : null,
+    amountYuan: amount,
+    stages,
+    ammoId: typeof catFields.ammoId === "string" ? catFields.ammoId : null,
+  });
 
   const html = markdown
-    .replace(/^### (.+)$/gm, '<h3>$1</h3>')
-    .replace(/^## (.+)$/gm, '<h2>$1</h2>')
-    .replace(/^# (.+)$/gm, '<h1>$1</h1>')
-    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-    .replace(/\n{2,}/g, '\n')
-    .replace(/\n/g, '<br>\n')
+    .replace(/^### (.+)$/gm, "<h3>$1</h3>")
+    .replace(/^## (.+)$/gm, "<h2>$1</h2>")
+    .replace(/^# (.+)$/gm, "<h1>$1</h1>")
+    .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+    .replace(/\n{2,}/g, "\n")
+    .replace(/\n/g, "<br>\n");
 
-  const hash = await sha256Hex(markdown)
+  const hash = await sha256Hex(markdown);
 
-  await appendEvidence({
-    protocolId: protocol.id,
-    eventType: 'CONTRACT_DOC_HASH',
-    payload: { contract_doc_hash: hash, category: protocol.category ?? null },
-    capturedBy: protocol.demander_id,
-  })
+  try {
+    await appendEvidence({
+      protocolId: protocol.id,
+      eventType: "CONTRACT_DOC_HASH",
+      payload: { contract_doc_hash: hash, category: protocol.category ?? null },
+      capturedBy: protocol.demander_id,
+    });
+  } catch {
+    /* 存证失败不阻断文档产出（调用方仍得到 markdown/hash） */
+  }
 
-  return { markdown, html, hash }
+  void terms;
+  return { markdown, html, hash };
 }

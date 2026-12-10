@@ -1,100 +1,164 @@
 import crypto from "crypto";
 import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/api-auth";
-import { getRouteClient } from "@/lib/supabase-route-client";
 import { getServiceClient } from "@/lib/supabase-client";
-import {
-  getPaymentRegistry,
-} from "@/adapters/payment/registry";
+import { getPaymentRegistry } from "@/adapters/payment/registry";
 import { checkRateLimit, rateLimitResponse, RULE_DEFAULT } from "@/lib/rate-limit";
+import { expireContractIfOverdue } from "@/lib/contract/expire";
+import { addContractEvent } from "@/lib/contract/events";
+import { appendEvidence } from "@/modules/m11-evidence-log/evidence-chain";
 import Stripe from "stripe";
 
 function getStripeClient(): Stripe {
-  const key = process.env.STRIPE_SECRET_KEY
-  if (!key) throw new Error("STRIPE_SECRET_KEY is not set")
-  return new Stripe(key, { apiVersion: "2026-06-24.dahlia" })
+  const key = process.env.STRIPE_SECRET_KEY;
+  if (!key) throw new Error("STRIPE_SECRET_KEY is not set");
+  return new Stripe(key, { apiVersion: "2026-06-24.dahlia" });
 }
 
+interface ContractRow {
+  id: string;
+  customer_id?: string | null;
+  provider_id?: string | null;
+  demand_id?: string | null;
+  fund_status?: string | null;
+  negotiation_status?: string | null;
+  amount?: number | null;
+  terms?: string | null;
+  payment_deadline?: string | null;
+}
+
+/**
+ * POST /api/payment/create（3B Task4 · 不可绕开的全款托管）：
+ * - 仅合同 customer_id 本人；合同须已生成智能协议（接单时创建）；
+ * - DRAFT 直接同意并锁定后付款；PENDING_COUNTERPARTY_CONFIRM 必须先由对方确认；
+ * - 金额强制取 contracts.amount（DB 全款）+ P5b 应收并入，body.amount 一律忽略；
+ * - mock 通道：写 payments 台账（SUCCEEDED）→ contracts HELD → 证据链 + 通知服务方；
+ * - alipay/wechat 沙盒只建 PENDING 台账，HELD 仅由支付回调推进。
+ */
 export const POST = withAuth(async (req, user) => {
-  const userResult = checkRateLimit(`payment:create:user:${user.id}`, RULE_DEFAULT)
-  if (!userResult.allowed) return rateLimitResponse(userResult.resetAt)
-  const supabase = await getRouteClient();
-  const body = await req.json();
-  const { contractId: rawContractId, orderId, channel: rawChannel, demandId, amount } = body as {
+  const userResult = checkRateLimit(`payment:create:user:${user.id}`, RULE_DEFAULT);
+  if (!userResult.allowed) return rateLimitResponse(userResult.resetAt);
+  const body = await req.json().catch(() => ({}));
+  const { contractId: rawContractId, orderId, channel: rawChannel, demandId: rawDemandId } = body as {
     contractId?: string;
     orderId?: string;
     channel?: string;
     demandId?: string;
-    amount?: number;
+    // amount 字段自 3B 起一律忽略（前端传多少都以合同库内金额为准）
   };
 
   const contractId = rawContractId ?? orderId;
-  const channel = rawChannel || process.env.PAYMENT_CHANNEL || 'mock';
-
   if (!contractId) {
-    return NextResponse.json({ error: "ȱ�� contractId ����" }, { status: 400 });
+    return NextResponse.json({ error: "缺少 contractId" }, { status: 400 });
+  }
+  const channel = rawChannel || process.env.PAYMENT_CHANNEL || "mock";
+  const svc = getServiceClient();
+
+  const { data: contractData } = await svc
+    .from("contracts")
+    .select("*")
+    .eq("id", contractId)
+    .maybeSingle();
+  const contract = contractData as ContractRow | null;
+  if (!contract) {
+    return NextResponse.json({ error: "合同不存在（请先接单生成智能协议）" }, { status: 404 });
+  }
+  if (contract.customer_id !== user.id) {
+    return NextResponse.json({ error: "无权操作" }, { status: 403 });
   }
 
-  // P5b 应收并入：有 demandId → 读 dues（发布费＋定制平台费）＋校验金额覆盖基础＋溢价。
+  if (await expireContractIfOverdue(svc, contract)) {
+    return NextResponse.json({ error: "CONTRACT_EXPIRED", message: "合同已超时作废" }, { status: 409 });
+  }
+
+  // 锁定态前置：DRAFT 直接同意并锁定；微调待确认必须先走 confirm 接口
+  const negStatus = contract.negotiation_status ?? "NONE";
+  if (negStatus === "PENDING_COUNTERPARTY_CONFIRM") {
+    return NextResponse.json(
+      { error: "NEGOTIATION_PENDING", message: "协议微调待对方确认，确认锁定后才可付款" },
+      { status: 409 },
+    );
+  }
+  if (negStatus === "VOIDED") {
+    return NextResponse.json({ error: "合同已作废" }, { status: 409 });
+  }
+  if (negStatus === "DRAFT") {
+    let termsObj: Record<string, unknown> = {};
+    try {
+      termsObj = contract.terms ? (JSON.parse(contract.terms) as Record<string, unknown>) : {};
+    } catch { /* 坏 JSON 按空条款锁定 */ }
+    termsObj.arbitrationAgreement = true;
+    const { data: locked } = await svc
+      .from("contracts")
+      .update({
+        terms: JSON.stringify(termsObj),
+        negotiation_status: "LOCKED",
+        agreed_by_customer_at: new Date().toISOString(),
+      })
+      .eq("id", contractId)
+      .eq("negotiation_status", "DRAFT")
+      .select("id");
+    if (!locked || (locked as unknown[]).length === 0) {
+      return NextResponse.json({ error: "合同状态已变更，请刷新后重试" }, { status: 409 });
+    }
+    contract.negotiation_status = "LOCKED";
+  }
+
+  if (contract.fund_status === "HELD") {
+    return NextResponse.json({ success: true, channel, contractId, idempotent: true });
+  }
+  if (contract.fund_status !== "PENDING" && contract.fund_status !== "PENDING_HELD") {
+    return NextResponse.json({ error: "当前订单状态不可支付" }, { status: 400 });
+  }
+
+  const contractAmount = Number(contract.amount ?? 0);
+  if (!(contractAmount > 0)) {
+    return NextResponse.json({ error: "合同金额非法（≤0），不可付款" }, { status: 400 });
+  }
+  const demandId = rawDemandId ?? contract.demand_id ?? undefined;
+
+  // P5b 应收并入（发布费＋定制平台费＋取消补偿；实收时并入，平台零垫付）
   let feeDues = 0;
   if (demandId) {
-    const feeSvc = getServiceClient();
-    const { data: feeDemand } = await feeSvc
+    const { data: feeDemand } = await svc
       .from("demands")
-      .select("id, price, publish_fee_due, custom_platform_due, comp_due")
+      .select("publish_fee_due, custom_platform_due, comp_due")
       .eq("id", demandId)
       .single();
     if (feeDemand) {
-      const d = feeDemand as { price?: number; publish_fee_due?: number; custom_platform_due?: number; comp_due?: number };
-      // P6：取消补偿应收一并并入（平台零垫付，实收时师傅才拿钱）。
-      feeDues = (Number(d.publish_fee_due) || 0) + (Number(d.custom_platform_due) || 0) + (Number(d.comp_due) || 0);
-      const { data: customRows } = await feeSvc
-        .from("demand_customizations")
-        .select("amount")
-        .eq("demand_id", demandId)
-        .eq("status", "active");
-      const premium = ((customRows ?? []) as { amount: number }[])
-        .reduce((s, r) => s + (Number(r.amount) || 0), 0);
-      if (amount != null && amount < (Number(d.price) || 0) + premium) {
-        return NextResponse.json(
-          { error: "ORDER_AMOUNT_BELOW_TOTAL", message: "支付金额低于基础价＋定制溢价总额" },
-          { status: 400 },
-        );
-      }
+      const d = feeDemand as { publish_fee_due?: number; custom_platform_due?: number; comp_due?: number };
+      feeDues =
+        (Number(d.publish_fee_due) || 0) +
+        (Number(d.custom_platform_due) || 0) +
+        (Number(d.comp_due) || 0);
     }
   }
 
+  const recordPayment = async (
+    ch: string,
+    provider: string,
+    status: string,
+    providerPaymentId: string | null,
+  ): Promise<boolean> => {
+    const { error } = await svc.from("payments").insert({
+      contract_id: contractId,
+      channel: ch,
+      amount: contractAmount,
+      status,
+      provider,
+      provider_payment_id: providerPaymentId,
+    });
+    if (error) {
+      console.error("[payment/create] payments ledger insert failed:", error.message);
+      return false;
+    }
+    return true;
+  };
+
   if (channel === "stripe") {
-    if (!amount || amount <= 0) {
-      return NextResponse.json({ error: "amount 必须为正数" }, { status: 400 });
-    }
-
-    const { data: existingContract } = await supabase
-      .from("contracts")
-      .select("id, fund_status, amount")
-      .eq("id", contractId)
-      .maybeSingle();
-
-    if (!existingContract) {
-      const { error: createError } = await supabase.from("contracts").insert({
-        id: contractId,
-        customer_id: user.id,
-        fund_status: "PENDING_HELD",
-        amount,
-        // P5b：孪生 demand 链接（notify 落账查应收用）。
-        ...(demandId ? { demand_id: demandId } : {}),
-      });
-      if (createError) {
-        return NextResponse.json({ error: "创建合约记录失败" }, { status: 500 });
-      }
-    } else if (existingContract.fund_status !== "PENDING" && existingContract.fund_status !== "PENDING_HELD") {
-      return NextResponse.json({ error: "当前订单状态不可支付" }, { status: 400 });
-    }
-
     const stripeClient = getStripeClient();
     const paymentIntent = await stripeClient.paymentIntents.create({
-      // P5b：应收并入实收（基础＋溢价＋发布费＋定制平台费一次收）。
-      amount: Math.round((amount + feeDues) * 100),
+      amount: Math.round((contractAmount + feeDues) * 100),
       currency: "cny",
       metadata: {
         contract_id: contractId,
@@ -103,7 +167,7 @@ export const POST = withAuth(async (req, user) => {
         fee_dues: String(feeDues),
       },
     });
-
+    await recordPayment("stripe", "stripe", "PENDING", paymentIntent.id ?? null);
     return NextResponse.json({
       success: true,
       channel: "stripe",
@@ -112,33 +176,13 @@ export const POST = withAuth(async (req, user) => {
     });
   }
 
-  const { data: contract, error: contractError } = await supabase
-    .from("contracts")
-    .select("*")
-    .eq("id", contractId)
-    .single();
-
-  if (contractError || !contract) {
-    return NextResponse.json({ error: "订单不存在" }, { status: 404 });
-  }
-
-  if (contract.customer_id !== user.id) {
-    return NextResponse.json({ error: "无权操作" }, { status: 403 });
-  }
-
-  if (contract.fund_status !== "PENDING" && contract.fund_status !== "PENDING_HELD") {
-    return NextResponse.json({ error: "当前订单状态不可支付" }, { status: 400 });
-  }
-
   if (channel === "alipay") {
-    // P1-5 改道：沙盒演示链路经 PaymentRegistry 沙盒变体通道（无签名 URL +
-    // Mock 降级语义逐字守恒）。
     const result = await getPaymentRegistry().get("alipay", "sandbox").createPayment({
       orderId: contract.id,
-      amount: contract.amount,
+      amount: contractAmount,
       description: `订单支付: ${contract.id.slice(0, 8)}...`,
     });
-
+    await recordPayment("alipay", "alipay", "PENDING", result.providerPaymentId ?? null);
     return NextResponse.json({
       success: true,
       channel: "alipay",
@@ -151,32 +195,68 @@ export const POST = withAuth(async (req, user) => {
     const prepayId = `mock_${crypto.randomUUID()}`;
     const created = await getPaymentRegistry().get("wechat", "sandbox").createPayment({
       orderId: contract.id,
-      amount: contract.amount,
+      amount: contractAmount,
       description: `订单支付: ${contract.id.slice(0, 8)}...`,
       metadata: { prepayId },
     });
-    const jsapiParams = created.extra?.jsapiParams;
-
-    await supabase
-      .from("contracts")
-      .update({ fund_status: "HELD" })
-      .eq("id", contract.id)
-      .in("fund_status", ["PENDING", "PENDING_HELD"]);
-
+    await recordPayment("wechat", "wechat", "PENDING", created.providerPaymentId ?? prepayId);
     return NextResponse.json({
       success: true,
       channel: "wechat",
-      jsapiParams,
+      jsapiParams: created.extra?.jsapiParams,
       contractId: contract.id,
     });
   }
 
   if (channel === "mock") {
-    await supabase
+    // 本地全托管：先落台账再推进 HELD（台账失败直接 500，绝不假托管）
+    const ledgerOk = await recordPayment("mock", "mock", "SUCCEEDED", `mock_${crypto.randomUUID()}`);
+    if (!ledgerOk) {
+      return NextResponse.json({ error: "支付台账写入失败" }, { status: 500 });
+    }
+    const { data: advanced } = await svc
       .from("contracts")
       .update({ fund_status: "HELD" })
       .eq("id", contract.id)
-      .in("fund_status", ["PENDING", "PENDING_HELD"]);
+      .in("fund_status", ["PENDING", "PENDING_HELD"])
+      .select("id");
+    if (!advanced || (advanced as unknown[]).length === 0) {
+      return NextResponse.json({ error: "合同状态已变更，请刷新后重试" }, { status: 409 });
+    }
+
+    try {
+      await addContractEvent({
+        contractId: contract.id,
+        actorId: user.id,
+        fromStatus: "PENDING_HELD",
+        toStatus: "HELD",
+        action: "PAYMENT_ESCROW_HELD",
+        metadata: JSON.stringify({ channel: "mock", amount: contractAmount }),
+      });
+    } catch (e) {
+      console.error("[payment/create] contract event log failed:", e);
+    }
+    try {
+      await appendEvidence({
+        orderId: contract.id,
+        eventType: "PAYMENT_ESCROW_HELD",
+        payload: { channel: "mock", amount: contractAmount },
+        capturedBy: user.id,
+      });
+    } catch (e) {
+      console.error("[payment/create] evidence append failed:", e);
+    }
+    if (contract.provider_id) {
+      await svc
+        .from("notifications")
+        .insert({
+          user_id: contract.provider_id,
+          title: "合同已托管付款",
+          content: "需求方已完成全款托管，请按协议开始履约。",
+          type: "payment",
+        })
+        .then(() => {}, () => {});
+    }
 
     return NextResponse.json({
       success: true,

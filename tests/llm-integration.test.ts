@@ -10,6 +10,16 @@ vi.mock('../src/modules/m11-evidence-log/evidence-chain', () => ({
   appendEvidence: vi.fn(),
 }))
 
+// 3B：contract-builder 改走统一网关 completeText（双保险）——本文件以 holder 控制成败
+const gatewayHolder = vi.hoisted(() => ({
+  current: { ok: false, content: "", detail: "mock-no-provider" } as {
+    ok: boolean; content: string; detail?: string; provider?: string;
+  },
+}))
+vi.mock('../src/adapters/ai/gateway/engine', () => ({
+  completeText: async () => gatewayHolder.current,
+}))
+
 import { callLLM } from '../src/lib/llm-adapter'
 import { appendEvidence } from '../src/modules/m11-evidence-log/evidence-chain'
 
@@ -62,10 +72,15 @@ describe('LLM Integration - Contract Builder', () => {
     expect(result).toBeNull()
   })
 
-  it('generateFormalContractDoc generates markdown, html, and sha256 hash', async () => {
-    vi.mocked(callLLM).mockResolvedValue(
-      '# 正式服务合同书\n\n## 服务内容\n日常保洁服务\n\n## 费用\n¥200\n\n## 免责声明\n服务人员不承担高空作业。',
-    )
+  it('generateFormalContractDoc generates markdown, html, and sha256 hash (gateway llm)', async () => {
+    gatewayHolder.current = {
+      ok: true,
+      provider: 'gemini',
+      content: JSON.stringify({
+        markdown: '# 正式服务合同书\n\n## 服务内容\n日常保洁服务全流程\n\n## 费用\n¥200\n\n## 免责声明\n服务人员不承担高空作业。'.repeat(3),
+        deliveryStandards: ['保洁达标'],
+      }),
+    }
     const { generateFormalContractDoc } = await import('../src/lib/contract-builder')
     const result = await generateFormalContractDoc({
       id: 'proto-1',
@@ -90,24 +105,28 @@ describe('LLM Integration - Contract Builder', () => {
     )
   })
 
-  it('generateFormalContractDoc returns null when LLM returns short text', async () => {
-    vi.mocked(callLLM).mockResolvedValue('ok')
+  it('3B 双保险：LLM 返回短文本 → 结构化兜底产出文档（不再返回 null）', async () => {
+    gatewayHolder.current = { ok: true, provider: 'gemini', content: 'ok' }
     const { generateFormalContractDoc } = await import('../src/lib/contract-builder')
     const result = await generateFormalContractDoc({
       id: 'proto-2',
       category: 'XX',
     })
-    expect(result).toBeNull()
+    expect(result).not.toBeNull()
+    expect(result!.markdown).toContain('智能协议')
+    expect(result!.hash).toMatch(/^[a-f0-9]{64}$/)
   })
 
-  it('generateFormalContractDoc returns null when LLM throws', async () => {
-    vi.mocked(callLLM).mockRejectedValue(new Error('LLM down'))
+  it('3B 双保险：LLM 全灭 → 结构化兜底产出文档（不再返回 null）', async () => {
+    gatewayHolder.current = { ok: false, content: '', detail: 'no providers' }
     const { generateFormalContractDoc } = await import('../src/lib/contract-builder')
     const result = await generateFormalContractDoc({
       id: 'proto-3',
       category: '家政',
     })
-    expect(result).toBeNull()
+    expect(result).not.toBeNull()
+    expect(result!.markdown).toContain('智能协议')
+    expect(result!.hash).toMatch(/^[a-f0-9]{64}$/)
   })
 })
 
