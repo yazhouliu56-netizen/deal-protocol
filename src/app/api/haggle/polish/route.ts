@@ -35,12 +35,13 @@ export async function POST(req: Request) {
       : "";
 
   const outcome = await completeText({
-    // 复用 chat 任务链（全 provider 支持；润色无专属配额需求，不另开任务名）
-    task: "chat",
+    // 5A 改道：润色是轻任务，走 classify 快链（gemini-lite 首位）并放宽总预算——
+    // 原 chat 链实测先撞已下架免费模型行（openrouter-lfm 404）且 10s 预算不足以轮转到可用行。
+    task: "classify",
     messages: [{ role: "user", content: POLISH_PROMPT(draft, priceHint) }],
     temperature: 0.5,
     maxTokens: 256,
-    timeoutMs: 10_000,
+    timeoutMs: 20_000,
   });
 
   const text = outcome.content.trim().replace(/```/g, "");

@@ -146,6 +146,8 @@ export default function ContractWorkspace() {
   const [negStartsAt, setNegStartsAt] = useState("");
   const [negNotes, setNegNotes] = useState("");
   const [negReason, setNegReason] = useState("");
+  const [polishBusy, setPolishBusy] = useState(false);
+  const [polishMsg, setPolishMsg] = useState("");
   const [negStages, setNegStages] = useState<Array<{ title: string; weightPct: number; acceptance: string }>>([]);
   const [proof1, setProof1] = useState("");
   const [proof2, setProof2] = useState("");
@@ -283,6 +285,34 @@ export default function ContractWorkspace() {
       setShowNegotiate(false);
       return r.ok ? { ok: true, msg: "" } : { ok: false, msg: `微调失败：${r.json.reason || r.json.message || r.json.error || `状态码 ${r.status}`}` };
     });
+
+  // 5A 一句话润色：把口语/语音转文字的大白话补充约定润色为规范条款（失败不阻断手填提交）。
+  const polishNotes = async () => {
+    const draft = negNotes.trim() || negReason.trim();
+    setPolishMsg("");
+    if (!draft) {
+      setPolishMsg("先写一句大白话想法（或用语音转文字填入），再点 AI 润色。");
+      return;
+    }
+    setPolishBusy(true);
+    try {
+      const r = await postJson("/api/haggle/polish", {
+        draft,
+        priceYuan: terms.amountYuan ?? contract?.amount ?? undefined,
+      });
+      const polished = (r.json as { polished?: string }).polished?.trim();
+      if (r.ok && polished) {
+        setNegNotes(polished);
+        setPolishMsg("AI 已润色为规范条款，可继续编辑后提交微调。");
+      } else {
+        setPolishMsg("AI 润色暂时不可用，可直接用原文提交微调。");
+      }
+    } catch {
+      setPolishMsg("AI 润色请求失败，可直接用原文提交微调。");
+    } finally {
+      setPolishBusy(false);
+    }
+  };
 
   const doConfirm = (action: "confirm" | "reject") =>
     act(action, async () => {
@@ -686,8 +716,19 @@ export default function ContractWorkspace() {
                 </div>
               </div>
               <div>
-                <label className="block text-sm font-medium text-[var(--color-duo-wolf)]">补充特别约定</label>
-                <input className={inputCls} placeholder="例如：自带工具，周六上午到场" value={negNotes} onChange={(e) => setNegNotes(e.target.value)} />
+                <div className="flex items-center justify-between gap-2">
+                  <label className="block text-sm font-medium text-[var(--color-duo-wolf)]">补充特别约定</label>
+                  <button
+                    type="button"
+                    onClick={() => void polishNotes()}
+                    disabled={polishBusy}
+                    className="inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-blue)] px-3 py-1 text-xs font-medium text-[var(--color-duo-blue-ink)] hover:bg-[var(--color-duo-blue-mist)] disabled:opacity-50"
+                  >
+                    {polishBusy ? "AI 润色中…" : "✨ AI 一句话润色"}
+                  </button>
+                </div>
+                <input className={inputCls} placeholder="例如：自带工具，周六上午到场（也可语音转文字后点润色）" value={negNotes} onChange={(e) => setNegNotes(e.target.value)} />
+                {polishMsg && <p className="mt-1 text-xs text-[var(--color-duo-blue-ink)]">{polishMsg}</p>}
               </div>
               <div>
                 <span className="block text-sm font-medium text-[var(--color-duo-wolf)]">分期验收计划</span>

@@ -1,7 +1,21 @@
 import { NextResponse } from "next/server";
 import { getAIModel } from "@/lib/ai-provider";
 import { generateText } from "ai";
+import { google } from "@ai-sdk/google";
 import { aiIpGuard } from "@/lib/ai-public-guard";
+
+/**
+ * 音频多模态模型选择（5A 修复）：优先显式 Gemini Flash（原生多模态音频通道），
+ * 无 Gemini Key 时回落网关默认模型。禁止走 getAIModel 的 OpenAI 兼容链首位碰运气——
+ * 其 system 消息形态会触发 AI_InvalidPromptError（历史故障根源）。
+ */
+export function resolveAudioModel() {
+  const key = process.env.GEMINI_API_KEY ?? "";
+  if (key && key !== "mock") {
+    return google(process.env.GEMINI_MODEL ?? "gemini-2.5-flash");
+  }
+  return getAIModel();
+}
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -46,14 +60,14 @@ export async function POST(req: Request) {
     }
     const arrayBuffer = await audio.arrayBuffer();
     const base64 = Buffer.from(arrayBuffer).toString("base64");
-    const model = getAIModel();
+    const model = resolveAudioModel();
+    // 5A 修复：系统提示走 instructions（AI SDK 标准字段），messages 只放 user 轮——
+    // 历史实现把 role:"system" 塞进 messages，在 Gemini 通道上必抛 AI_InvalidPromptError。
     const { text: transcription } = await generateText({
       model,
+      instructions:
+        "You are a Mandarin Chinese speech-to-text transcriber. Transcribe the audio exactly as spoken. Output ONLY the transcribed text, nothing else.",
       messages: [
-        {
-          role: "system",
-          content: "You are a Mandarin Chinese speech-to-text transcriber. Transcribe the audio exactly as spoken. Output ONLY the transcribed text, nothing else.",
-        },
         {
           role: "user",
           content: [
@@ -76,10 +90,8 @@ export async function POST(req: Request) {
     const model = getAIModel();
     const { text: extraction } = await generateText({
       model,
-      messages: [
-        {
-          role: "system",
-          content: `You are a protocol extraction assistant. Extract a structured service protocol from the user's request.
+      // 5A 同源修复：提取轮同样禁止 messages.system（部分通道必抛 InvalidPrompt），改走 instructions。
+      instructions: `You are a protocol extraction assistant. Extract a structured service protocol from the user's request.
 
 Respond with a JSON object (ONLY valid JSON, no markdown) in this exact format:
 {
@@ -91,9 +103,7 @@ Respond with a JSON object (ONLY valid JSON, no markdown) in this exact format:
   "address_hint": "地点线索",
   "special_requirements": ["要求1", "要求2"]
 }`,
-        },
-        { role: "user", content: inputText },
-      ],
+      messages: [{ role: "user", content: inputText }],
       temperature: 0.2,
     });
 

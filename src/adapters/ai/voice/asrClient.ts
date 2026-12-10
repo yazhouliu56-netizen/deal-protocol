@@ -55,19 +55,26 @@ export function recognizeWithWebSpeech(lang = "zh-CN"): Promise<string> {
 }
 
 /**
- * 主链路：录音 blob → /api/asr（GLM-ASR）。
- * 503/网络失败 → 抛错（调用方决定是否降级 Web Speech）。
+ * 主链路：录音 blob → /api/asr。
+ * 5A 双通道：先试 `audio` 字段（服务端 Gemini 多模态转写），失败再试 `file` 字段（智谱 GLM-ASR）；
+ * 两者皆败 → 抛错由 recognizeSpeech 落浏览器原生识别。
  */
 export async function transcribeViaApi(blob: Blob): Promise<string> {
-  const form = new FormData();
-  form.append("file", blob, "voice.webm");
-  const res = await fetch("/api/asr", { method: "POST", body: form });
-  if (!res.ok) {
-    throw new Error(`api-asr ${res.status}`);
+  let lastError: unknown = null;
+  for (const field of ["audio", "file"] as const) {
+    try {
+      const form = new FormData();
+      form.append(field, blob, "voice.webm");
+      const res = await fetch("/api/asr", { method: "POST", body: form });
+      if (!res.ok) throw new Error(`api-asr ${res.status}`);
+      const data = (await res.json()) as { text?: string };
+      if (!data.text) throw new Error("empty-transcript");
+      return data.text;
+    } catch (err) {
+      lastError = err;
+    }
   }
-  const data = (await res.json()) as { text?: string };
-  if (!data.text) throw new Error("empty-transcript");
-  return data.text;
+  throw lastError instanceof Error ? lastError : new Error("api-asr failed");
 }
 
 /**

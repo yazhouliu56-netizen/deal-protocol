@@ -3,6 +3,19 @@
  * 无能力环境（SSR/无 speechSynthesis）静默 false，不阻塞业务。
  * Pure-ish; no runtime imports.
  */
+/** 停止当前播报（5A：右上角语音开关/打断控制共用）。无能力环境静默 false。 */
+export function stopSpeaking(): boolean {
+  try {
+    if (typeof window === "undefined") return false;
+    const synth = window.speechSynthesis;
+    if (!synth) return false;
+    synth.cancel();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function speak(text: string): boolean {
   try {
     const t = text.trim().slice(0, 120);
