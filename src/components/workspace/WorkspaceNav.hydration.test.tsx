@@ -1,0 +1,74 @@
+// @vitest-environment jsdom
+/**
+ * WorkspaceShell 水合一致性考卷（4B 修复）：
+ * 首帧（mounted 前）两端统一"正在确认登录状态…"占位；mounted 后才出登录卡与快捷按钮。
+ */
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { renderToString } from "react-dom/server";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+
+const sessionHolder = vi.hoisted(() => ({ current: { user: null, loading: true } }));
+
+vi.mock("@/components/SessionProvider", () => ({
+  useSession: () => sessionHolder.current,
+}));
+vi.mock("@/lib/supabase-browser", () => ({
+  getBrowserSupabase: () => null,
+}));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn() }),
+}));
+
+import WorkspaceShell from "./WorkspaceNav";
+
+beforeAll(() => {
+  if (typeof globalThis.requestAnimationFrame !== "function") {
+    globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) =>
+      setTimeout(() => cb(Date.now()), 0)) as unknown as typeof requestAnimationFrame;
+    globalThis.cancelAnimationFrame = ((id: number) =>
+      clearTimeout(id)) as unknown as typeof cancelAnimationFrame;
+  }
+});
+
+const mounted: Array<{ root: ReturnType<typeof createRoot>; container: HTMLDivElement }> = [];
+afterEach(() => {
+  for (const m of mounted.splice(0)) {
+    act(() => m.root.unmount());
+    m.container.remove();
+  }
+  sessionHolder.current = { user: null, loading: true };
+});
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+describe("WorkspaceShell SSR 首帧一致性", () => {
+  it("SSR 输出为登录确认占位（无登录卡、无快捷按钮、无品牌标题）", () => {
+    const html = renderToString(<WorkspaceShell>child</WorkspaceShell>);
+    expect(html).toContain("正在确认登录状态");
+    expect(html).not.toContain("通用 OTO 智能交易平台");
+    expect(html).not.toContain("一键登录");
+  });
+
+  it("客户端首帧与 SSR 同为占位；mounted 后切换正式登录卡（含开发快捷按钮）", async () => {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    mounted.push({ root, container });
+    act(() => {
+      root.render(<WorkspaceShell>child</WorkspaceShell>);
+    });
+    // 首帧：占位，与 SSR 完全同构
+    expect(container.textContent).toContain("正在确认登录状态");
+    expect(container.textContent).not.toContain("登录 / 注册");
+
+    // 会话落定（loading=false）后等 mounted 生效（rAF）
+    sessionHolder.current = { user: null, loading: false };
+    await act(async () => {
+      await wait(80);
+    });
+    expect(container.textContent).toContain("通用 OTO 智能交易平台");
+    expect(container.textContent).toContain("登录 / 注册");
+    expect(container.textContent).not.toContain("正在确认登录状态");
+  });
+});

@@ -55,9 +55,10 @@ async function resolveRole(u: SessionUser): Promise<SessionUser> {
 
 export default function SessionProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<SessionUser | null>(null)
-  // 无 Supabase env（CI/离线沙盒）时初始即非 loading，避免 effect 内同步 setState
-  // 触 react-hooks/set-state-in-effect 门禁；有 env 时沿用原语义（会话落定才放行）。
-  const [loading, setLoading] = useState(() => getBrowserSupabase() == null)
+  // 水合铁律（4B 修复）：loading 初值必须两端一致恒 true。
+  // 旧实现以 getBrowserSupabase()==null 做初值——服务端恒 null→true、浏览器有 env→false，
+  // 首帧 DOM 分叉必炸 Hydration Mismatch；无 env 的收尾改由 effect 内 rAF 回调落定。
+  const [loading, setLoading] = useState(true)
 
   const refresh = async () => {
     const supabase = getBrowserSupabase()
@@ -73,7 +74,10 @@ export default function SessionProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const supabase = getBrowserSupabase()
-    if (!supabase) return
+    if (!supabase) {
+      const raf = requestAnimationFrame(() => setLoading(false))
+      return () => cancelAnimationFrame(raf)
+    }
 
     supabase.auth.getSession().then(async ({ data: { session } }) => {
       const u = session?.user ? mapUser(session.user) : null

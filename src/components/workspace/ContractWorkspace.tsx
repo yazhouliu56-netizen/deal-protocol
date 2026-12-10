@@ -139,7 +139,8 @@ export default function ContractWorkspace() {
     danger?: boolean;
     action: () => void;
   } | null>(null);
-  const [nowMs, setNowMs] = useState(() => Date.now());
+  // 水合安全：初值恒 0（两端一致），真实时钟由下方 effect 挂载后注入，杜绝首帧 Date 分叉。
+  const [nowMs, setNowMs] = useState(0);
   const [showNegotiate, setShowNegotiate] = useState(false);
   const [negAmount, setNegAmount] = useState("");
   const [negStartsAt, setNegStartsAt] = useState("");
@@ -217,8 +218,12 @@ export default function ContractWorkspace() {
   // 付款倒计时每秒跳动
   useEffect(() => {
     if (!contract || contract.fund_status !== "PENDING_HELD" || !contract.payment_deadline) return;
+    const raf = requestAnimationFrame(() => setNowMs(Date.now()));
     const t = setInterval(() => setNowMs(Date.now()), 1000);
-    return () => clearInterval(t);
+    return () => {
+      cancelAnimationFrame(raf);
+      clearInterval(t);
+    };
   }, [contract?.fund_status, contract?.payment_deadline, contract]);
 
   const isCustomer = !!user && contract?.customer_id === user.id;
@@ -571,8 +576,8 @@ export default function ContractWorkspace() {
         {fund === "PENDING_HELD" && deadlineMs && (
           <div className="mt-4 flex flex-wrap items-center gap-3 rounded-xl bg-amber-50 px-4 py-3">
             <span className="text-sm text-amber-900">付款倒计时</span>
-            <span className={`font-mono text-xl font-bold ${deadlineMs - nowMs <= 0 ? "text-red-700" : "text-amber-900"}`}>
-              {formatCountdown(deadlineMs - nowMs)}
+            <span className={`font-mono text-xl font-bold ${nowMs > 0 && deadlineMs - nowMs <= 0 ? "text-red-700" : "text-amber-900"}`}>
+              {nowMs > 0 ? formatCountdown(deadlineMs - nowMs) : "计算中…"}
             </span>
             <span className="text-xs text-amber-800">超时未付款将自动作废合同，并把需求释放回大厅。</span>
             {isDev && isParty && (

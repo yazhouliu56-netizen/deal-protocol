@@ -52,6 +52,13 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
   const [notifs, setNotifs] = useState<NotifRow[]>([]);
   const [bellOpen, setBellOpen] = useState(false);
   const bellRef = useRef<HTMLDivElement>(null);
+  // 水合门（4B 修复）：挂载前两端统一渲染登录确认占位，mounted 后才按真实会话分支，
+  // 杜绝 SSR loading 占位 vs 客户端直出登录卡/快捷按钮的首帧 DOM 分叉。
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => setMounted(true));
+    return () => cancelAnimationFrame(raf);
+  }, []);
 
   // 4B 视角与 URL 双向同步：初次读 ?view= + 监听 popstate；切换经 replaceState 回写，刷新/返回不丢视角。
   useEffect(() => {
@@ -186,19 +193,19 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
     window.location.href = "/?auth=open";
   };
 
-  if (loading) {
+  if (!mounted || loading) {
     return <div className="mx-auto max-w-5xl px-4 py-16 text-center text-[var(--color-duo-wolf)]">正在确认登录状态…</div>;
   }
 
   if (!user) {
     return (
       <div className="mx-auto max-w-md px-4 py-20 text-center">
-        <h1 className="text-xl font-bold text-[var(--color-duo-eel)]">真实交易工作台</h1>
-        <p className="mt-3 text-[var(--color-duo-wolf)]">这里是真数据库、真合同、真托管的联调区。请先登录（双窗口可用两个测试账号同时在线）。</p>
+        <h1 className="text-xl font-bold text-[var(--color-duo-eel)]">通用 OTO 智能交易平台</h1>
+        <p className="mt-3 text-[var(--color-duo-wolf)]">AI 即时匹配并生成专属智能协议 · 资金全款平台担保 · 按阶段验收放款</p>
         <button onClick={goLogin} className="mt-6 inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-green)] border-b-2 border-[var(--color-duo-green-dark)] px-6 py-2.5 font-medium text-neutral-900 hover:brightness-105">
-          去登录
+          登录 / 注册
         </button>
-        {process.env.NODE_ENV !== "production" && (
+        {mounted && process.env.NODE_ENV !== "production" && (
           <div className="mt-4 flex flex-col items-center gap-2">
             <p className="text-xs text-[var(--color-duo-hare)]">本地开发快捷登录（生产环境不显示）</p>
             <button
@@ -229,7 +236,7 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
               <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--color-duo-blue)] text-white">
                 <Scroll className="size-4" />
               </span>
-              真实交易工作台
+              通用 OTO 智能交易平台
             </Link>
 
             <span className="hidden font-medium text-[var(--color-duo-eel)] sm:inline">
