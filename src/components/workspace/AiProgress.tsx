@@ -25,7 +25,7 @@ export default function AiProgressCard({
     elapsedMs < 900 ? 0 : elapsedMs < 2600 ? Math.min(1, steps.length - 1) : steps.length - 1;
 
   return (
-    <div className="rounded-2xl border border-[var(--color-duo-blue)]/40 bg-[var(--color-duo-blue-mist)] p-4" data-testid="ai-progress">
+    <div className="rounded-3xl border border-[var(--color-duo-blue)]/40 bg-[var(--color-duo-blue-mist)] p-4" data-testid="ai-progress">
       <ol className="space-y-2 text-sm">
         {steps.map((s, i) => {
           const done = i < activeIndex;

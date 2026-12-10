@@ -383,3 +383,36 @@ body {
 .oto-pastel-bg {
   background: #ffffff;
 }
+
+/* ============ 5B 现代极简质感（AI 对话舱 / 协议生长预览共用微动效） ============ */
+/* 通透白卡：1px 极细柔边 + 多层次细腻轻阴影（替代生硬厚底卡通感） */
+.duo-card {
+  background: #ffffff;
+  border: 1px solid color-mix(in srgb, var(--color-duo-swan, #e5e5e5) 72%, transparent);
+  border-radius: 24px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 10px 32px -12px rgba(15, 23, 42, 0.08);
+}
+/* 对话气泡/卡片入场：轻微上浮淡入（transform+opacity 零重排） */
+@keyframes duo-rise {
+  from { transform: translateY(8px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+.duo-rise { animation: duo-rise 0.32s cubic-bezier(0.22, 1, 0.36, 1) both; }
+/* 语音声波脉冲：录音中按钮呼吸光环 */
+@keyframes voice-pulse-ring {
+  0% { box-shadow: 0 0 0 0 rgba(88, 204, 2, 0.45); }
+  70% { box-shadow: 0 0 0 12px rgba(88, 204, 2, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(88, 204, 2, 0); }
+}
+.voice-listening {
+  animation: voice-pulse-ring 1.4s ease-out infinite;
+}
+/* 协议草案生长：内容刷新时短暂泛光提示 */
+@keyframes duo-grow-glow {
+  from { box-shadow: 0 0 0 0 rgba(28, 176, 246, 0.35); }
+  to { box-shadow: 0 0 0 14px rgba(28, 176, 246, 0); }
+}
+.duo-grow { animation: duo-grow-glow 0.7s ease-out both; border-radius: 24px; }
+@media (prefers-reduced-motion: reduce) {
+  .duo-rise, .voice-listening, .duo-grow { animation: none !important; }
+}

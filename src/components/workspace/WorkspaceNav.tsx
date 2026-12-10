@@ -14,6 +14,8 @@ import { useRouter } from "next/navigation";
 import { useSession } from "@/components/SessionProvider";
 import { getBrowserSupabase } from "@/lib/supabase-browser";
 import { Scroll } from "lucide-react";
+import { stopSpeaking } from "@/lib/speak";
+import { readVoiceBroadcastPref, writeVoiceBroadcastPref } from "@/lib/voice-pref";
 import { verificationLabel } from "./status-labels";
 import { applyViewToSearch, parseView, type WorkspaceView } from "./view-url";
 
@@ -55,9 +57,23 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
   // 水合门（4B 修复）：挂载前两端统一渲染登录确认占位，mounted 后才按真实会话分支，
   // 杜绝 SSR loading 占位 vs 客户端直出登录卡/快捷按钮的首帧 DOM 分叉。
   const [mounted, setMounted] = useState(false);
+  // 5B 语音播报偏好：初值恒 false（两端一致），mounted 后读本地偏好（默认开）。
+  const [voiceOn, setVoiceOn] = useState(false);
   useEffect(() => {
-    const raf = requestAnimationFrame(() => setMounted(true));
+    const raf = requestAnimationFrame(() => {
+      setMounted(true);
+      setVoiceOn(readVoiceBroadcastPref());
+    });
     return () => cancelAnimationFrame(raf);
+  }, []);
+
+  const toggleVoice = useCallback(() => {
+    setVoiceOn((prev) => {
+      const next = !prev;
+      writeVoiceBroadcastPref(next);
+      if (!next) stopSpeaking();
+      return next;
+    });
   }, []);
 
   // 4B 视角与 URL 双向同步：初次读 ?view= + 监听 popstate；切换经 replaceState 回写，刷新/返回不丢视角。
@@ -202,7 +218,7 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
       <div className="mx-auto max-w-md px-4 py-20 text-center">
         <h1 className="text-xl font-bold text-[var(--color-duo-eel)]">通用 OTO 智能交易平台</h1>
         <p className="mt-3 text-[var(--color-duo-wolf)]">AI 即时匹配并生成专属智能协议 · 资金全款平台担保 · 按阶段验收放款</p>
-        <button onClick={goLogin} className="mt-6 inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-green)] border-b-2 border-[var(--color-duo-green-dark)] px-6 py-2.5 font-medium text-neutral-900 hover:brightness-105">
+        <button onClick={goLogin} className="mt-6 inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-green)] shadow-sm px-6 py-2.5 font-medium text-neutral-900 hover:brightness-105">
           登录 / 注册
         </button>
         {mounted && process.env.NODE_ENV !== "production" && (
@@ -229,7 +245,7 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
 
   return (
     <ViewContext.Provider value={{ view, setView: setViewAndUrl }}>
-      <header className="sticky top-0 z-40 border-b border-[var(--color-duo-swan)] bg-white/95 backdrop-blur">
+      <header className="sticky top-0 z-40 border-b border-[var(--color-duo-swan)]/70 bg-white/75 shadow-[0_1px_16px_rgba(15,23,42,0.04)] backdrop-blur-xl">
         <div className="mx-auto max-w-6xl px-4">
           <div className="flex flex-wrap items-center gap-2 py-2.5">
             <Link href="/" className="flex items-center gap-2 text-base font-bold text-[var(--color-duo-eel)]">
@@ -251,6 +267,17 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
             </span>
 
             <div className="ml-auto flex items-center gap-2 text-sm text-[var(--color-duo-wolf)]">
+
+            {/* 5B：语音播报一键开关（状态本地持久化；关闭立即打断当前播报） */}
+            <button
+              onClick={toggleVoice}
+              aria-pressed={voiceOn}
+              className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[var(--color-duo-swan)] bg-white px-3 py-1 text-sm text-[var(--color-duo-wolf)] hover:bg-[var(--color-duo-polar)]"
+            >
+              {voiceOn ? "🔊" : "🔇"}
+              <span className="hidden sm:inline">语音播报</span>
+              {voiceOn ? "开" : "关"}
+            </button>
 
             <div className="relative" ref={bellRef}>
               <button
