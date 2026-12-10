@@ -146,13 +146,19 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
     window.location.href = "/?auth=open";
   };
 
+  const [quickError, setQuickError] = useState("");
+
   // 3C 本地快捷登录（仅开发环境）：种子账号邮箱密码直登后整页回工作台
   const quickLogin = async (email: string, pwd: string) => {
+    setQuickError("");
     const sb = getBrowserSupabase();
-    if (!sb) return;
+    if (!sb) {
+      setQuickError("快捷登录失败：登录服务不可用，请稍后重试。");
+      return;
+    }
     const { error } = await sb.auth.signInWithPassword({ email, password: pwd });
     if (error) {
-      window.alert(`快捷登录失败：${error.message.includes("Invalid login credentials") ? "种子账号不可用，请先运行 npm run db:seed:local" : error.message}`);
+      setQuickError(`快捷登录失败：${error.message.includes("Invalid login credentials") ? "种子账号不可用，请先运行 npm run db:seed:local" : error.message}`);
       return;
     }
     window.location.href = "/workspace";
@@ -193,6 +199,7 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
             >
               一键登录：测试用户 B（13000000002）
             </button>
+            {quickError && <p className="text-sm text-red-600">{quickError}</p>}
           </div>
         )}
       </div>

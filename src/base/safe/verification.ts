@@ -54,10 +54,11 @@ export function checkVerificationGate(
 ): { allowed: boolean; graced: boolean; missing: string[] } {
   const s = verificationStageOf(p);
   const missing: string[] = [];
-  if (!s.phone) missing.push("phone");
-  if (!s.id) missing.push("id");
-  if (!s.face) missing.push("face");
-  if (!s.approved) missing.push("approved");
+  // 4A 黑话清零：缺失项直接输出通俗中文（该数组会拼进用户可见的拦截理由），禁止英文键名上屏。
+  if (!s.phone) missing.push("手机号验证");
+  if (!s.id) missing.push("身份证信息");
+  if (!s.face) missing.push("人脸核验");
+  if (!s.approved) missing.push("实名审核通过");
   if (missing.length === 0) return { allowed: true, graced: false, missing };
   const createdMs = p.created_at ? Date.parse(p.created_at) : NaN;
   if (

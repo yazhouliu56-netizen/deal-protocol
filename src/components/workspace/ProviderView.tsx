@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useSession } from "@/components/SessionProvider";
 import { getBrowserSupabase } from "@/lib/supabase-browser";
-import { DEMAND_STATUS_LABELS, FUND_STATUS_LABELS, NEGOTIATION_LABELS } from "./status-labels";
+import { DEMAND_STATUS_LABELS, FUND_STATUS_LABELS, NEGOTIATION_LABELS, UNKNOWN_STATUS_LABEL } from "./status-labels";
 
 interface DemandRow {
   id: string;
@@ -40,6 +40,7 @@ export default function ProviderView() {
   const [grabbingId, setGrabbingId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState("");
   const [needsSkills, setNeedsSkills] = useState(false);
+  const [needsVerif, setNeedsVerif] = useState(false);
 
   const loadAll = useCallback(async () => {
     const sb = getBrowserSupabase();
@@ -79,6 +80,7 @@ export default function ProviderView() {
   const grab = async (d: DemandRow) => {
     setErrorMsg("");
     setNeedsSkills(false);
+    setNeedsVerif(false);
     setGrabbingId(d.id);
     try {
       const res = await fetch(`/api/demands/${d.id}/assign`, { method: "POST" });
@@ -93,6 +95,9 @@ export default function ProviderView() {
         if (j.code === "SKILLS_CERT_REQUIRED") {
           setNeedsSkills(true);
           setErrorMsg("该技能被判定为高风险，需要先补充证照并通过门禁后才能接单。");
+        } else if (j.code === "VERIFICATION_REQUIRED") {
+          setNeedsVerif(true);
+          setErrorMsg(j.reason || "接单前需要先完成实名认证，完成后即可接单。");
         } else if (j.code === "SELF_GRAB_FORBIDDEN") {
           setErrorMsg("这是您自己发布的单，不能自己接自己的单。");
         } else {
@@ -121,7 +126,7 @@ export default function ProviderView() {
     }
     if (c.fund_status === "HELD") return "履约进行中";
     if (c.negotiation_status === "DRAFT") return "待确认并付款托管";
-    return FUND_STATUS_LABELS[c.fund_status ?? ""] ?? c.fund_status ?? "—";
+    return FUND_STATUS_LABELS[c.fund_status ?? ""] ?? UNKNOWN_STATUS_LABEL;
   };
 
   return (
@@ -148,6 +153,14 @@ export default function ProviderView() {
               </Link>
             </>
           )}
+          {needsVerif && (
+            <>
+              {" "}
+              <Link href="/verification" className="font-medium underline">
+                去完成实名认证 →
+              </Link>
+            </>
+          )}
         </div>
       )}
 
@@ -164,7 +177,7 @@ export default function ProviderView() {
                   <div className="truncate font-medium text-slate-900">{d.title}</div>
                   <div className="mt-0.5 line-clamp-2 text-xs text-slate-500">{d.description ?? ""}</div>
                   <div className="mt-1 text-xs text-slate-500">
-                    {DEMAND_STATUS_LABELS[d.status] ?? d.status}
+                    {DEMAND_STATUS_LABELS[d.status] ?? UNKNOWN_STATUS_LABEL}
                     {d.price != null && <> · 预算 ¥{d.price}</>}
                     {d.budget != null && <> · 报价 ¥{d.budget}</>}
                     {d.timeslot_start && <> · 约定开始 {new Date(d.timeslot_start).toLocaleString()}</>}
@@ -195,9 +208,9 @@ export default function ProviderView() {
                   <span className="ml-2 rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">{todoLabel(c)}</span>
                 </div>
                 <div className="mt-0.5 text-xs text-slate-500">
-                  {FUND_STATUS_LABELS[c.fund_status ?? ""] ?? c.fund_status}
+                  {FUND_STATUS_LABELS[c.fund_status ?? ""] ?? UNKNOWN_STATUS_LABEL}
                   {" · "}
-                  {NEGOTIATION_LABELS[c.negotiation_status ?? "NONE"] ?? c.negotiation_status}
+                  {NEGOTIATION_LABELS[c.negotiation_status ?? "NONE"] ?? UNKNOWN_STATUS_LABEL}
                   {" · "}
                   {c.customer_id === user?.id ? "我是需求方" : "我是服务方"}
                 </div>

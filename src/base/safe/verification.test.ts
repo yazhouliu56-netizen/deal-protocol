@@ -44,7 +44,7 @@ test("门禁：存量老号宽限内放行＋graced（缺件照报）", () => {
   );
   assert.equal(r.allowed, true);
   assert.equal(r.graced, true);
-  assert.deepEqual(r.missing, ["phone", "id", "face", "approved"]);
+  assert.deepEqual(r.missing, ["手机号验证", "身份证信息", "人脸核验", "实名审核通过"]);
 });
 
 test("门禁：宽限过期老号照拦；新号无宽限；created 缺席 fail-closed", () => {

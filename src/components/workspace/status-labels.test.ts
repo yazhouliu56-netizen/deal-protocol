@@ -3,8 +3,11 @@ import { describe, it, expect } from "vitest";
 import {
   DEMAND_STATUS_LABELS,
   FUND_STATUS_LABELS,
+  UNKNOWN_STATUS_LABEL,
   formatCountdown,
   formatDiffValue,
+  payActionLabel,
+  skillGateLabel,
   verificationLabel,
 } from "./status-labels";
 
@@ -25,6 +28,38 @@ describe("状态标签全覆盖（后端枚举不裸奔到界面）", () => {
   it("实名状态人话化", () => {
     expect(verificationLabel("approved")).toBe("已实名认证");
     expect(verificationLabel(null)).toBe("未实名认证");
+  });
+});
+
+describe("4A 黑话清零：技能准入与状态兜底", () => {
+  it("高风险/需证照 → 通俗中文，无英文原码", () => {
+    const out = skillGateLabel("CERT_REQUIRED", "high");
+    expect(out).toBe("需补充资质证明");
+    expect(out).not.toContain("CERT_REQUIRED");
+  });
+
+  it("可接单 → 通俗中文，无 OPEN 原码", () => {
+    const out = skillGateLabel("OPEN", "low");
+    expect(out).toBe("可接常规需求");
+    expect(out).not.toContain("OPEN");
+  });
+
+  it("未知状态兜底为中文处理中文案", () => {
+    expect(UNKNOWN_STATUS_LABEL).toBe("状态处理中");
+  });
+});
+
+describe("4A 支付通道词面：mock 与真实通道分离", () => {
+  it("mock 通道 → 模拟托管本地测试文案", () => {
+    expect(payActionLabel(true, "200")).toContain("模拟托管");
+    expect(payActionLabel(true, "200")).toContain("本地测试通道");
+  });
+
+  it("真实通道 → 全款担保托管支付，无'模拟'字样", () => {
+    const out = payActionLabel(false, "200");
+    expect(out).toContain("全款担保托管支付");
+    expect(out).not.toContain("模拟");
+    expect(out).toContain("¥200");
   });
 });
 

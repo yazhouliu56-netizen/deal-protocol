@@ -354,7 +354,7 @@ export const POST = withAuth(async (req, user) => {  const userResult = checkRat
         return NextResponse.json({ error: "查询用户信息失败" }, { status: 500 })
       }
       if ((base.data as { verification_status?: string }).verification_status !== "approved") {
-        return NextResponse.json({ reason: "发单失败：请先完成实名身份验证！" }, { status: 403 })
+        return NextResponse.json({ reason: "发单失败：请先完成实名身份验证！", code: "VERIFICATION_REQUIRED" }, { status: 403 })
       }
     } else {
       if (full.error || !full.data) {
@@ -367,7 +367,7 @@ export const POST = withAuth(async (req, user) => {  const userResult = checkRat
       )
       if (!gate.allowed) {
         return NextResponse.json(
-          { reason: `发单失败：请先完成实名认证（缺：${gate.missing.join("、")}）`, missing: gate.missing },
+          { reason: `发单失败：请先完成实名认证（缺：${gate.missing.join("、")}）`, missing: gate.missing, code: "VERIFICATION_REQUIRED" },
           { status: 403 },
         )
       }

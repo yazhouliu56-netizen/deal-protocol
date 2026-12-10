@@ -4,7 +4,8 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSession } from "@/components/SessionProvider";
 import { getBrowserSupabase } from "@/lib/supabase-browser";
-import { DEMAND_STATUS_LABELS, FUND_STATUS_LABELS } from "./status-labels";
+import { DEMAND_STATUS_LABELS, FUND_STATUS_LABELS, UNKNOWN_STATUS_LABEL } from "./status-labels";
+import ConfirmDialog from "./ConfirmDialog";
 
 interface TemplateRow {
   ammo_id: string;
@@ -54,6 +55,8 @@ export default function DemanderView() {
   const [planBusy, setPlanBusy] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState("");
+  const [needVerif, setNeedVerif] = useState(false);
+  const [confirmCancel, setConfirmCancel] = useState<DemandRow | null>(null);
   const [demands, setDemands] = useState<DemandRow[]>([]);
   const [contractByDemand, setContractByDemand] = useState<Record<string, { id: string; fund_status: string }>>({});
   const [providerNames, setProviderNames] = useState<Record<string, string>>({});
@@ -173,6 +176,7 @@ export default function DemanderView() {
 
   const submitDemand = async () => {
     setFeedback("");
+    setNeedVerif(false);
     if (!title.trim()) { setFeedback("请填写需求标题。"); return; }
     if (!budget || !(Number(budget) > 0)) { setFeedback("请填写正确的预算金额（元）。"); return; }
     if (stageMode === "multi" && weightSum !== 100) {
@@ -196,8 +200,9 @@ export default function DemanderView() {
           ...(stageMode === "multi" ? { stages } : {}),
         }),
       });
-      const j = (await res.json().catch(() => ({}))) as { error?: string; message?: string; reason?: string };
+      const j = (await res.json().catch(() => ({}))) as { error?: string; message?: string; reason?: string; code?: string };
       if (!res.ok) {
+        if (j.code === "VERIFICATION_REQUIRED") setNeedVerif(true);
         setFeedback(`发布失败：${j.reason || j.message || j.error || "请稍后重试"}`);
         return;
       }
@@ -212,17 +217,16 @@ export default function DemanderView() {
   };
 
   const cancelDemand = async (d: DemandRow) => {
-    if (!window.confirm(`确定取消「${d.title}」吗？取消后按平台统一规则处理费用归属。`)) return;
     try {
       const res = await fetch(`/api/demands/${d.id}/cancel`, { method: "POST" });
       const j = (await res.json().catch(() => ({}))) as { error?: string; message?: string; compensation?: number };
       if (!res.ok) {
-        window.alert(`取消失败：${j.message || j.error || "当前状态不可取消"}`);
+        setFeedback(`取消失败：${j.message || j.error || "当前状态不可取消"}`);
         return;
       }
       await loadDemands();
     } catch {
-      window.alert("取消请求失败，请稍后重试。");
+      setFeedback("取消请求失败，请稍后重试。");
     }
   };
 
@@ -259,7 +263,7 @@ export default function DemanderView() {
               <option value="">不选模板（纯文本发布）</option>
               {templates.map((t) => (
                 <option key={t.ammo_id} value={t.ammo_id}>
-                  {t.category}（{t.ammo_id}）
+                  {t.category}
                 </option>
               ))}
             </select>
@@ -317,7 +321,19 @@ export default function DemanderView() {
           )}
         </div>
 
-        {feedback && <p className="mt-4 rounded-lg bg-blue-50 px-4 py-3 text-sm text-blue-900">{feedback}</p>}
+        {feedback && (
+          <p className="mt-4 rounded-lg bg-blue-50 px-4 py-3 text-sm text-blue-900">
+            {feedback}
+            {needVerif && (
+              <>
+                {" "}
+                <Link href="/verification" className="font-medium underline">
+                  去完成实名认证 →
+                </Link>
+              </>
+            )}
+          </p>
+        )}
         <button onClick={() => void submitDemand()} disabled={submitting} className={`${primaryBtn} mt-4`}>
           {submitting ? "发布中…" : "发布需求并开始匹配"}
         </button>
@@ -334,11 +350,11 @@ export default function DemanderView() {
                 <div className="min-w-0 flex-1">
                   <div className="truncate font-medium text-slate-900">{d.title}</div>
                   <div className="mt-0.5 text-xs text-slate-500">
-                    {DEMAND_STATUS_LABELS[d.status] ?? d.status}
+                    {DEMAND_STATUS_LABELS[d.status] ?? UNKNOWN_STATUS_LABEL}
                     {d.price != null && <> · 预算 ¥{d.price}</>}
                     {d.timeslot_start && <> · 预约 {new Date(d.timeslot_start).toLocaleString()}</>}
                     {d.matched_provider_id && <> · 服务方：{providerNames[d.matched_provider_id] ?? "已接单师傅"}</>}
-                    {contract && <> · 合同：{FUND_STATUS_LABELS[contract.fund_status] ?? contract.fund_status}</>}
+                    {contract && <> · 合同：{FUND_STATUS_LABELS[contract.fund_status] ?? UNKNOWN_STATUS_LABEL}</>}
                   </div>
                 </div>
                 {contract && (
@@ -347,7 +363,7 @@ export default function DemanderView() {
                   </Link>
                 )}
                 {canCancel(d.status) && (
-                  <button onClick={() => void cancelDemand(d)} className="rounded-full border border-red-300 px-4 py-1.5 text-sm text-red-700 hover:bg-red-50">
+                  <button onClick={() => setConfirmCancel(d)} className="rounded-full border border-red-300 px-4 py-1.5 text-sm text-red-700 hover:bg-red-50">
                     取消需求
                   </button>
                 )}
@@ -356,6 +372,24 @@ export default function DemanderView() {
           })}
         </div>
       </section>
+
+      <ConfirmDialog
+        open={confirmCancel !== null}
+        title="取消需求"
+        danger
+        body={
+          confirmCancel
+            ? `确定取消「${confirmCancel.title}」吗？取消后将按平台统一规则处理费用归属，操作确认后立即生效。`
+            : undefined
+        }
+        confirmLabel="确认取消"
+        onConfirm={() => {
+          const d = confirmCancel;
+          setConfirmCancel(null);
+          if (d) void cancelDemand(d);
+        }}
+        onCancel={() => setConfirmCancel(null)}
+      />
     </div>
   );
 }

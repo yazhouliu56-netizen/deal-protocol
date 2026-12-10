@@ -61,6 +61,25 @@ export function verificationLabel(status: string | null | undefined): string {
   }
 }
 
+/** 状态兜底：任何未收录枚举一律显示此文案，严禁英文原码上屏（4A 黑话清零）。 */
+export const UNKNOWN_STATUS_LABEL = "状态处理中";
+
+/** 技能准入人话标签（4A：消灭 CERT_REQUIRED / OPEN 原码上屏）。 */
+export function skillGateLabel(gate: string | null | undefined, risk: string | null | undefined): string {
+  if (gate === "CERT_REQUIRED" || risk === "high") return "需补充资质证明";
+  return "可接常规需求";
+}
+
+/**
+ * 托管付款按钮文案（4A 环境感知）：
+ * mock 通道 → 温柔提示本地测试；真实通道 → 正式担保托管文案，绝不混入"模拟"。
+ */
+export function payActionLabel(isMockChannel: boolean, amountLabel: string): string {
+  return isMockChannel
+    ? `模拟托管（本地测试通道）付款 ¥${amountLabel}`
+    : `全款担保托管支付 ¥${amountLabel}`;
+}
+
 /** 倒计时格式化：≤0 → 已超时；≥1天 → 天时分；否则 时:分:秒。 */
 export function formatCountdown(msLeft: number): string {
   if (!Number.isFinite(msLeft) || msLeft <= 0) return "已超时";

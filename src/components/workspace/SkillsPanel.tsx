@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSession } from "@/components/SessionProvider";
 import { getBrowserSupabase } from "@/lib/supabase-browser";
-import { RISK_LABELS } from "./status-labels";
+import { RISK_LABELS, UNKNOWN_STATUS_LABEL, skillGateLabel } from "./status-labels";
 
 interface ProfileArchive {
   bio: string | null;
@@ -22,8 +22,7 @@ const inputCls =
 const labelCls = "block text-sm font-medium text-slate-700";
 
 function gateText(gate: string | null | undefined, risk: string | null | undefined): string {
-  if (gate === "CERT_REQUIRED" || risk === "high") return "需补充证照（CERT_REQUIRED）";
-  return "可接单（OPEN）";
+  return skillGateLabel(gate, risk);
 }
 
 export default function SkillsPanel() {
@@ -231,9 +230,9 @@ export default function SkillsPanel() {
           {result && (
             <div className="rounded-xl bg-slate-50 p-4 text-sm">
               <p>
-                判定结果：<span className="font-bold">{RISK_LABELS[result.riskTier] ?? result.riskTier}</span>
+                判定结果：<span className="font-bold">{RISK_LABELS[result.riskTier] ?? UNKNOWN_STATUS_LABEL}</span>
                 {" · "}
-                {result.gate === "CERT_REQUIRED" ? "需补充证照（CERT_REQUIRED）" : "可直接接单（OPEN）"}
+                {skillGateLabel(result.gate, result.riskTier)}
                 {" · "}
                 来源：{result.source === "llm" ? "AI 大模型" : "规则兜底"}
                 {result.persisted ? " · 已存入档案" : " · 未落库（环境未迁移）"}
@@ -252,7 +251,7 @@ export default function SkillsPanel() {
         <h2 className="text-lg font-bold text-amber-900">补充 / 模拟资质证明材料</h2>
         <p className="mt-1 text-sm text-amber-800">
           高敏技能（高压电工、医疗、驾驶等）默认被接单门禁拦截。在这里登记一条资质说明即可模拟补证：
-          登记后重新去大厅接单应能通过。接单接口以 `verification_certificates` 非空为放行条件。
+          登记后系统会在接单时自动核验资质，通过即可接高敏单。
         </p>
         <div className="mt-3 flex flex-wrap gap-2">
           <input

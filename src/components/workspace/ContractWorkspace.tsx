@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useSession } from "@/components/SessionProvider";
@@ -12,7 +12,10 @@ import {
   NEGOTIATION_LABELS,
   formatCountdown,
   formatDiffValue,
+  UNKNOWN_STATUS_LABEL,
+  payActionLabel,
 } from "./status-labels";
+import ConfirmDialog from "./ConfirmDialog";
 
 interface ContractRow {
   id: string;
@@ -126,6 +129,13 @@ export default function ContractWorkspace() {
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState("");
+  const [confirmState, setConfirmState] = useState<{
+    title: string;
+    body: ReactNode;
+    confirmLabel: string;
+    danger?: boolean;
+    action: () => void;
+  } | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [showNegotiate, setShowNegotiate] = useState(false);
   const [negAmount, setNegAmount] = useState("");
@@ -211,6 +221,9 @@ export default function ContractWorkspace() {
   const isProvider = !!user && contract?.provider_id === user.id;
   const isParty = isCustomer || isProvider;
   const isDev = process.env.NODE_ENV !== "production";
+  // 4A 环境感知支付通道：与服务端 PAYMENT_CHANNEL 同口径的公开镜像，未配置默认 mock。
+  const isMockPay = (process.env.NEXT_PUBLIC_PAYMENT_CHANNEL ?? "mock") === "mock";
+  const amountLabel = String(terms.amountYuan ?? contract?.amount ?? "");
   const deadlineMs = contract?.payment_deadline ? Date.parse(contract.payment_deadline) : null;
 
   const act = async (label: string, fn: () => Promise<{ ok: boolean; msg: string }>) => {
@@ -272,7 +285,8 @@ export default function ContractWorkspace() {
 
   const doPay = () =>
     act("pay", async () => {
-      const r = await postJson("/api/payment/create", { contractId, channel: "mock" });
+      const ch = process.env.NEXT_PUBLIC_PAYMENT_CHANNEL;
+      const r = await postJson("/api/payment/create", ch ? { contractId, channel: ch } : { contractId });
       return r.ok
         ? { ok: true, msg: "" }
         : { ok: false, msg: `付款失败：${r.json.message || r.json.error || `状态码 ${r.status}`}` };
@@ -325,7 +339,6 @@ export default function ContractWorkspace() {
   const cancelDemand = () =>
     act("cancel-demand", async () => {
       if (!contract?.demand_id) return { ok: false, msg: "合同未关联需求。" };
-      if (!window.confirm("确定按统一规则取消本需求吗？")) return { ok: false, msg: "" };
       const r = await postJson(`/api/demands/${contract.demand_id}/cancel`, {});
       return r.ok
         ? { ok: true, msg: "" }
@@ -350,6 +363,62 @@ export default function ContractWorkspace() {
       return r.ok
         ? { ok: true, msg: "" }
         : { ok: false, msg: `评价失败：${r.json.message || r.json.error || `状态码 ${r.status}`}` };
+    });
+
+  // 4A 二次确认发起器：不可逆动作先弹站内确认（含金额与后果复述），确认后才真正执行。
+  const askPay = () =>
+    setConfirmState({
+      title: "全款担保托管付款",
+      body: (
+        <div className="space-y-1">
+          <p>
+            合同《{terms.title || demandTitle || "服务订单"}》全款{" "}
+            <span className="font-bold text-slate-900">¥{amountLabel}</span>
+          </p>
+          <p>资金由平台担保保管，服务方履约后按期验收放款；托管成功后合同即进入履约状态。</p>
+          {isMockPay && <p className="text-amber-700">当前为本地测试通道（模拟托管），不会真实扣款。</p>}
+        </div>
+      ),
+      confirmLabel: isMockPay ? "确认模拟托管付款" : "确认全款担保托管",
+      action: () => void doPay(),
+    });
+  const askRelease = (m: MilestoneRow) =>
+    setConfirmState({
+      title: `确认验收并放款第${m.step_number}期`,
+      body: (
+        <div className="space-y-1">
+          <p>
+            本期《{m.title}》放款 <span className="font-bold text-slate-900">¥{m.amount}</span>
+          </p>
+          <p>放款后款项不可撤回，请确认本期服务已按约定交付验收。</p>
+        </div>
+      ),
+      confirmLabel: "确认验收并放款",
+      action: () => void releaseMilestone(m),
+    });
+  const askReject = () =>
+    setConfirmState({
+      title: "拒绝微调并作废协议",
+      danger: true,
+      body: "拒绝后本协议将立即作废，需求将重新回到大厅供他人接单，双方此前约定不再生效。",
+      confirmLabel: "确认拒绝并作废",
+      action: () => void doConfirm("reject"),
+    });
+  const askCancel = () =>
+    setConfirmState({
+      title: "按统一规则取消需求",
+      danger: true,
+      body: "取消后将按平台统一规则计算费用归属并结束本次委托，操作确认后立即生效。",
+      confirmLabel: "确认取消",
+      action: () => void cancelDemand(),
+    });
+  const askDispute = () =>
+    setConfirmState({
+      title: "发起争议",
+      danger: true,
+      body: "发起后平台将依据协议条款与双方证据进行裁决，争议处理期间相关款项将被冻结，确认发起吗？",
+      confirmLabel: "确认发起争议",
+      action: () => void openDispute(),
     });
 
   if (loading) return <p className="py-16 text-center text-slate-500">正在打开智能协议…</p>;
@@ -388,10 +457,10 @@ export default function ContractWorkspace() {
             <p className="mt-1 text-sm text-slate-500">
               合同金额 <span className="font-bold text-slate-900">¥{terms.amountYuan ?? contract.amount ?? "—"}</span>
               {" · "}
-              {FUND_STATUS_LABELS[fund] ?? fund}
+              {FUND_STATUS_LABELS[fund] ?? UNKNOWN_STATUS_LABEL}
               {" · "}
-              {NEGOTIATION_LABELS[neg] ?? neg}
-              {demandStatus && <> · 需求状态：{DEMAND_STATUS_LABELS[demandStatus] ?? demandStatus}</>}
+              {NEGOTIATION_LABELS[neg] ?? UNKNOWN_STATUS_LABEL}
+              {demandStatus && <> · 需求状态：{DEMAND_STATUS_LABELS[demandStatus] ?? UNKNOWN_STATUS_LABEL}</>}
             </p>
             <p className="mt-1 text-xs text-slate-500">
               需求方：{names[contract.customer_id ?? ""] ?? "—"} · 服务方：{names[contract.provider_id ?? ""] ?? "—"}
@@ -493,8 +562,8 @@ export default function ContractWorkspace() {
           <div className="mt-3 flex flex-wrap gap-2">
             <button onClick={openNegotiate} className={ghostBtn}>发起协议微调（限 1 次）</button>
             {isCustomer && (
-              <button onClick={() => void doPay()} disabled={busy === "pay"} className={primaryBtn}>
-                {busy === "pay" ? "托管中…" : `同意协议并模拟全款托管付款 ¥${terms.amountYuan ?? contract.amount ?? ""}`}
+              <button onClick={askPay} disabled={busy === "pay"} className={primaryBtn}>
+                {busy === "pay" ? "托管中…" : `同意协议并${payActionLabel(isMockPay, amountLabel)}`}
               </button>
             )}
           </div>
@@ -553,7 +622,7 @@ export default function ContractWorkspace() {
                 <button onClick={() => void doConfirm("confirm")} disabled={busy === "confirm"} className={primaryBtn}>
                   {busy === "confirm" ? "锁定中…" : "同意新条款并锁定协议"}
                 </button>
-                <button onClick={() => void doConfirm("reject")} disabled={busy === "reject"} className="rounded-full bg-red-600 px-5 py-2 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50">
+                <button onClick={askReject} disabled={busy === "reject"} className="rounded-full bg-red-600 px-5 py-2 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50">
                   拒绝修改（作废并释放需求）
                 </button>
               </div>
@@ -565,9 +634,12 @@ export default function ContractWorkspace() {
       {isParty && fund === "PENDING_HELD" && neg === "LOCKED" && isCustomer && (
         <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
           <h2 className="font-bold text-slate-900">全款托管</h2>
-          <p className="mt-1 text-sm text-slate-500">协议已锁定。点击后按合同金额全款进入平台托管（本地模拟通道，金额以合同为准）。</p>
-          <button onClick={() => void doPay()} disabled={busy === "pay"} className={`${primaryBtn} mt-3`}>
-            {busy === "pay" ? "托管中…" : `按协议全款托管到平台（本地模拟支付 ¥${terms.amountYuan ?? contract.amount ?? ""}）`}
+          <p className="mt-1 text-sm text-slate-500">
+            协议已锁定。点击后按合同金额全款进入平台担保托管，履约验收后逐期放款。
+            {isMockPay && "（当前为本地测试通道，模拟托管不会真实扣款。）"}
+          </p>
+          <button onClick={askPay} disabled={busy === "pay"} className={`${primaryBtn} mt-3`}>
+            {busy === "pay" ? "托管中…" : payActionLabel(isMockPay, amountLabel)}
           </button>
         </section>
       )}
@@ -578,7 +650,7 @@ export default function ContractWorkspace() {
           {isProvider && nextStatus && (
             <div className="rounded-xl bg-slate-50 p-4">
               <p className="text-sm text-slate-600">
-                当前进度：{DEMAND_STATUS_LABELS[demandStatus ?? ""] ?? demandStatus}
+                当前进度：{DEMAND_STATUS_LABELS[demandStatus ?? ""] ?? UNKNOWN_STATUS_LABEL}
               </p>
               {nextStatus === "COMPLETED" && (
                 <div className="mt-3 grid gap-2 sm:grid-cols-2">
@@ -598,7 +670,7 @@ export default function ContractWorkspace() {
                 <div className="flex flex-wrap items-center gap-2 text-sm">
                   <span className="font-medium text-slate-900">第{m.step_number}期 · {m.title}</span>
                   <span className="text-slate-500">¥{m.amount}</span>
-                  <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">{MILESTONE_LABELS[m.status] ?? m.status}</span>
+                  <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">{MILESTONE_LABELS[m.status] ?? UNKNOWN_STATUS_LABEL}</span>
                 </div>
                 {isProvider && (m.status === "PENDING" || m.status === "HELD") && (
                   <div className="mt-2 flex flex-wrap gap-2">
@@ -614,7 +686,7 @@ export default function ContractWorkspace() {
                   </div>
                 )}
                 {isCustomer && m.status === "SUBMITTED" && (
-                  <button onClick={() => void releaseMilestone(m)} disabled={busy === `release-${m.id}`} className={`${primaryBtn} mt-2`}>
+                  <button onClick={() => askRelease(m)} disabled={busy === `release-${m.id}`} className={`${primaryBtn} mt-2`}>
                     {busy === `release-${m.id}` ? "放款中…" : "确认验收并放款本期"}
                   </button>
                 )}
@@ -628,7 +700,7 @@ export default function ContractWorkspace() {
             <p className="mt-1 text-xs text-slate-500">付款前可由需求方按统一规则取消；履约争议建议通过下方入口发起，平台按证据与协议裁决。</p>
             <div className="mt-2 flex flex-wrap gap-2">
               {isCustomer && (
-                <button onClick={() => void cancelDemand()} disabled={busy === "cancel-demand"} className={ghostBtn}>
+                <button onClick={askCancel} disabled={busy === "cancel-demand"} className={ghostBtn}>
                   {busy === "cancel-demand" ? "处理中…" : "按统一规则取消需求"}
                 </button>
               )}
@@ -638,7 +710,7 @@ export default function ContractWorkspace() {
                 value={disputeReason}
                 onChange={(e) => setDisputeReason(e.target.value)}
               />
-              <button onClick={() => void openDispute()} disabled={busy === "dispute"} className="rounded-full border border-red-300 px-4 py-1.5 text-sm text-red-700 hover:bg-red-50 disabled:opacity-50">
+              <button onClick={askDispute} disabled={busy === "dispute"} className="rounded-full border border-red-300 px-4 py-1.5 text-sm text-red-700 hover:bg-red-50 disabled:opacity-50">
                 {busy === "dispute" ? "发起中…" : "发起争议"}
               </button>
             </div>
@@ -696,6 +768,21 @@ export default function ContractWorkspace() {
           </div>
         </section>
       )}
+
+      <ConfirmDialog
+        open={confirmState !== null}
+        title={confirmState?.title ?? ""}
+        body={confirmState?.body}
+        confirmLabel={confirmState?.confirmLabel ?? "确认"}
+        danger={confirmState?.danger}
+        busy={!!busy}
+        onConfirm={() => {
+          const a = confirmState?.action;
+          setConfirmState(null);
+          a?.();
+        }}
+        onCancel={() => setConfirmState(null)}
+      />
     </div>
   );
 }

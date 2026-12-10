@@ -23,7 +23,7 @@ export const POST = withAuth(async (req, user, ...args) => {
       }
       if ((base.data as { verification_status?: string } | null)?.verification_status !== "approved") {
         return NextResponse.json(
-          { reason: "抢单失败：请先完成实名身份验证！" },
+          { reason: "抢单失败：请先完成实名身份验证！", code: "VERIFICATION_REQUIRED" },
           { status: 403 },
         )
       }
@@ -37,7 +37,7 @@ export const POST = withAuth(async (req, user, ...args) => {
       )
       if (!gate.allowed) {
         return NextResponse.json(
-          { reason: `抢单失败：请先完成实名身份验证！（缺：${gate.missing.join("、")}）`, missing: gate.missing },
+          { reason: `抢单失败：请先完成实名身份验证！（缺：${gate.missing.join("、")}）`, missing: gate.missing, code: "VERIFICATION_REQUIRED" },
           { status: 403 },
         )
       }
