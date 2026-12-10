@@ -148,6 +148,18 @@ async function main(): Promise<void> {
       { onConflict: "id" },
     );
     if (error) throw new Error(`profiles upsert 失败(${acc.email}): ${error.message}`);
+    // protocols.demander_id 外键指向遗留 users 表——同步镜像行（本地手工建号不触发建号函数）
+    const { error: userMirrorErr } = await supabase.from("users").upsert(
+      {
+        id: userId,
+        phone: acc.phone,
+        nickname: acc.name,
+        role: "both",
+        identity_verified: true,
+      },
+      { onConflict: "id" },
+    );
+    if (userMirrorErr) throw new Error(`users 镜像失败(${acc.email}): ${userMirrorErr.message}`);
     console.log(`[seed-v2] account ready: ${acc.email} (role=${acc.role}, FULL 实名已置 approved)`);
   }
 
@@ -221,6 +233,28 @@ async function main(): Promise<void> {
     );
     if (error) throw new Error(`ammo_templates upsert 失败(${t.ammoId}): ${error.message}`);
     console.log(`[seed-v2] ammo template ready: ${t.ammoId}`);
+  }
+
+  // 匹配池可见性：provider_categories 行（RPC match_providers_nearby 按类目/在线/地理筛人）
+  {
+    const providerAcc = ACCOUNTS[1];
+    const { data: existingPc } = await supabase
+      .from("provider_categories")
+      .select("id")
+      .eq("user_id", await ensureAuthUser(providerAcc))
+      .eq("category", "家政")
+      .maybeSingle();
+    if (!existingPc) {
+      const { error: pcErr } = await supabase.from("provider_categories").insert({
+        user_id: await ensureAuthUser(providerAcc),
+        category: "家政",
+        skills: providerAcc.presetSkills,
+        is_online: true,
+        current_location: "POINT(116.407 39.904)",
+      });
+      if (pcErr) throw new Error(`provider_categories 插入失败: ${pcErr.message}`);
+    }
+    console.log("[seed-v2] provider category ready: 家政 (provider 账号在线匹配池)");
   }
 
   console.log("[seed-v2] done.");
