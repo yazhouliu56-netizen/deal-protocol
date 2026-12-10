@@ -6,12 +6,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mockGetSession = vi.fn();
 const mockSignOut = vi.fn();
+const mockSignInEmail = vi.fn();
 
 vi.mock("@/lib/supabase-browser", () => ({
   getBrowserSupabase: () => ({
     auth: {
       getSession: (...args: unknown[]) => mockGetSession(...args),
       signOut: (...args: unknown[]) => mockSignOut(...args),
+      signInWithPassword: (...args: unknown[]) => mockSignInEmail(...args),
     },
   }),
 }));
@@ -48,8 +50,10 @@ beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn());
   mockGetSession.mockReset();
   mockSignOut.mockReset();
+  mockSignInEmail.mockReset();
   mockGetSession.mockResolvedValue({ data: { session: null } });
   mockSignOut.mockResolvedValue({ error: null });
+  mockSignInEmail.mockResolvedValue({ error: null });
 });
 
 function mount(ui: ReactElement) {
@@ -225,6 +229,52 @@ describe("AuthSheet 真实短信单通道（Phase 2.2）", () => {
       await wait(260);
     });
     expect(container.querySelector('[data-testid="auth-sheet"]')).toBeNull();
+    unmount(root, container);
+  });
+
+  it("3C 邮箱区：呼出即可见邮箱+密码与短信区并存", async () => {
+    const { container, root } = mount(<AuthSheet />);
+    const sheet = await open(container);
+    expect(sheet.querySelector('[data-testid="email-input"]')).not.toBeNull();
+    expect(sheet.querySelector('[data-testid="password-input"]')).not.toBeNull();
+    expect(sheet.querySelector('[data-action="email-login"]')).not.toBeNull();
+    expect(sheet.querySelector('[data-testid="phone-input"]')).not.toBeNull();
+    unmount(root, container);
+  });
+
+  it("3C 邮箱登录成功：signInWithPassword 建投影并收起", async () => {
+    const { container, root } = mount(<AuthSheet />);
+    const sheet = await open(container);
+    setInput(sheet.querySelector<HTMLInputElement>('[data-testid="email-input"]')!, "demander.local@oto.test");
+    setInput(sheet.querySelector<HTMLInputElement>('[data-testid="password-input"]')!, "LocalTest123!");
+    mockGetSession.mockResolvedValue({ data: { session: SESSION_DEMANDER } });
+    mockFetchOnce(() => ({ user: { role: "demander", name: "阿珍" } }));
+    await act(async () => {
+      sheet.querySelector<HTMLButtonElement>('[data-action="email-login"]')!.click();
+    });
+    expect(mockSignInEmail).toHaveBeenCalledWith({
+      email: "demander.local@oto.test",
+      password: "LocalTest123!",
+    });
+    expect(readAuthAccount()?.uid).toBe("u-test-demander");
+    await act(async () => {
+      await wait(260);
+    });
+    expect(container.querySelector('[data-testid="auth-sheet"]')).toBeNull();
+    unmount(root, container);
+  });
+
+  it("3C 邮箱登录失败：显错且不建投影", async () => {
+    const { container, root } = mount(<AuthSheet />);
+    const sheet = await open(container);
+    setInput(sheet.querySelector<HTMLInputElement>('[data-testid="email-input"]')!, "demander.local@oto.test");
+    setInput(sheet.querySelector<HTMLInputElement>('[data-testid="password-input"]')!, "wrong-pass");
+    mockSignInEmail.mockResolvedValueOnce({ error: { message: "Invalid login credentials" } });
+    await act(async () => {
+      sheet.querySelector<HTMLButtonElement>('[data-action="email-login"]')!.click();
+    });
+    expect(sheet.querySelector('[data-testid="auth-error"]')?.textContent).toContain("邮箱或密码不对");
+    expect(readAuthAccount()).toBeNull();
     unmount(root, container);
   });
 

@@ -23,6 +23,7 @@ vi.mock("@supabase/ssr", () => ({
   createServerClient: () => ({
     auth: {
       signInWithPassword: vi.fn().mockResolvedValue({ error: null }),
+      verifyOtp: vi.fn().mockResolvedValue({ error: null }),
     },
   }),
 }));
@@ -212,6 +213,13 @@ describe("POST /api/auth/sms/verify", () => {
           text: () => Promise.resolve(""),
         });
       }
+      if (url.includes("/auth/v1/admin/generate_link")) {
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve({ hashed_token: "tok-hash", verification_type: "magiclink" }),
+          text: () => Promise.resolve(""),
+        });
+      }
       if (url.includes("/auth/v1/admin/users/")) {
         return Promise.resolve({
           ok: true,
@@ -221,6 +229,7 @@ describe("POST /api/auth/sms/verify", () => {
       }
       return Promise.reject(new Error(`unhandled url: ${url}`));
     }));
+    // (duplicate branch removed)
 
     const { POST } = await import("@/app/api/auth/sms/verify/route");
 
@@ -251,6 +260,13 @@ describe("POST /api/auth/sms/verify", () => {
           text: () => Promise.resolve(""),
         });
       }
+      if (url.includes("/auth/v1/admin/generate_link")) {
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve({ hashed_token: "tok-hash", verification_type: "magiclink" }),
+          text: () => Promise.resolve(""),
+        });
+      }
       if (url.includes("/auth/v1/admin/users/")) {
         return Promise.resolve({
           ok: true,
@@ -260,6 +276,7 @@ describe("POST /api/auth/sms/verify", () => {
       }
       return Promise.reject(new Error(`unhandled url: ${url}`));
     }));
+    // (duplicate branch removed)
 
     const { POST } = await import("@/app/api/auth/sms/verify/route");
 
@@ -311,6 +328,13 @@ describe("POST /api/auth/sms/verify", () => {
     setSmsCode("13900139000", "888888");
 
     vi.stubGlobal("fetch", vi.fn().mockImplementation((url: string) => {
+      if (url.includes("/auth/v1/admin/generate_link")) {
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve({ hashed_token: "tok-hash", verification_type: "magiclink" }),
+          text: () => Promise.resolve(""),
+        });
+      }
       if (url.includes("/auth/v1/admin/users/")) {
         return Promise.resolve({
           ok: true,
@@ -320,6 +344,7 @@ describe("POST /api/auth/sms/verify", () => {
       }
       return Promise.reject(new Error(`unhandled url: ${url}`));
     }));
+    // (duplicate branch removed)
 
     const { POST } = await import("@/app/api/auth/sms/verify/route");
 

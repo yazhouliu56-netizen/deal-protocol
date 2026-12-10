@@ -146,6 +146,18 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
     window.location.href = "/?auth=open";
   };
 
+  // 3C 本地快捷登录（仅开发环境）：种子账号邮箱密码直登后整页回工作台
+  const quickLogin = async (email: string, pwd: string) => {
+    const sb = getBrowserSupabase();
+    if (!sb) return;
+    const { error } = await sb.auth.signInWithPassword({ email, password: pwd });
+    if (error) {
+      window.alert(`快捷登录失败：${error.message.includes("Invalid login credentials") ? "种子账号不可用，请先运行 npm run db:seed:local" : error.message}`);
+      return;
+    }
+    window.location.href = "/workspace";
+  };
+
   const logout = async () => {
     const sb = getBrowserSupabase();
     try {
@@ -166,6 +178,23 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
         <button onClick={goLogin} className="mt-6 rounded-full bg-blue-600 px-6 py-2.5 font-medium text-white hover:bg-blue-700">
           去登录
         </button>
+        {process.env.NODE_ENV !== "production" && (
+          <div className="mt-4 flex flex-col items-center gap-2">
+            <p className="text-xs text-slate-400">本地开发快捷登录（生产环境不显示）</p>
+            <button
+              onClick={() => void quickLogin("demander.local@oto.test", "LocalTest123!")}
+              className="rounded-full border border-blue-300 bg-blue-50 px-4 py-1.5 text-sm text-blue-800 hover:bg-blue-100"
+            >
+              一键登录：测试用户 A（13000000001）
+            </button>
+            <button
+              onClick={() => void quickLogin("provider.local@oto.test", "LocalTest456!")}
+              className="rounded-full border border-emerald-300 bg-emerald-50 px-4 py-1.5 text-sm text-emerald-800 hover:bg-emerald-100"
+            >
+              一键登录：测试用户 B（13000000002）
+            </button>
+          </div>
+        )}
       </div>
     );
   }

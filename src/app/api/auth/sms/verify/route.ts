@@ -40,7 +40,7 @@ export async function POST(request: Request) {
 
   const { data: existingProfile } = await svc
     .from("profiles")
-    .select("id, name, phone, role, created_at")
+    .select("id, name, phone, email, role, created_at")
     .eq("phone", phone)
     .maybeSingle();
 
@@ -118,28 +118,30 @@ export async function POST(request: Request) {
     profileData = { id: userId, name, phone, role: "demander" };
   }
 
-  const tempPassword = crypto.randomUUID();
-
-  const updateRes = await fetch(
-    `${supabaseUrl}/auth/v1/admin/users/${userId}`,
-    {
-      method: "PUT",
-      headers: {
-        "Content-Type": "application/json",
-        apikey: serviceRoleKey,
-        Authorization: `Bearer ${serviceRoleKey}`,
-      },
-      // 老号回填：密码轮换的同时补确认邮箱（短信建号的登录凭证）。
-      body: JSON.stringify({ password: tempPassword, email_confirm: true }),
+  // 签入改走 admin generate_link 魔术链接 + verifyOtp：
+  // - 老号（种子/邮箱注册号）按其真实邮箱签入，不再假设 phone@sms.local；
+  // - 不轮换密码——邮箱密码登录与短信登录可任意交替（旧 tempPassword 轮换会作废种子密码）。
+  const loginEmail =
+    (existingProfile as { email?: string | null } | null)?.email ?? `${phone}@sms.local`;
+  const genRes = await fetch(`${supabaseUrl}/auth/v1/admin/generate_link`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      apikey: serviceRoleKey,
+      Authorization: `Bearer ${serviceRoleKey}`,
     },
-  );
-
-  if (!updateRes.ok) {
-    const updateErr = await updateRes.text().catch(() => "");
+    body: JSON.stringify({ type: "magiclink", email: loginEmail }),
+  });
+  if (!genRes.ok) {
+    const genErr = await genRes.text().catch(() => "");
     return NextResponse.json(
-      { error: `更新用户密码失败: ${updateErr.slice(0, 200)}` },
+      { error: `登录失败: ${genErr.slice(0, 200)}` },
       { status: 500 },
     );
+  }
+  const genData = (await genRes.json().catch(() => ({}))) as { hashed_token?: string };
+  if (!genData.hashed_token) {
+    return NextResponse.json({ error: "登录失败: 未取得会话令牌" }, { status: 500 });
   }
 
   const cookieStore = await cookies();
@@ -154,16 +156,13 @@ export async function POST(request: Request) {
     },
   });
 
-  // 本实例未启用 Phone provider（Phone logins are disabled）：建号时已写入
-  // `${phone}@sms.local` 邮箱，用 email 会话代替，同用户同临时密钥。
-  const { error: signInError } = await supabase.auth.signInWithPassword({
-    email: `${phone}@sms.local`,
-    password: tempPassword,
+  const { error: verifyError } = await supabase.auth.verifyOtp({
+    token_hash: genData.hashed_token,
+    type: "magiclink",
   });
-
-  if (signInError) {
+  if (verifyError) {
     return NextResponse.json(
-      { error: `登录失败: ${signInError.message}` },
+      { error: `登录失败: ${verifyError.message}` },
       { status: 500 },
     );
   }

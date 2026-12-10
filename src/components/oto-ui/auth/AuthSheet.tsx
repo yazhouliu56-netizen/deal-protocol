@@ -223,6 +223,9 @@ export default function AuthSheet() {
   const [countdown, setCountdown] = useState(0);
   const [sending, setSending] = useState(false);
   const [verifying, setVerifying] = useState(false);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [emailBusy, setEmailBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -338,6 +341,32 @@ export default function AuthSheet() {
     }
   }
 
+  async function handleEmailLogin(emailAddr: string, pwd: string) {
+    if (emailBusy) return;
+    setEmailBusy(true);
+    setFormError(null);
+    try {
+      const supabase = getBrowserSupabase();
+      if (!supabase) throw new Error("登录服务不可用，请稍后重试");
+      const { error } = await supabase.auth.signInWithPassword({ email: emailAddr, password: pwd });
+      if (error) {
+        throw new Error(
+          error.message.includes("Invalid login credentials")
+            ? "邮箱或密码不对，请检查后重试"
+            : error.message,
+        );
+      }
+      const fresh = await refreshAuthAccount();
+      if (fresh) setAccount(fresh);
+      toast(`✅ 已登录 · ${fresh?.nickname ?? emailAddr}（真实身份）`, "success");
+      beginDismiss();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : "登录失败");
+    } finally {
+      setEmailBusy(false);
+    }
+  }
+
   async function handleLogout() {
     await clearAuthAccount();
     setAccount(null);
@@ -397,6 +426,75 @@ export default function AuthSheet() {
         ) : (
           <>
             <div className="auth-body">
+              {/* 邮箱+密码优先入口（3C：工作台/种子账号直登，不再被纯短信截胡） */}
+              <div data-testid="tab-email">
+                <input
+                  className="auth-input"
+                  name="auth-email"
+                  type="email"
+                  autoComplete="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="邮箱（如 demander.local@oto.test）"
+                  aria-label="邮箱"
+                  data-testid="email-input"
+                />
+                <input
+                  className="auth-input mt-2"
+                  name="auth-password"
+                  type="password"
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && email.trim() && password) void handleEmailLogin(email.trim(), password);
+                  }}
+                  placeholder="密码"
+                  aria-label="密码"
+                  data-testid="password-input"
+                />
+                <button
+                  type="button"
+                  className="auth-primary"
+                  style={{ width: "100%", marginTop: 12 }}
+                  disabled={emailBusy || !email.trim() || !password}
+                  data-action="email-login"
+                  onClick={() => void handleEmailLogin(email.trim(), password)}
+                >
+                  {emailBusy ? "登录中…" : "邮箱密码登录"}
+                </button>
+                {process.env.NODE_ENV !== "production" && (
+                  <div className="mt-3 flex flex-col gap-2">
+                    <button
+                      type="button"
+                      className="auth-demo-item"
+                      data-action="quick-login-a"
+                      disabled={emailBusy}
+                      onClick={() => void handleEmailLogin("demander.local@oto.test", "LocalTest123!")}
+                    >
+                      <span className="auth-demo-emoji">⚡</span>
+                      <span>
+                        <span className="auth-demo-label">一键登录：测试用户 A（13000000001）</span>
+                        <span className="auth-demo-role block">本地开发快捷登录 · 需求方账号</span>
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      className="auth-demo-item"
+                      data-action="quick-login-b"
+                      disabled={emailBusy}
+                      onClick={() => void handleEmailLogin("provider.local@oto.test", "LocalTest456!")}
+                    >
+                      <span className="auth-demo-emoji">⚡</span>
+                      <span>
+                        <span className="auth-demo-label">一键登录：测试用户 B（13000000002）</span>
+                        <span className="auth-demo-role block">本地开发快捷登录 · 服务方账号</span>
+                      </span>
+                    </button>
+                  </div>
+                )}
+              </div>
+              <p className="auth-hint" style={{ textAlign: "center", marginTop: 14 }}>— 或使用短信验证码登录 —</p>
               <div data-testid="tab-phone">
                 <div className="auth-phone-row">
                   <input
