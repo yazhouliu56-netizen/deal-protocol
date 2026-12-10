@@ -7,6 +7,7 @@ import {
   DEGRADATION_ERROR_MESSAGES,
 } from "@/base/platform/resilience"
 import { installResiliencePersistence } from "@/lib/resilience-state"
+import { loginNextValue } from "@/lib/auth-next"
 
 installResiliencePersistence()
 
@@ -45,6 +46,8 @@ function isProtectedRoute(pathname: string): boolean {
     pathname === "/lab" ||
     pathname === "/landing" ||
     pathname === "/dp/login" ||
+    pathname === "/demo" ||
+    pathname.startsWith("/demo/") ||
     pathname === "/offline" ||
     pathname.startsWith("/m20/") ||
     pathname.startsWith("/f20/") ||
@@ -139,6 +142,9 @@ export async function proxy(request: NextRequest) {
     if (!user) {
       const url = request.nextUrl.clone()
       url.pathname = "/login"
+      // 4A 回跳链：把原始路径+查询串塞进 next，登录成功后精准回原目标页（深链不丢）。
+      url.search = ""
+      url.searchParams.set("next", loginNextValue(pathname, request.nextUrl.search.replace(/^\?/, "")))
       return NextResponse.redirect(url)
     }
   }

@@ -9,6 +9,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input"
 import { Smartphone, Key, MessageCircle, Loader2 } from "lucide-react"
 import { toast } from "@/base/platform/toast";
+import { resolveAuthNext } from "@/lib/auth-next";
 
 type TabId = "sms" | "password" | "wechat"
 
@@ -143,7 +144,7 @@ function SmsLoginForm({ onError }: { onError: (msg: string) => void }) {
       const data = await res.json()
       if (!res.ok) { onError(data.error || "验证失败"); return }
       // 存活路由：/dashboard 不存在，协议控制台唯一实体为 /dp/provider/incoming（Batch⑤ 拆桥）。
-      window.location.href = "/dp/provider/incoming"
+      window.location.href = resolveAuthNext(window.location.search, null) ?? "/workspace?view=provider"
     } catch {
       onError("网络错误，请重试")
     } finally {
@@ -231,7 +232,7 @@ function PasswordLoginForm({ onError }: { onError: (msg: string) => void }) {
       return
     }
 
-    window.location.href = "/dp/provider/incoming"
+    window.location.href = resolveAuthNext(window.location.search, null) ?? "/workspace?view=provider"
   }
 
   return (
@@ -270,7 +271,7 @@ function WechatLoginForm({ onError }: { onError: (msg: string) => void }) {
         window.location.href = data.url
       } else {
         // 存活路由：/dashboard 不存在，回落协议控制台。
-        window.location.href = "/dp/provider/incoming"
+        window.location.href = resolveAuthNext(window.location.search, null) ?? "/workspace?view=provider"
       }
     } catch {
       onError("网络错误，请重试")

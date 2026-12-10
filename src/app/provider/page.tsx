@@ -1,9 +1,9 @@
 import { redirect } from "next/navigation"
 
 /**
- * 根路由重定向（C16 收编）：/provider → /dp/provider
- * 管理台资产已平移至 /dp 协议专区，本页保留 307 重定向保障老链接平滑过渡。
+ * 根路由重定向（4A 收敛）：/provider → 工作台服务方视角。
+ * 旧目标 /dp/provider 无索引页必落 404，现直达真实大厅。
  */
 export default function ProviderPage() {
-  redirect("/dp/provider")
+  redirect("/workspace?view=provider")
 }

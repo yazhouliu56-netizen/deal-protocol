@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useCallback } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useSession } from '@/components/SessionProvider';
 import { toast } from "@/base/platform/toast";
@@ -10,10 +11,11 @@ import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/com
 import { motion } from 'framer-motion';
 import DuoPill from '@/components/ui/DuoPill';
 import DuoEmpty from '@/components/oto-ui/DuoEmpty';
+import { buildVerificationItems, isVerificationApproved } from '@/components/profile/verification-items';
 import { EscrowStats } from '@/components/profile/escrow-stats';
 import { InventoryGrid } from '@/components/profile/inventory-grid';
 import {
-  Crown, Shield, UserCheck, Wallet,
+  Crown, Shield,
   User,
 } from 'lucide-react';
 
@@ -31,13 +33,8 @@ interface UserProfile {
   skills?: string | string[];
   service_areas?: string;
   avatar_url?: string;
+  verification_status?: string | null;
 }
-
-const VERIFICATION_ITEMS = [
-  { key: 'identity', icon: UserCheck, label: '身份核验', done: true },
-  { key: 'face', icon: Shield, label: '人脸识别', done: true },
-  { key: 'wallet', icon: Wallet, label: '数字钱包绑定', done: true },
-];
 
 /* Batch⑤-3 诚实化：旧 BILLING_HISTORY 系写死 mock 账单（资金流水造假零容忍），整段删除走 DuoEmpty；
  * 后端流水 API 到位后再接真数。STATUS_STYLES 随之删除。 */
@@ -56,7 +53,6 @@ export default function ProfilePage() {
   const [saving, setSaving] = useState(false);
 
   const [bio, setBio] = useState('');
-  const [skillsInput, setSkillsInput] = useState('');
   const [serviceAreas, setServiceAreas] = useState('');
   // P5a 师傅定制总开关（默认开；关闭只接基础单）。
   const [acceptsCustom, setAcceptsCustom] = useState(true);
@@ -80,10 +76,6 @@ export default function ProfilePage() {
       setName(data.user.name);
       setPhone(data.user.phone ?? '');
       setBio(data.user.bio ?? '');
-      const existingSkills: string[] = data.user.skills
-        ? (typeof data.user.skills === 'string' ? JSON.parse(data.user.skills) : data.user.skills)
-        : [];
-      setSkillsInput(existingSkills.join(', '));
       setServiceAreas(data.user.service_areas ?? '');
       setAcceptsCustom(data.user.accepts_custom !== false);
     } catch {
@@ -233,25 +225,41 @@ export default function ProfilePage() {
         {/* Escrow Battle Report（只留真数：托管余额＋信誉积分） */}
         <EscrowStats balance={walletBalance} creditScore={profile.credit_score} />
 
-        {/* Verification Status */}
+        {/* Verification Status（4A 诚实化：只认真实 verification_status，禁止写死徽章） */}
         <Card className="border-2 border-[var(--color-duo-swan)] bg-white">
           <CardHeader>
             <CardTitle className="text-base text-[var(--color-duo-eel)]">认证状态</CardTitle>
-            <CardDescription className="text-[var(--color-duo-wolf)]">全部认证已完成，享受最高信用额度</CardDescription>
+            <CardDescription className="text-[var(--color-duo-wolf)]">
+              {isVerificationApproved(profile.verification_status)
+                ? '实名认证已完成，享受完整交易权限'
+                : '完成实名认证后即可接单与提现'}
+            </CardDescription>
           </CardHeader>
-          <CardContent className="grid gap-3 sm:grid-cols-3">
-            {VERIFICATION_ITEMS.map((item) => (
+          <CardContent className="space-y-3">
+            {buildVerificationItems(profile.verification_status).map((item) => (
               <div
                 key={item.key}
-                className="flex items-center gap-3 rounded-xl border-2 border-[var(--color-duo-green)]/40 bg-[var(--color-duo-green)]/10 px-4 py-3"
+                className={`flex items-center gap-3 rounded-xl border-2 px-4 py-3 ${
+                  item.done
+                    ? 'border-[var(--color-duo-green)]/40 bg-[var(--color-duo-green)]/10'
+                    : 'border-[var(--color-duo-swan)] bg-[var(--color-duo-polar)]'
+                }`}
               >
-                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--color-duo-green)]/10">
-                  <item.icon className="size-4 text-[var(--color-duo-green-ink)]" />
+                <div className={`flex h-8 w-8 items-center justify-center rounded-lg ${item.done ? 'bg-[var(--color-duo-green)]/10' : 'bg-white'}`}>
+                  <Shield className={`size-4 ${item.done ? 'text-[var(--color-duo-green-ink)]' : 'text-[var(--color-duo-hare)]'}`} />
                 </div>
                 <div className="flex-1 min-w-0">
                   <p className="text-sm font-medium text-[var(--color-duo-eel)]">{item.label}</p>
-                  <p className="text-xs text-[var(--color-duo-green-ink)]">已认证</p>
+                  <p className={`text-xs ${item.done ? 'text-[var(--color-duo-green-ink)]' : 'text-[var(--color-duo-wolf)]'}`}>{item.hint}</p>
                 </div>
+                {!item.done && (
+                  <Link
+                    href="/verification"
+                    className="inline-flex shrink-0 items-center rounded-lg bg-[var(--color-duo-green)] border-b-2 border-[var(--color-duo-green-dark)] px-3 py-1.5 text-sm font-medium text-neutral-900 hover:brightness-105"
+                  >
+                    去实名认证
+                  </Link>
+                )}
               </div>
             ))}
           </CardContent>
@@ -327,8 +335,13 @@ export default function ProfilePage() {
               </div>
               <div className="grid gap-4 sm:grid-cols-2">
                 <div className="space-y-2">
-                  <label className="text-sm font-medium text-[var(--color-duo-eel)]">技能标签</label>
-                  <Input value={skillsInput} onChange={(e) => setSkillsInput(e.target.value)} placeholder="如: 维修, 安装, 清洁 (用逗号分隔)" className="border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-eel)]" />
+                  <label className="text-sm font-medium text-[var(--color-duo-eel)]">技能与资质</label>
+                  <div className="flex min-h-[42px] items-center justify-between gap-2 rounded-md border-2 border-[var(--color-duo-swan)] bg-white px-3 py-2">
+                    <span className="text-sm text-[var(--color-duo-wolf)]">由 AI 预审中心统一管理</span>
+                    <Link href="/workspace/skills" className="shrink-0 text-sm font-medium text-[var(--color-duo-blue-ink)] hover:underline">
+                      去预审中心 →
+                    </Link>
+                  </div>
                 </div>
                 <div className="space-y-2">
                   <label className="text-sm font-medium text-[var(--color-duo-eel)]">服务区域</label>
@@ -350,11 +363,10 @@ export default function ProfilePage() {
               </div>
               <div className="flex justify-end">
                 <Button onClick={async () => {
-                  const skills = skillsInput.split(',').map((s) => s.trim()).filter(Boolean);
                   const res = await fetch('/api/profile', {
                     method: 'PATCH',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ bio, skills, service_areas: serviceAreas, accepts_custom: acceptsCustom }),
+                    body: JSON.stringify({ bio, service_areas: serviceAreas, accepts_custom: acceptsCustom }),
                   });
                   if (res.ok) toast('服务商信息已更新', "success");
                   else {

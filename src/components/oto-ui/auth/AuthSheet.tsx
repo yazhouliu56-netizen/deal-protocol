@@ -5,6 +5,21 @@ import { useDragToDismiss } from "@/adapters/ui/useDragToDismiss";
 import { lockEdgeGesture } from "@/components/oto-ui/edgeGestureLock";
 import { toast } from "@/base/platform/toast";
 import { getBrowserSupabase } from "@/lib/supabase-browser";
+import { resolveAuthNext } from "@/lib/auth-next";
+
+/** 4A 登录回跳消费：URL ?next= 优先，其次 oto:workspace-next 存储标记；成功跳转返回 true。 */
+function consumeAuthNextAndNavigate(): boolean {
+  try {
+    const stored = window.localStorage.getItem("oto:workspace-next");
+    const next = resolveAuthNext(window.location.search, stored);
+    if (next) {
+      window.localStorage.removeItem("oto:workspace-next");
+      window.location.href = next;
+      return true;
+    }
+  } catch { /* 存储/URL 不可用时走常规收起 */ }
+  return false;
+}
 
 /**
  * OTO 前庭登录抽屉（Step 2 真并轨后）。
@@ -333,7 +348,7 @@ export default function AuthSheet() {
       const fresh = await refreshAuthAccount();
       if (fresh) setAccount(fresh);
       toast(`✅ 已登录 · ${fresh?.nickname ?? phone}（真实身份）`, "success");
-      beginDismiss();
+      if (!consumeAuthNextAndNavigate()) beginDismiss();
     } catch (err) {
       setFormError(err instanceof Error ? err.message : "验证失败");
     } finally {
@@ -359,7 +374,7 @@ export default function AuthSheet() {
       const fresh = await refreshAuthAccount();
       if (fresh) setAccount(fresh);
       toast(`✅ 已登录 · ${fresh?.nickname ?? emailAddr}（真实身份）`, "success");
-      beginDismiss();
+      if (!consumeAuthNextAndNavigate()) beginDismiss();
     } catch (err) {
       setFormError(err instanceof Error ? err.message : "登录失败");
     } finally {

@@ -39,9 +39,9 @@ export default function HomePage() {
         <div className="flex items-center gap-4 sm:gap-6">
           <nav className="hidden md:flex items-center gap-5 text-xs font-bold text-muted-foreground">
             <Link href="/dp" className="text-[var(--color-duo-blue-ink)] transition">首页</Link>
-            <Link href="/dp/provider/incoming" className="hover:text-[var(--color-duo-blue-ink)] transition">需求大厅</Link>
-            {/* 我的协议：需求方订单列表页缺失（P1 缺口挂账），直达接单池（原经 /dp/console 中转，Batch⑤ 拆桥）。 */}
-            <Link href="/dp/provider/incoming" className="hover:text-[var(--color-duo-blue-ink)] transition">我的协议</Link>
+            <Link href="/workspace?view=provider" className="hover:text-[var(--color-duo-blue-ink)] transition">需求大厅</Link>
+            {/* 我的协议：4A 收敛至真实工作台合同列表（原误链服务方接单池）。 */}
+            <Link href="/workspace" className="hover:text-[var(--color-duo-blue-ink)] transition">我的协议</Link>
             <Link href="/profile" className="hover:text-[var(--color-duo-blue-ink)] transition">个人中心</Link>
           </nav>
         </div>
@@ -94,7 +94,7 @@ export default function HomePage() {
             </Link>
 
             {/* 供给侧 CTA：真实接单池，一步到位。 */}
-            <Link href="/dp/provider/incoming" className="w-full sm:w-auto">
+            <Link href="/workspace?view=provider" className="w-full sm:w-auto">
               <Button variant="outline" size="lg" className="w-full sm:w-auto px-8">
                 浏览工程师大厅
               </Button>

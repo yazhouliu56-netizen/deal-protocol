@@ -24,7 +24,8 @@ export default function Header() {
   const [mobileOpen, setMobileOpen] = useState(false)
 
   // Batch⑤ 拆桥：/console 与 /dp/console 路由已删，守卫只留现存前缀
-  if (pathname?.startsWith("/admin") || pathname?.startsWith("/dp/provider") || pathname === "/") return null
+  // 4A：首页 / 已是正式工作台（自带导航），Header 不再因 "/" 隐藏登录入口。
+  if (pathname?.startsWith("/admin") || pathname?.startsWith("/dp/provider")) return null
 
   // 3A 双身份纠偏：统一经 getRoles 归一（大小写不敏感 + 普通用户天然双身份），
   // 不再手写 === "ADMIN"/"PROVIDER" 大写比对（库内 role 为小写时会整片误判）。
@@ -55,7 +56,7 @@ export default function Header() {
         </Link>
 
         <nav className="hidden items-center gap-1 md:flex">
-          <Link href="/" className={linkClass("/")}>OTO空间</Link>
+          <Link href="/" className={linkClass("/")}>工作台</Link>
           <Link href="/dp" className={linkClass("/dp")}>协议后台</Link>
           {isAdmin && <Link href="/admin" className="rounded-lg px-3 py-1.5 text-sm font-medium transition-colors bg-[var(--color-duo-yellow)]/10 text-[var(--color-duo-yellow-ink)] border border-[var(--color-duo-yellow-dark)]/50">管理后台</Link>}
         </nav>
@@ -76,11 +77,11 @@ export default function Header() {
                   <div className="px-2.5 py-2 text-xs text-[var(--color-duo-wolf)] border-b border-[var(--color-duo-swan)] mb-1">
                     {session.email}
                   </div>
-                  <DropdownMenuItem onClick={() => router.push("/")} className="hover:bg-[var(--color-duo-polar)] focus:bg-[var(--color-duo-polar)]">
+                  <DropdownMenuItem onClick={() => router.push("/?view=demander")} className="hover:bg-[var(--color-duo-polar)] focus:bg-[var(--color-duo-polar)]">
                     <FileText className="mr-2 size-4" /> 发布需求
                   </DropdownMenuItem>
                   {isProvider && (
-                    <DropdownMenuItem onClick={() => router.push("/dp/provider/incoming")} className="hover:bg-[var(--color-duo-polar)] focus:bg-[var(--color-duo-polar)]">
+                    <DropdownMenuItem onClick={() => router.push("/?view=provider")} className="hover:bg-[var(--color-duo-polar)] focus:bg-[var(--color-duo-polar)]">
                       <ShieldCheck className="mr-2 size-4" /> 待接工单
                     </DropdownMenuItem>
                   )}
@@ -115,7 +116,7 @@ export default function Header() {
       {mobileOpen && (
         <div className="border-t-2 border-[var(--color-duo-swan)] md:hidden animate-in touch-manipulation">
           <nav className="flex flex-col gap-px px-6 py-3">
-            <Link href="/" onClick={() => setMobileOpen(false)} className="touch-target flex items-center rounded-lg px-3 text-sm font-medium text-[var(--color-duo-eel)] hover:bg-[var(--color-duo-polar)] active:bg-[var(--color-duo-swan)]">OTO空间</Link>
+            <Link href="/" onClick={() => setMobileOpen(false)} className="touch-target flex items-center rounded-lg px-3 text-sm font-medium text-[var(--color-duo-eel)] hover:bg-[var(--color-duo-polar)] active:bg-[var(--color-duo-swan)]">工作台</Link>
             <Link href="/dp" onClick={() => setMobileOpen(false)} className="touch-target flex items-center rounded-lg px-3 text-sm text-[var(--color-duo-wolf)] hover:bg-[var(--color-duo-polar)] hover:text-[var(--color-duo-eel)] active:bg-[var(--color-duo-swan)]">协议后台</Link>
             {isAdmin && <Link href="/admin" onClick={() => setMobileOpen(false)} className="touch-target flex items-center rounded-lg px-3 text-sm text-[var(--color-duo-yellow-ink)] hover:bg-[var(--color-duo-yellow)]/10 active:bg-[var(--color-duo-yellow)]/20">管理后台</Link>}
             <hr className="my-2 border-[var(--color-duo-swan)]" />
