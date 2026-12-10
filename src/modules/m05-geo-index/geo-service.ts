@@ -1,4 +1,4 @@
-import { getSupabase } from '@/lib/supabase-client'
+import { getServiceClient, getSupabase } from '@/lib/supabase-client'
 
 interface NearbyProvider {
   provider_id: string
@@ -20,7 +20,15 @@ export async function matchNearby(input: MatchNearbyInput): Promise<NearbyProvid
   const { lat, lng, radiusKm, category, requiredSkills, limit = 200 } = input
   const radiusM = radiusKm * 1000
 
-  const { data, error } = await getSupabase().rpc('match_providers_nearby', {
+  // 3B：RPC 为 SECURITY INVOKER 且 provider_categories 无 anon 读策略——
+  // 服务端内部匹配走 service 客户端（旧 anon 读恒空池，与品类配置同型断裂）。
+  let rpcClient: ReturnType<typeof getSupabase>
+  try {
+    rpcClient = getServiceClient()
+  } catch {
+    rpcClient = getSupabase()
+  }
+  const { data, error } = await rpcClient.rpc('match_providers_nearby', {
     ref_lng: lng,
     ref_lat: lat,
     radius_m: radiusM,

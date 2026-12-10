@@ -2,7 +2,7 @@
 // 带 TTL 缓存的配置读取 + 校验器
 // 新增品类 = 新增一条配置记录，不改代码
 
-import { getSupabase } from '@/lib/supabase-client'
+import { getServiceClient, getSupabase } from '@/lib/supabase-client'
 import type { ResponseMode, RiskTier } from '@/lib/contracts'
 
 interface CategoryConfig {
@@ -34,6 +34,16 @@ const cache = new Map<string, { data: CategoryConfig; expiresAt: number }>()
 const pricingCache = new Map<string, { data: PricingConfig; expiresAt: number }>()
 const TTL_MS = 30_000 // 30 秒
 
+/** 服务端内部配置读取统一走 service 客户端（anon 受 RLS 限制读不到品类表）；
+ *  service env 缺席时回落 anon 客户端（旧行为）。3B 匹配链断裂修复。 */
+function configClient(): ReturnType<typeof getSupabase> {
+  try {
+    return getServiceClient()
+  } catch {
+    return getSupabase()
+  }
+}
+
 export async function getCategoryConfig(category: string): Promise<CategoryConfig | null> {
   // 1. 检查缓存
   const cached = cache.get(category)
@@ -41,8 +51,7 @@ export async function getCategoryConfig(category: string): Promise<CategoryConfi
     return cached.data
   }
 
-  // 2. 从数据库读取
-  const { data, error } = await getSupabase()
+  const { data, error } = await configClient()
     .from('category_configs')
     .select('*')
     .eq('category', category)
@@ -64,7 +73,7 @@ export async function getPricingConfig(category: string): Promise<PricingConfig 
     return cached.data
   }
 
-  const { data, error } = await getSupabase()
+  const { data, error } = await configClient()
     .from('pricing_configs')
     .select('*')
     .eq('category', category)

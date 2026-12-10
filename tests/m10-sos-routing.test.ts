@@ -88,7 +88,8 @@ describe('M10 SOS Routing Exclusion', () => {
 
   it('matchNearby filters out is_online=false providers', async () => {
     const mockRpc = vi.fn()
-    __setSupabaseClient({ rpc: mockRpc })
+    // 3B：geo-service 服务端匹配走 service 客户端（RPC 需绕 RLS 读匹配池）
+    __setServiceClient({ rpc: mockRpc, from: chain.from } as never)
 
     mockRpc.mockResolvedValue({
       data: [

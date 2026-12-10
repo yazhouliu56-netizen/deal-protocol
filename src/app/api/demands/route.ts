@@ -42,6 +42,8 @@ function toProtocolCategoryFields(body: Record<string, unknown>, info?: Record<s
   if (body.bizParams != null && typeof body.bizParams === "object") fields.bizParams = body.bizParams
   if (typeof body.startsAt === "string" && body.startsAt) fields.startsAt = body.startsAt
   else if (typeof body.startsAt === "number" && Number.isFinite(body.startsAt)) fields.startsAt = new Date(body.startsAt).toISOString()
+  if (typeof body.latitude === "number") fields.latitude = body.latitude
+  if (typeof body.longitude === "number") fields.longitude = body.longitude
   return fields
 }
 
@@ -171,17 +173,66 @@ async function autoMatchProtocol(supabase: SupabaseClient, protocolId: string, c
     const { routeProtocol } = await import("@/modules/m06-matching-routing/matcher")
     const { data: protocol } = await supabase
       .from('protocols')
-      .select('category_fields, location')
+      .select('category_fields, location, demander_id, core_fields')
       .eq('id', protocolId)
       .single()
     if (!protocol) return
     const catFields = protocol.category_fields as Record<string, unknown> ?? {}
-    const loc = protocol.location as { x?: number; y?: number; coordinates?: number[] } | null
-    const lat = catFields.latitude as number ?? loc?.coordinates?.[1] ?? 0
-    const lng = catFields.longitude as number ?? loc?.coordinates?.[0] ?? 0
-    await routeProtocol({ protocolId, latitude: lat, longitude: lng, category })
+    // 坐标来源优先级：category_fields 数值经纬度（建单落库直存）> location GeoJSON/WKT。
+    // geography 经 PostgREST 回读为 EWKB 十六进制串——切勿对其跑数字正则（会抠出垃圾坐标）。
+    let lng = typeof catFields.longitude === "number" ? catFields.longitude : 0
+    let lat = typeof catFields.latitude === "number" ? catFields.latitude : 0
+    if (!lng && !lat) {
+      const locRaw = protocol.location as unknown
+      if (typeof locRaw === "string" && /POINT\s*\(/i.test(locRaw)) {
+        const nums = locRaw.match(/-?\d+(\.\d+)?/g)?.map(Number) ?? []
+        if (nums.length >= 2) [lng, lat] = nums
+      } else if (locRaw && typeof locRaw === "object") {
+        const coords = (locRaw as { coordinates?: number[] }).coordinates
+        if (Array.isArray(coords) && coords.length >= 2) [lng, lat] = coords
+      }
+    }
+    const matched = await routeProtocol({ protocolId, latitude: lat, longitude: lng, category })
+
+    // 3B Task1：匹配算分后真实推送——排除发单人，给高分供给方写 notifications。
+    const demanderId = (protocol as { demander_id?: string | null }).demander_id ?? null
+    const title =
+      ((protocol as { core_fields?: Record<string, unknown> }).core_fields?.title as string | undefined) ??
+      "新需求"
+    const candidates = (matched?.candidateIds ?? []).filter((id) => id !== demanderId).slice(0, 10)
+    if (candidates.length > 0) {
+      const svc = getServiceClient()
+      const { error: notifyError } = await svc.from("notifications").insert(
+        candidates.map((userId) => ({
+          user_id: userId,
+          title: `新需求匹配：${title}`,
+          content: `有一单「${title}」与您匹配，快去需求大厅查看接单。`,
+          type: "demand_match",
+        })),
+      )
+      if (notifyError) {
+        // H11：不再静默吞错——显式 error 日志 + 指标落账（best-effort）。
+        console.error("[demands] match notifications insert failed:", notifyError.message)
+        try {
+          await svc.from("metric_events").insert({
+            name: "demand.match_notify_failed",
+            value: 1,
+            tags: { protocolId, error: notifyError.message.slice(0, 80) },
+          })
+        } catch { /* 指标失败不阻断 */ }
+      }
+    }
   } catch (err) {
-    console.warn("Auto-match (unified) skipped:", err)
+    // H11：匹配异常显式记录（原 console.warn 静默跳过已改为 error + 指标）
+    console.error("[demands] auto-match failed:", err)
+    try {
+      const svc = getServiceClient()
+      await svc.from("metric_events").insert({
+        name: "demand.automatch_failed",
+        value: 1,
+        tags: { protocolId, error: String(err).slice(0, 80) },
+      })
+    } catch { /* 指标失败不阻断发单主流程 */ }
   }
 }
 
@@ -240,8 +291,9 @@ async function validateCustom(
     if ((count ?? 0) + 1 > (cfg.fees.publishFee?.freePerDay ?? 3)) {
       publishFeeDue = cfg.fees.publishFee?.unitPrice ?? 1
     }
-  } catch {
-    /* 计数失败不阻断发单（应收记 0，fail-open） */
+  } catch (countErr) {
+    // H11：计数失败不再静默——显式 error 留痕后仍 fail-open（应收记 0 不阻断发单）。
+    console.error("[demands] publish fee count failed (fail-open, due=0):", countErr)
   }
 
   if (!Array.isArray(items) || items.length === 0) {
@@ -370,7 +422,9 @@ export const POST = withAuth(async (req, user) => {  const userResult = checkRat
 
       revalidatePath('/demands')
       after(async () => {
-        const category = info.category as string
+        // 3B：匹配查 category_configs 须用归一 dbCategory（自由类目如「家政保洁」
+        // 在模板表无行会直接抛错使匹配整链断裂——冒烟实测）
+        const category = (info.dbCategory as string | undefined) ?? (info.category as string)
         if (category) await autoMatchProtocol(supabase, protocol!.id, category)
       })
 
@@ -397,8 +451,15 @@ export const POST = withAuth(async (req, user) => {  const userResult = checkRat
 
     revalidatePath('/demands')
     after(async () => {
-      const category = body.category as string
-      if (category) await autoMatchProtocol(supabase, protocol!.id, category)
+      const rawCategory = body.category as string
+      if (rawCategory) {
+        let category = rawCategory
+        try {
+          const { resolveDbCategory } = await import("@/lib/demand/classifier")
+          category = resolveDbCategory(rawCategory)
+        } catch { /* 回落原值 */ }
+        await autoMatchProtocol(supabase, protocol!.id, category)
+      }
     })
 
     return NextResponse.json({ id: protocol.id, custom }, { status: 201 })
