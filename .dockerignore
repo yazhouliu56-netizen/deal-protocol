@@ -1,0 +1,18 @@
+# --- secrets (never bake into image) ---
+.env*
+!.env.example
+
+# --- vcs / deps / build artifacts ---
+.git
+node_modules
+.next
+coverage
+.turbo
+
+# --- local test & QA artifacts ---
+test-results
+docs/shot
+*.log
+
+# --- local tooling state ---
+supabase/.temp
