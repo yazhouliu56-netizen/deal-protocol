@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/card"
 import type { PlatformConfig, CreditLevel } from "@/lib/platform/config"
 
+import { isAdminRoleValue } from "@/lib/role";
 // P0：初始态手写完整形状（不 runtime import 服务端 config 模块，防 service key 进浏览器包；
 // 服务端返回后覆盖，此处仅首屏占位）。
 const EMPTY_CONFIG: PlatformConfig = {
@@ -51,7 +52,7 @@ export default function AdminConfigPage() {
   const [saving, setSaving] = useState(false)
 
   useEffect(() => {
-    if (session?.role !== "ADMIN") return
+    if (!isAdminRoleValue(session?.role)) return
     ;(async () => {
       try {
         const res = await fetch("/api/admin/config")

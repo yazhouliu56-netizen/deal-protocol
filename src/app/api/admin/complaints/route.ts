@@ -3,10 +3,11 @@ import { withAuth } from "@/lib/api-auth"
 import { getServiceClient } from "@/lib/supabase-client"
 import { appendEvidence } from "@/modules/m11-evidence-log/evidence-chain"
 
+import { isAdminProfile } from "@/lib/role";
 export const GET = withAuth(async (req, user) => {
   const svc = getServiceClient()
   const { data: profile } = await svc.from('profiles').select('role').eq('id', user.id).single()
-  if (profile?.role !== 'ADMIN') {
+  if (!isAdminProfile(profile)) {
     return NextResponse.json({ error: '仅管理员可访问' }, { status: 403 })
   }
 
@@ -84,7 +85,7 @@ export const GET = withAuth(async (req, user) => {
 export const POST = withAuth(async (req, user) => {
   const svc = getServiceClient()
   const { data: profile } = await svc.from('profiles').select('role').eq('id', user.id).single()
-  if (profile?.role !== 'ADMIN') {
+  if (!isAdminProfile(profile)) {
     return NextResponse.json({ error: '仅管理员可访问' }, { status: 403 })
   }
 

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/api-auth";
 import { getServiceClient } from "@/lib/supabase-client";
 
+import { isAdminProfile } from "@/lib/role";
 // R9（用户裁决 2026-09-18）：view_admin_stats 表与视图皆不存在，驾驶舱数字改由
 // 本服务端路由聚合（ADMIN 门禁＋service 直读），口径与客户端原 anomaly 逻辑对齐：
 // active=在途 demands(OPEN/STARTED)，completed=终局 contracts(SETTLED)，
@@ -13,7 +14,7 @@ export const GET = withAuth(async (_req: Request, user) => {
     .select("role")
     .eq("id", user.id)
     .maybeSingle();
-  if ((profile as { role?: string } | null)?.role !== "ADMIN") {
+  if (!isAdminProfile(profile as { role?: string } | null)) {
     return NextResponse.json({ error: "无权访问" }, { status: 403 });
   }
 

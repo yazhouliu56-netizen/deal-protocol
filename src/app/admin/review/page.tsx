@@ -20,6 +20,7 @@ import {
 } from "@/components/ui/dialog"
 import { Textarea } from "@/components/ui/textarea"
 
+import { isAdminRoleValue } from "@/lib/role";
 interface ReviewItem {
   id: string
   type: "protocol" | "provider_qualification"
@@ -55,7 +56,7 @@ export default function AdminReviewPage() {
   }
 
   useEffect(() => {
-    if (session?.role !== "ADMIN") return
+    if (!isAdminRoleValue(session?.role)) return
     const init = async () => {
       await fetchItems()
     }

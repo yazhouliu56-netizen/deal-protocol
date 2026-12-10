@@ -18,6 +18,7 @@ import {
   TableCell,
 } from "@/components/ui/table";
 
+import { isAdminRoleValue } from "@/lib/role";
 interface ProtocolVersion {
   id: string;
   version: string;
@@ -50,7 +51,7 @@ export default function AdminProtocolsPage() {
   }, []);
 
   useEffect(() => {
-    if (session?.role === "ADMIN") {
+    if (isAdminRoleValue(session?.role)) {
       const init = async () => { await loadProtocols(); };
       init();
     }

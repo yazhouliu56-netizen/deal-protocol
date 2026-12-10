@@ -2,6 +2,7 @@ import { NextResponse } from "next/server"
 import { withAuth } from "@/lib/api-auth"
 import { getServiceClient } from "@/lib/supabase-client"
 import { parseConversationalBiQuery, type BiContractRow } from "@/base/ai/bi"
+import { isAdminProfile } from "@/lib/role"
 
 /**
  * 对话式 BI（P2 · L3-M5）：接收运营自然语言查询，返回标准 IBiReportPayload 报表。
@@ -11,7 +12,7 @@ import { parseConversationalBiQuery, type BiContractRow } from "@/base/ai/bi"
 export const POST = withAuth(async (req, user) => {
   const svc = getServiceClient()
   const { data: profile } = await svc.from("profiles").select("role").eq("id", user.id).single()
-  if (profile?.role !== "ADMIN") {
+  if (!isAdminProfile(profile)) {
     return NextResponse.json({ error: "仅管理员可访问" }, { status: 403 })
   }
 

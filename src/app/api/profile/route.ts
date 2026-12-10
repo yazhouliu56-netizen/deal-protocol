@@ -4,21 +4,35 @@ import { getRouteClient } from "@/lib/supabase-route-client";
 import { maskPhone } from "@/lib/privacy-guard";
 
 /**
- * profiles 线上实测列白名单（2026-09 实探）。
- * email/roles/bio/skills/service_areas/avatar_url 等列不存在，
- * 写入即整行被拒；扩展画像字段待 P8 迁移后再放行。
+ * profiles 列白名单（2026-12-11 3A 扩列后）：基础列 + 技能档案扩展列。
+ * 扩展列由 20261211_profile_skills_and_dual_role.sql 落地；未执行该迁移的
+ * 环境（云端手工 DDL 前）select 会报 42703——GET/PATCH 均带 BASIC 回落与
+ * 显式 EXTENDED_PROFILE_UNSUPPORTED 响应，不静默丢字段。
  */
+const BASIC_PROFILE_COLUMNS =
+  'id, name, phone, role, credit_score, balance, created_at, verification_status, verification_rejected_reason, verification_submitted_at, verification_reviewed_at, verification_reviewed_by, accepts_custom' as const;
 const PROFILE_LIVE_COLUMNS =
-  'id, name, phone, role, credit_score, balance, created_at, verification_status, verification_rejected_reason, verification_submitted_at, verification_reviewed_at, verification_reviewed_by, accepts_custom';
+  `${BASIC_PROFILE_COLUMNS}, bio, skills, service_areas, skills_risk_tier, skills_gate, skills_audited_at` as const;
 
 export const GET = withAuth(async (req, user) => {
   const svc = await getRouteClient()
 
-  const { data: profile } = await svc
+  const first = await svc
     .from('profiles')
     .select(PROFILE_LIVE_COLUMNS)
     .eq('id', user.id)
     .single();
+  let profile: { id: string; phone?: string | null; [key: string]: unknown } | null =
+    first.data as { id: string; phone?: string | null; [key: string]: unknown } | null;
+  if (first.error?.code === '42703') {
+    // 扩展列未迁移环境（云端 DDL 前）：回落基础列保资料页可用。
+    const retry = await svc
+      .from('profiles')
+      .select(BASIC_PROFILE_COLUMNS)
+      .eq('id', user.id)
+      .single();
+    profile = retry.data as { id: string; phone?: string | null; [key: string]: unknown } | null;
+  }
 
   if (!profile) {
     const meta = (user as unknown as { user_metadata?: Record<string, unknown> }).user_metadata ?? {};
@@ -34,7 +48,7 @@ export const GET = withAuth(async (req, user) => {
     const { data: newUser, error: insertError } = await svc
       .from('profiles')
       .insert(newProfile)
-      .select(PROFILE_LIVE_COLUMNS)
+      .select(BASIC_PROFILE_COLUMNS)
       .single()
     if (insertError || !newUser) {
       console.warn('[API Profile] Failed to auto-create profile:', insertError?.message)
@@ -61,7 +75,7 @@ export const PATCH = withAuth(async (req, user) => {
   const body = await req.json();
   const { name, phone, currentPassword, newPassword, bio, skills, service_areas, accepts_custom, vehicle } = body;
 
-  const updateData: Record<string, string | number | boolean | null> = {};
+  const updateData: Record<string, unknown> = {};
 
   if (name) updateData.name = name;
   if (phone !== undefined) updateData.phone = phone;
@@ -70,14 +84,25 @@ export const PATCH = withAuth(async (req, user) => {
   // P6 交通工具（twoWheel/fourWheel；取消补偿基准用）。
   if (vehicle === "twoWheel" || vehicle === "fourWheel") updateData.vehicle = vehicle;
 
-  if (name) updateData.name = name;
-  if (phone !== undefined) updateData.phone = phone;
-  if (bio !== undefined || skills !== undefined || service_areas !== undefined) {
-    // 扩展画像列线上不存在：明示拒绝，而非静默丢弃。
-    return NextResponse.json(
-      { error: "EXTENDED_PROFILE_UNSUPPORTED", message: "服务商简介字段待画像迁移后开放" },
-      { status: 400 },
-    );
+  // 3A Task1：个人技能档案放开——简介/技能标签/服务区域直接持久化（列见
+  // 20261211 迁移）；未迁移环境在下方 42703 分支显式拒绝，不静默丢弃。
+  let extendedTouched = false;
+  if (bio !== undefined) {
+    extendedTouched = true;
+    updateData.bio = typeof bio === "string" ? bio.slice(0, 500) : null;
+  }
+  if (service_areas !== undefined) {
+    extendedTouched = true;
+    updateData.service_areas = typeof service_areas === "string" ? service_areas.slice(0, 200) : null;
+  }
+  if (skills !== undefined) {
+    extendedTouched = true;
+    const arr = Array.isArray(skills) ? skills : typeof skills === "string" ? [skills] : [];
+    updateData.skills = arr
+      .filter((s): s is string => typeof s === "string")
+      .map((s) => s.trim().slice(0, 30))
+      .filter(Boolean)
+      .slice(0, 20);
   }
 
   if (currentPassword && newPassword) {
@@ -112,6 +137,21 @@ export const PATCH = withAuth(async (req, user) => {
     .single();
 
   if (updateError) {
+    if (updateError.code === '42703') {
+      if (extendedTouched) {
+        return NextResponse.json(
+          { error: "EXTENDED_PROFILE_UNSUPPORTED", message: "技能档案列尚未迁移（20261211），请先执行迁移" },
+          { status: 400 },
+        );
+      }
+      const retry = await svc
+        .from('profiles')
+        .update(updateData)
+        .eq('id', user.id)
+        .select(BASIC_PROFILE_COLUMNS)
+        .single();
+      if (!retry.error && retry.data) return NextResponse.json({ user: retry.data });
+    }
     console.warn('[API Profile] Update failed:', updateError.message)
     return NextResponse.json({ user: null, error: updateError.message }, { status: 200 })
   }

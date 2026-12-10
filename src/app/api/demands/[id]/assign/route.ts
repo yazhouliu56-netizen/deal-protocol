@@ -44,6 +44,33 @@ export const POST = withAuth(async (req, user, ...args) => {
     }
   }
 
+  // 3A 技能风险门禁：预审标 high 且无证照在档（verification_certificates 空）→ 409。
+  // 稀疏环境（列缺失/查询失败）放行——门禁只拦「已预审确认高敏又无证」的人。
+  try {
+    const { data: skillRow } = await svc
+      .from("profiles")
+      .select("skills_risk_tier, verification_certificates")
+      .eq("id", providerId)
+      .maybeSingle();
+    const sr = skillRow as {
+      skills_risk_tier?: string | null;
+      verification_certificates?: unknown;
+    } | null;
+    const certs = sr?.verification_certificates;
+    const hasCert = Array.isArray(certs) ? certs.length > 0 : !!certs;
+    if (sr?.skills_risk_tier === "high" && !hasCert) {
+      return NextResponse.json(
+        {
+          reason: "高敏技能需先补充证照并通过门禁后才能接单（技能预审标 high）",
+          code: "SKILLS_CERT_REQUIRED",
+        },
+        { status: 409 },
+      );
+    }
+  } catch {
+    /* 技能门禁查询异常放行 */
+  }
+
   const { data: demandRow } = await supabase
     .from("demands")
     .select("id, demander_id, title, timeslot_start, timeslot_end")

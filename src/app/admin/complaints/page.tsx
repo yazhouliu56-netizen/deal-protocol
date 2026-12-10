@@ -12,6 +12,7 @@ import {
 import { Textarea } from "@/components/ui/textarea"
 import { cn } from "@/lib/utils"
 
+import { isAdminRoleValue } from "@/lib/role";
 interface EvidenceRecord {
   id: string
   event_type: string
@@ -70,7 +71,7 @@ export default function AdminComplaintsPage() {
   }, [])
 
   useEffect(() => {
-    if (session?.role !== "ADMIN") return
+    if (!isAdminRoleValue(session?.role)) return
     const init = async () => {
       await fetchComplaints()
     }

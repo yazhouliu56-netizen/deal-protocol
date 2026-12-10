@@ -2,6 +2,7 @@ import { NextResponse } from "next/server"
 import { withAuth } from "@/lib/api-auth"
 import { getServiceClient } from "@/lib/supabase-client"
 
+import { isAdminProfile } from "@/lib/role";
 export const POST = withAuth(async (req, user) => {
   const svc = getServiceClient()
 
@@ -11,7 +12,7 @@ export const POST = withAuth(async (req, user) => {
     .eq("id", user.id)
     .single()
 
-  if (!profile || profile.role !== "ADMIN") {
+  if (!isAdminProfile(profile)) {
     return NextResponse.json({ error: "Forbidden: Admin access required" }, { status: 403 })
   }
 

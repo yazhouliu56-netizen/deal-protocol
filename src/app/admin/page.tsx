@@ -10,6 +10,7 @@ import {
   FileText, Users, ShieldAlert, AlertTriangle, Settings, Scale, Gavel, Clock, type LucideIcon,
 } from "lucide-react"
 
+import { isAdminRoleValue } from "@/lib/role";
 interface DashboardStats {
   total_protocols_today: number
   pending_reviews: number
@@ -46,7 +47,7 @@ export default function AdminDashboardPage() {
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    if (session?.role !== "ADMIN") return
+    if (!isAdminRoleValue(session?.role)) return
     ;(async () => {
       try {
         const res = await fetch("/api/admin/stats")

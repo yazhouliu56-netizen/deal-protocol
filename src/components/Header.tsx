@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { Menu, X, User, ChevronDown, FileText, ShieldCheck, LogOut, Scroll } from "lucide-react"
 import NotificationBell from "@/components/NotificationBell"
+import { getRoles } from "@/lib/role"
 
 export default function Header() {
   const { user: session, loading } = useSession()
@@ -25,17 +26,11 @@ export default function Header() {
   // Batch⑤ 拆桥：/console 与 /dp/console 路由已删，守卫只留现存前缀
   if (pathname?.startsWith("/admin") || pathname?.startsWith("/dp/provider") || pathname === "/") return null
 
-  const parseRoles = (roles: unknown): string[] => {
-    if (Array.isArray(roles)) return roles
-    if (typeof roles === "string") {
-      try { return JSON.parse(roles) as string[] } catch { return [] }
-    }
-    return []
-  }
-
-  const userRoles = parseRoles(session?.roles)
-  const isAdmin = userRoles.includes("ADMIN") || session?.role === "ADMIN"
-  const isProvider = userRoles.includes("PROVIDER") || session?.role === "PROVIDER"
+  // 3A 双身份纠偏：统一经 getRoles 归一（大小写不敏感 + 普通用户天然双身份），
+  // 不再手写 === "ADMIN"/"PROVIDER" 大写比对（库内 role 为小写时会整片误判）。
+  const allRoles = getRoles({ role: session?.role, roles: session?.roles })
+  const isAdmin = allRoles.includes("admin")
+  const isProvider = allRoles.includes("provider")
 
   const linkClass = (href: string) => {
     const isActive = pathname === href || (href !== "/" && pathname.startsWith(href))

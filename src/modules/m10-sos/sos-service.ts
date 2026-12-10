@@ -84,7 +84,7 @@ async function notifySecurityTeam(input: SOSInput, level: string): Promise<void>
   const { data: admins } = await getServiceClient()
     .from('profiles')
     .select('id, phone')
-    .eq('role', 'ADMIN')
+    .in('role', ['admin', 'ADMIN'])
 
   if (admins && admins.length > 0) {
     for (const admin of admins) {

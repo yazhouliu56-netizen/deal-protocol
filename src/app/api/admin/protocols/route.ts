@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/api-auth";
 import { getServiceClient } from "@/lib/supabase-client";
+import { isAdminProfile } from "@/lib/role";
 // D-5 Phase E（裁决 1）：协议定义资产化常驻 Base，管理台收敛为只读展示——
 // DB 热配链路（bootstrap reloadFromDb / syncBuiltinsToDb）已物理退役。
 import { PROTOCOLS } from "@/base/order/protocol-definitions";
@@ -9,7 +10,7 @@ export const POST = withAuth(async (req, user) => {
   try {
     const svc = getServiceClient()
     const { data: profile } = await svc.from('profiles').select('role').eq('id', user.id).single()
-    if (profile?.role !== 'ADMIN') {
+    if (!isAdminProfile(profile)) {
       return NextResponse.json({ error: '仅管理员可访问' }, { status: 403 });
     }
 

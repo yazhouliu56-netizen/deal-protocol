@@ -126,7 +126,14 @@ export async function handleOrderPatch(
     return NextResponse.json({ error: "用户不存在" }, { status: 404 });
   }
 
-  const userRoles = user.roles ? JSON.parse(user.roles) as string[] : [user.role];
+  const userRolesRaw = user.roles ? JSON.parse(user.roles) as string[] : [user.role];
+  // 3A H6 纠偏：角色集合统一大写归一（含 demander→CUSTOMER 别名），比对不再受库内大小写影响。
+  const userRoles = new Set(
+    userRolesRaw.map((r) => {
+      const u = String(r).toUpperCase();
+      return u === "DEMANDER" || u === "USER" || u === "CLIENT" ? "CUSTOMER" : u;
+    }),
+  );
 
   // Prefer explicit role from request body, fall back to automatic derivation
   let actorRole: string;
@@ -138,16 +145,16 @@ export async function handleOrderPatch(
     if (requestedRole === "PROVIDER" && user.id !== contract.provider_id) {
       return NextResponse.json({ error: "你不是该订单的服务商" }, { status: 403 });
     }
-    if (requestedRole === "ADMIN" && !userRoles.includes("ADMIN")) {
+    if (requestedRole === "ADMIN" && !userRoles.has("ADMIN")) {
       return NextResponse.json({ error: "仅管理员可执行此操作" }, { status: 403 });
     }
     actorRole = requestedRole;
   } else {
-    actorRole = user.id === contract.customer_id && userRoles.includes("CUSTOMER")
+    actorRole = user.id === contract.customer_id && userRoles.has("CUSTOMER")
       ? "CUSTOMER"
-      : user.id === contract.provider_id && userRoles.includes("PROVIDER")
+      : user.id === contract.provider_id && userRoles.has("PROVIDER")
         ? "PROVIDER"
-        : userRoles.includes("ADMIN")
+        : userRoles.has("ADMIN")
           ? "ADMIN"
           : user.role;
   }
