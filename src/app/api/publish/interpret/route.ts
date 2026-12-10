@@ -101,21 +101,21 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "text or photos required" }, { status: 400 });
   }
 
-  const [patch, factLists] = await Promise.all([
+  const [patchPack, factLists] = await Promise.all([
     (async () => {
-      if (!text) return null;
+      if (!text) return { patch: null, json: null as unknown };
       const outcome = await jsonChat([
         { role: "system", content: interpretSystemPrompt() },
         { role: "user", content: buildUserText(history, text) },
       ]);
-      if (outcome.status !== 200 || outcome.json === null) return null;
+      if (outcome.status !== 200 || outcome.json === null) return { patch: null, json: null as unknown };
       const d = normalizeDraft(outcome.json);
-      if (!d.category && !d.time && !d.area && d.budgetYuan <= 0 && !d.note) return null;
-      return d;
+      if (!d.category && !d.time && !d.area && d.budgetYuan <= 0 && !d.note) return { patch: null, json: null as unknown };
+      return { patch: d, json: outcome.json as unknown };
     })(),
     Promise.all(photos.map((p) => visionFacts(p))),
   ]);
   const facts = factLists.flat().slice(0, MAX_PHOTO_FACTS);
-  const result = assembleInterpret(prev, patch, facts);
+  const result = assembleInterpret(prev, patchPack.patch, facts, patchPack.json);
   return NextResponse.json({ ...result, photoFacts: facts });
 }

@@ -8,11 +8,23 @@
  * Pure + unit-testable; no runtime imports.
  */
 import {
+  buildDomainProfile,
+  buildGuidedFields,
+  buildLiveProtocolPreview,
   mergeDraft,
   missingOf,
   nextQuestion,
+  normalizeDomainProfile,
   normalizeDraft,
+  normalizeGuidedFields,
+  normalizeLiveProtocolPreview,
+  normalizeSuggestedStages,
+  resolveIndustryGuide,
+  type DomainProfile,
   type DraftField,
+  type GuidedField,
+  type LiveProtocolPreview,
+  type SuggestedStage,
   type TalkDraft,
 } from "../order/publish-draft.ts";
 
@@ -22,8 +34,8 @@ export const INTERPRET_MAX_PHOTOS = 3;
 export function interpretSystemPrompt(): string {
   return [
     "你是 OTO 本地生活发单助手。把用户的口语需求抽成 JSON 草稿，只回 JSON：",
-    '{"category":"服务品类（如上门做饭）","time":"时间（如明天上午10点）","area":"地点","budgetYuan":数字,"note":"补充要求"}',
-    "缺项留空字符串、budget 缺失填 0；不要 markdown，不要多余字段。",
+    '{"category":"服务品类（如上门做饭）","time":"时间（如明天上午10点）","area":"地点","budgetYuan":数字,"note":"补充要求","domainProfile":{"scene":"行业场景名","focusTags":["风控侧重点标签"]},"guidedFields":[{"key":"字段键","question":"引导问题","options":["快捷选项"],"required":true,"value":"已提取值或空"}],"suggestedStages":[{"title":"阶段名","weightPct":数字,"acceptance":"验收标准"}],"liveProtocolPreview":{"title":"协议标题","responsibilities":["双方权责要点"],"acceptanceRules":["验收规则"],"breachNotes":["违约保障要点"]}}',
+    "缺项留空字符串、budget 缺失填 0；不要 markdown；guidedFields 按行业给 2~4 个最关键问题（options 可空数组），suggestedStages 给 1~3 期且权重合计 100。",
   ].join("\n");
 }
 
@@ -54,15 +66,43 @@ export interface InterpretAssembly {
   missing: DraftField[];
   question: string | null;
   source: "llm" | "rules";
+  /** 5A 升维输出（行业画像/引导问题/推荐阶段/实时预览；LLM 优先，规则兜底恒有）。 */
+  domainProfile: DomainProfile;
+  guidedFields: GuidedField[];
+  suggestedStages: SuggestedStage[];
+  liveProtocolPreview: LiveProtocolPreview;
 }
 
-/** 纯装配：prev + 本轮补丁 + 照片事实 → 结果（含追问）。 */
+/**
+ * 纯装配：prev + 本轮补丁 + 照片事实 → 结果（含追问与 5A 升维输出）。
+ * extrasRaw 为 LLM 原始 JSON 对象（可缺省）；任何非法字段由 publish-draft 围栏丢弃回落行业规则。
+ */
 export function assembleInterpret(
   prev: TalkDraft,
   patch: TalkDraft | null,
   photoFacts: string[],
+  extrasRaw?: unknown,
 ): InterpretAssembly {
   const draft = mergeDraft(prev, patch ?? { category: "", time: "", area: "", budgetYuan: 0, note: "" }, photoFacts);
   const missing = missingOf(draft);
-  return { draft, missing, question: nextQuestion(missing), source: patch ? "llm" : "rules" };
+  const corpus = `${draft.category} ${draft.note} ${draft.area}`;
+  const guide = resolveIndustryGuide(corpus);
+  const extras = (extrasRaw && typeof extrasRaw === "object" ? extrasRaw : {}) as Record<string, unknown>;
+  const domainProfile = normalizeDomainProfile(extras.domainProfile) ?? buildDomainProfile(draft, guide);
+  const guidedFields = normalizeGuidedFields(extras.guidedFields) ?? buildGuidedFields(draft, guide);
+  const suggestedStages =
+    normalizeSuggestedStages(extras.suggestedStages) ?? guide.stages.map((s) => ({ ...s }));
+  const liveProtocolPreview =
+    normalizeLiveProtocolPreview(extras.liveProtocolPreview) ??
+    buildLiveProtocolPreview(draft, guide, suggestedStages);
+  return {
+    draft,
+    missing,
+    question: nextQuestion(missing),
+    source: patch ? "llm" : "rules",
+    domainProfile,
+    guidedFields,
+    suggestedStages,
+    liveProtocolPreview,
+  };
 }

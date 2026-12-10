@@ -1,0 +1,135 @@
+/**
+ * 对话草案 → 真实发单桥（5A）：把 interpret 多轮收集的 TalkDraft 映射到 POST /api/demands 请求体。
+ * 脱离 TalkPublishSheet 的假波次（createPendingWave）路径，直通真实 DB + 匹配通知链。
+ * 纯映射（draftToDemandBody）与模板衔接（ensureTemplateAmmoId）分离，后者依赖可注入便于测试。
+ */
+import type {
+  DomainProfile,
+  GuidedField,
+  SuggestedStage,
+  TalkDraft,
+} from "@/base/order/publish-draft";
+
+export interface DraftDemandExtras {
+  domainProfile?: DomainProfile | null;
+  guidedFields?: GuidedField[];
+  suggestedStages?: SuggestedStage[];
+}
+
+export interface DraftToDemandOptions {
+  title?: string;
+  description?: string;
+  /** ISO 时间串（由 UI 时间选择器给出；对话自由文本时间不强行解析，避免误填）。 */
+  startsAt?: string | null;
+  ammoId?: string | null;
+  extras?: DraftDemandExtras;
+  latitude?: number;
+  longitude?: number;
+}
+
+function validStages(stages: SuggestedStage[] | undefined): SuggestedStage[] | null {
+  if (!stages || stages.length === 0) return null;
+  const sum = stages.reduce((s, x) => s + x.weightPct, 0);
+  if (sum !== 100) return null;
+  return stages.map((s) => ({ title: s.title, weightPct: s.weightPct, acceptance: s.acceptance }));
+}
+
+/** 纯映射：TalkDraft + 可选增项 → /api/demands 请求体（字段与 DemanderView 现行提交保持同构）。 */
+export function draftToDemandBody(
+  draft: TalkDraft,
+  opts: DraftToDemandOptions = {},
+): Record<string, unknown> {
+  const notes: string[] = [];
+  if (draft.note.trim()) notes.push(draft.note.trim());
+
+  const guidedValues: Record<string, string> = {};
+  for (const g of opts.extras?.guidedFields ?? []) {
+    if (g.key && g.value) guidedValues[g.key] = g.value;
+  }
+
+  const domainFocus: Record<string, unknown> = {};
+  if (opts.extras?.domainProfile) {
+    domainFocus.scene = opts.extras.domainProfile.scene;
+    domainFocus.focusTags = [...opts.extras.domainProfile.focusTags];
+  }
+  if (Object.keys(guidedValues).length > 0) domainFocus.guided = guidedValues;
+
+  const bizParams: Record<string, unknown> = {};
+  if (draft.area.trim()) bizParams.area = draft.area.trim();
+  if (notes.length > 0) bizParams.notes = notes;
+  if (Object.keys(domainFocus).length > 0) bizParams.domainFocus = domainFocus;
+
+  const stages = validStages(opts.extras?.suggestedStages);
+
+  return {
+    title: opts.title?.trim() || draft.category.trim() || "本地服务需求",
+    description: opts.description?.trim() || draft.note.trim() || draft.category.trim() || "本地服务需求",
+    category: draft.category.trim() || "综合服务",
+    ...(draft.budgetYuan > 0 ? { budget: draft.budgetYuan } : {}),
+    ...(opts.ammoId ? { ammoId: opts.ammoId } : {}),
+    ...(opts.startsAt ? { startsAt: opts.startsAt } : {}),
+    ...(Object.keys(bizParams).length > 0 ? { bizParams } : {}),
+    ...(stages ? { stages } : {}),
+    ...(opts.latitude != null ? { latitude: opts.latitude } : {}),
+    ...(opts.longitude != null ? { longitude: opts.longitude } : {}),
+  };
+}
+
+export interface TemplateResolverDeps {
+  /** 按类目查库内既有模板（命中则免生成）。 */
+  findByCategory?: (category: string) => Promise<string | null>;
+  /** 一句话生成并落库新模板（默认走现行 /api/growth/ammo）。 */
+  generate?: (sentence: string) => Promise<string | null>;
+}
+
+async function defaultGenerateTemplate(sentence: string): Promise<string | null> {
+  const res = await fetch("/api/growth/ammo", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ sentence }),
+  });
+  const j = (await res.json().catch(() => ({}))) as { ok?: boolean; ammoId?: string };
+  return res.ok && j.ok && j.ammoId ? j.ammoId : null;
+}
+
+/**
+ * 模板衔接：库内有 → 直接用；无 → 一句话生成落库（sentence-to-ammo，绝不回硬编码死类目）。
+ * 失败返回 null（发单本身不阻断，走通用类目）。
+ */
+export async function ensureTemplateAmmoId(
+  category: string,
+  sentence: string,
+  deps: TemplateResolverDeps = {},
+): Promise<string | null> {
+  if (deps.findByCategory) {
+    const found = await deps.findByCategory(category).catch(() => null);
+    if (found) return found;
+  }
+  const generate = deps.generate ?? defaultGenerateTemplate;
+  return generate(sentence).catch(() => null);
+}
+
+function demandSentence(draft: TalkDraft): string {
+  return [
+    draft.category.trim(),
+    draft.budgetYuan > 0 ? `预算${draft.budgetYuan}元` : "",
+    draft.time.trim(),
+    draft.area.trim(),
+    draft.note.trim(),
+  ]
+    .filter(Boolean)
+    .join("，");
+}
+
+/** 全桥：草案 →（必要时生成模板）→ 可直接提交的 /api/demands 请求体。 */
+export async function buildDemandBodyFromDraft(
+  draft: TalkDraft,
+  opts: DraftToDemandOptions = {},
+  deps: TemplateResolverDeps = {},
+): Promise<Record<string, unknown>> {
+  let ammoId = opts.ammoId ?? null;
+  if (!ammoId && draft.category.trim()) {
+    ammoId = await ensureTemplateAmmoId(draft.category, demandSentence(draft), deps);
+  }
+  return draftToDemandBody(draft, { ...opts, ammoId });
+}
