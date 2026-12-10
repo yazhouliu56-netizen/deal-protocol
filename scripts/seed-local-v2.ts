@@ -156,6 +156,8 @@ async function main(): Promise<void> {
         nickname: acc.name,
         role: "both",
         identity_verified: true,
+        // 匹配池地理可见性（provider_categories 已有同坐标行；users 行同步便于 RPC 扩展路径）
+        current_location: acc.email.startsWith("provider") ? "POINT(116.407 39.904)" : null,
       },
       { onConflict: "id" },
     );
