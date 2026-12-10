@@ -1,5 +1,5 @@
 import React from "react"
-import { notFound } from "next/navigation"
+import { notFound, redirect } from "next/navigation"
 import { getRouteClient } from "@/lib/supabase-route-client"
 import { auth } from "@/lib/auth"
 import AcceptanceCard from "./AcceptanceCard"
@@ -49,6 +49,10 @@ export default async function DemandAcceptancePage({ params }: PageProps) {
     .eq("demand_id", id)
     .limit(1)
   const hasContract = (sibling ?? []).length > 0
+
+  // 4B 分叉合并：已有关联正式合同的需求平滑衔接至统一合同页（旧验收卡仅服务未成单需求）。
+  const contractId = (sibling ?? [])[0]?.id as string | undefined
+  if (contractId) redirect(`/workspace/contracts/${contractId}`)
 
   return (
     <div className="min-h-screen bg-zinc-50 pb-24 text-zinc-900">
