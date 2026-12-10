@@ -58,7 +58,7 @@ describe("视口景深微缩（Viewport Depth）· 250ms 硬件加速", () => {
     // 源码静态校验：Home 景深容器必须含 will-change 与 transform/opacity 驱动
     const fs = await import("fs");
     const path = await import("path");
-    const homeSrc = fs.readFileSync(path.join(process.cwd(), "src/app/(oto)/page.tsx"), "utf-8");
+    const homeSrc = fs.readFileSync(path.join(process.cwd(), "src/app/demo/page.tsx"), "utf-8");
     expect(homeSrc).toContain("scale-[0.96]");
     expect(homeSrc).toContain("brightness-[0.85]");
     expect(homeSrc).toContain("duration-250");
@@ -74,7 +74,7 @@ describe("视口景深微缩（Viewport Depth）· 250ms 硬件加速", () => {
     // 若 draft 进锁条件，整页 brightness 0.85 会被读成全屏灰幕。
     const fs = await import("fs");
     const path = await import("path");
-    const src = fs.readFileSync(path.join(process.cwd(), "src/app/(oto)/_components/HomePage.tsx"), "utf-8");
+    const src = fs.readFileSync(path.join(process.cwd(), "src/app/demo/_components/HomePage.tsx"), "utf-8");
     const m = src.match(/lockEdgeGesture\(([^)]*)\)/);
     expect(m).not.toBeNull();
     expect(m![1]).toContain("showCart");

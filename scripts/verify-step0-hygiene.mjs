@@ -50,15 +50,15 @@ function exists(p) { return fs.existsSync(path.join(ROOT, p)); }
     {
       // Step 3-B（c8d5138）巨石拆解后 otoExperiences 渲染消费迁入 _components/CartSheet.tsx，
       // page.tsx 本体保留纯负向 mockData 禁令断言（锚点随迁修正）。
-      file: "src/app/(oto)/_components/CartSheet.tsx",
+      file: "src/app/demo/_components/CartSheet.tsx",
       expect: /from\s+["']@\/ammo\/experience-catalog["']/,
       forbid: /from\s+["']@\/lib\/mockData["'].*otoExperiences/,
-      label: "(oto)/_components/CartSheet.tsx → @/ammo/experience-catalog",
+      label: "demo/_components/CartSheet.tsx → @/ammo/experience-catalog",
     },
     {
-      file: "src/app/(oto)/page.tsx",
+      file: "src/app/demo/page.tsx",
       forbid: /from\s+["']@\/lib\/mockData["'].*otoExperiences/,
-      label: "(oto)/page.tsx 禁旧 mockData（正向 import 已迁 _components）",
+      label: "demo/page.tsx 禁旧 mockData（正向 import 已迁 _components）",
     },
     {
       file: "src/components/oto-ui/3d/SceneTemplate.tsx",
@@ -88,7 +88,7 @@ function exists(p) { return fs.existsSync(path.join(ROOT, p)); }
   }
 
   // 零逻辑改动粗验：3 文件除 import 行外不应包含 otoExperiences 重定义
-  for (const f of ["src/app/(oto)/page.tsx", "src/store/useAppStore.ts"]) {
+  for (const f of ["src/app/demo/page.tsx", "src/store/useAppStore.ts"]) {
     if (!exists(f)) continue;
     const c = read(f);
     const redefines = (c.match(/const\s+otoExperiences\s*=/g) || []).length;

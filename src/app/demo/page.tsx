@@ -1,6 +1,6 @@
 "use client";
 import { Suspense, useEffect, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import Link from "next/link";
 import { AnimatePresence, motion } from "framer-motion";
 import { useEdgeSwipeBack } from "@/adapters/ui/useEdgeSwipeBack";
 import { useEdgeGestureLock } from "@/components/oto-ui/edgeGestureLock";
@@ -8,14 +8,12 @@ import Stage from "@/components/oto-ui/3d/Stage";
 import FloatingDock from "@/components/oto-ui/FloatingDock";
 import { useAppStore } from "@/store/useAppStore";
 import { initLowPower } from "@/adapters/ui/performance";
-import { openAuthSheet } from "@/components/oto-ui/auth/AuthSheet";
-import { useSession } from "@/components/SessionProvider";
+import { AuthUrlGate } from "@/components/oto-ui/auth/AuthUrlGate";
 import HomePage from "./_components/HomePage";
 import MessagesPage from "./_components/MessagesPage";
 import ARPage from "./_components/ARPage";
 import TripPage from "./_components/TripPage";
 import ProfilePage from "@/components/oto-ui/profile/ProfilePage";
-import SandboxBotHost from "./_components/SandboxBotHost";
 import HomeModalContainer from "./_components/HomeModalContainer";
 import type { ArbitrationPhotoEvidence } from "@/components/waves/ArbitrationSheet";
 
@@ -25,37 +23,7 @@ const screenVariants = {
   exit: { opacity: 0, y: -12, scale: 0.99 },
 };
 
-export function shouldAutoOpenAuth(param: string | null): boolean {
-  return param === "open" || param === "login";
-}
-
-export function AuthUrlGate() {
-  const searchParams = useSearchParams();
-  const shouldOpen = shouldAutoOpenAuth(searchParams.get("auth"));
-  useEffect(() => {
-    if (!shouldOpen) return;
-    openAuthSheet();
-  }, [shouldOpen]);
-  useEffect(() => {
-    if (!shouldOpen) return;
-    const sheetSel = '[data-testid="auth-sheet"]';
-    let seenSheet = false;
-    const observer = new MutationObserver(() => {
-      if (typeof document === "undefined") return;
-      const present = !!document.querySelector(sheetSel);
-      if (present) { seenSheet = true; return; }
-      if (seenSheet) {
-        const url = new URL(window.location.href);
-        url.searchParams.delete("auth");
-        window.history.replaceState(null, "", url.pathname + url.search);
-        observer.disconnect();
-      }
-    });
-    observer.observe(document.body, { childList: true, subtree: true });
-    return () => observer.disconnect();
-  }, [shouldOpen]);
-  return null;
-}
+/* AuthUrlGate 已抽至 @/components/oto-ui/auth/AuthUrlGate（正式首页 / 与 /demo 共用）。 */
 
 export default function Home() {
   const screen = useAppStore((s) => s.screen);
@@ -64,28 +32,17 @@ export default function Home() {
   const gestureLocked = useEdgeGestureLock();
   useEdgeSwipeBack({ enabled: !gestureLocked && screen !== "home", onSwipeBack: () => setScreen("home") });
   useEffect(() => { initLowPower(); }, []);
-  // 3C：工作台登录回跳——访问 /workspace 未登录时种下标记，登录后从首页自动跳转
-  const { user: wsSessionUser } = useSession();
-  useEffect(() => {
-    if (!wsSessionUser) return;
-    try {
-      const next = window.localStorage.getItem("oto:workspace-next");
-      if (next) {
-        window.localStorage.removeItem("oto:workspace-next");
-        if (next.startsWith("/workspace")) window.location.href = next;
-      }
-    } catch { /* ignore */ }
-  }, [wsSessionUser]);
+  // 4A：登录回跳已统一收口至 AuthSheet（URL ?next= 优先 + workspace-next 存储兜底），演示页不再消费。
   return (
     <div className="oto-stage app-env h-dvh w-full overflow-hidden relative text-[var(--color-duo-eel)]">
       <Stage />
-      {/* 3C：真实交易工作台入口横幅（与旧演示宇宙完全隔离，仅导航跳转） */}
-      <a
-        href="/workspace"
-        className="absolute left-1/2 top-3 z-30 -translate-x-1/2 whitespace-nowrap rounded-full bg-slate-900/90 px-4 py-2 text-xs font-medium text-white shadow-lg hover:bg-slate-800"
+      {/* 4A：旧 3D 演示宇宙隔离标注（非真实交易；主流程已不再挂载假机器人 SandboxBotHost） */}
+      <Link
+        href="/"
+        className="absolute left-1/2 top-3 z-30 w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 rounded-full bg-slate-900/90 px-4 py-2 text-center text-xs font-medium text-white shadow-lg hover:bg-slate-800"
       >
-        🔧 真实交易工作台（本地联调）：发单 → AI 协议 → 托管 → 验收 →
-      </a>
+        仅供早期视觉概念演示（非真实交易），正式服务请返回首页 →
+      </Link>
       <div className="starfield" />
       <div className="noise-overlay" />
       <div className={`absolute inset-0 z-10 overflow-hidden transition-all duration-250 ease-out origin-top will-change-transform ${gestureLocked ? "scale-[0.96] brightness-[0.85]" : "scale-100 brightness-100"}`} style={{ willChange: "transform, filter" }} data-depth-active={gestureLocked ? "true" : "false"}>
@@ -104,7 +61,6 @@ export default function Home() {
       <FloatingDock />
       <HomeModalContainer />
       <Suspense fallback={null}><AuthUrlGate /></Suspense>
-      <SandboxBotHost />
     </div>
   );
 }

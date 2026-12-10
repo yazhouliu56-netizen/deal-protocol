@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it } from "vitest";
 
-import HeroAiDemandCabin from "@/app/(oto)/_components/HeroAiDemandCabin";
+import HeroAiDemandCabin from "@/app/demo/_components/HeroAiDemandCabin";
 
 function mountCabin(props?: Partial<Parameters<typeof HeroAiDemandCabin>[0]>) {
   const container = document.createElement("div");

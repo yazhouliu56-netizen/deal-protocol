@@ -1,7 +1,7 @@
 // scripts/vendor-fonts.mjs — 字体自托管 vendoring（CI 构建无 Google Fonts 出站时 next/font/google 直接崩）。
 // 用法：node scripts/vendor-fonts.mjs（需出站访问 fonts.googleapis.com / fonts.gstatic.com）。
 // 拉取 latin 子集 variable woff2（Nunito 200-1000 / Geist Mono 100-900），落盘 public/fonts/，
-// 由 src/app/(oto)/layout.tsx 经 next/font/local 消费（构建期零网络，离线可复现）。
+// 由 src/app/demo/layout.tsx 经 next/font/local 消费（构建期零网络，离线可复现）。
 // 版本 pin：URL 内嵌 v32/v6，升级须重跑本脚本并 review 渲染 diff。
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";

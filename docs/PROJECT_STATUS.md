@@ -8,7 +8,7 @@
 
 分阶段放款 C 全功能收官（2026-09-26：B 诚实降级 → M1 行级提交/放款 API → M2 座舱接线＋Type1 互斥 → M3 逐期费用分摊 → M4 兜底扫描＋争议冻结＋e2e 槽位 → M5 主观三勾＋质管罚没 → M6 版本化双边改期 → M7 全量 verify-prod 16/16）。
 Microkernel 3.1 增长特区量产闭环收官（2026-09-05：P0 真题库 → P1 编译器纯核 → P2 旁路量产链+/lab → P3 双盘单页）。
-UI 视觉单轨制收官（2026-09-06：Batch 1~3 + glow 死定义补刀，全仓 Feather/Duo 3D 单一设计系统，glass/btn-primary/4 预设/主题切换全出清）。
+UI 视觉单轨制收官（2026-09-06：Batch 1~3 + glow 死定义补刀，全仓 Feather/Duo 3D 单一设计系统，glass/btn-primary/4 预设/主题切换全出清）。【2026-12-10 4A 裁决更新：正式门面收敛浅色工作台、3D 宇宙隔离 /demo，见 DESIGN_CONSTITUTION 修订记录；LAST_SYNC 待发版刷新】
 下一步：m20/f20 投流转化 + P8 商业化线上化（landing 漏斗已进库，线上需设 NEXT_PUBLIC_METRICS_BACKEND=api）；云端收编迁移（SQL Editor 手工应用，CI token 401，直至接管前保持手动）。
 
 ## Test Baseline

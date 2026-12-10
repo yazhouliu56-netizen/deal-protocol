@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import HeroAiDemandCabin from "@/app/(oto)/_components/HeroAiDemandCabin";
-import AmmoPillBar, { type AmmoPillDescriptor } from "@/app/(oto)/_components/AmmoPillBar";
+import HeroAiDemandCabin from "@/app/demo/_components/HeroAiDemandCabin";
+import AmmoPillBar, { type AmmoPillDescriptor } from "@/app/demo/_components/AmmoPillBar";
 
 const noop = () => {};
 

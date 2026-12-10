@@ -11,7 +11,7 @@ vi.mock("next/navigation", () => ({
   }),
 }));
 
-import { AuthUrlGate, shouldAutoOpenAuth } from "@/app/(oto)/page";
+import { AuthUrlGate, shouldAutoOpenAuth } from "@/components/oto-ui/auth/AuthUrlGate";
 
 const AUTH_OPEN_EVENT = "oto:auth-open";
 const SHEET_SEL = '[data-testid="auth-sheet"]';

@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { ScenarioTheme } from "@/types/ui-viewport";
-import AmmoPillBar, { pillTagFor, THEME_TONE, type AmmoPillDescriptor } from "@/app/(oto)/_components/AmmoPillBar";
+import AmmoPillBar, { pillTagFor, THEME_TONE, type AmmoPillDescriptor } from "@/app/demo/_components/AmmoPillBar";
 
 const THEMES: ScenarioTheme[] = ["housekeeping", "meetup", "companion", "tech", "default"];
 const pills: AmmoPillDescriptor[] = THEMES.map((theme, i) => ({
