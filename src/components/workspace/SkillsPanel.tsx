@@ -6,6 +6,7 @@ import { useSession } from "@/components/SessionProvider";
 import { getBrowserSupabase } from "@/lib/supabase-browser";
 import { RISK_LABELS, UNKNOWN_STATUS_LABEL, skillGateLabel } from "./status-labels";
 import AiProgressCard from "./AiProgress";
+import { useVoiceConversation } from "@/adapters/ai/voice/useVoiceConversation";
 import { ListSkeleton } from "./Skeletons";
 
 interface ProfileArchive {
@@ -29,6 +30,25 @@ function gateText(gate: string | null | undefined, risk: string | null | undefin
 
 export default function SkillsPanel() {
   const { user } = useSession();
+  const voice = useVoiceConversation();
+  const [expInterim, setExpInterim] = useState("");
+
+  // 5B 语音自述：张嘴说话即可把经验转文字填进输入框（实时 interim 预览，最终追加）。
+  const toggleExpVoice = () => {
+    if (voice.listening) {
+      voice.stopListening();
+      return;
+    }
+    voice.stopSpeaking();
+    void voice.startListening({
+      onText: (t) => {
+        setExpInterim("");
+        setExperience((prev) => (prev.trim() ? `${prev.trim()} ${t}` : t));
+      },
+      onInterim: (t) => setExpInterim(t),
+      onError: (m) => setMsg(m),
+    });
+  };
   const [archive, setArchive] = useState<ProfileArchive | null>(null);
   const [archiveLoaded, setArchiveLoaded] = useState(false);
   const [experience, setExperience] = useState("");
@@ -165,7 +185,7 @@ export default function SkillsPanel() {
 
   return (
     <div className="space-y-6">
-      <section className="rounded-2xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm">
+      <section className="rounded-3xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm">
         <h2 className="text-lg font-bold text-[var(--color-duo-eel)]">当前技能档案</h2>
         {!archiveLoaded ? (
           <ListSkeleton rows={1} />
@@ -198,7 +218,7 @@ export default function SkillsPanel() {
         )}
       </section>
 
-      <section className="rounded-2xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm">
+      <section className="rounded-3xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm">
         <h2 className="text-lg font-bold text-[var(--color-duo-eel)]">AI 技能预审</h2>
         <p className="mt-1 text-sm text-[var(--color-duo-wolf)]">
           用大白话写你会做什么（比如「会日常保洁和收纳整理，干了两年」），AI 会提炼技能标签并评定风险：
@@ -206,15 +226,32 @@ export default function SkillsPanel() {
         </p>
         <div className="mt-4 space-y-4">
           <div>
-            <label className={labelCls} htmlFor="ws-exp">我的技能经验（大白话）</label>
+            <div className="flex items-center justify-between gap-2">
+              <label className={labelCls} htmlFor="ws-exp">我的技能经验（大白话）</label>
+              <button
+                type="button"
+                onClick={toggleExpVoice}
+                aria-pressed={voice.listening}
+                className={`inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-full px-3.5 py-1.5 text-sm font-medium transition ${
+                  voice.listening
+                    ? "voice-listening bg-[var(--color-duo-green)] text-neutral-900"
+                    : "border border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-blue-ink)] hover:bg-[var(--color-duo-blue-mist)]"
+                }`}
+              >
+                🎙️ {voice.listening ? "正在听…点我结束" : "语音自述"}
+              </button>
+            </div>
             <textarea
               id="ws-exp"
               rows={4}
               className={inputCls}
-              placeholder="例如：做过两年家庭保洁，擅长厨房深度清洁和衣柜收纳，自带工具"
+              placeholder="例如：做过两年家庭保洁，擅长厨房深度清洁和衣柜收纳，自带工具（也可以点上方语音自述张嘴说）"
               value={experience}
               onChange={(e) => setExperience(e.target.value)}
             />
+            {expInterim && (
+              <p className="mt-1 text-xs text-[var(--color-duo-blue-ink)]">正在识别：{expInterim}</p>
+            )}
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
@@ -229,7 +266,7 @@ export default function SkillsPanel() {
           <button
             onClick={() => void runAudit()}
             disabled={busy}
-            className="inline-flex min-h-[44px] items-center justify-center rounded-full bg-[var(--color-duo-green)] border-b-2 border-[var(--color-duo-green-dark)] px-5 py-2 text-sm font-medium text-neutral-900 hover:brightness-105 disabled:opacity-50"
+            className="inline-flex min-h-[44px] items-center justify-center rounded-full bg-[var(--color-duo-green)] shadow-sm px-5 py-2 text-sm font-medium text-neutral-900 hover:brightness-105 disabled:opacity-50"
           >
             {busy ? "AI 预审中…" : "提交并由 AI 预审能力"}
           </button>
@@ -259,7 +296,7 @@ export default function SkillsPanel() {
         </div>
       </section>
 
-      <section className="rounded-2xl border border-amber-200 bg-amber-50 p-5">
+      <section className="rounded-3xl border border-amber-200 bg-amber-50 p-5">
         <h2 className="text-lg font-bold text-amber-900">补充 / 模拟资质证明材料</h2>
         <p className="mt-1 text-sm text-amber-800">
           高敏技能（高压电工、医疗、驾驶等）默认被接单门禁拦截。在这里登记一条资质说明即可模拟补证：

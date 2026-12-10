@@ -8,7 +8,12 @@ import { createRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-const sessionHolder = vi.hoisted(() => ({ current: { user: null, loading: true } }));
+const sessionHolder = vi.hoisted(() => ({
+  current: {
+    user: null as null | { id: string; email: string; name: string; role: string; roles: string },
+    loading: true,
+  },
+}));
 
 vi.mock("@/components/SessionProvider", () => ({
   useSession: () => sessionHolder.current,
@@ -70,5 +75,16 @@ describe("WorkspaceShell SSR 首帧一致性", () => {
     expect(container.textContent).toContain("通用 OTO 智能交易平台");
     expect(container.textContent).toContain("登录 / 注册");
     expect(container.textContent).not.toContain("正在确认登录状态");
+
+    // 5B：登录态顶栏含语音播报开关（mounted 后渲染，无水合风险）
+    sessionHolder.current = {
+      user: { id: "u1", email: "a@b.test", name: "测试用户", role: "both", roles: "[]" },
+      loading: false,
+    };
+    await act(async () => {
+      root.render(<WorkspaceShell>child</WorkspaceShell>);
+      await wait(20);
+    });
+    expect(container.textContent).toContain("语音播报");
   });
 });

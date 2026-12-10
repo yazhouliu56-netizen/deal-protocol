@@ -9,6 +9,7 @@ import { DEMAND_STATUS_LABELS, FUND_STATUS_LABELS, NEGOTIATION_LABELS, UNKNOWN_S
 import { ListSkeleton } from "./Skeletons";
 import AiProgressCard from "./AiProgress";
 import { useWorkspaceView } from "./WorkspaceNav";
+import { extractDomainFocus, type DomainFocusSummary } from "@/lib/demand/domain-focus";
 
 interface DemandRow {
   id: string;
@@ -18,6 +19,7 @@ interface DemandRow {
   price: number | null;
   budget: number | null;
   demander_id: string | null;
+  protocol_id: string | null;
   timeslot_start: string | null;
   created_at: string;
 }
@@ -39,6 +41,7 @@ export default function ProviderView() {
   const { user } = useSession();
   const { setView } = useWorkspaceView();
   const [hall, setHall] = useState<DemandRow[]>([]);
+  const [focusByProtocol, setFocusByProtocol] = useState<Record<string, DomainFocusSummary | null>>({});
   const [hallLoading, setHallLoading] = useState(true);
   const [contracts, setContracts] = useState<ContractRow[]>([]);
   const [matchNotes, setMatchNotes] = useState<Array<{ id: string; title: string; content: string }>>([]);
@@ -53,7 +56,7 @@ export default function ProviderView() {
     const [{ data: hallData }, { data: contractData }, { data: notes }] = await Promise.all([
       sb
         .from("demands")
-        .select("id, title, description, status, price, budget, demander_id, timeslot_start, created_at")
+        .select("id, title, description, status, price, budget, demander_id, protocol_id, timeslot_start, created_at")
         .in("status", ["OPEN", "BOOKED"])
         .order("created_at", { ascending: false })
         .limit(50),
@@ -71,7 +74,20 @@ export default function ProviderView() {
         .order("created_at", { ascending: false })
         .limit(5),
     ]);
-    if (hallData) setHall(hallData as DemandRow[]);
+    if (hallData) {
+      const rows = hallData as DemandRow[];
+      setHall(rows);
+      // 5B 行业侧重点：经协议行 category_fields.bizParams.domainFocus 提取（只显场景/标签/已选值）。
+      const pids = [...new Set(rows.map((r) => r.protocol_id).filter(Boolean))] as string[];
+      if (pids.length > 0) {
+        const { data: protos } = await sb.from("protocols").select("id, category_fields").in("id", pids);
+        const map: Record<string, DomainFocusSummary | null> = {};
+        for (const p of (protos ?? []) as Array<{ id: string; category_fields: unknown }>) {
+          map[p.id] = extractDomainFocus(p.category_fields);
+        }
+        setFocusByProtocol(map);
+      }
+    }
     if (contractData) setContracts(contractData as ContractRow[]);
     if (notes) setMatchNotes(notes as Array<{ id: string; title: string; content: string }>);
     setHallLoading(false);
@@ -138,7 +154,7 @@ export default function ProviderView() {
   return (
     <div className="space-y-8">
       {matchNotes.length > 0 && (
-        <section className="rounded-2xl border border-[var(--color-duo-green)]/40 bg-[var(--color-duo-polar)] p-4">
+        <section className="rounded-3xl border border-[var(--color-duo-green)]/40 bg-[var(--color-duo-polar)] p-4">
           <h2 className="text-sm font-bold text-[var(--color-duo-green-ink)]">最新匹配推送（真实通知）</h2>
           <ul className="mt-2 space-y-1 text-sm text-[var(--color-duo-green-ink)]">
             {matchNotes.map((n) => (
@@ -185,7 +201,7 @@ export default function ProviderView() {
         ) : hall.length === 0 ? (
           <div className="mt-3 flex flex-wrap items-center gap-3">
             <p className="text-sm text-[var(--color-duo-wolf)]">大厅暂时没有开放中的需求，等别人发单后这里会出现。</p>
-            <Link href="/workspace/skills" className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-green)] border-b-2 border-[var(--color-duo-green-dark)] px-4 py-1.5 text-sm font-medium text-neutral-900 hover:brightness-105">
+            <Link href="/workspace/skills" className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-green)] shadow-sm px-4 py-1.5 text-sm font-medium text-neutral-900 hover:brightness-105">
               去完善技能档案
             </Link>
           </div>
@@ -193,11 +209,25 @@ export default function ProviderView() {
         <div className="mt-3 space-y-3">
           {hall.map((d) => {
             const mine = d.demander_id === user?.id;
+            const focus = d.protocol_id ? focusByProtocol[d.protocol_id] : null;
             return (
-              <div key={d.id} className="flex flex-wrap items-center gap-3 rounded-xl border border-[var(--color-duo-swan)] bg-white px-4 py-3 shadow-sm">
+              <div key={d.id} className="duo-rise flex flex-wrap items-center gap-3 rounded-3xl border border-[var(--color-duo-swan)]/70 bg-white px-4 py-3 shadow-[0_2px_16px_rgba(15,23,42,0.04)]">
                 <div className="min-w-0 flex-1">
                   <div className="truncate font-medium text-[var(--color-duo-eel)]">{d.title}</div>
                   <div className="mt-0.5 line-clamp-2 text-xs text-[var(--color-duo-wolf)]">{d.description ?? ""}</div>
+                  {focus && (
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                      {focus.scene && (
+                        <span className="rounded-full bg-[var(--color-duo-green)] px-2 py-0.5 text-[11px] font-bold text-neutral-900">{focus.scene}</span>
+                      )}
+                      {focus.tags.map((t) => (
+                        <span key={t} className="rounded-full bg-[var(--color-duo-blue-mist)] px-2 py-0.5 text-[11px] font-medium text-[var(--color-duo-blue-ink)]">{t}</span>
+                      ))}
+                      {focus.values.length > 0 && (
+                        <span className="text-[11px] text-[var(--color-duo-wolf)]">关注点：{focus.values.join(" · ")}</span>
+                      )}
+                    </div>
+                  )}
                   <div className="mt-1 text-xs text-[var(--color-duo-wolf)]">
                     {DEMAND_STATUS_LABELS[d.status] ?? UNKNOWN_STATUS_LABEL}
                     {d.price != null && <> · 预算 ¥{d.price}</>}
@@ -229,7 +259,7 @@ export default function ProviderView() {
             <p className="text-sm text-[var(--color-duo-wolf)]">还没有参与任何合同，去大厅接一单试试。</p>
             <button
               onClick={() => setView("demander")}
-              className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-green)] border-b-2 border-[var(--color-duo-green-dark)] px-4 py-1.5 text-sm font-medium text-neutral-900 hover:brightness-105"
+              className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-green)] shadow-sm px-4 py-1.5 text-sm font-medium text-neutral-900 hover:brightness-105"
             >
               先去发布第一单
             </button>

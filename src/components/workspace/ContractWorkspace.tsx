@@ -16,6 +16,7 @@ import {
   payActionLabel,
 } from "./status-labels";
 import ConfirmDialog from "./ConfirmDialog";
+import { useVoiceConversation } from "@/adapters/ai/voice/useVoiceConversation";
 import { ContractSkeleton } from "./Skeletons";
 
 interface ContractRow {
@@ -112,7 +113,7 @@ function renderMarkdownSafe(md: string): string {
 const inputCls =
   "w-full rounded-lg border border-[var(--color-duo-swan)] px-3 py-2 text-base focus:border-[var(--color-duo-blue)] focus:outline-none";
 const primaryBtn =
-  "inline-flex min-h-[44px] items-center justify-center rounded-full bg-[var(--color-duo-green)] border-b-2 border-[var(--color-duo-green-dark)] px-5 py-2 text-sm font-medium text-neutral-900 hover:brightness-105 disabled:opacity-50";
+  "inline-flex min-h-[44px] items-center justify-center rounded-full bg-[var(--color-duo-green)] shadow-sm px-5 py-2 text-sm font-medium text-neutral-900 hover:brightness-105 disabled:opacity-50";
 const ghostBtn =
   "rounded-full border border-[var(--color-duo-swan)] bg-white px-4 py-1.5 text-sm min-h-[44px] inline-flex items-center text-[var(--color-duo-wolf)] hover:bg-[var(--color-duo-polar)] disabled:opacity-50";
 
@@ -120,6 +121,24 @@ export default function ContractWorkspace() {
   const params = useParams();
   const contractId = String(params?.id ?? "");
   const { user } = useSession();
+  const voice = useVoiceConversation();
+
+  // 5B 语音输入意见：说话转文字追加进补充约定，随后可一键 AI 润色。
+  const toggleNegVoice = () => {
+    if (voice.listening) {
+      voice.stopListening();
+      return;
+    }
+    voice.stopSpeaking();
+    void voice.startListening({
+      onText: (t) => {
+        setPolishMsg("");
+        setNegNotes((prev) => (prev.trim() ? `${prev.trim()} ${t}` : t));
+      },
+      onInterim: (t) => setPolishMsg(`正在听：${t}`),
+      onError: (m) => setPolishMsg(m),
+    });
+  };
   const [contract, setContract] = useState<ContractRow | null>(null);
   const [demandStatus, setDemandStatus] = useState<string | null>(null);
   const [demandProtocolId, setDemandProtocolId] = useState<string | null>(null);
@@ -204,7 +223,8 @@ export default function ContractWorkspace() {
       setNames(map);
     }
     setLoading(false);
-  }, [contractId]);
+    // setter 均为 useState 稳定引用，列全以满足 React Compiler 手工记忆校验（值不变）。
+  }, [contractId, setContract, setDemandStatus, setDemandTitle, setDemandProtocolId, setErr, setLoading, setMilestones, setNames, setReviews, setSplits]);
 
   useEffect(() => {
     let cancelled = false;
@@ -555,7 +575,7 @@ export default function ContractWorkspace() {
         <span className="font-medium text-[var(--color-duo-eel)]">智能协议详情</span>
       </nav>
 
-      <section className="rounded-2xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm">
+      <section className="rounded-3xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm">
         {/* 4B 步骤条：当前阶段高亮 + 下一步指引（小屏横向可滑） */}
         <ol className="flex gap-1 overflow-x-auto pb-2" aria-label="合同进度">
           {STEP_LABELS.map((label, i) => {
@@ -625,7 +645,7 @@ export default function ContractWorkspace() {
       </section>
 
       {diffs.length > 0 && (
-        <section className="rounded-2xl border-2 border-red-300 bg-red-50 p-5">
+        <section className="rounded-3xl border-2 border-red-300 bg-red-50 p-5">
           <h2 className="font-bold text-red-900">⚠️ 协议微调变更对比（限 1 次机会）</h2>
           <p className="mt-1 text-sm text-red-800">
             发起方：{contract.modified_by ? (names[contract.modified_by] ?? "对方") : "—"}
@@ -646,7 +666,7 @@ export default function ContractWorkspace() {
       )}
 
       <section className="grid gap-6 lg:grid-cols-2">
-        <div className="rounded-2xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm">
+        <div className="rounded-3xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm">
           <h2 className="font-bold text-[var(--color-duo-eel)]">条款摘要</h2>
           <h3 className="mt-3 text-sm font-semibold text-[var(--color-duo-wolf)]">分期验收计划</h3>
           <ol className="mt-1 list-decimal space-y-1 pl-5 text-sm text-[var(--color-duo-wolf)]">
@@ -679,7 +699,7 @@ export default function ContractWorkspace() {
           </p>
         </div>
 
-        <div className="rounded-2xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm">
+        <div className="rounded-3xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm">
           <h2 className="font-bold text-[var(--color-duo-eel)]">协议正文</h2>
           <div
             className="prose-sm mt-3 max-w-none text-sm leading-6 text-[var(--color-duo-eel)] [&_h1]:text-base [&_h1]:font-bold [&_h2]:mt-4 [&_h2]:font-bold [&_h3]:mt-3 [&_h3]:font-semibold [&_li]:my-0.5 [&_p]:my-1 [&_ul]:my-1"
@@ -689,7 +709,7 @@ export default function ContractWorkspace() {
       </section>
 
       {isParty && fund === "PENDING_HELD" && neg === "DRAFT" && (
-        <section className="rounded-2xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm">
+        <section className="rounded-3xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm">
           <h2 className="font-bold text-[var(--color-duo-eel)]">付款前协商（限 1 次微调）</h2>
           <div className="mt-3 flex flex-wrap gap-2">
             <button onClick={openNegotiate} className={ghostBtn}>发起协议微调（限 1 次）</button>
@@ -716,16 +736,30 @@ export default function ContractWorkspace() {
                 </div>
               </div>
               <div>
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <label className="block text-sm font-medium text-[var(--color-duo-wolf)]">补充特别约定</label>
-                  <button
-                    type="button"
-                    onClick={() => void polishNotes()}
-                    disabled={polishBusy}
-                    className="inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-blue)] px-3 py-1 text-xs font-medium text-[var(--color-duo-blue-ink)] hover:bg-[var(--color-duo-blue-mist)] disabled:opacity-50"
-                  >
-                    {polishBusy ? "AI 润色中…" : "✨ AI 一句话润色"}
-                  </button>
+                  <span className="flex gap-1.5">
+                    <button
+                      type="button"
+                      onClick={toggleNegVoice}
+                      aria-pressed={voice.listening}
+                      className={`inline-flex min-h-[44px] items-center rounded-full px-3 py-1 text-xs font-medium transition ${
+                        voice.listening
+                          ? "voice-listening bg-[var(--color-duo-green)] text-neutral-900"
+                          : "border border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-blue-ink)] hover:bg-[var(--color-duo-blue-mist)]"
+                      }`}
+                    >
+                      🎙️ {voice.listening ? "正在听…" : "语音输入"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void polishNotes()}
+                      disabled={polishBusy}
+                      className="inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-blue)] px-3 py-1 text-xs font-medium text-[var(--color-duo-blue-ink)] hover:bg-[var(--color-duo-blue-mist)] disabled:opacity-50"
+                    >
+                      {polishBusy ? "AI 润色中…" : "✨ AI 一句话润色"}
+                    </button>
+                  </span>
                 </div>
                 <input className={inputCls} placeholder="例如：自带工具，周六上午到场（也可语音转文字后点润色）" value={negNotes} onChange={(e) => setNegNotes(e.target.value)} />
                 {polishMsg && <p className="mt-1 text-xs text-[var(--color-duo-blue-ink)]">{polishMsg}</p>}
@@ -754,7 +788,7 @@ export default function ContractWorkspace() {
       )}
 
       {isParty && fund === "PENDING_HELD" && neg === "PENDING_COUNTERPARTY_CONFIRM" && (
-        <section className="rounded-2xl border border-amber-300 bg-amber-50 p-5">
+        <section className="rounded-3xl border border-amber-300 bg-amber-50 p-5">
           <h2 className="font-bold text-amber-900">等待对方确认微调</h2>
           {contract.modified_by === user?.id ? (
             <p className="mt-2 text-sm text-amber-900">这是您发起的微调，请等待对方点【同意新条款并锁定协议】或拒绝。您不能自行确认自己的修改。</p>
@@ -775,7 +809,7 @@ export default function ContractWorkspace() {
       )}
 
       {isParty && fund === "PENDING_HELD" && neg === "LOCKED" && isCustomer && (
-        <section className="rounded-2xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm">
+        <section className="rounded-3xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm">
           <h2 className="font-bold text-[var(--color-duo-eel)]">全款托管</h2>
           <p className="mt-1 text-sm text-[var(--color-duo-wolf)]">
             协议已锁定。点击后按合同金额全款进入平台担保托管，履约验收后逐期放款。
@@ -788,7 +822,7 @@ export default function ContractWorkspace() {
       )}
 
       {isParty && fund === "HELD" && (
-        <section className="space-y-4 rounded-2xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm">
+        <section className="space-y-4 rounded-3xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm">
           <h2 className="font-bold text-[var(--color-duo-eel)]">履约与分期验收</h2>
           {isProvider && nextStatus && (
             <div className="rounded-xl bg-[var(--color-duo-polar)] p-4">
@@ -877,7 +911,7 @@ export default function ContractWorkspace() {
       )}
 
       {isParty && fund === "SETTLED" && (
-        <section className="space-y-4 rounded-2xl border border-[var(--color-duo-green)]/40 bg-[var(--color-duo-polar)] p-5">
+        <section className="space-y-4 rounded-3xl border border-[var(--color-duo-green)]/40 bg-[var(--color-duo-polar)] p-5">
           <h2 className="font-bold text-[var(--color-duo-green-ink)]">已结算 · 分账结果</h2>
           {splits.length === 0 ? (
             <p className="text-sm text-[var(--color-duo-green-ink)]">分账记录生成中…</p>
