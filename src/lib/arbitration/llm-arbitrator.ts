@@ -36,7 +36,7 @@ function buildPrompt(req: ArbitrationRequest): string {
 export async function singleArbitrate(req: ArbitrationRequest): Promise<ArbitrationVerdict> {
   const prompt = buildPrompt(req)
 
-  const raw = await callLLM(SYSTEM_PROMPT, prompt, { temperature: 0.2 })
+  const raw = await callLLM(SYSTEM_PROMPT, prompt, { temperature: 0.2, task: "judge" })
   const result = JSON.parse(raw)
 
   const providerAmount = Math.max(0, Math.min(req.contractAmount, result.providerAmount ?? req.contractAmount * 0.5))

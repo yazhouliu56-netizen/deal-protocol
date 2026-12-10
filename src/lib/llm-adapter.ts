@@ -1,10 +1,13 @@
-// LLM 适配器 — Gemini 3.5 Flash
-// 使用原生 fetch 调用 Google Gemini API。
-// 有 tools 时不强制 responseMimeType，否则强制 JSON 输出。
+// LLM 适配器 — 统一网关委托层（3A Task2 收口）：
+// 历史直连 Gemini 实现已退役，callLLM 一律委托 adapters/ai/gateway
+// 唯一网关（N 模型排队 + 熔断轮询）。sanitizeForLog / buildFunctionTool
+// 等导出面保留兼容（根 tests 与调用方仍在引用）。
+
+import { completeText } from "@/adapters/ai/gateway/engine";
 
 export function sanitizeForLog(input: string): string {
   return input
-    .replace(/[\u4e00-\u9fff\w.+-]+@[\w-]+\.[\w.-]+/gi, '[EMAIL_REDACTED]')
+    .replace(/[一-鿿\w.+-]+@[\w-]+\.[\w.-]+/gi, '[EMAIL_REDACTED]')
     .replace(/\b1[3-9]\d{9}\b/g, '[PHONE_REDACTED]')
     .replace(/\d{17}[\dXx]/g, '[ID_REDACTED]')
     .substring(0, 4000)
@@ -62,112 +65,42 @@ const defaultConfig: LLMConfig = {
   apiKey: process.env.GEMINI_API_KEY,
 }
 
-function buildGeminiContents(messages: LLMMessage[]) {
-  let systemInstruction: string | undefined
-  const contents: { role: string; parts: { text: string }[] }[] = []
-
-  for (const msg of messages) {
-    if (msg.role === 'system') {
-      systemInstruction = (systemInstruction ?? '') + msg.content + '\n'
-    } else {
-      const role = msg.role === 'assistant' ? 'model' : 'user'
-      contents.push({ role, parts: [{ text: msg.content }] })
-    }
-  }
-
-  return { contents, systemInstruction }
-}
-
-function buildGeminiTools(tools: FunctionCallTool[]) {
-  return tools.map((t) => ({
-    functionDeclarations: [
-      {
-        name: t.name,
-        description: t.description ?? '',
-        parameters: t.parameters,
-      },
-    ],
-  }))
-}
-
 export async function callLLM(
   messages: LLMMessage[],
   tools?: FunctionCallTool[],
   config: LLMConfig = defaultConfig,
 ): Promise<string> {
-  if (!config.apiKey) {
-    throw new Error('GEMINI_API_KEY 未配置，无法调用 Gemini 3.5 Flash')
-  }
-
-  const { contents, systemInstruction } = buildGeminiContents(messages)
-
-  const generationConfig: Record<string, unknown> = {
-    temperature: 0.3,
-    maxOutputTokens: 8192,
-  }
-
-  if (!tools || tools.length === 0) {
-    generationConfig.responseMimeType = 'application/json'
-  }
-
-  const body: Record<string, unknown> = {
-    contents,
-    generationConfig,
-  }
-
-  if (systemInstruction) {
-    body.systemInstruction = { parts: [{ text: systemInstruction }] }
-  }
-
+  // Function-calling 工具面在网关层未开放（无现调用方依赖）：显式抛错而非静默忽略。
   if (tools && tools.length > 0) {
-    body.tools = buildGeminiTools(tools)
+    throw new Error('Function tools are not supported via unified gateway')
   }
 
   const startTime = Date.now()
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${config.model}:generateContent?key=${config.apiKey}`
-
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
+  const outcome = await completeText({
+    task: "chat",
+    messages,
+    temperature: 0.3,
+    maxTokens: 8192,
+    timeoutMs: 30_000,
   })
-
-  if (!response.ok) {
-    const errText = await response.text()
-    throw new Error(`Gemini API error (${response.status}): ${errText}`)
-  }
-
-  const json = await response.json()
-  const candidate = json.candidates?.[0]
-
-  if (!candidate) {
-    throw new Error('Gemini returned no candidates')
-  }
-
-  const parts = candidate.content?.parts ?? []
-
-  const textParts = parts
-    .filter((p: { text?: string }) => typeof p.text === 'string')
-    .map((p: { text: string }) => p.text)
-
-  const functionCallParts = parts.filter((p: { functionCall?: unknown }) => p.functionCall)
-
-  let result: string
-  if (functionCallParts.length > 0) {
-    result = JSON.stringify(functionCallParts[0].functionCall)
-  } else {
-    result = textParts.join('')
+  if (!outcome.ok) {
+    throw new Error(`LLM gateway unavailable: ${outcome.detail ?? "no providers"}`)
   }
 
   const latencyMs = Date.now() - startTime
-  const promptText = JSON.stringify(messages)
-  const modelName = config.model
   llmLogCounter++
   if (llmLogCounter <= 10 || llmLogCounter % 10 === 0) {
-    writeLlmLog(config.provider, modelName, promptText, result, 0, latencyMs)
+    void writeLlmLog(
+      outcome.provider ?? config.provider,
+      config.model,
+      JSON.stringify(messages),
+      outcome.content,
+      0,
+      latencyMs,
+    )
   }
 
-  return result
+  return outcome.content
 }
 
 export function buildFunctionTool(

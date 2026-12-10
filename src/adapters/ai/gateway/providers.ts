@@ -13,7 +13,8 @@ export type GatewayTask =
   | "cluster"
   | "decompose"
   | "diagnose"
-  | "judge";
+  | "judge"
+  | "classify";
 
 export interface ProviderEntry {
   name: string;
@@ -45,13 +46,14 @@ export function allProviders(): ProviderEntry[] {
         "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
       apiKey: env.GEMINI_API_KEY ?? "",
       model: env.GEMINI_MODEL ?? "gemini-2.5-flash",
-      tasks: ["chat", "voice-intent", "cluster", "diagnose", "judge"],
+      tasks: ["chat", "voice-intent", "cluster", "diagnose", "judge", "classify"],
       ordering: {
         chat: 0,
         "voice-intent": 1,
         cluster: 1,
         diagnose: 1,
         judge: 0,
+        classify: 1,
       },
       minGapMs: 900,
       cooldownMs: 30_000,
@@ -59,13 +61,27 @@ export function allProviders(): ProviderEntry[] {
     {
       // decompose 专用 lite 行（2026-09-06 实测：严格 JSON 任务 lite 系 > flash 系；
       // flash（gemini 行）留给 judge 仲裁等低频高复杂度任务）。
+      // 3A：classify（分类/技能预审）第一顺位——本机实测 lite 约 0.9s 最快。
       name: "gemini-lite",
       endpoint:
         "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
       apiKey: env.GEMINI_API_KEY ?? "",
       model: env.GEMINI_LITE_MODEL ?? "gemini-2.5-flash-lite",
-      tasks: ["decompose"],
-      ordering: { decompose: 1 },
+      tasks: ["decompose", "classify", "cluster", "voice-intent"],
+      ordering: { decompose: 1, classify: 0, cluster: 2, "voice-intent": 2 },
+      minGapMs: 900,
+      cooldownMs: 30_000,
+    },
+    {
+      // 3A 高推理行：与 gemini 主行同 Key 并行入队（chat/judge 第二顺位接力，
+      // 主行超时/报错即在同请求内切到本行）。模型可用 GEMINI_HEAVY_MODEL 覆盖。
+      name: "gemini-heavy",
+      endpoint:
+        "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+      apiKey: env.GEMINI_API_KEY ?? "",
+      model: env.GEMINI_HEAVY_MODEL ?? "gemini-3.5-flash",
+      tasks: ["chat", "judge"],
+      ordering: { chat: 0, judge: 0 },
       minGapMs: 900,
       cooldownMs: 30_000,
     },
@@ -74,7 +90,7 @@ export function allProviders(): ProviderEntry[] {
       endpoint: "https://open.bigmodel.cn/api/paas/v4/chat/completions",
       apiKey: env.ZHIPU_API_KEY ?? "",
       model: env.ZHIPU_MODEL ?? "glm-4.7-flash",
-      tasks: ["chat", "voice-intent", "cluster", "decompose", "diagnose", "judge"],
+      tasks: ["chat", "voice-intent", "cluster", "decompose", "diagnose", "judge", "classify"],
       ordering: {
         chat: 1,
         "voice-intent": 0,
@@ -82,6 +98,7 @@ export function allProviders(): ProviderEntry[] {
         decompose: 0,
         diagnose: 0,
         judge: 1,
+        classify: 2,
       },
       minGapMs: 900,
       cooldownMs: 15_000,
@@ -130,7 +147,7 @@ export function allProviders(): ProviderEntry[] {
       apiKey: env.OPENROUTER_API_KEY ?? "",
       // OPENROUTER_MODEL 显式覆盖时仍尊重（向后兼容），缺省为打榜第一。
       model: env.OPENROUTER_MODEL ?? "cohere/north-mini-code:free",
-      tasks: ["chat", "voice-intent", "cluster", "decompose", "diagnose", "judge"],
+      tasks: ["chat", "voice-intent", "cluster", "decompose", "diagnose", "judge", "classify"],
       ordering: {
         chat: 99,
         "voice-intent": 99,
@@ -138,6 +155,7 @@ export function allProviders(): ProviderEntry[] {
         decompose: 99,
         diagnose: 99,
         judge: 99,
+        classify: 99,
       },
       minGapMs: 900,
       cooldownMs: 30_000,
@@ -147,7 +165,7 @@ export function allProviders(): ProviderEntry[] {
       endpoint: "https://openrouter.ai/api/v1/chat/completions",
       apiKey: env.OPENROUTER_API_KEY ?? "",
       model: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-      tasks: ["chat", "voice-intent", "cluster", "decompose", "diagnose", "judge"],
+      tasks: ["chat", "voice-intent", "cluster", "decompose", "diagnose", "judge", "classify"],
       ordering: {
         chat: 99,
         "voice-intent": 99,
@@ -155,6 +173,7 @@ export function allProviders(): ProviderEntry[] {
         decompose: 99,
         diagnose: 99,
         judge: 99,
+        classify: 99,
       },
       minGapMs: 900,
       cooldownMs: 30_000,
@@ -164,7 +183,7 @@ export function allProviders(): ProviderEntry[] {
       endpoint: "https://openrouter.ai/api/v1/chat/completions",
       apiKey: env.OPENROUTER_API_KEY ?? "",
       model: "liquid/lfm-2.5-2.6b:free",
-      tasks: ["chat", "voice-intent", "cluster", "decompose", "diagnose", "judge"],
+      tasks: ["chat", "voice-intent", "cluster", "decompose", "diagnose", "judge", "classify"],
       ordering: {
         chat: 99,
         "voice-intent": 99,
@@ -172,6 +191,7 @@ export function allProviders(): ProviderEntry[] {
         decompose: 99,
         diagnose: 99,
         judge: 99,
+        classify: 99,
       },
       minGapMs: 900,
       cooldownMs: 30_000,

@@ -65,7 +65,7 @@ ${precedentBlock ? `\n${precedentBlock}\n` : ""}
 }
 
 async function personaArbitrate(persona: typeof PERSONAS[0], req: ArbitrationRequest): Promise<CouncilVote> {
-  const raw = await callLLM(persona.systemPrompt, buildPrompt(req), { temperature: 0.4 })
+  const raw = await callLLM(persona.systemPrompt, buildPrompt(req), { temperature: 0.4, task: "judge" })
   const result = JSON.parse(raw)
 
   return {
@@ -122,7 +122,7 @@ ${votes.map((v, i) => `【${PERSONAS[i].label}】
   "customerAmount": 最终客户方分得金额
 }
 注意：providerAmount + customerAmount 必须等于 ${req.contractAmount}`,
-    { temperature: 0.2 },
+    { temperature: 0.2, task: "judge" },
   ))
 
   const decision = JSON.parse(consensus)

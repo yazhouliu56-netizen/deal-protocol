@@ -19,6 +19,77 @@ import {
   type ProviderEntry,
 } from "./providers";
 
+/**
+ * 3A 健康度记分（N 模型排队轮询）：per-provider 延迟 EWMA + 连续失败计数。
+ * - orderByHealth：稳定排序，eq 分数组合 = 连续失败×10万 + EWMA 延迟(ms)，
+ *   无记录者为 0（冷启动不改变原 ordering 队列）；
+ * - 连续失败达 3 次追加一次 markFail 触发 llmGuard 冷却窗（与 429 冷却叠加）；
+ * - 自家预算 abort（!res 分支）在本层只记健康分、不额外 markFail——
+ *   llmGuard 既有「abort 不计健康分」不变量保持（见 upstream 注释）。
+ */
+interface ProviderHealth {
+  ewmaMs: number | null;
+  consecutiveFails: number;
+  successes: number;
+  failures: number;
+}
+
+const healthMap = new Map<string, ProviderHealth>();
+
+function healthOf(name: string): ProviderHealth {
+  let h = healthMap.get(name);
+  if (!h) {
+    h = { ewmaMs: null, consecutiveFails: 0, successes: 0, failures: 0 };
+    healthMap.set(name, h);
+  }
+  return h;
+}
+
+function recordSuccess(name: string, ms: number): void {
+  const h = healthOf(name);
+  h.ewmaMs = h.ewmaMs == null ? ms : h.ewmaMs * 0.7 + ms * 0.3;
+  h.consecutiveFails = 0;
+  h.successes += 1;
+}
+
+function recordFailure(name: string, cooldownMs: number): void {
+  const h = healthOf(name);
+  h.failures += 1;
+  h.consecutiveFails += 1;
+  if (h.consecutiveFails === 3) {
+    markFail(name, cooldownMs);
+  }
+}
+
+function healthScore(name: string): number {
+  const h = healthMap.get(name);
+  if (!h) return 0;
+  return h.consecutiveFails * 100_000 + (h.ewmaMs ?? 0);
+}
+
+function orderByHealth(chain: ProviderEntry[]): ProviderEntry[] {
+  if (chain.length < 2) return chain;
+  return [...chain].sort((a, b) => healthScore(a.name) - healthScore(b.name));
+}
+
+/** 健康度快照（观测/考卷用)：按 provider 名排序返回副本。 */
+export function getProviderHealth(): Array<{
+  name: string;
+  ewmaMs: number | null;
+  consecutiveFails: number;
+  successes: number;
+  failures: number;
+}> {
+  return [...healthMap.entries()]
+    .map(([name, h]) => ({ name, ...h }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** 测试隔离：清空健康记分（不触碰 llmGuard 冷却态，调用方另行 markOk）。 */
+export function __resetProviderHealthForTest(): void {
+  healthMap.clear();
+}
+
 export interface ChatOutcome {
   status: number;
   /** 缓存命中时直接回放整段 SSE；否则为 undefined（走 stream）。 */
@@ -91,7 +162,7 @@ export async function streamChat(messages: unknown[]): Promise<ChatOutcome> {
     return { status: 200, sse: cached, provider: "cache" };
   }
 
-  const chain = activeProviders("chat").filter((p) => !isCooling(p.name));
+  const chain = orderByHealth(activeProviders("chat").filter((p) => !isCooling(p.name)));
   let lastDetail = "no providers";
   for (const provider of chain) {
     const upstreamRes = await upstream(provider, "chat", messages);
@@ -151,7 +222,7 @@ export async function jsonChat(messages: unknown[]): Promise<JsonOutcome> {
     }
   }
 
-  const chain = activeProviders("voice-intent").filter((p) => !isCooling(p.name));
+  const chain = orderByHealth(activeProviders("voice-intent").filter((p) => !isCooling(p.name)));
   let lastDetail = "no providers";
   for (const provider of chain) {
     const upstreamRes = await upstream(provider, "voice-intent", messages);
@@ -232,6 +303,8 @@ export interface TextOutcome {
   /** 命中 provider 名；全灭（含缓存外的 mock 兜底决策点）为 undefined。 */
   provider?: string;
   detail?: string;
+  /** 命中上游的本跳耗时（健康记分同源）。 */
+  latencyMs?: number;
 }
 
 /**
@@ -255,7 +328,7 @@ export async function completeText(
   const budget = opts.timeoutMs ?? 8000;
   const deadline = Date.now() + budget;
   const chain = rotateStart(
-    activeProviders(opts.task).filter((p) => !isCooling(p.name)),
+    orderByHealth(activeProviders(opts.task).filter((p) => !isCooling(p.name))),
     opts.task
   );
   let lastDetail = "no providers";
@@ -267,6 +340,7 @@ export async function completeText(
       lastDetail = `${provider.name}: budget exhausted before attempt`;
       break;
     }
+    const attemptStart = Date.now();
     const res = await upstream(
       provider,
       opts.task,
@@ -275,10 +349,12 @@ export async function completeText(
       { temperature: opts.temperature, maxTokens: opts.maxTokens }
     );
     if (!res) {
+      recordFailure(provider.name, provider.cooldownMs);
       lastDetail = `${provider.name}: network error`;
       continue;
     }
     if (!res.ok) {
+      recordFailure(provider.name, provider.cooldownMs);
       const text = await res.text().catch(() => "");
       lastDetail = `${provider.name} ${res.status}: ${text.slice(0, 200)}`;
       continue;
@@ -290,14 +366,18 @@ export async function completeText(
       };
       content = data.choices?.[0]?.message?.content ?? "";
     } catch (err) {
+      recordFailure(provider.name, provider.cooldownMs);
       lastDetail = `${provider.name}: bad body ${err instanceof Error ? err.message : err}`;
       continue;
     }
     if (!content) {
+      recordFailure(provider.name, provider.cooldownMs);
       lastDetail = `${provider.name}: empty content`;
       continue;
     }
-    return { ok: true, content, provider: provider.name };
+    const latencyMs = Date.now() - attemptStart;
+    recordSuccess(provider.name, latencyMs);
+    return { ok: true, content, provider: provider.name, latencyMs };
   }
   return { ok: false, content: "", provider: lastProvider, detail: lastDetail };
 }

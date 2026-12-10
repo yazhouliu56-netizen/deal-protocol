@@ -33,19 +33,19 @@ function withEnv(env: Array<[string, string | undefined]>, fn: () => void) {
   }
 }
 
-test("allProviders declares the nine rows (groq removed; +gemini-lite decompose-only 2026-09-06; openrouter×3 free rotation 2026-09-07)", () => {
+test("allProviders declares the ten rows (groq removed; +gemini-lite decompose 2026-09-06; openrouter×3 free rotation 2026-09-07; +gemini-heavy chat/judge 3A)", () => {
   assert.deepEqual(
     allProviders().map((p) => p.name).sort(),
-    ["deepseek", "gemini", "gemini-lite", "kimi", "openrouter-cohere", "openrouter-lfm", "openrouter-nemotron", "qwen", "zhipu"]
+    ["deepseek", "gemini", "gemini-heavy", "gemini-lite", "kimi", "openrouter-cohere", "openrouter-lfm", "openrouter-nemotron", "qwen", "zhipu"]
   );
 });
 
-test("chat ordering: gemini 0 < zhipu 1 < qwen 2 < deepseek 4 < kimi 5 < openrouter×3 99 (rank order)", () => {
+test("chat ordering: gemini 0 = gemini-heavy 0 < zhipu 1 < qwen 2 < deepseek 4 < kimi 5 < openrouter×3 99 (rank order)", () => {
   const names = allProviders()
     .filter((p) => p.tasks.includes("chat"))
     .sort((a, b) => (a.ordering.chat ?? 99) - (b.ordering.chat ?? 99))
     .map((p) => p.name);
-  assert.deepEqual(names, ["gemini", "zhipu", "qwen", "deepseek", "kimi", "openrouter-cohere", "openrouter-nemotron", "openrouter-lfm"]);
+  assert.deepEqual(names, ["gemini", "gemini-heavy", "zhipu", "qwen", "deepseek", "kimi", "openrouter-cohere", "openrouter-nemotron", "openrouter-lfm"]);
 });
 
 test("voice-intent ordering: zhipu first, openrouter last", () => {
@@ -83,6 +83,7 @@ test("activeProviders order follows per-task ordering", () => {
     () => {
       assert.deepEqual(activeProviders("chat").map((p) => p.name), [
         "gemini",
+        "gemini-heavy",
         "zhipu",
         "qwen",
         "deepseek",
@@ -94,6 +95,7 @@ test("activeProviders order follows per-task ordering", () => {
       assert.deepEqual(activeProviders("voice-intent").map((p) => p.name), [
         "zhipu",
         "gemini",
+        "gemini-lite",
         "openrouter-cohere",
         "openrouter-nemotron",
         "openrouter-lfm",
