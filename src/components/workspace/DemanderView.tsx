@@ -1,0 +1,361 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { useSession } from "@/components/SessionProvider";
+import { getBrowserSupabase } from "@/lib/supabase-browser";
+import { DEMAND_STATUS_LABELS, FUND_STATUS_LABELS } from "./status-labels";
+
+interface TemplateRow {
+  ammo_id: string;
+  category: string;
+  version: string | null;
+}
+interface DemandRow {
+  id: string;
+  protocol_id: string | null;
+  title: string;
+  status: string;
+  price: number | null;
+  budget: number | null;
+  matched_provider_id: string | null;
+  timeslot_start: string | null;
+  created_at: string;
+}
+interface StageDraft {
+  title: string;
+  weightPct: number;
+  acceptance: string;
+}
+
+const inputCls =
+  "w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none";
+const labelCls = "block text-sm font-medium text-slate-700";
+const primaryBtn =
+  "rounded-full bg-blue-600 px-5 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50";
+
+export default function DemanderView() {
+  const { user } = useSession();
+  const [templates, setTemplates] = useState<TemplateRow[]>([]);
+  const [sentence, setSentence] = useState("");
+  const [genBusy, setGenBusy] = useState(false);
+  const [genMsg, setGenMsg] = useState("");
+  const [ammoId, setAmmoId] = useState("");
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const [budget, setBudget] = useState("");
+  const [startsAt, setStartsAt] = useState("");
+  const [notesText, setNotesText] = useState("");
+  const [stageMode, setStageMode] = useState<"single" | "multi">("single");
+  const [stages, setStages] = useState<StageDraft[]>([
+    { title: "上门服务", weightPct: 40, acceptance: "到场并完成约定服务" },
+    { title: "完工交付", weightPct: 60, acceptance: "拍照验收通过" },
+  ]);
+  const [planBusy, setPlanBusy] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [feedback, setFeedback] = useState("");
+  const [demands, setDemands] = useState<DemandRow[]>([]);
+  const [contractByDemand, setContractByDemand] = useState<Record<string, { id: string; fund_status: string }>>({});
+  const [providerNames, setProviderNames] = useState<Record<string, string>>({});
+
+  const loadTemplates = useCallback(async () => {
+    const sb = getBrowserSupabase();
+    if (!sb) return;
+    const { data } = await sb
+      .from("ammo_templates")
+      .select("ammo_id, category, version")
+      .eq("enabled", true)
+      .order("category", { ascending: true });
+    if (data) setTemplates(data as TemplateRow[]);
+  }, []);
+
+  const loadDemands = useCallback(async () => {
+    const sb = getBrowserSupabase();
+    if (!sb || !user) return;
+    const { data } = await sb
+      .from("demands")
+      .select("id, protocol_id, title, status, price, budget, matched_provider_id, timeslot_start, created_at")
+      .eq("demander_id", user.id)
+      .order("created_at", { ascending: false })
+      .limit(20);
+    const rows = (data ?? []) as DemandRow[];
+    setDemands(rows);
+    if (rows.length > 0) {
+      const ids = rows.map((r) => r.id);
+      const { data: contracts } = await sb
+        .from("contracts")
+        .select("id, demand_id, fund_status")
+        .in("demand_id", ids)
+        .order("created_at", { ascending: false });
+      const map: Record<string, { id: string; fund_status: string }> = {};
+      for (const c of (contracts ?? []) as Array<{ id: string; demand_id: string; fund_status: string }>) {
+        if (!map[c.demand_id]) map[c.demand_id] = { id: c.id, fund_status: c.fund_status };
+      }
+      setContractByDemand(map);
+      const pids = [...new Set(rows.map((r) => r.matched_provider_id).filter(Boolean))] as string[];
+      if (pids.length > 0) {
+        const { data: profs } = await sb.from("profiles").select("id, name").in("id", pids);
+        const names: Record<string, string> = {};
+        for (const p of (profs ?? []) as Array<{ id: string; name: string }>) names[p.id] = p.name;
+        setProviderNames(names);
+      }
+    }
+  }, [user]);
+
+  useEffect(() => {
+    void (async () => {
+      await loadTemplates();
+      await loadDemands();
+    })();
+  }, [loadTemplates, loadDemands]);
+
+  const selectedTemplate = templates.find((t) => t.ammo_id === ammoId);
+
+  const generateTemplate = async () => {
+    if (!sentence.trim()) return;
+    setGenBusy(true);
+    setGenMsg("");
+    try {
+      const res = await fetch("/api/growth/ammo", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ sentence: sentence.trim() }),
+      });
+      const j = (await res.json().catch(() => ({}))) as { ok?: boolean; ammoId?: string; errors?: string[] };
+      if (!res.ok || !j.ok) {
+        setGenMsg(`模板生成没有成功：${j.errors?.join("；") || "请换种说法再试"}`);
+        return;
+      }
+      await loadTemplates();
+      if (j.ammoId) setAmmoId(j.ammoId);
+      setGenMsg("新行业模板已生成并保存到数据库，可直接在下方选用发布。");
+    } catch {
+      setGenMsg("模板生成请求失败，请稍后再试。");
+    } finally {
+      setGenBusy(false);
+    }
+  };
+
+  const requestStagePlan = async () => {
+    setPlanBusy(true);
+    setFeedback("");
+    try {
+      const res = await fetch("/api/demands/stage-plan", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          category: selectedTemplate?.category ?? "综合服务",
+          description: description || title,
+          amount: Number(budget) || undefined,
+        }),
+      });
+      const j = (await res.json().catch(() => ({}))) as {
+        plan?: StageDraft[];
+        source?: string;
+      };
+      if (!res.ok || !Array.isArray(j.plan)) {
+        setFeedback("阶段拆分没有成功，已为你备好可手改的两期模板。");
+        setStageMode("multi");
+        return;
+      }
+      setStages(j.plan.map((s) => ({ title: s.title, weightPct: s.weightPct, acceptance: s.acceptance })));
+      setStageMode("multi");
+      setFeedback(`AI 已按描述拆好 ${j.plan.length} 期（来源：${j.source === "llm" ? "AI 拆分" : "规则兜底"}），可增减调整，权重合计须等于 100。`);
+    } catch {
+      setFeedback("阶段拆分请求失败，已为你备好可手改的两期模板。");
+      setStageMode("multi");
+    } finally {
+      setPlanBusy(false);
+    }
+  };
+
+  const weightSum = stages.reduce((s, x) => s + (Number(x.weightPct) || 0), 0);
+
+  const submitDemand = async () => {
+    setFeedback("");
+    if (!title.trim()) { setFeedback("请填写需求标题。"); return; }
+    if (!budget || !(Number(budget) > 0)) { setFeedback("请填写正确的预算金额（元）。"); return; }
+    if (stageMode === "multi" && weightSum !== 100) {
+      setFeedback(`分期权重合计是 ${weightSum}，必须等于 100 才能发布。`);
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const notes = notesText.split("\n").map((s) => s.trim()).filter(Boolean);
+      const res = await fetch("/api/demands", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          title: title.trim(),
+          description: description.trim() || title.trim(),
+          budget: Number(budget),
+          category: selectedTemplate?.category ?? "综合服务",
+          ...(ammoId ? { ammoId } : {}),
+          ...(notes.length ? { bizParams: { notes } } : {}),
+          ...(startsAt ? { startsAt: new Date(startsAt).toISOString() } : {}),
+          ...(stageMode === "multi" ? { stages } : {}),
+        }),
+      });
+      const j = (await res.json().catch(() => ({}))) as { error?: string; message?: string; reason?: string };
+      if (!res.ok) {
+        setFeedback(`发布失败：${j.reason || j.message || j.error || "请稍后重试"}`);
+        return;
+      }
+      setFeedback("发布成功！系统已开始为你匹配服务方，匹配到人后会第一时间通知对方，并在这里显示接单人。");
+      setTitle(""); setDescription(""); setBudget(""); setStartsAt(""); setNotesText("");
+      await loadDemands();
+    } catch {
+      setFeedback("发布请求失败，请检查网络后重试。");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const cancelDemand = async (d: DemandRow) => {
+    if (!window.confirm(`确定取消「${d.title}」吗？取消后按平台统一规则处理费用归属。`)) return;
+    try {
+      const res = await fetch(`/api/demands/${d.id}/cancel`, { method: "POST" });
+      const j = (await res.json().catch(() => ({}))) as { error?: string; message?: string; compensation?: number };
+      if (!res.ok) {
+        window.alert(`取消失败：${j.message || j.error || "当前状态不可取消"}`);
+        return;
+      }
+      await loadDemands();
+    } catch {
+      window.alert("取消请求失败，请稍后重试。");
+    }
+  };
+
+  const canCancel = (s: string) =>
+    ["OPEN", "BOOKED", "ASSIGNED", "DEPARTED", "ARRIVED"].includes(s);
+
+  return (
+    <div className="space-y-8">
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <h2 className="text-lg font-bold text-slate-900">发布新需求</h2>
+        <p className="mt-1 text-sm text-slate-500">选模板（或一句话生成新模板）→ 填预算与时间 → 系统自动匹配服务方并通知到对方铃铛。</p>
+
+        <div className="mt-4 rounded-xl bg-slate-50 p-3">
+          <label className={labelCls} htmlFor="ws-sentence">一句话生成新行业模板（可选）</label>
+          <div className="mt-1 flex gap-2">
+            <input
+              id="ws-sentence"
+              className={inputCls}
+              placeholder="例如：周六上门维修空调，预算 150"
+              value={sentence}
+              onChange={(e) => setSentence(e.target.value)}
+            />
+            <button onClick={() => void generateTemplate()} disabled={genBusy || !sentence.trim()} className="shrink-0 rounded-lg bg-emerald-600 px-4 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-50">
+              {genBusy ? "生成中…" : "生成并保存模板"}
+            </button>
+          </div>
+          {genMsg && <p className="mt-2 text-sm text-slate-600">{genMsg}</p>}
+        </div>
+
+        <div className="mt-4 grid gap-4 sm:grid-cols-2">
+          <div>
+            <label className={labelCls} htmlFor="ws-template">行业模板（已落库）</label>
+            <select id="ws-template" className={inputCls} value={ammoId} onChange={(e) => setAmmoId(e.target.value)}>
+              <option value="">不选模板（纯文本发布）</option>
+              {templates.map((t) => (
+                <option key={t.ammo_id} value={t.ammo_id}>
+                  {t.category}（{t.ammo_id}）
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className={labelCls} htmlFor="ws-budget">预算金额（元，必填）</label>
+            <input id="ws-budget" type="number" min="1" className={inputCls} placeholder="200" value={budget} onChange={(e) => setBudget(e.target.value)} />
+          </div>
+          <div>
+            <label className={labelCls} htmlFor="ws-title">需求标题（必填）</label>
+            <input id="ws-title" className={inputCls} placeholder="厨房深度保洁" value={title} onChange={(e) => setTitle(e.target.value)} />
+          </div>
+          <div>
+            <label className={labelCls} htmlFor="ws-startsat">约定开始时间（可填，预约单）</label>
+            <input id="ws-startsat" type="datetime-local" className={inputCls} value={startsAt} onChange={(e) => setStartsAt(e.target.value)} />
+          </div>
+        </div>
+        <div className="mt-4">
+          <label className={labelCls} htmlFor="ws-desc">需求描述</label>
+          <textarea id="ws-desc" rows={3} className={inputCls} placeholder="把要做的事、地点、注意事项说清楚，服务方接单时 AI 会据此生成协议" value={description} onChange={(e) => setDescription(e.target.value)} />
+        </div>
+        <div className="mt-4">
+          <label className={labelCls} htmlFor="ws-notes">补充约定（每行一条，随单落库并写入智能协议）</label>
+          <textarea id="ws-notes" rows={2} className={inputCls} placeholder={"自带工具\n周六上午到场"} value={notesText} onChange={(e) => setNotesText(e.target.value)} />
+        </div>
+
+        <div className="mt-4">
+          <span className={labelCls}>验收分期</span>
+          <div className="mt-1 flex flex-wrap gap-2">
+            <button onClick={() => setStageMode("single")} className={`rounded-full px-4 py-1.5 text-sm ${stageMode === "single" ? "bg-blue-600 text-white" : "border border-slate-300 bg-white"}`}>
+              1 期整单交付
+            </button>
+            <button onClick={() => setStageMode("multi")} className={`rounded-full px-4 py-1.5 text-sm ${stageMode === "multi" ? "bg-blue-600 text-white" : "border border-slate-300 bg-white"}`}>
+              多期分段验收
+            </button>
+            <button onClick={() => void requestStagePlan()} disabled={planBusy} className="rounded-full border border-emerald-600 px-4 py-1.5 text-sm text-emerald-700 hover:bg-emerald-50 disabled:opacity-50">
+              {planBusy ? "AI 拆分中…" : "AI 帮我拆分阶段"}
+            </button>
+          </div>
+          {stageMode === "multi" && (
+            <div className="mt-3 space-y-2">
+              {stages.map((s, i) => (
+                <div key={i} className="grid gap-2 sm:grid-cols-[1fr_90px_1.4fr_auto]">
+                  <input className={inputCls} value={s.title} placeholder="阶段名" onChange={(e) => setStages((prev) => prev.map((x, xi) => (xi === i ? { ...x, title: e.target.value } : x)))} />
+                  <input className={inputCls} type="number" min="1" max="99" value={s.weightPct} placeholder="权重%" onChange={(e) => setStages((prev) => prev.map((x, xi) => (xi === i ? { ...x, weightPct: Number(e.target.value) } : x)))} />
+                  <input className={inputCls} value={s.acceptance} placeholder="验收标准" onChange={(e) => setStages((prev) => prev.map((x, xi) => (xi === i ? { ...x, acceptance: e.target.value } : x)))} />
+                  <button className="rounded-lg border border-slate-300 px-3 text-sm text-slate-600 hover:bg-slate-50" onClick={() => setStages((prev) => prev.filter((_, xi) => xi !== i))}>删除</button>
+                </div>
+              ))}
+              <div className="flex items-center gap-3">
+                <button className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm" onClick={() => setStages((prev) => [...prev, { title: "", weightPct: 0, acceptance: "" }])}>+ 加一期</button>
+                <span className={`text-sm ${weightSum === 100 ? "text-emerald-700" : "text-red-600"}`}>权重合计 {weightSum}%（须等于 100）</span>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {feedback && <p className="mt-4 rounded-lg bg-blue-50 px-4 py-3 text-sm text-blue-900">{feedback}</p>}
+        <button onClick={() => void submitDemand()} disabled={submitting} className={`${primaryBtn} mt-4`}>
+          {submitting ? "发布中…" : "发布需求并开始匹配"}
+        </button>
+      </section>
+
+      <section>
+        <h2 className="text-lg font-bold text-slate-900">我发布的需求</h2>
+        {demands.length === 0 && <p className="mt-2 text-sm text-slate-500">还没有发布过需求，先在上方发一单试试。</p>}
+        <div className="mt-3 space-y-3">
+          {demands.map((d) => {
+            const contract = contractByDemand[d.id];
+            return (
+              <div key={d.id} className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+                <div className="min-w-0 flex-1">
+                  <div className="truncate font-medium text-slate-900">{d.title}</div>
+                  <div className="mt-0.5 text-xs text-slate-500">
+                    {DEMAND_STATUS_LABELS[d.status] ?? d.status}
+                    {d.price != null && <> · 预算 ¥{d.price}</>}
+                    {d.timeslot_start && <> · 预约 {new Date(d.timeslot_start).toLocaleString()}</>}
+                    {d.matched_provider_id && <> · 服务方：{providerNames[d.matched_provider_id] ?? "已接单师傅"}</>}
+                    {contract && <> · 合同：{FUND_STATUS_LABELS[contract.fund_status] ?? contract.fund_status}</>}
+                  </div>
+                </div>
+                {contract && (
+                  <Link href={`/workspace/contracts/${contract.id}`} className="rounded-full bg-slate-900 px-4 py-1.5 text-sm font-medium text-white hover:bg-slate-700">
+                    查看智能协议
+                  </Link>
+                )}
+                {canCancel(d.status) && (
+                  <button onClick={() => void cancelDemand(d)} className="rounded-full border border-red-300 px-4 py-1.5 text-sm text-red-700 hover:bg-red-50">
+                    取消需求
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </section>
+    </div>
+  );
+}

@@ -1,0 +1,217 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useSession } from "@/components/SessionProvider";
+import { getBrowserSupabase } from "@/lib/supabase-browser";
+import { DEMAND_STATUS_LABELS, FUND_STATUS_LABELS, NEGOTIATION_LABELS } from "./status-labels";
+
+interface DemandRow {
+  id: string;
+  title: string;
+  description: string | null;
+  status: string;
+  price: number | null;
+  budget: number | null;
+  demander_id: string | null;
+  timeslot_start: string | null;
+  created_at: string;
+}
+interface ContractRow {
+  id: string;
+  demand_id: string | null;
+  customer_id: string | null;
+  provider_id: string | null;
+  fund_status: string | null;
+  negotiation_status: string | null;
+  negotiation_round: number | null;
+  modified_by: string | null;
+  amount: number | null;
+  created_at: string;
+}
+
+export default function ProviderView() {
+  const router = useRouter();
+  const { user } = useSession();
+  const [hall, setHall] = useState<DemandRow[]>([]);
+  const [contracts, setContracts] = useState<ContractRow[]>([]);
+  const [matchNotes, setMatchNotes] = useState<Array<{ id: string; title: string; content: string }>>([]);
+  const [grabbingId, setGrabbingId] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState("");
+  const [needsSkills, setNeedsSkills] = useState(false);
+
+  const loadAll = useCallback(async () => {
+    const sb = getBrowserSupabase();
+    if (!sb || !user) return;
+    const [{ data: hallData }, { data: contractData }, { data: notes }] = await Promise.all([
+      sb
+        .from("demands")
+        .select("id, title, description, status, price, budget, demander_id, timeslot_start, created_at")
+        .in("status", ["OPEN", "BOOKED"])
+        .order("created_at", { ascending: false })
+        .limit(50),
+      sb
+        .from("contracts")
+        .select("id, demand_id, customer_id, provider_id, fund_status, negotiation_status, negotiation_round, modified_by, amount, created_at")
+        .or(`customer_id.eq.${user.id},provider_id.eq.${user.id}`)
+        .order("created_at", { ascending: false })
+        .limit(30),
+      sb
+        .from("notifications")
+        .select("id, title, content")
+        .eq("user_id", user.id)
+        .eq("type", "demand_match")
+        .order("created_at", { ascending: false })
+        .limit(5),
+    ]);
+    if (hallData) setHall(hallData as DemandRow[]);
+    if (contractData) setContracts(contractData as ContractRow[]);
+    if (notes) setMatchNotes(notes as Array<{ id: string; title: string; content: string }>);
+  }, [user]);
+
+  useEffect(() => {
+    void (async () => {
+      await loadAll();
+    })();
+  }, [loadAll]);
+
+  const grab = async (d: DemandRow) => {
+    setErrorMsg("");
+    setNeedsSkills(false);
+    setGrabbingId(d.id);
+    try {
+      const res = await fetch(`/api/demands/${d.id}/assign`, { method: "POST" });
+      const j = (await res.json().catch(() => ({}))) as {
+        contractId?: string;
+        code?: string;
+        reason?: string;
+        error?: string;
+        message?: string;
+      };
+      if (!res.ok) {
+        if (j.code === "SKILLS_CERT_REQUIRED") {
+          setNeedsSkills(true);
+          setErrorMsg("该技能被判定为高风险，需要先补充证照并通过门禁后才能接单。");
+        } else if (j.code === "SELF_GRAB_FORBIDDEN") {
+          setErrorMsg("这是您自己发布的单，不能自己接自己的单。");
+        } else {
+          setErrorMsg(j.reason || j.message || j.error || "接单失败，可能已被别人接走，请刷新大厅。");
+        }
+        await loadAll();
+        return;
+      }
+      if (j.contractId) {
+        router.push(`/workspace/contracts/${j.contractId}`);
+        return;
+      }
+      await loadAll();
+    } catch {
+      setErrorMsg("接单请求失败，请检查网络后重试。");
+    } finally {
+      setGrabbingId(null);
+    }
+  };
+
+  const todoLabel = (c: ContractRow): string => {
+    if (c.fund_status === "SETTLED") return "已结算（可互评）";
+    if (c.fund_status === "CANCELLED") return "已作废";
+    if (c.negotiation_status === "PENDING_COUNTERPARTY_CONFIRM") {
+      return c.modified_by === user?.id ? "已微调，等对方确认" : "等我确认微调";
+    }
+    if (c.fund_status === "HELD") return "履约进行中";
+    if (c.negotiation_status === "DRAFT") return "待确认并付款托管";
+    return FUND_STATUS_LABELS[c.fund_status ?? ""] ?? c.fund_status ?? "—";
+  };
+
+  return (
+    <div className="space-y-8">
+      {matchNotes.length > 0 && (
+        <section className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4">
+          <h2 className="text-sm font-bold text-emerald-900">最新匹配推送（真实通知）</h2>
+          <ul className="mt-2 space-y-1 text-sm text-emerald-800">
+            {matchNotes.map((n) => (
+              <li key={n.id}>• {n.title}：{n.content}</li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {errorMsg && (
+        <div className="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-800">
+          {errorMsg}
+          {needsSkills && (
+            <>
+              {" "}
+              <Link href="/workspace/skills" className="font-medium underline">
+                去我的技能档案补证照 →
+              </Link>
+            </>
+          )}
+        </div>
+      )}
+
+      <section>
+        <h2 className="text-lg font-bold text-slate-900">需求大厅（可接单）</h2>
+        <p className="mt-1 text-sm text-slate-500">点击接单后，系统会立即用 AI 生成《智能协议》并建正式合同，跳到协议详情页。</p>
+        {hall.length === 0 && <p className="mt-3 text-sm text-slate-500">大厅暂时没有开放中的需求，等别人发单后这里会出现。</p>}
+        <div className="mt-3 space-y-3">
+          {hall.map((d) => {
+            const mine = d.demander_id === user?.id;
+            return (
+              <div key={d.id} className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+                <div className="min-w-0 flex-1">
+                  <div className="truncate font-medium text-slate-900">{d.title}</div>
+                  <div className="mt-0.5 line-clamp-2 text-xs text-slate-500">{d.description ?? ""}</div>
+                  <div className="mt-1 text-xs text-slate-500">
+                    {DEMAND_STATUS_LABELS[d.status] ?? d.status}
+                    {d.price != null && <> · 预算 ¥{d.price}</>}
+                    {d.budget != null && <> · 报价 ¥{d.budget}</>}
+                    {d.timeslot_start && <> · 约定开始 {new Date(d.timeslot_start).toLocaleString()}</>}
+                  </div>
+                </div>
+                <button
+                  disabled={mine || grabbingId === d.id}
+                  onClick={() => void grab(d)}
+                  className="rounded-full bg-emerald-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {grabbingId === d.id ? "AI 正在生成智能协议…" : mine ? "不可接自己单" : "立即接单（AI 生成智能协议）"}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      <section>
+        <h2 className="text-lg font-bold text-slate-900">我参与的合同</h2>
+        {contracts.length === 0 && <p className="mt-2 text-sm text-slate-500">还没有参与任何合同，去大厅接一单试试。</p>}
+        <div className="mt-3 space-y-3">
+          {contracts.map((c) => (
+            <div key={c.id} className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+              <div className="min-w-0 flex-1">
+                <div className="text-sm font-medium text-slate-900">
+                  合同 ¥{c.amount ?? "—"}
+                  <span className="ml-2 rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">{todoLabel(c)}</span>
+                </div>
+                <div className="mt-0.5 text-xs text-slate-500">
+                  {FUND_STATUS_LABELS[c.fund_status ?? ""] ?? c.fund_status}
+                  {" · "}
+                  {NEGOTIATION_LABELS[c.negotiation_status ?? "NONE"] ?? c.negotiation_status}
+                  {" · "}
+                  {c.customer_id === user?.id ? "我是需求方" : "我是服务方"}
+                </div>
+              </div>
+              <Link
+                href={`/workspace/contracts/${c.id}`}
+                className="rounded-full bg-slate-900 px-4 py-1.5 text-sm font-medium text-white hover:bg-slate-700"
+              >
+                打开智能协议
+              </Link>
+            </div>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}

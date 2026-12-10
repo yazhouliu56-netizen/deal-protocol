@@ -1,0 +1,97 @@
+/**
+ * 工作台状态文案（3C）：英文枚举 → 人话标签集中收容，页面只消费不拼字符串。
+ */
+
+export const DEMAND_STATUS_LABELS: Record<string, string> = {
+  PENDING: "处理中",
+  OPEN: "大厅开放（待接单）",
+  BOOKED: "已预约（待接单）",
+  MATCHED: "已匹配（待确认）",
+  ASSIGNED: "已接单（待付款）",
+  DEPARTED: "服务方已出发",
+  ARRIVED: "服务方已到达",
+  STARTED: "服务进行中",
+  COMPLETED: "已完工（待验收）",
+  CANCELLED: "已取消",
+};
+
+export const FUND_STATUS_LABELS: Record<string, string> = {
+  PENDING: "待付款托管",
+  PENDING_HELD: "待付款托管",
+  HELD: "已托管（履约中）",
+  COMPLETED: "已完成（待结算）",
+  SATISFACTION_HELD: "满意度暂存（结算中）",
+  SETTLED: "已结算",
+  CANCELLED: "已作废",
+  DISPUTED: "争议中",
+};
+
+export const NEGOTIATION_LABELS: Record<string, string> = {
+  NONE: "未进入协商",
+  DRAFT: "草稿（尚未微调）",
+  PENDING_COUNTERPARTY_CONFIRM: "微调待对方确认",
+  LOCKED: "已锁定",
+  VOIDED: "已作废",
+};
+
+export const MILESTONE_LABELS: Record<string, string> = {
+  PENDING: "未开始",
+  HELD: "托管中",
+  SUBMITTED: "已交验（待放款）",
+  RELEASED: "已放款",
+  REFUNDED: "已退款",
+};
+
+export const RISK_LABELS: Record<string, string> = {
+  low: "低风险",
+  medium: "中风险",
+  high: "高风险（需证照）",
+};
+
+export function verificationLabel(status: string | null | undefined): string {
+  switch (status) {
+    case "approved":
+      return "已实名认证";
+    case "pending":
+      return "实名审核中";
+    case "rejected":
+      return "实名认证被拒";
+    default:
+      return "未实名认证";
+  }
+}
+
+/** 倒计时格式化：≤0 → 已超时；≥1天 → 天时分；否则 时:分:秒。 */
+export function formatCountdown(msLeft: number): string {
+  if (!Number.isFinite(msLeft) || msLeft <= 0) return "已超时";
+  const totalSec = Math.floor(msLeft / 1000);
+  const d = Math.floor(totalSec / 86400);
+  const h = Math.floor((totalSec % 86400) / 3600);
+  const mi = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  if (d > 0) return `${d}天 ${h}小时 ${mi}分`;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return h > 0 ? `${pad(h)}:${pad(mi)}:${pad(s)}` : `${pad(mi)}:${pad(s)}`;
+}
+
+/** 变更对比值格式化：对象（分期计划等）摘要化，标量直示。 */
+export function formatDiffValue(v: unknown): string {
+  if (v === null || v === undefined) return "（空）";
+  if (typeof v === "string") return v || "（空）";
+  if (typeof v === "number" || typeof v === "boolean") return String(v);
+  if (Array.isArray(v)) {
+    return v
+      .map((item) => {
+        if (item && typeof item === "object") {
+          const o = item as Record<string, unknown>;
+          const bits = [o.title, o.weightPct !== undefined ? `${o.weightPct}%` : null, o.amountYuan !== undefined ? `¥${o.amountYuan}` : null]
+            .filter(Boolean)
+            .join(" · ");
+          return bits || JSON.stringify(item);
+        }
+        return String(item);
+      })
+      .join("；");
+  }
+  return JSON.stringify(v);
+}

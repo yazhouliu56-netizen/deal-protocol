@@ -73,7 +73,7 @@ export const GET = withAuth(async (req, user) => {
 export const PATCH = withAuth(async (req, user) => {
   const svc = await getRouteClient()
   const body = await req.json();
-  const { name, phone, currentPassword, newPassword, bio, skills, service_areas, accepts_custom, vehicle } = body;
+  const { name, phone, currentPassword, newPassword, bio, skills, service_areas, accepts_custom, vehicle, certificateNote } = body;
 
   const updateData: Record<string, unknown> = {};
 
@@ -103,6 +103,18 @@ export const PATCH = withAuth(async (req, user) => {
       .map((s) => s.trim().slice(0, 30))
       .filter(Boolean)
       .slice(0, 20);
+  }
+  // 3C：资质登记（模拟补证）——追加进 verification_certificates 供 assign 高敏门禁放行核验。
+  if (typeof certificateNote === "string" && certificateNote.trim()) {
+    const { data: cur } = await svc
+      .from('profiles')
+      .select('verification_certificates')
+      .eq('id', user.id)
+      .maybeSingle();
+    const existing = (cur as { verification_certificates?: unknown } | null)?.verification_certificates;
+    const list = Array.isArray(existing) ? [...existing] : existing ? [existing] : [];
+    list.push({ note: certificateNote.trim().slice(0, 500), at: new Date().toISOString(), source: "manual-register" });
+    updateData.verification_certificates = list;
   }
 
   if (currentPassword && newPassword) {

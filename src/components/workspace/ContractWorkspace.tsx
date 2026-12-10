@@ -1,0 +1,701 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { useParams } from "next/navigation";
+import { useSession } from "@/components/SessionProvider";
+import { getBrowserSupabase } from "@/lib/supabase-browser";
+import {
+  DEMAND_STATUS_LABELS,
+  FUND_STATUS_LABELS,
+  MILESTONE_LABELS,
+  NEGOTIATION_LABELS,
+  formatCountdown,
+  formatDiffValue,
+} from "./status-labels";
+
+interface ContractRow {
+  id: string;
+  demand_id: string | null;
+  customer_id: string | null;
+  provider_id: string | null;
+  protocol_id: string | null;
+  ammo_id: string | null;
+  fund_status: string | null;
+  negotiation_status: string | null;
+  negotiation_round: number | null;
+  terms_diff: Array<{ field: string; label: string; before: unknown; after: unknown; changeType: string }> | null;
+  modify_reason: string | null;
+  modified_by: string | null;
+  amount: number | null;
+  terms: string | null;
+  contract_doc_markdown: string | null;
+  payment_deadline: string | null;
+}
+interface MilestoneRow {
+  id: string;
+  title: string;
+  amount: number;
+  step_number: number;
+  status: string;
+}
+interface ReviewRow {
+  id: string;
+  reviewer_id: string;
+  reviewee_id: string;
+  rating: number;
+  comment: string | null;
+  created_at: string;
+}
+interface SplitRow {
+  id: number;
+  receiver_type: string;
+  split_amount: number;
+  status: string | null;
+}
+interface TermsShape {
+  title?: string;
+  amountYuan?: number;
+  startsAt?: string | null;
+  stages?: Array<{ title: string; weightPct: number; acceptance: string; amountYuan?: number }>;
+  refundRules?: Array<Record<string, unknown>>;
+  evidence?: Array<{ type: string; label: string; required: boolean }>;
+  commission?: { platform: number; satisfactionHold?: number };
+  generatedBy?: string;
+  arbitrationAgreement?: boolean;
+}
+
+function esc(s: string): string {
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+/** 安全 Markdown 渲染：先全量转义，再只放行自生成标签（标题/粗体/列表/段落）——无 XSS 面。 */
+function renderMarkdownSafe(md: string): string {
+  const inline = (t: string) => esc(t).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+  let html = "";
+  let inList = false;
+  const closeList = () => {
+    if (inList) {
+      html += "</ul>";
+      inList = false;
+    }
+  };
+  for (const raw of md.split("\n")) {
+    const line = raw.trim();
+    if (!line) {
+      closeList();
+      continue;
+    }
+    if (line.startsWith("### ")) { closeList(); html += `<h3 class="mt-3 font-semibold">${inline(line.slice(4))}</h3>`; continue; }
+    if (line.startsWith("## ")) { closeList(); html += `<h2 class="mt-4 text-base font-bold">${inline(line.slice(3))}</h2>`; continue; }
+    if (line.startsWith("# ")) { closeList(); html += `<h1 class="text-lg font-bold">${inline(line.slice(2))}</h1>`; continue; }
+    if (line.startsWith("- ") || line.startsWith("* ") || /^\d+\.\s/.test(line)) {
+      if (!inList) { html += '<ul class="list-disc pl-5">'; inList = true; }
+      html += `<li>${inline(line.replace(/^(-|\*|\d+\.)\s/, ""))}</li>`;
+      continue;
+    }
+    closeList();
+    html += `<p class="mt-1">${inline(line)}</p>`;
+  }
+  closeList();
+  return html;
+}
+
+const inputCls =
+  "w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none";
+const primaryBtn =
+  "rounded-full bg-blue-600 px-5 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50";
+const ghostBtn =
+  "rounded-full border border-slate-300 bg-white px-4 py-1.5 text-sm text-slate-700 hover:bg-slate-100 disabled:opacity-50";
+
+export default function ContractWorkspace() {
+  const params = useParams();
+  const contractId = String(params?.id ?? "");
+  const { user } = useSession();
+  const [contract, setContract] = useState<ContractRow | null>(null);
+  const [demandStatus, setDemandStatus] = useState<string | null>(null);
+  const [demandTitle, setDemandTitle] = useState("");
+  const [milestones, setMilestones] = useState<MilestoneRow[]>([]);
+  const [reviews, setReviews] = useState<ReviewRow[]>([]);
+  const [splits, setSplits] = useState<SplitRow[]>([]);
+  const [names, setNames] = useState<Record<string, string>>({});
+  const [loading, setLoading] = useState(true);
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState("");
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [showNegotiate, setShowNegotiate] = useState(false);
+  const [negAmount, setNegAmount] = useState("");
+  const [negStartsAt, setNegStartsAt] = useState("");
+  const [negNotes, setNegNotes] = useState("");
+  const [negReason, setNegReason] = useState("");
+  const [negStages, setNegStages] = useState<Array<{ title: string; weightPct: number; acceptance: string }>>([]);
+  const [proof1, setProof1] = useState("");
+  const [proof2, setProof2] = useState("");
+  const [submitNotes, setSubmitNotes] = useState<Record<string, string>>({});
+  const [disputeReason, setDisputeReason] = useState("");
+  const [myRating, setMyRating] = useState(5);
+  const [myComment, setMyComment] = useState("");
+
+  const terms: TermsShape = useMemo(() => {
+    try {
+      return contract?.terms ? (JSON.parse(contract.terms) as TermsShape) : {};
+    } catch {
+      return {};
+    }
+  }, [contract]);
+
+  const loadAll = useCallback(async () => {
+    const sb = getBrowserSupabase();
+    if (!sb || !contractId) return;
+    const { data: c } = await sb.from("contracts").select("*").eq("id", contractId).maybeSingle();
+    if (!c) {
+      setErr("合同不存在或无权查看。");
+      setLoading(false);
+      return;
+    }
+    const crow = c as ContractRow;
+    setContract(crow);
+    if (crow.demand_id) {
+      const { data: d } = await sb
+        .from("demands")
+        .select("status, title")
+        .eq("id", crow.demand_id)
+        .maybeSingle();
+      if (d) {
+        setDemandStatus((d as { status: string }).status);
+        setDemandTitle((d as { title: string }).title);
+      }
+    }
+    const [{ data: ms }, { data: rev }, { data: sp }] = await Promise.all([
+      sb.from("milestone_schedules").select("id, title, amount, step_number, status").eq("contract_id", contractId).order("step_number", { ascending: true }),
+      sb.from("contract_reviews").select("id, reviewer_id, reviewee_id, rating, comment, created_at").eq("contract_id", contractId).order("created_at", { ascending: true }),
+      sb.from("split_records").select("id, receiver_type, split_amount, status").eq("order_no", contractId),
+    ]);
+    if (ms) setMilestones(ms as MilestoneRow[]);
+    if (rev) setReviews(rev as ReviewRow[]);
+    if (sp) setSplits(sp as SplitRow[]);
+    const pids = [crow.customer_id, crow.provider_id, crow.modified_by, ...(rev ?? []).map((r) => (r as ReviewRow).reviewer_id)]
+      .filter(Boolean) as string[];
+    if (pids.length > 0) {
+      const { data: profs } = await sb.from("profiles").select("id, name").in("id", [...new Set(pids)]);
+      const map: Record<string, string> = {};
+      for (const p of (profs ?? []) as Array<{ id: string; name: string }>) map[p.id] = p.name;
+      setNames(map);
+    }
+    setLoading(false);
+  }, [contractId]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      await loadAll();
+      if (cancelled) return;
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [loadAll]);
+
+  // 付款倒计时每秒跳动
+  useEffect(() => {
+    if (!contract || contract.fund_status !== "PENDING_HELD" || !contract.payment_deadline) return;
+    const t = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [contract?.fund_status, contract?.payment_deadline, contract]);
+
+  const isCustomer = !!user && contract?.customer_id === user.id;
+  const isProvider = !!user && contract?.provider_id === user.id;
+  const isParty = isCustomer || isProvider;
+  const isDev = process.env.NODE_ENV !== "production";
+  const deadlineMs = contract?.payment_deadline ? Date.parse(contract.payment_deadline) : null;
+
+  const act = async (label: string, fn: () => Promise<{ ok: boolean; msg: string }>) => {
+    setBusy(label);
+    setErr("");
+    try {
+      const r = await fn();
+      if (!r.ok) setErr(r.msg);
+    } catch {
+      setErr("请求失败，请稍后再试。");
+    } finally {
+      setBusy("");
+      await loadAll();
+    }
+  };
+
+  const postJson = async (path: string, body: unknown, method: string = "POST") => {
+    const res = await fetch(path, {
+      method,
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const j = (await res.json().catch(() => ({}))) as { error?: string; message?: string; reason?: string; detail?: string };
+    return { ok: res.ok, status: res.status, json: j };
+  };
+
+  const openNegotiate = () => {
+    setNegAmount(String(terms.amountYuan ?? contract?.amount ?? ""));
+    setNegStartsAt("");
+    setNegNotes("");
+    setNegReason("");
+    setNegStages(
+      (terms.stages ?? []).map((s) => ({ title: s.title, weightPct: s.weightPct, acceptance: s.acceptance })),
+    );
+    setShowNegotiate(true);
+  };
+
+  const submitNegotiate = () =>
+    act("negotiate", async () => {
+      const body: Record<string, unknown> = { reason: negReason || undefined };
+      if (negAmount) body.amount = Number(negAmount);
+      if (negStartsAt) body.startsAt = new Date(negStartsAt).toISOString();
+      if (negNotes) body.customNotes = negNotes;
+      const sum = negStages.reduce((s, x) => s + (Number(x.weightPct) || 0), 0);
+      if (negStages.length > 0 && sum !== 100) return { ok: false, msg: `分期权重合计是 ${sum}，须等于 100。` };
+      if (negStages.length > 0) body.stages = negStages;
+      const r = await postJson(`/api/contracts/${contractId}/negotiate`, body);
+      setShowNegotiate(false);
+      return r.ok ? { ok: true, msg: "" } : { ok: false, msg: `微调失败：${r.json.reason || r.json.message || r.json.error || `状态码 ${r.status}`}` };
+    });
+
+  const doConfirm = (action: "confirm" | "reject") =>
+    act(action, async () => {
+      const r = await postJson(`/api/contracts/${contractId}/confirm`, { action });
+      return r.ok
+        ? { ok: true, msg: "" }
+        : { ok: false, msg: `操作失败：${r.json.message || r.json.error || `状态码 ${r.status}`}` };
+    });
+
+  const doPay = () =>
+    act("pay", async () => {
+      const r = await postJson("/api/payment/create", { contractId, channel: "mock" });
+      return r.ok
+        ? { ok: true, msg: "" }
+        : { ok: false, msg: `付款失败：${r.json.message || r.json.error || `状态码 ${r.status}`}` };
+    });
+
+  const doDevExpire = () =>
+    act("dev-expire", async () => {
+      const r = await postJson(`/api/contracts/${contractId}/dev-expire`, {});
+      return r.ok
+        ? { ok: true, msg: "" }
+        : { ok: false, msg: `测试过期失败：${r.json.message || r.json.error || `状态码 ${r.status}`}` };
+    });
+
+  const advance = (nextStatus: string) =>
+    act(`advance-${nextStatus}`, async () => {
+      if (!contract?.demand_id) return { ok: false, msg: "合同未关联需求。" };
+      const body: Record<string, unknown> = { nextStatus };
+      if (nextStatus === "COMPLETED") {
+        const imgs = [proof1.trim(), proof2.trim()].filter(Boolean);
+        if (imgs.length < 2) return { ok: false, msg: "完工需要填写至少 2 条凭证（照片链接或说明）。" };
+        body.imageUrls = imgs;
+      }
+      const r = await postJson(`/api/demands/${contract.demand_id}/status`, body, "PATCH");
+      return r.ok
+        ? { ok: true, msg: "" }
+        : { ok: false, msg: `推进失败：${r.json.message || r.json.error || `状态码 ${r.status}`}` };
+    });
+
+  const submitMilestone = (row: MilestoneRow) =>
+    act(`submit-${row.id}`, async () => {
+      const note = (submitNotes[row.id] ?? "").trim();
+      if (note) {
+        // 交付说明先存证（upload-proof 只存摘要），失败不阻断交验
+        await fetch("/api/provider/upload-proof", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ contractId, imageData: note, description: `第${row.step_number}期交付：${row.title}` }),
+        }).catch(() => {});
+      }
+      const r = await postJson(`/api/milestones/${row.id}/submit`, {});
+      return r.ok ? { ok: true, msg: "" } : { ok: false, msg: `交验失败：${r.json.message || r.json.error || `状态码 ${r.status}`}` };
+    });
+
+  const releaseMilestone = (row: MilestoneRow) =>
+    act(`release-${row.id}`, async () => {
+      const r = await postJson(`/api/milestones/${row.id}/release`, {});
+      return r.ok ? { ok: true, msg: "" } : { ok: false, msg: `放款失败：${r.json.message || r.json.error || `状态码 ${r.status}`}` };
+    });
+
+  const cancelDemand = () =>
+    act("cancel-demand", async () => {
+      if (!contract?.demand_id) return { ok: false, msg: "合同未关联需求。" };
+      if (!window.confirm("确定按统一规则取消本需求吗？")) return { ok: false, msg: "" };
+      const r = await postJson(`/api/demands/${contract.demand_id}/cancel`, {});
+      return r.ok
+        ? { ok: true, msg: "" }
+        : { ok: false, msg: `取消失败：${r.json.message || r.json.error || `状态码 ${r.status}`}` };
+    });
+
+  const openDispute = () =>
+    act("dispute", async () => {
+      const r = await postJson(`/api/orders/${contractId}`, {
+        action: "open_dispute",
+        reason: disputeReason || "履约争议（工作台发起）",
+        role: isCustomer ? "CUSTOMER" : "PROVIDER",
+      }, "PATCH");
+      return r.ok
+        ? { ok: true, msg: "" }
+        : { ok: false, msg: `发起争议失败：${r.json.message || r.json.error || r.json.detail || `状态码 ${r.status}`}` };
+    });
+
+  const submitReview = () =>
+    act("review", async () => {
+      const r = await postJson(`/api/contracts/${contractId}/review`, { rating: myRating, comment: myComment || undefined });
+      return r.ok
+        ? { ok: true, msg: "" }
+        : { ok: false, msg: `评价失败：${r.json.message || r.json.error || `状态码 ${r.status}`}` };
+    });
+
+  if (loading) return <p className="py-16 text-center text-slate-500">正在打开智能协议…</p>;
+  if (!contract) {
+    return (
+      <div className="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-800">{err || "合同不存在。"}</div>
+    );
+  }
+
+  const fund = contract.fund_status ?? "";
+  const neg = contract.negotiation_status ?? "NONE";
+  const diffs = contract.terms_diff ?? [];
+  const myReview = user ? reviews.find((r) => r.reviewer_id === user.id) : undefined;
+  const nextAdvance: Record<string, string> = {
+    ASSIGNED: "DEPARTED",
+    DEPARTED: "ARRIVED",
+    ARRIVED: "STARTED",
+    STARTED: "COMPLETED",
+  };
+  const advanceLabel: Record<string, string> = {
+    DEPARTED: "我已出发",
+    ARRIVED: "我已到达现场",
+    STARTED: "开始服务",
+    COMPLETED: "申报完工",
+  };
+  const nextStatus = demandStatus ? nextAdvance[demandStatus] : undefined;
+
+  return (
+    <div className="space-y-6">
+      <Link href="/workspace" className="text-sm text-blue-700 hover:underline">← 返回工作台</Link>
+
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <div className="flex flex-wrap items-start gap-3">
+          <div className="min-w-0 flex-1">
+            <h1 className="text-xl font-bold text-slate-900">{terms.title || demandTitle || "服务订单"}</h1>
+            <p className="mt-1 text-sm text-slate-500">
+              合同金额 <span className="font-bold text-slate-900">¥{terms.amountYuan ?? contract.amount ?? "—"}</span>
+              {" · "}
+              {FUND_STATUS_LABELS[fund] ?? fund}
+              {" · "}
+              {NEGOTIATION_LABELS[neg] ?? neg}
+              {demandStatus && <> · 需求状态：{DEMAND_STATUS_LABELS[demandStatus] ?? demandStatus}</>}
+            </p>
+            <p className="mt-1 text-xs text-slate-500">
+              需求方：{names[contract.customer_id ?? ""] ?? "—"} · 服务方：{names[contract.provider_id ?? ""] ?? "—"}
+            </p>
+          </div>
+          <span className="rounded-full bg-violet-100 px-3 py-1 text-xs font-medium text-violet-800">
+            {terms.generatedBy === "llm" ? "🤖 AI 智能协议引擎即时生成" : "📋 结构化协议合成兜底"}
+          </span>
+        </div>
+
+        {fund === "PENDING_HELD" && deadlineMs && (
+          <div className="mt-4 flex flex-wrap items-center gap-3 rounded-xl bg-amber-50 px-4 py-3">
+            <span className="text-sm text-amber-900">付款倒计时</span>
+            <span className={`font-mono text-xl font-bold ${deadlineMs - nowMs <= 0 ? "text-red-700" : "text-amber-900"}`}>
+              {formatCountdown(deadlineMs - nowMs)}
+            </span>
+            <span className="text-xs text-amber-800">超时未付款将自动作废合同，并把需求释放回大厅。</span>
+            {isDev && isParty && (
+              <button onClick={() => void doDevExpire()} disabled={busy === "dev-expire"} className="ml-auto rounded-full border border-amber-500 px-3 py-1 text-xs text-amber-800 hover:bg-amber-100 disabled:opacity-50">
+                [本地测试：模拟倒计时立即过期]
+              </button>
+            )}
+          </div>
+        )}
+
+        {err && <p className="mt-3 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-800">{err}</p>}
+        {!isParty && user && (
+          <p className="mt-3 rounded-lg bg-slate-50 px-4 py-3 text-sm text-slate-600">您是旁观者，仅可查看协议内容，操作按钮不对您开放。</p>
+        )}
+      </section>
+
+      {diffs.length > 0 && (
+        <section className="rounded-2xl border-2 border-red-300 bg-red-50 p-5">
+          <h2 className="font-bold text-red-900">⚠️ 协议微调变更对比（限 1 次机会）</h2>
+          <p className="mt-1 text-sm text-red-800">
+            发起方：{contract.modified_by ? (names[contract.modified_by] ?? "对方") : "—"}
+            {contract.modify_reason ? ` · 理由：${contract.modify_reason}` : ""}
+          </p>
+          <ul className="mt-3 space-y-2">
+            {diffs.map((d, i) => (
+              <li key={i} className="flex flex-wrap items-center gap-2 rounded-lg bg-white px-3 py-2 text-sm">
+                <span className="font-medium text-slate-800">{d.label}：</span>
+                <span className="rounded bg-red-100 px-2 py-0.5 text-red-800 line-through">{formatDiffValue(d.before)}</span>
+                <span aria-hidden>→</span>
+                <span className="rounded bg-emerald-100 px-2 py-0.5 font-bold text-emerald-900">{formatDiffValue(d.after)}</span>
+                <span className="rounded-full bg-emerald-600 px-2 py-0.5 text-[11px] font-bold text-white">[已修改]</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      <section className="grid gap-6 lg:grid-cols-2">
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <h2 className="font-bold text-slate-900">条款摘要</h2>
+          <h3 className="mt-3 text-sm font-semibold text-slate-700">分期验收计划</h3>
+          <ol className="mt-1 list-decimal space-y-1 pl-5 text-sm text-slate-700">
+            {(terms.stages ?? []).map((s, i) => (
+              <li key={i}>{s.title}：¥{s.amountYuan ?? "—"}（验收：{s.acceptance}）</li>
+            ))}
+            {(terms.stages ?? []).length === 0 && <li>按订单整体验收</li>}
+          </ol>
+          <h3 className="mt-4 text-sm font-semibold text-slate-700">违约 / 退款规则概要</h3>
+          <ul className="mt-1 list-disc space-y-1 pl-5 text-sm text-slate-700">
+            {(terms.refundRules ?? []).slice(0, 8).map((r, i) => {
+              const row = r as Record<string, unknown>;
+              return (
+                <li key={i}>
+                  阶段 {String(row.stage ?? "?")}
+                  {row.withinHours ? `（开始前 ${String(row.withinHours)} 小时内）` : ""}
+                  ：{row.customerGets === "all" ? "客户全退" : `服务方得 ${row.providerRatio !== undefined ? `${Math.round(Number(row.providerRatio) * 100)}%` : ""}${row.providerMax !== undefined ? `上限 ¥${String(row.providerMax)}` : ""}`.trim()}
+                </li>
+              );
+            })}
+            {(terms.refundRules ?? []).length === 0 && <li>按平台标准规则退款（未服务全退）</li>}
+          </ul>
+          <h3 className="mt-4 text-sm font-semibold text-slate-700">履约证据要求</h3>
+          <p className="mt-1 text-sm text-slate-700">
+            {(terms.evidence ?? []).map((e) => `${e.label}${e.required ? "（必填）" : ""}`).join("、") || "完工照片"}
+          </p>
+          <p className="mt-3 text-xs text-slate-500">
+            平台抽佣 {Math.round((terms.commission?.platform ?? 0) * 100)}% · 争议处理以本协议与证据为准
+            {terms.arbitrationAgreement ? " · 双方已同意仲裁条款" : ""}
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <h2 className="font-bold text-slate-900">协议正文</h2>
+          <div
+            className="prose-sm mt-3 max-w-none text-sm leading-6 text-slate-800 [&_h1]:text-base [&_h1]:font-bold [&_h2]:mt-4 [&_h2]:font-bold [&_h3]:mt-3 [&_h3]:font-semibold [&_li]:my-0.5 [&_p]:my-1 [&_ul]:my-1"
+            dangerouslySetInnerHTML={{ __html: renderMarkdownSafe(contract.contract_doc_markdown ?? "（暂无正文）") }}
+          />
+        </div>
+      </section>
+
+      {isParty && fund === "PENDING_HELD" && neg === "DRAFT" && (
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <h2 className="font-bold text-slate-900">付款前协商（限 1 次微调）</h2>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button onClick={openNegotiate} className={ghostBtn}>发起协议微调（限 1 次）</button>
+            {isCustomer && (
+              <button onClick={() => void doPay()} disabled={busy === "pay"} className={primaryBtn}>
+                {busy === "pay" ? "托管中…" : `同意协议并模拟全款托管付款 ¥${terms.amountYuan ?? contract.amount ?? ""}`}
+              </button>
+            )}
+          </div>
+          {showNegotiate && (
+            <div className="mt-4 space-y-3 rounded-xl bg-slate-50 p-4">
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div>
+                  <label className="block text-sm font-medium text-slate-700">协议金额（元）</label>
+                  <input type="number" min="1" className={inputCls} value={negAmount} onChange={(e) => setNegAmount(e.target.value)} />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-slate-700">约定开始时间</label>
+                  <input type="datetime-local" className={inputCls} value={negStartsAt} onChange={(e) => setNegStartsAt(e.target.value)} />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-slate-700">修改原因</label>
+                  <input className={inputCls} placeholder="例如：议价让步" value={negReason} onChange={(e) => setNegReason(e.target.value)} />
+                </div>
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-slate-700">补充特别约定</label>
+                <input className={inputCls} placeholder="例如：自带工具，周六上午到场" value={negNotes} onChange={(e) => setNegNotes(e.target.value)} />
+              </div>
+              <div>
+                <span className="block text-sm font-medium text-slate-700">分期验收计划</span>
+                <div className="mt-2 space-y-2">
+                  {negStages.map((s, i) => (
+                    <div key={i} className="grid gap-2 sm:grid-cols-3">
+                      <input className={inputCls} value={s.title} placeholder="阶段名" onChange={(e) => setNegStages((prev) => prev.map((x, xi) => (xi === i ? { ...x, title: e.target.value } : x)))} />
+                      <input className={inputCls} type="number" min="1" max="99" value={s.weightPct} placeholder="权重%" onChange={(e) => setNegStages((prev) => prev.map((x, xi) => (xi === i ? { ...x, weightPct: Number(e.target.value) } : x)))} />
+                      <input className={inputCls} value={s.acceptance} placeholder="验收标准" onChange={(e) => setNegStages((prev) => prev.map((x, xi) => (xi === i ? { ...x, acceptance: e.target.value } : x)))} />
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div className="flex gap-2">
+                <button onClick={() => void submitNegotiate()} disabled={busy === "negotiate"} className={primaryBtn}>
+                  {busy === "negotiate" ? "提交中…" : "提交微调（机会仅 1 次）"}
+                </button>
+                <button onClick={() => setShowNegotiate(false)} className={ghostBtn}>取消</button>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {isParty && fund === "PENDING_HELD" && neg === "PENDING_COUNTERPARTY_CONFIRM" && (
+        <section className="rounded-2xl border border-amber-300 bg-amber-50 p-5">
+          <h2 className="font-bold text-amber-900">等待对方确认微调</h2>
+          {contract.modified_by === user?.id ? (
+            <p className="mt-2 text-sm text-amber-900">这是您发起的微调，请等待对方点【同意新条款并锁定协议】或拒绝。您不能自行确认自己的修改。</p>
+          ) : (
+            <>
+              <p className="mt-1 text-sm text-amber-900">请先看上方红绿对比，确认无误后锁定；拒绝将作废合同并把需求释放回大厅。</p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button onClick={() => void doConfirm("confirm")} disabled={busy === "confirm"} className={primaryBtn}>
+                  {busy === "confirm" ? "锁定中…" : "同意新条款并锁定协议"}
+                </button>
+                <button onClick={() => void doConfirm("reject")} disabled={busy === "reject"} className="rounded-full bg-red-600 px-5 py-2 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50">
+                  拒绝修改（作废并释放需求）
+                </button>
+              </div>
+            </>
+          )}
+        </section>
+      )}
+
+      {isParty && fund === "PENDING_HELD" && neg === "LOCKED" && isCustomer && (
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <h2 className="font-bold text-slate-900">全款托管</h2>
+          <p className="mt-1 text-sm text-slate-500">协议已锁定。点击后按合同金额全款进入平台托管（本地模拟通道，金额以合同为准）。</p>
+          <button onClick={() => void doPay()} disabled={busy === "pay"} className={`${primaryBtn} mt-3`}>
+            {busy === "pay" ? "托管中…" : `按协议全款托管到平台（本地模拟支付 ¥${terms.amountYuan ?? contract.amount ?? ""}）`}
+          </button>
+        </section>
+      )}
+
+      {isParty && fund === "HELD" && (
+        <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <h2 className="font-bold text-slate-900">履约与分期验收</h2>
+          {isProvider && nextStatus && (
+            <div className="rounded-xl bg-slate-50 p-4">
+              <p className="text-sm text-slate-600">
+                当前进度：{DEMAND_STATUS_LABELS[demandStatus ?? ""] ?? demandStatus}
+              </p>
+              {nextStatus === "COMPLETED" && (
+                <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                  <input className={inputCls} placeholder="完工凭证 1（照片链接或说明）" value={proof1} onChange={(e) => setProof1(e.target.value)} />
+                  <input className={inputCls} placeholder="完工凭证 2（照片链接或说明）" value={proof2} onChange={(e) => setProof2(e.target.value)} />
+                </div>
+              )}
+              <button onClick={() => void advance(nextStatus)} disabled={busy === `advance-${nextStatus}`} className={`${primaryBtn} mt-3`}>
+                {busy === `advance-${nextStatus}` ? "提交中…" : advanceLabel[nextStatus] ?? `推进到 ${nextStatus}`}
+              </button>
+            </div>
+          )}
+
+          <div className="space-y-3">
+            {milestones.map((m) => (
+              <div key={m.id} className="rounded-xl border border-slate-200 px-4 py-3">
+                <div className="flex flex-wrap items-center gap-2 text-sm">
+                  <span className="font-medium text-slate-900">第{m.step_number}期 · {m.title}</span>
+                  <span className="text-slate-500">¥{m.amount}</span>
+                  <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">{MILESTONE_LABELS[m.status] ?? m.status}</span>
+                </div>
+                {isProvider && (m.status === "PENDING" || m.status === "HELD") && (
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    <input
+                      className={`${inputCls} max-w-md`}
+                      placeholder="交付说明（可选，提交时存证）"
+                      value={submitNotes[m.id] ?? ""}
+                      onChange={(e) => setSubmitNotes((prev) => ({ ...prev, [m.id]: e.target.value }))}
+                    />
+                    <button onClick={() => void submitMilestone(m)} disabled={busy === `submit-${m.id}`} className={ghostBtn}>
+                      {busy === `submit-${m.id}` ? "提交中…" : "提交交付验收"}
+                    </button>
+                  </div>
+                )}
+                {isCustomer && m.status === "SUBMITTED" && (
+                  <button onClick={() => void releaseMilestone(m)} disabled={busy === `release-${m.id}`} className={`${primaryBtn} mt-2`}>
+                    {busy === `release-${m.id}` ? "放款中…" : "确认验收并放款本期"}
+                  </button>
+                )}
+              </div>
+            ))}
+            {milestones.length === 0 && <p className="text-sm text-slate-500">暂无分期行（旧合同走整单验收）。</p>}
+          </div>
+
+          <div className="rounded-xl bg-slate-50 p-4">
+            <h3 className="text-sm font-semibold text-slate-800">取消 / 争议（演示入口）</h3>
+            <p className="mt-1 text-xs text-slate-500">付款前可由需求方按统一规则取消；履约争议建议通过下方入口发起，平台按证据与协议裁决。</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {isCustomer && (
+                <button onClick={() => void cancelDemand()} disabled={busy === "cancel-demand"} className={ghostBtn}>
+                  {busy === "cancel-demand" ? "处理中…" : "按统一规则取消需求"}
+                </button>
+              )}
+              <input
+                className="w-full max-w-xs rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
+                placeholder="争议原因（可选）"
+                value={disputeReason}
+                onChange={(e) => setDisputeReason(e.target.value)}
+              />
+              <button onClick={() => void openDispute()} disabled={busy === "dispute"} className="rounded-full border border-red-300 px-4 py-1.5 text-sm text-red-700 hover:bg-red-50 disabled:opacity-50">
+                {busy === "dispute" ? "发起中…" : "发起争议"}
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {isParty && fund === "SETTLED" && (
+        <section className="space-y-4 rounded-2xl border border-emerald-200 bg-emerald-50 p-5">
+          <h2 className="font-bold text-emerald-900">已结算 · 分账结果</h2>
+          {splits.length === 0 ? (
+            <p className="text-sm text-emerald-800">分账记录生成中…</p>
+          ) : (
+            <ul className="space-y-1 text-sm text-emerald-900">
+              {splits.map((s) => (
+                <li key={s.id}>
+                  {s.receiver_type === "PROVIDER" ? "服务方实得" : s.receiver_type === "PLATFORM" ? "平台（含佣金/通道/质管）" : s.receiver_type}
+                  ：¥{(s.split_amount / 100).toFixed(2)}
+                </li>
+              ))}
+            </ul>
+          )}
+
+          <div className="rounded-xl bg-white p-4">
+            <h3 className="text-sm font-semibold text-slate-800">双方互评</h3>
+            <div className="mt-2 space-y-1 text-sm text-slate-600">
+              {reviews.map((r) => (
+                <p key={r.id}>
+                  {names[r.reviewer_id] ?? r.reviewer_id.slice(0, 6)} → {names[r.reviewee_id] ?? "对方"}：
+                  {"★★★★★".slice(0, r.rating)}{"☆☆☆☆☆".slice(0, 5 - r.rating)}
+                  {r.comment ? `「${r.comment}」` : ""}
+                </p>
+              ))}
+              {reviews.length === 0 && <p>还没有评价，结算后双方各可评一次，评分会真实调整对方信用分。</p>}
+            </div>
+            {!myReview && (
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <span className="text-sm text-slate-600">我给对方打分：</span>
+                {[1, 2, 3, 4, 5].map((n) => (
+                  <button
+                    key={n}
+                    onClick={() => setMyRating(n)}
+                    className={`rounded-full px-2.5 py-1 text-sm ${myRating === n ? "bg-amber-500 text-white" : "border border-slate-300 bg-white text-slate-600"}`}
+                  >
+                    {n}★
+                  </button>
+                ))}
+                <input className="w-full max-w-xs rounded-lg border border-slate-300 px-3 py-1.5 text-sm" placeholder="评价一句话（可选）" value={myComment} onChange={(e) => setMyComment(e.target.value)} />
+                <button onClick={() => void submitReview()} disabled={busy === "review"} className={primaryBtn}>
+                  {busy === "review" ? "提交中…" : "提交评价"}
+                </button>
+              </div>
+            )}
+            {myReview && <p className="mt-2 text-sm text-emerald-800">您已评价过本合同（{myReview.rating}★），感谢反馈。</p>}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}

@@ -9,6 +9,7 @@ import FloatingDock from "@/components/oto-ui/FloatingDock";
 import { useAppStore } from "@/store/useAppStore";
 import { initLowPower } from "@/adapters/ui/performance";
 import { openAuthSheet } from "@/components/oto-ui/auth/AuthSheet";
+import { useSession } from "@/components/SessionProvider";
 import HomePage from "./_components/HomePage";
 import MessagesPage from "./_components/MessagesPage";
 import ARPage from "./_components/ARPage";
@@ -63,9 +64,28 @@ export default function Home() {
   const gestureLocked = useEdgeGestureLock();
   useEdgeSwipeBack({ enabled: !gestureLocked && screen !== "home", onSwipeBack: () => setScreen("home") });
   useEffect(() => { initLowPower(); }, []);
+  // 3C：工作台登录回跳——访问 /workspace 未登录时种下标记，登录后从首页自动跳转
+  const { user: wsSessionUser } = useSession();
+  useEffect(() => {
+    if (!wsSessionUser) return;
+    try {
+      const next = window.localStorage.getItem("oto:workspace-next");
+      if (next) {
+        window.localStorage.removeItem("oto:workspace-next");
+        if (next.startsWith("/workspace")) window.location.href = next;
+      }
+    } catch { /* ignore */ }
+  }, [wsSessionUser]);
   return (
     <div className="oto-stage app-env h-dvh w-full overflow-hidden relative text-[var(--color-duo-eel)]">
       <Stage />
+      {/* 3C：真实交易工作台入口横幅（与旧演示宇宙完全隔离，仅导航跳转） */}
+      <a
+        href="/workspace"
+        className="absolute left-1/2 top-3 z-30 -translate-x-1/2 whitespace-nowrap rounded-full bg-slate-900/90 px-4 py-2 text-xs font-medium text-white shadow-lg hover:bg-slate-800"
+      >
+        🔧 真实交易工作台（本地联调）：发单 → AI 协议 → 托管 → 验收 →
+      </a>
       <div className="starfield" />
       <div className="noise-overlay" />
       <div className={`absolute inset-0 z-10 overflow-hidden transition-all duration-250 ease-out origin-top will-change-transform ${gestureLocked ? "scale-[0.96] brightness-[0.85]" : "scale-100 brightness-100"}`} style={{ willChange: "transform, filter" }} data-depth-active={gestureLocked ? "true" : "false"}>
