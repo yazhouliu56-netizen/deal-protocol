@@ -17,6 +17,9 @@ const nextConfig: NextConfig = {
   images: {
     remotePatterns: [
       { protocol: "https", hostname: "eixqnwaxcnwtxiizmdfs.supabase.co" },
+      // 本地 Supabase Storage 图片（127.0.0.1:54321 / localhost:54321）放行
+      { protocol: "http", hostname: "127.0.0.1", port: "54321" },
+      { protocol: "http", hostname: "localhost", port: "54321" },
     ],
   },
   async redirects() {

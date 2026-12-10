@@ -44,6 +44,7 @@
     "db:migrate": "supabase db push",
     "db:types": "supabase gen types typescript --local > src/types/database.types.ts",
     "db:seed": "tsx scripts/seed-local.ts",
+    "db:seed:local": "tsx scripts/seed-local-v2.ts",
     "test:e2e:sos-hardware": "node scripts/e2e-sos-hardware.mjs"
   },
   "dependencies": {
