@@ -6,6 +6,7 @@ import { useSession } from "@/components/SessionProvider";
 import { getBrowserSupabase } from "@/lib/supabase-browser";
 import { DEMAND_STATUS_LABELS, FUND_STATUS_LABELS, UNKNOWN_STATUS_LABEL } from "./status-labels";
 import ConfirmDialog from "./ConfirmDialog";
+import { ListSkeleton } from "./Skeletons";
 
 interface TemplateRow {
   ammo_id: string;
@@ -30,10 +31,10 @@ interface StageDraft {
 }
 
 const inputCls =
-  "w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none";
-const labelCls = "block text-sm font-medium text-slate-700";
+  "w-full rounded-lg border border-[var(--color-duo-swan)] px-3 py-2 text-base focus:border-[var(--color-duo-blue)] focus:outline-none";
+const labelCls = "block text-sm font-medium text-[var(--color-duo-wolf)]";
 const primaryBtn =
-  "rounded-full bg-blue-600 px-5 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50";
+  "inline-flex min-h-[44px] items-center justify-center rounded-full bg-[var(--color-duo-green)] border-b-2 border-[var(--color-duo-green-dark)] px-5 py-2 text-sm font-medium text-neutral-900 hover:brightness-105 disabled:opacity-50";
 
 export default function DemanderView() {
   const { user } = useSession();
@@ -58,6 +59,7 @@ export default function DemanderView() {
   const [needVerif, setNeedVerif] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState<DemandRow | null>(null);
   const [demands, setDemands] = useState<DemandRow[]>([]);
+  const [demandsLoading, setDemandsLoading] = useState(true);
   const [contractByDemand, setContractByDemand] = useState<Record<string, { id: string; fund_status: string }>>({});
   const [providerNames, setProviderNames] = useState<Record<string, string>>({});
 
@@ -74,7 +76,7 @@ export default function DemanderView() {
 
   const loadDemands = useCallback(async () => {
     const sb = getBrowserSupabase();
-    if (!sb || !user) return;
+    if (!sb || !user) { setDemandsLoading(false); return; }
     const { data } = await sb
       .from("demands")
       .select("id, protocol_id, title, status, price, budget, matched_provider_id, timeslot_start, created_at")
@@ -103,6 +105,7 @@ export default function DemanderView() {
         setProviderNames(names);
       }
     }
+    setDemandsLoading(false);
   }, [user]);
 
   useEffect(() => {
@@ -235,11 +238,11 @@ export default function DemanderView() {
 
   return (
     <div className="space-y-8">
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <h2 className="text-lg font-bold text-slate-900">发布新需求</h2>
-        <p className="mt-1 text-sm text-slate-500">选模板（或一句话生成新模板）→ 填预算与时间 → 系统自动匹配服务方并通知到对方铃铛。</p>
+      <section className="rounded-2xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm">
+        <h2 className="text-lg font-bold text-[var(--color-duo-eel)]">发布新需求</h2>
+        <p className="mt-1 text-sm text-[var(--color-duo-wolf)]">选模板（或一句话生成新模板）→ 填预算与时间 → 系统自动匹配服务方并通知到对方铃铛。</p>
 
-        <div className="mt-4 rounded-xl bg-slate-50 p-3">
+        <div className="mt-4 rounded-xl bg-[var(--color-duo-polar)] p-3">
           <label className={labelCls} htmlFor="ws-sentence">一句话生成新行业模板（可选）</label>
           <div className="mt-1 flex gap-2">
             <input
@@ -249,11 +252,11 @@ export default function DemanderView() {
               value={sentence}
               onChange={(e) => setSentence(e.target.value)}
             />
-            <button onClick={() => void generateTemplate()} disabled={genBusy || !sentence.trim()} className="shrink-0 rounded-lg bg-emerald-600 px-4 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-50">
+            <button onClick={() => void generateTemplate()} disabled={genBusy || !sentence.trim()} className="shrink-0 rounded-lg bg-[var(--color-duo-eel)] px-4 text-sm font-medium text-white hover:bg-[var(--color-duo-wolf)] disabled:opacity-50">
               {genBusy ? "生成中…" : "生成并保存模板"}
             </button>
           </div>
-          {genMsg && <p className="mt-2 text-sm text-slate-600">{genMsg}</p>}
+          {genMsg && <p className="mt-2 text-sm text-[var(--color-duo-wolf)]">{genMsg}</p>}
         </div>
 
         <div className="mt-4 grid gap-4 sm:grid-cols-2">
@@ -293,13 +296,13 @@ export default function DemanderView() {
         <div className="mt-4">
           <span className={labelCls}>验收分期</span>
           <div className="mt-1 flex flex-wrap gap-2">
-            <button onClick={() => setStageMode("single")} className={`rounded-full px-4 py-1.5 text-sm ${stageMode === "single" ? "bg-blue-600 text-white" : "border border-slate-300 bg-white"}`}>
+            <button onClick={() => setStageMode("single")} className={`rounded-full px-4 py-1.5 text-sm min-h-[44px] inline-flex items-center ${stageMode === "single" ? "bg-[var(--color-duo-green)] font-medium text-neutral-900" : "border border-[var(--color-duo-swan)] bg-white"}`}>
               1 期整单交付
             </button>
-            <button onClick={() => setStageMode("multi")} className={`rounded-full px-4 py-1.5 text-sm ${stageMode === "multi" ? "bg-blue-600 text-white" : "border border-slate-300 bg-white"}`}>
+            <button onClick={() => setStageMode("multi")} className={`rounded-full px-4 py-1.5 text-sm min-h-[44px] inline-flex items-center ${stageMode === "multi" ? "bg-[var(--color-duo-green)] font-medium text-neutral-900" : "border border-[var(--color-duo-swan)] bg-white"}`}>
               多期分段验收
             </button>
-            <button onClick={() => void requestStagePlan()} disabled={planBusy} className="rounded-full border border-emerald-600 px-4 py-1.5 text-sm text-emerald-700 hover:bg-emerald-50 disabled:opacity-50">
+            <button onClick={() => void requestStagePlan()} disabled={planBusy} className="rounded-full border border-[var(--color-duo-green)] px-4 py-1.5 text-sm min-h-[44px] inline-flex items-center text-[var(--color-duo-green-ink)] hover:bg-[var(--color-duo-polar)] disabled:opacity-50">
               {planBusy ? "AI 拆分中…" : "AI 帮我拆分阶段"}
             </button>
           </div>
@@ -310,19 +313,19 @@ export default function DemanderView() {
                   <input className={inputCls} value={s.title} placeholder="阶段名" onChange={(e) => setStages((prev) => prev.map((x, xi) => (xi === i ? { ...x, title: e.target.value } : x)))} />
                   <input className={inputCls} type="number" min="1" max="99" value={s.weightPct} placeholder="权重%" onChange={(e) => setStages((prev) => prev.map((x, xi) => (xi === i ? { ...x, weightPct: Number(e.target.value) } : x)))} />
                   <input className={inputCls} value={s.acceptance} placeholder="验收标准" onChange={(e) => setStages((prev) => prev.map((x, xi) => (xi === i ? { ...x, acceptance: e.target.value } : x)))} />
-                  <button className="rounded-lg border border-slate-300 px-3 text-sm text-slate-600 hover:bg-slate-50" onClick={() => setStages((prev) => prev.filter((_, xi) => xi !== i))}>删除</button>
+                  <button className="inline-flex min-h-[44px] items-center rounded-lg border border-[var(--color-duo-swan)] px-3 text-sm text-[var(--color-duo-wolf)] hover:bg-[var(--color-duo-polar)]" onClick={() => setStages((prev) => prev.filter((_, xi) => xi !== i))}>删除</button>
                 </div>
               ))}
               <div className="flex items-center gap-3">
-                <button className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm" onClick={() => setStages((prev) => [...prev, { title: "", weightPct: 0, acceptance: "" }])}>+ 加一期</button>
-                <span className={`text-sm ${weightSum === 100 ? "text-emerald-700" : "text-red-600"}`}>权重合计 {weightSum}%（须等于 100）</span>
+                <button className="rounded-lg border border-[var(--color-duo-swan)] px-3 py-1.5 text-base min-h-[44px]" onClick={() => setStages((prev) => [...prev, { title: "", weightPct: 0, acceptance: "" }])}>+ 加一期</button>
+                <span className={`text-sm ${weightSum === 100 ? "text-[var(--color-duo-green-ink)]" : "text-red-600"}`}>权重合计 {weightSum}%（须等于 100）</span>
               </div>
             </div>
           )}
         </div>
 
         {feedback && (
-          <p className="mt-4 rounded-lg bg-blue-50 px-4 py-3 text-sm text-blue-900">
+          <p className="mt-4 rounded-lg bg-[var(--color-duo-blue-mist)] px-4 py-3 text-sm text-blue-900">
             {feedback}
             {needVerif && (
               <>
@@ -340,16 +343,28 @@ export default function DemanderView() {
       </section>
 
       <section>
-        <h2 className="text-lg font-bold text-slate-900">我发布的需求</h2>
-        {demands.length === 0 && <p className="mt-2 text-sm text-slate-500">还没有发布过需求，先在上方发一单试试。</p>}
+        <h2 className="text-lg font-bold text-[var(--color-duo-eel)]">我发布的需求</h2>
+        {demandsLoading ? (
+          <ListSkeleton rows={2} />
+        ) : demands.length === 0 ? (
+          <div className="mt-2 flex flex-wrap items-center gap-3">
+            <p className="text-sm text-[var(--color-duo-wolf)]">还没有发布过需求，先在上方发一单试试。</p>
+            <button
+              onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+              className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-green)] border-b-2 border-[var(--color-duo-green-dark)] px-4 py-1.5 text-sm font-medium text-neutral-900 hover:brightness-105"
+            >
+              发布第一笔需求
+            </button>
+          </div>
+        ) : null}
         <div className="mt-3 space-y-3">
           {demands.map((d) => {
             const contract = contractByDemand[d.id];
             return (
-              <div key={d.id} className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+              <div key={d.id} className="flex flex-wrap items-center gap-3 rounded-xl border border-[var(--color-duo-swan)] bg-white px-4 py-3 shadow-sm">
                 <div className="min-w-0 flex-1">
-                  <div className="truncate font-medium text-slate-900">{d.title}</div>
-                  <div className="mt-0.5 text-xs text-slate-500">
+                  <div className="truncate font-medium text-[var(--color-duo-eel)]">{d.title}</div>
+                  <div className="mt-0.5 text-xs text-[var(--color-duo-wolf)]">
                     {DEMAND_STATUS_LABELS[d.status] ?? UNKNOWN_STATUS_LABEL}
                     {d.price != null && <> · 预算 ¥{d.price}</>}
                     {d.timeslot_start && <> · 预约 {new Date(d.timeslot_start).toLocaleString()}</>}
@@ -358,12 +373,12 @@ export default function DemanderView() {
                   </div>
                 </div>
                 {contract && (
-                  <Link href={`/workspace/contracts/${contract.id}`} className="rounded-full bg-slate-900 px-4 py-1.5 text-sm font-medium text-white hover:bg-slate-700">
+                  <Link href={`/workspace/contracts/${contract.id}`} className="rounded-full bg-[var(--color-duo-eel)] px-4 py-1.5 text-sm min-h-[44px] inline-flex items-center font-medium text-white hover:bg-[var(--color-duo-wolf)]">
                     查看智能协议
                   </Link>
                 )}
                 {canCancel(d.status) && (
-                  <button onClick={() => setConfirmCancel(d)} className="rounded-full border border-red-300 px-4 py-1.5 text-sm text-red-700 hover:bg-red-50">
+                  <button onClick={() => setConfirmCancel(d)} className="rounded-full border border-red-300 px-4 py-1.5 text-sm min-h-[44px] inline-flex items-center text-red-700 hover:bg-red-50">
                     取消需求
                   </button>
                 )}

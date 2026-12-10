@@ -6,6 +6,9 @@ import { useRouter } from "next/navigation";
 import { useSession } from "@/components/SessionProvider";
 import { getBrowserSupabase } from "@/lib/supabase-browser";
 import { DEMAND_STATUS_LABELS, FUND_STATUS_LABELS, NEGOTIATION_LABELS, UNKNOWN_STATUS_LABEL } from "./status-labels";
+import { ListSkeleton } from "./Skeletons";
+import AiProgressCard from "./AiProgress";
+import { useWorkspaceView } from "./WorkspaceNav";
 
 interface DemandRow {
   id: string;
@@ -34,7 +37,9 @@ interface ContractRow {
 export default function ProviderView() {
   const router = useRouter();
   const { user } = useSession();
+  const { setView } = useWorkspaceView();
   const [hall, setHall] = useState<DemandRow[]>([]);
+  const [hallLoading, setHallLoading] = useState(true);
   const [contracts, setContracts] = useState<ContractRow[]>([]);
   const [matchNotes, setMatchNotes] = useState<Array<{ id: string; title: string; content: string }>>([]);
   const [grabbingId, setGrabbingId] = useState<string | null>(null);
@@ -44,7 +49,7 @@ export default function ProviderView() {
 
   const loadAll = useCallback(async () => {
     const sb = getBrowserSupabase();
-    if (!sb || !user) return;
+    if (!sb || !user) { setHallLoading(false); return; }
     const [{ data: hallData }, { data: contractData }, { data: notes }] = await Promise.all([
       sb
         .from("demands")
@@ -69,6 +74,7 @@ export default function ProviderView() {
     if (hallData) setHall(hallData as DemandRow[]);
     if (contractData) setContracts(contractData as ContractRow[]);
     if (notes) setMatchNotes(notes as Array<{ id: string; title: string; content: string }>);
+    setHallLoading(false);
   }, [user]);
 
   useEffect(() => {
@@ -132,9 +138,9 @@ export default function ProviderView() {
   return (
     <div className="space-y-8">
       {matchNotes.length > 0 && (
-        <section className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4">
-          <h2 className="text-sm font-bold text-emerald-900">最新匹配推送（真实通知）</h2>
-          <ul className="mt-2 space-y-1 text-sm text-emerald-800">
+        <section className="rounded-2xl border border-[var(--color-duo-green)]/40 bg-[var(--color-duo-polar)] p-4">
+          <h2 className="text-sm font-bold text-[var(--color-duo-green-ink)]">最新匹配推送（真实通知）</h2>
+          <ul className="mt-2 space-y-1 text-sm text-[var(--color-duo-green-ink)]">
             {matchNotes.map((n) => (
               <li key={n.id}>• {n.title}：{n.content}</li>
             ))}
@@ -165,18 +171,34 @@ export default function ProviderView() {
       )}
 
       <section>
-        <h2 className="text-lg font-bold text-slate-900">需求大厅（可接单）</h2>
-        <p className="mt-1 text-sm text-slate-500">点击接单后，系统会立即用 AI 生成《智能协议》并建正式合同，跳到协议详情页。</p>
-        {hall.length === 0 && <p className="mt-3 text-sm text-slate-500">大厅暂时没有开放中的需求，等别人发单后这里会出现。</p>}
+        <h2 className="text-lg font-bold text-[var(--color-duo-eel)]">需求大厅（可接单）</h2>
+        <p className="mt-1 text-sm text-[var(--color-duo-wolf)]">点击接单后，系统会立即用 AI 生成《智能协议》并建正式合同，跳到协议详情页。</p>
+        {grabbingId && (
+          <div className="mt-3">
+            <AiProgressCard steps={["读取需求动态条款", "匹配行业保障规范", "正在撰写专属《智能协议》…"]} />
+          </div>
+        )}
+        {hallLoading ? (
+          <div className="mt-3">
+            <ListSkeleton rows={3} />
+          </div>
+        ) : hall.length === 0 ? (
+          <div className="mt-3 flex flex-wrap items-center gap-3">
+            <p className="text-sm text-[var(--color-duo-wolf)]">大厅暂时没有开放中的需求，等别人发单后这里会出现。</p>
+            <Link href="/workspace/skills" className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-green)] border-b-2 border-[var(--color-duo-green-dark)] px-4 py-1.5 text-sm font-medium text-neutral-900 hover:brightness-105">
+              去完善技能档案
+            </Link>
+          </div>
+        ) : null}
         <div className="mt-3 space-y-3">
           {hall.map((d) => {
             const mine = d.demander_id === user?.id;
             return (
-              <div key={d.id} className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+              <div key={d.id} className="flex flex-wrap items-center gap-3 rounded-xl border border-[var(--color-duo-swan)] bg-white px-4 py-3 shadow-sm">
                 <div className="min-w-0 flex-1">
-                  <div className="truncate font-medium text-slate-900">{d.title}</div>
-                  <div className="mt-0.5 line-clamp-2 text-xs text-slate-500">{d.description ?? ""}</div>
-                  <div className="mt-1 text-xs text-slate-500">
+                  <div className="truncate font-medium text-[var(--color-duo-eel)]">{d.title}</div>
+                  <div className="mt-0.5 line-clamp-2 text-xs text-[var(--color-duo-wolf)]">{d.description ?? ""}</div>
+                  <div className="mt-1 text-xs text-[var(--color-duo-wolf)]">
                     {DEMAND_STATUS_LABELS[d.status] ?? UNKNOWN_STATUS_LABEL}
                     {d.price != null && <> · 预算 ¥{d.price}</>}
                     {d.budget != null && <> · 报价 ¥{d.budget}</>}
@@ -186,7 +208,7 @@ export default function ProviderView() {
                 <button
                   disabled={mine || grabbingId === d.id}
                   onClick={() => void grab(d)}
-                  className="rounded-full bg-emerald-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-eel)] px-4 py-1.5 text-sm font-medium text-white hover:bg-[var(--color-duo-wolf)] disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {grabbingId === d.id ? "AI 正在生成智能协议…" : mine ? "不可接自己单" : "立即接单（AI 生成智能协议）"}
                 </button>
@@ -197,17 +219,31 @@ export default function ProviderView() {
       </section>
 
       <section>
-        <h2 className="text-lg font-bold text-slate-900">我参与的合同</h2>
-        {contracts.length === 0 && <p className="mt-2 text-sm text-slate-500">还没有参与任何合同，去大厅接一单试试。</p>}
+        <h2 className="text-lg font-bold text-[var(--color-duo-eel)]">我参与的合同</h2>
+        {hallLoading ? (
+          <div className="mt-3">
+            <ListSkeleton rows={1} />
+          </div>
+        ) : contracts.length === 0 ? (
+          <div className="mt-2 flex flex-wrap items-center gap-3">
+            <p className="text-sm text-[var(--color-duo-wolf)]">还没有参与任何合同，去大厅接一单试试。</p>
+            <button
+              onClick={() => setView("demander")}
+              className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-green)] border-b-2 border-[var(--color-duo-green-dark)] px-4 py-1.5 text-sm font-medium text-neutral-900 hover:brightness-105"
+            >
+              先去发布第一单
+            </button>
+          </div>
+        ) : null}
         <div className="mt-3 space-y-3">
           {contracts.map((c) => (
-            <div key={c.id} className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+            <div key={c.id} className="flex flex-wrap items-center gap-3 rounded-xl border border-[var(--color-duo-swan)] bg-white px-4 py-3 shadow-sm">
               <div className="min-w-0 flex-1">
-                <div className="text-sm font-medium text-slate-900">
+                <div className="text-sm font-medium text-[var(--color-duo-eel)]">
                   合同 ¥{c.amount ?? "—"}
-                  <span className="ml-2 rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">{todoLabel(c)}</span>
+                  <span className="ml-2 rounded-full bg-[var(--color-duo-polar)] px-2 py-0.5 text-xs text-[var(--color-duo-wolf)]">{todoLabel(c)}</span>
                 </div>
-                <div className="mt-0.5 text-xs text-slate-500">
+                <div className="mt-0.5 text-xs text-[var(--color-duo-wolf)]">
                   {FUND_STATUS_LABELS[c.fund_status ?? ""] ?? UNKNOWN_STATUS_LABEL}
                   {" · "}
                   {NEGOTIATION_LABELS[c.negotiation_status ?? "NONE"] ?? UNKNOWN_STATUS_LABEL}
@@ -217,7 +253,7 @@ export default function ProviderView() {
               </div>
               <Link
                 href={`/workspace/contracts/${c.id}`}
-                className="rounded-full bg-slate-900 px-4 py-1.5 text-sm font-medium text-white hover:bg-slate-700"
+                className="rounded-full bg-[var(--color-duo-eel)] px-4 py-1.5 text-sm font-medium text-white hover:bg-[var(--color-duo-wolf)]"
               >
                 打开智能协议
               </Link>

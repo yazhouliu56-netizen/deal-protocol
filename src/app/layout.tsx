@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import localFont from "next/font/local";
 import SessionProvider from "@/components/SessionProvider";
 import Script from "next/script";
 import { UXProvider } from "@/components/providers/UXProvider";
@@ -7,6 +8,15 @@ import "./globals.css";
 import { getSiteUrl } from "@/lib/site-url";
 
 const SITE_URL = getSiteUrl();
+
+/* 4B 字体单轨：Nunito 拉丁圆体自托管至根布局（全站共用 --font-nunito，中文走系统回退栈）；
+ * 构建期零网络（next/font/google CI 无出站曾崩，沿用本地 woff2 口径）。 */
+const nunito = localFont({
+  src: "../../public/fonts/nunito-latin-var.woff2",
+  variable: "--font-nunito",
+  weight: "200 1000",
+  display: "swap",
+});
 
 /**
  * PWA Native-Like 严格视口（白皮书 §九 Design QA 验收项 V-1）：
@@ -90,7 +100,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="zh" className="h-full antialiased">
+    <html lang="zh" className={`h-full antialiased ${nunito.variable}`}>
       <body
         className="min-h-full flex flex-col antialiased"
         style={{ WebkitTapHighlightColor: "transparent" }}

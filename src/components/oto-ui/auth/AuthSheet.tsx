@@ -166,65 +166,64 @@ export function openAuthSheet() {
   window.dispatchEvent(new Event(AUTH_OPEN_EVENT));
 }
 
+/* 4B 浅色 Duo 信任风：白底面板 + Duo 语义 Token（绿主行动/蓝辅助），与 /dp/login 完全同语言；
+ * 类名/结构与旧暗色版一致（含 /demo 挂载时同一外观），仅换肤。输入 16px 防 iOS 聚焦缩放，面板 92dvh + 安全区留白。 */
 const AUTH_SHEET_CSS = `
 .auth-sheet{
-  background:linear-gradient(180deg,rgba(30,33,58,.92),rgba(13,16,32,.97));
-  backdrop-filter:blur(30px) saturate(180%);-webkit-backdrop-filter:blur(30px) saturate(180%);
-  border-radius:26px 26px 0 0;border:1px solid rgba(255,255,255,.16);border-bottom:none;
-  border-top-color:rgba(255,255,255,.42);
-  box-shadow:0 -18px 60px -12px rgba(123,97,255,.45),inset 0 1px 0 rgba(255,255,255,.35);
-  max-height:76vh;overflow-y:auto;padding:10px 18px 22px;color:#e2e8f0;font-size:13px}
+  background:#ffffff;
+  border-radius:26px 26px 0 0;border:1px solid var(--color-duo-swan,#e5e5e5);border-bottom:none;
+  box-shadow:0 -12px 40px -12px rgba(15,23,42,.25);
+  max-height:92dvh;overflow-y:auto;padding:10px 18px calc(env(safe-area-inset-bottom,0px) + 22px);
+  color:var(--color-duo-eel,#4b4b4b);font-size:14px}
 .auth-title{display:flex;justify-content:space-between;align-items:center}
-.auth-title h3{margin:0;font-size:16px;font-weight:800;
-  background:linear-gradient(90deg,#fff,#c4b5fd,#7b61ff);
-  -webkit-background-clip:text;background-clip:text;color:transparent}
-.auth-close{border:none;background:rgba(255,255,255,.08);color:#cbd5e1;border-radius:12px;
+.auth-title h3{margin:0;font-size:16px;font-weight:800;color:var(--color-duo-eel,#4b4b4b)}
+.auth-close{border:1px solid var(--color-duo-swan,#e5e5e5);background:var(--color-duo-polar,#f7f7f7);
+  color:var(--color-duo-wolf,#767676);border-radius:12px;
   min-width:48px;min-height:48px;font-size:12px;cursor:pointer;transition:background .2s}
-.auth-close:hover{background:rgba(255,255,255,.16)}
-.auth-tabs{display:flex;gap:6px;margin-top:14px;background:rgba(255,255,255,.05);
-  border:1px solid rgba(255,255,255,.1);border-radius:16px;padding:4px}
+.auth-close:hover{background:#ffffff}
+.auth-tabs{display:flex;gap:6px;margin-top:14px;background:var(--color-duo-polar,#f7f7f7);
+  border:1px solid var(--color-duo-swan,#e5e5e5);border-radius:16px;padding:4px}
 .auth-tab{flex:1;min-width:0;min-height:48px;border:none;border-radius:12px;cursor:pointer;
-  font-size:11.5px;font-weight:700;color:rgba(255,255,255,.55);background:transparent;
+  font-size:12px;font-weight:700;color:var(--color-duo-wolf,#767676);background:transparent;
   transition:all .2s}
-.auth-tab-active{background:linear-gradient(135deg,rgba(123,97,255,.85),rgba(75,155,255,.7));
-  color:#fff;box-shadow:0 6px 20px -6px rgba(123,97,255,.6)}
+.auth-tab-active{background:#ffffff;color:var(--color-duo-blue-ink,#0a6ea8);
+  box-shadow:0 1px 6px rgba(15,23,42,.12)}
 .auth-body{margin-top:14px}
 .auth-phone-row{display:flex;gap:8px}
-.auth-input{flex:1;min-width:0;min-height:48px;border-radius:14px;
-  background:color-mix(in srgb,var(--color-surface-subtle,#f4f6f9) 8%,transparent);
-  border:1px solid rgba(255,255,255,.14);padding:0 14px;font-size:13px;color:#f8fafc;
-  outline:none;transition:border-color .2s}
-.auth-input:focus{border-color:rgba(123,97,255,.6)}
-.auth-input::placeholder{color:rgba(255,255,255,.3)}
+.auth-input{flex:1;min-width:0;min-height:48px;border-radius:14px;background:#ffffff;
+  border:1px solid var(--color-duo-swan,#e5e5e5);padding:0 14px;font-size:16px;
+  color:var(--color-duo-eel,#4b4b4b);outline:none;transition:border-color .2s}
+.auth-input:focus{border-color:var(--color-duo-blue,#1cb0f6)}
+.auth-input::placeholder{color:var(--color-duo-hare,#afafaf)}
 .auth-primary{min-height:48px;border:none;border-radius:14px;cursor:pointer;font-weight:800;
-  font-size:13px;color:#fff;padding:0 16px;
-  background:linear-gradient(45deg,#7b61ff,#4b9bff);
-  box-shadow:0 10px 30px -10px rgba(123,97,255,.55);transition:filter .2s,transform .15s}
-.auth-primary:disabled{opacity:.4;cursor:not-allowed}
+  font-size:14px;color:#1c1c1c;padding:0 16px;background:var(--color-duo-green,#58cc02);
+  box-shadow:inset 0 -2px 0 var(--color-duo-green-dark,#58a700);transition:filter .2s,transform .15s}
+.auth-primary:disabled{opacity:.45;cursor:not-allowed}
 .auth-primary:not(:disabled):active{transform:scale(.985)}
-.auth-hint{font-size:10.5px;color:rgba(255,255,255,.4);margin-top:8px;line-height:1.6}
+.auth-hint{font-size:12px;color:var(--color-duo-wolf,#767676);margin-top:8px;line-height:1.6}
 .auth-demo-grid{display:flex;flex-direction:column;gap:8px}
 .auth-demo-item{display:flex;align-items:center;gap:12px;min-height:56px;padding:8px 12px;
-  border-radius:16px;border:1px solid rgba(255,255,255,.12);cursor:pointer;text-align:left;
-  background:rgba(255,255,255,.05);transition:border-color .2s,background .2s}
-.auth-demo-item:hover{border-color:rgba(123,97,255,.5);background:rgba(123,97,255,.08)}
+  border-radius:16px;border:1px solid var(--color-duo-swan,#e5e5e5);cursor:pointer;text-align:left;
+  background:#ffffff;transition:border-color .2s,background .2s}
+.auth-demo-item:hover{border-color:var(--color-duo-blue,#1cb0f6);background:var(--color-duo-blue-mist,#ddf4ff)}
 .auth-demo-item:active{transform:scale(.985)}
 .auth-demo-emoji{width:36px;height:36px;border-radius:12px;display:flex;align-items:center;
-  justify-content:center;font-size:18px;background:rgba(123,97,255,.18);
-  border:1px solid rgba(255,255,255,.1)}
-.auth-demo-label{font-size:12.5px;font-weight:700;color:#f8fafc}
-.auth-demo-role{font-size:10px;color:rgba(255,255,255,.45);margin-top:1px}
+  justify-content:center;font-size:18px;background:var(--color-duo-blue-mist,#ddf4ff);
+  border:1px solid var(--color-duo-swan,#e5e5e5)}
+.auth-demo-label{font-size:13px;font-weight:700;color:var(--color-duo-eel,#4b4b4b)}
+.auth-demo-role{font-size:11px;color:var(--color-duo-wolf,#767676);margin-top:1px}
 .auth-wallet-box{display:flex;flex-direction:column;align-items:center;gap:10px;
-  padding:20px 14px;border-radius:18px;border:1px dashed rgba(123,97,255,.4);
-  background:linear-gradient(135deg,rgba(123,97,255,.1),rgba(0,240,255,.04))}
-.auth-wallet-id{font-size:11px;color:#a5b4fc;font-family:ui-monospace,monospace;
+  padding:20px 14px;border-radius:18px;border:1px dashed var(--color-duo-blue,#1cb0f6);
+  background:var(--color-duo-blue-mist,#ddf4ff)}
+.auth-wallet-id{font-size:11px;color:var(--color-duo-blue-ink,#0a6ea8);font-family:ui-monospace,monospace;
   word-break:break-all;text-align:center}
 .auth-signed-in{display:flex;align-items:center;gap:10px;padding:12px;border-radius:16px;
-  background:linear-gradient(135deg,rgba(74,222,128,.1),rgba(16,185,129,.05));
-  border:1px solid rgba(74,222,128,.3)}
-.auth-signed-in-name{font-size:13px;font-weight:800;color:#4ade80}
-.auth-quit{background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);
-  color:rgba(255,255,255,.6)}
+  background:var(--color-duo-polar,#f7f7f7);
+  border:1px solid var(--color-duo-green,#58cc02)}
+.auth-signed-in-name{font-size:13px;font-weight:800;color:var(--color-duo-green-ink,#357a00)}
+.auth-quit{background:#ffffff;border:1px solid var(--color-duo-swan,#e5e5e5);
+  box-shadow:none;color:#b91c1c}
+.auth-sheet .dsheet-grip{background:#cbd5e1}
 `;
 
 /** 登录抽屉（半屏毛玻璃 · 真实短信单通道 · 下拉手势收起）。 */
@@ -427,7 +426,7 @@ export default function AuthSheet() {
               <span className="text-[20px]">{account.emoji}</span>
               <div className="min-w-0">
                 <div className="auth-signed-in-name">{account.nickname}</div>
-                <div className="text-[10px] text-white/50 mt-px">
+                <div className="text-[11px] text-[var(--color-duo-wolf)] mt-px">
                   {ROLE_LABEL[account.role]} · 真实身份
                 </div>
               </div>
@@ -558,7 +557,7 @@ export default function AuthSheet() {
                   {verifying ? "验证中…" : smsSent ? "验证并登录" : "先发送验证码"}
                 </button>
                 {formError && (
-                  <p className="auth-hint text-rose-300" data-testid="auth-error">
+                  <p className="auth-hint text-red-600" data-testid="auth-error">
                     {formError}
                   </p>
                 )}

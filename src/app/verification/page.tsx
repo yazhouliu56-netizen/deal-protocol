@@ -124,7 +124,7 @@ function VerificationForm({
       )}
 
       <div>
-        <label htmlFor="verify-realname" className="mb-1.5 block text-xs font-semibold text-slate-700">
+        <label htmlFor="verify-realname" className="mb-1.5 block text-xs font-semibold text-[var(--color-duo-wolf)]">
           真实姓名
         </label>
         <input
@@ -133,12 +133,12 @@ function VerificationForm({
           value={realName}
           onChange={(e) => setRealName(e.target.value)}
           placeholder="请输入与身份证一致的姓名"
-          className="w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+          className="w-full rounded-xl border border-[var(--color-duo-swan)] bg-white px-4 py-2.5 text-base text-[var(--color-duo-eel)] placeholder:text-[var(--color-duo-hare)] focus:border-[var(--color-duo-blue)] focus:outline-none focus:ring-1 focus:ring-[var(--color-duo-blue)]"
         />
       </div>
 
       <div>
-        <label htmlFor="verify-idnumber" className="mb-1.5 block text-xs font-semibold text-slate-700">
+        <label htmlFor="verify-idnumber" className="mb-1.5 block text-xs font-semibold text-[var(--color-duo-wolf)]">
           身份证号
         </label>
         <input
@@ -148,17 +148,17 @@ function VerificationForm({
           onChange={(e) => setIdNumber(e.target.value)}
           placeholder="请输入18位公民身份证号码"
           maxLength={18}
-          className="w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+          className="w-full rounded-xl border border-[var(--color-duo-swan)] bg-white px-4 py-2.5 text-base text-[var(--color-duo-eel)] placeholder:text-[var(--color-duo-hare)] focus:border-[var(--color-duo-blue)] focus:outline-none focus:ring-1 focus:ring-[var(--color-duo-blue)]"
         />
       </div>
 
       <div>
-        <label htmlFor="verify-cert-files" className="mb-1.5 block text-xs font-semibold text-slate-700">
+        <label htmlFor="verify-cert-files" className="mb-1.5 block text-xs font-semibold text-[var(--color-duo-wolf)]">
           身份证正反面 / 技能证书
         </label>
         <div className="grid grid-cols-3 gap-3">
           {previews.map((preview, idx) => (
-            <div key={idx} className="relative aspect-[3/2] overflow-hidden rounded-xl border border-slate-200">
+            <div key={idx} className="relative aspect-[3/2] overflow-hidden rounded-xl border border-[var(--color-duo-swan)]">
               {/* data: 预览 next/image 不支持（见 ProofCamera 同款），原生 img */}
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={preview} alt={`证书 ${idx + 1}`} className="h-full w-full object-cover" />
@@ -176,7 +176,7 @@ function VerificationForm({
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="flex aspect-[3/2] items-center justify-center rounded-xl border-2 border-dashed border-slate-300 text-slate-400 transition-colors hover:border-indigo-400 hover:text-indigo-400"
+              className="flex aspect-[3/2] items-center justify-center rounded-xl border-2 border-dashed border-[var(--color-duo-swan)] text-[var(--color-duo-hare)] transition-colors hover:border-[var(--color-duo-blue)] hover:text-[var(--color-duo-blue-ink)]"
               aria-label="上传证书图片"
             >
               <Upload className="size-5" />
@@ -193,7 +193,7 @@ function VerificationForm({
           onChange={handleFileChange}
           className="hidden"
         />
-        <p className="mt-1.5 text-xs text-slate-400">
+        <p className="mt-1.5 text-xs text-[var(--color-duo-hare)]">
           支持 JPG / PNG 格式，最多 5 张
         </p>
       </div>
@@ -270,24 +270,24 @@ export default function VerificationPage() {
 
   if (loading) {
     return (
-      <div className="flex min-h-[calc(100vh-3.5rem)] items-center justify-center bg-slate-50">
-        <Loader2 className="size-8 animate-spin text-slate-400" />
+      <div className="flex min-h-[calc(100vh-3.5rem)] items-center justify-center bg-[var(--color-duo-polar)]">
+        <Loader2 className="size-8 animate-spin text-[var(--color-duo-hare)]" />
       </div>
     )
   }
 
   return (
-    <div className="flex min-h-[calc(100vh-3.5rem)] items-start justify-center bg-slate-50 px-4 py-12">
+    <div className="flex min-h-[calc(100vh-3.5rem)] items-start justify-center bg-[var(--color-duo-polar)] px-4 py-12">
       <div className="w-full max-w-lg">
         {status === "approved" ? (
           <div className="text-center">
-            <div className="mx-auto mb-4 flex size-20 items-center justify-center rounded-full bg-emerald-50">
-              <ShieldCheck className="size-10 text-emerald-500" />
+            <div className="mx-auto mb-4 flex size-20 items-center justify-center rounded-full bg-[var(--color-duo-polar)]">
+              <ShieldCheck className="size-10 text-[var(--color-duo-green-ink)]" />
             </div>
-            <h1 className="text-2xl font-bold text-slate-900">
+            <h1 className="text-2xl font-bold text-[var(--color-duo-eel)]">
               恭喜！您已通过实名身份认证
             </h1>
-            <p className="mt-2 text-sm text-slate-500">
+            <p className="mt-2 text-sm text-[var(--color-duo-wolf)]">
               您的账户已获得完整信用授信，现在可以正常接单了
             </p>
             <Button
@@ -302,10 +302,10 @@ export default function VerificationPage() {
             <div className="mx-auto mb-4 flex size-20 items-center justify-center rounded-full bg-amber-50">
               <Clock className="size-10 text-amber-500" />
             </div>
-            <h1 className="text-2xl font-bold text-slate-900">
+            <h1 className="text-2xl font-bold text-[var(--color-duo-eel)]">
               资料核验中
             </h1>
-            <p className="mt-2 text-sm text-slate-500">
+            <p className="mt-2 text-sm text-[var(--color-duo-wolf)]">
               剩余步骤完成后系统自动通过，无需等待人工
             </p>
             <div className="mt-8 flex items-center justify-center gap-1">
@@ -315,16 +315,16 @@ export default function VerificationPage() {
               <span className="flex size-2 animate-pulse rounded-full bg-amber-400" style={{ animationDelay: "0.6s" }} />
             </div>
 
-            <div className="mt-6 rounded-xl border border-slate-200 bg-white p-6 text-left">
-              <h3 className="text-sm font-semibold text-slate-700">已提交信息</h3>
-              <div className="mt-3 space-y-2 text-sm text-slate-500">
+            <div className="mt-6 rounded-xl border border-[var(--color-duo-swan)] bg-white p-6 text-left">
+              <h3 className="text-sm font-semibold text-[var(--color-duo-wolf)]">已提交信息</h3>
+              <div className="mt-3 space-y-2 text-sm text-[var(--color-duo-wolf)]">
                 <div className="flex justify-between">
                   <span>审核状态</span>
                   <span className="font-medium text-amber-500">审核中</span>
                 </div>
                 <div className="flex justify-between">
                   <span>提交时间</span>
-                  <span className="font-medium text-slate-700">待确认</span>
+                  <span className="font-medium text-[var(--color-duo-wolf)]">待确认</span>
                 </div>
               </div>
             </div>
@@ -340,18 +340,18 @@ export default function VerificationPage() {
         ) : (
           <div>
             <div className="mb-8 text-center">
-              <div className="mx-auto mb-3 flex size-12 items-center justify-center rounded-2xl bg-indigo-600 shadow-sm">
+              <div className="mx-auto mb-3 flex size-12 items-center justify-center rounded-2xl bg-[var(--color-duo-blue)] shadow-sm">
                 <Shield className="size-6 text-white" />
               </div>
-              <h1 className="text-2xl font-bold text-slate-900">实名身份认证</h1>
-              <p className="mt-1 text-sm text-slate-500">
+              <h1 className="text-2xl font-bold text-[var(--color-duo-eel)]">实名身份认证</h1>
+              <p className="mt-1 text-sm text-[var(--color-duo-wolf)]">
                 {status === "rejected"
                   ? "请根据审核意见修改后重新提交"
                   : "完成认证后即可接单并获得平台担保交易服务"}
               </p>
             </div>
 
-            <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+            <div className="rounded-2xl border border-[var(--color-duo-swan)] bg-white p-6 shadow-sm">
               {stage ? (
                 <>
                   {status === "rejected" && rejectedReason && (

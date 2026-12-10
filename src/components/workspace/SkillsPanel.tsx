@@ -5,6 +5,8 @@ import Link from "next/link";
 import { useSession } from "@/components/SessionProvider";
 import { getBrowserSupabase } from "@/lib/supabase-browser";
 import { RISK_LABELS, UNKNOWN_STATUS_LABEL, skillGateLabel } from "./status-labels";
+import AiProgressCard from "./AiProgress";
+import { ListSkeleton } from "./Skeletons";
 
 interface ProfileArchive {
   bio: string | null;
@@ -18,8 +20,8 @@ interface ProfileArchive {
 }
 
 const inputCls =
-  "w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none";
-const labelCls = "block text-sm font-medium text-slate-700";
+  "w-full rounded-lg border border-[var(--color-duo-swan)] px-3 py-2 text-base focus:border-[var(--color-duo-blue)] focus:outline-none";
+const labelCls = "block text-sm font-medium text-[var(--color-duo-wolf)]";
 
 function gateText(gate: string | null | undefined, risk: string | null | undefined): string {
   return skillGateLabel(gate, risk);
@@ -28,6 +30,7 @@ function gateText(gate: string | null | undefined, risk: string | null | undefin
 export default function SkillsPanel() {
   const { user } = useSession();
   const [archive, setArchive] = useState<ProfileArchive | null>(null);
+  const [archiveLoaded, setArchiveLoaded] = useState(false);
   const [experience, setExperience] = useState("");
   const [serviceAreas, setServiceAreas] = useState("");
   const [bio, setBio] = useState("");
@@ -46,7 +49,7 @@ export default function SkillsPanel() {
 
   const load = useCallback(async () => {
     const sb = getBrowserSupabase();
-    if (!sb || !user) return;
+    if (!sb || !user) { setArchiveLoaded(true); return; }
     const { data } = await sb
       .from("profiles")
       .select("bio, skills, service_areas, skills_risk_tier, skills_gate, skills_audited_at, verification_certificates, verification_status")
@@ -59,6 +62,7 @@ export default function SkillsPanel() {
       setServiceAreas(a.service_areas ?? "");
       if (Array.isArray(a.skills)) setExperience((prev) => prev || a.skills!.join("、"));
     }
+    setArchiveLoaded(true);
   }, [user]);
 
   useEffect(() => {
@@ -161,10 +165,12 @@ export default function SkillsPanel() {
 
   return (
     <div className="space-y-6">
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <h2 className="text-lg font-bold text-slate-900">当前技能档案</h2>
-        {archive ? (
-          <div className="mt-3 space-y-2 text-sm text-slate-700">
+      <section className="rounded-2xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm">
+        <h2 className="text-lg font-bold text-[var(--color-duo-eel)]">当前技能档案</h2>
+        {!archiveLoaded ? (
+          <ListSkeleton rows={1} />
+        ) : archive ? (
+          <div className="mt-3 space-y-2 text-sm text-[var(--color-duo-wolf)]">
             <p>
               风险分级：<span className="font-medium">{RISK_LABELS[archive.skills_risk_tier ?? ""] ?? "未预审"}</span>
               {" · "}
@@ -175,26 +181,26 @@ export default function SkillsPanel() {
             {Array.isArray(archive.skills) && archive.skills.length > 0 && (
               <p className="flex flex-wrap gap-1.5">
                 {archive.skills.map((s) => (
-                  <span key={s} className="rounded-full bg-blue-50 px-2.5 py-0.5 text-xs text-blue-800">{s}</span>
+                  <span key={s} className="rounded-full bg-[var(--color-duo-blue-mist)] px-2.5 py-0.5 text-xs text-blue-800">{s}</span>
                 ))}
               </p>
             )}
-            {archive.bio && <p className="text-slate-600">简介：{archive.bio}</p>}
-            {archive.service_areas && <p className="text-slate-600">服务区域：{archive.service_areas}</p>}
-            <p className="text-xs text-slate-400">
+            {archive.bio && <p className="text-[var(--color-duo-wolf)]">简介：{archive.bio}</p>}
+            {archive.service_areas && <p className="text-[var(--color-duo-wolf)]">服务区域：{archive.service_areas}</p>}
+            <p className="text-xs text-[var(--color-duo-hare)]">
               {archive.skills_audited_at
                 ? `上次 AI 预审：${new Date(archive.skills_audited_at).toLocaleString()}`
                 : "尚未做过 AI 预审，在下方填经验一键预审。"}
             </p>
           </div>
         ) : (
-          <p className="mt-2 text-sm text-slate-500">档案加载中…</p>
+          <p className="mt-2 text-sm text-[var(--color-duo-wolf)]">暂无技能档案，在下方填写经验一键预审。</p>
         )}
       </section>
 
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <h2 className="text-lg font-bold text-slate-900">AI 技能预审</h2>
-        <p className="mt-1 text-sm text-slate-500">
+      <section className="rounded-2xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm">
+        <h2 className="text-lg font-bold text-[var(--color-duo-eel)]">AI 技能预审</h2>
+        <p className="mt-1 text-sm text-[var(--color-duo-wolf)]">
           用大白话写你会做什么（比如「会日常保洁和收纳整理，干了两年」），AI 会提炼技能标签并评定风险：
           低/中风险直接通过，高敏行业（如高压电工、医疗、驾驶）会标为需要补证照。
         </p>
@@ -223,12 +229,18 @@ export default function SkillsPanel() {
           <button
             onClick={() => void runAudit()}
             disabled={busy}
-            className="rounded-full bg-blue-600 px-5 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+            className="inline-flex min-h-[44px] items-center justify-center rounded-full bg-[var(--color-duo-green)] border-b-2 border-[var(--color-duo-green-dark)] px-5 py-2 text-sm font-medium text-neutral-900 hover:brightness-105 disabled:opacity-50"
           >
             {busy ? "AI 预审中…" : "提交并由 AI 预审能力"}
           </button>
+          {busy && (
+            <AiProgressCard
+              steps={["提炼技能标签", "评估风险等级", "生成准入结论"]}
+              estimateText="AI 预审中，通常几秒完成，请勿重复点击"
+            />
+          )}
           {result && (
-            <div className="rounded-xl bg-slate-50 p-4 text-sm">
+            <div className="rounded-xl bg-[var(--color-duo-polar)] p-4 text-sm">
               <p>
                 判定结果：<span className="font-bold">{RISK_LABELS[result.riskTier] ?? UNKNOWN_STATUS_LABEL}</span>
                 {" · "}
@@ -263,14 +275,14 @@ export default function SkillsPanel() {
           <button
             onClick={() => void registerCertificate()}
             disabled={certBusy}
-            className="rounded-full bg-amber-600 px-4 py-2 text-sm font-medium text-white hover:bg-amber-700 disabled:opacity-50"
+            className="inline-flex min-h-[44px] items-center rounded-full bg-amber-600 px-4 py-2 text-sm font-medium text-white hover:bg-amber-700 disabled:opacity-50"
           >
             {certBusy ? "登记中…" : "登记资质"}
           </button>
         </div>
-        {msg && <p className="mt-3 rounded-lg bg-white px-4 py-3 text-sm text-slate-800">{msg}</p>}
+        {msg && <p className="mt-3 rounded-lg bg-white px-4 py-3 text-sm text-[var(--color-duo-eel)]">{msg}</p>}
         <p className="mt-3 text-sm">
-          <Link href="/workspace?view=provider" className="font-medium text-blue-700 underline">去服务方大厅验证门禁 →</Link>
+          <Link href="/workspace?view=provider" className="font-medium text-[var(--color-duo-blue-ink)] underline">去服务方大厅验证门禁 →</Link>
         </p>
       </section>
     </div>

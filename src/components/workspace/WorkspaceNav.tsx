@@ -13,9 +13,11 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useSession } from "@/components/SessionProvider";
 import { getBrowserSupabase } from "@/lib/supabase-browser";
+import { Scroll } from "lucide-react";
 import { verificationLabel } from "./status-labels";
+import { applyViewToSearch, parseView, type WorkspaceView } from "./view-url";
 
-export type WorkspaceView = "demander" | "provider";
+export type { WorkspaceView };
 
 const ViewContext = createContext<{ view: WorkspaceView; setView: (v: WorkspaceView) => void }>({
   view: "demander",
@@ -40,7 +42,7 @@ interface NotifRow {
 }
 
 const quickBtn =
-  "rounded-full border border-slate-300 bg-white px-3 py-1 text-sm text-slate-700 hover:bg-slate-100";
+  "inline-flex min-h-[44px] items-center whitespace-nowrap rounded-full border border-[var(--color-duo-swan)] bg-white px-3 py-1 text-sm text-[var(--color-duo-wolf)] hover:bg-[var(--color-duo-polar)]";
 
 export default function WorkspaceShell({ children }: { children: ReactNode }) {
   const router = useRouter();
@@ -51,16 +53,27 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
   const [bellOpen, setBellOpen] = useState(false);
   const bellRef = useRef<HTMLDivElement>(null);
 
-  // ?view=provider 深链初始化（铃铛匹配通知跳转用）：rAF 回调内落状态
+  // 4B 视角与 URL 双向同步：初次读 ?view= + 监听 popstate；切换经 replaceState 回写，刷新/返回不丢视角。
   useEffect(() => {
     let raf = 0;
+    const apply = () => {
+      const v = parseView(window.location.search);
+      if (v) raf = requestAnimationFrame(() => setView(v));
+    };
+    apply();
+    window.addEventListener("popstate", apply);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener("popstate", apply);
+    };
+  }, []);
+
+  const setViewAndUrl = useCallback((v: WorkspaceView) => {
+    setView(v);
     try {
-      const v = new URLSearchParams(window.location.search).get("view");
-      if (v === "provider" || v === "demander") {
-        raf = requestAnimationFrame(() => setView(v));
-      }
-    } catch { /* ignore */ }
-    return () => cancelAnimationFrame(raf);
+      const url = new URL(window.location.href);
+      window.history.replaceState(null, "", url.pathname + applyViewToSearch(url.search, v));
+    } catch { /* URL 不可用时仅本地状态切换 */ }
   }, []);
 
   const loadProfile = useCallback(async () => {
@@ -130,11 +143,12 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
       } catch { /* ignore */ }
       setNotifs((prev) => prev.map((x) => (x.id === n.id ? { ...x, is_read: true } : x)));
     }
+    const base = window.location.pathname.startsWith("/workspace/contracts") ? "/workspace" : window.location.pathname;
     if (n.type === "demand_match") {
       setView("provider");
-      router.push("/workspace?view=provider");
+      router.push(`${base}?view=provider`);
     } else {
-      router.push("/workspace");
+      router.push(base === "/workspace/skills" ? "/workspace" : base);
     }
     void loadProfile();
   };
@@ -173,29 +187,29 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
   };
 
   if (loading) {
-    return <div className="mx-auto max-w-5xl px-4 py-16 text-center text-slate-500">正在确认登录状态…</div>;
+    return <div className="mx-auto max-w-5xl px-4 py-16 text-center text-[var(--color-duo-wolf)]">正在确认登录状态…</div>;
   }
 
   if (!user) {
     return (
       <div className="mx-auto max-w-md px-4 py-20 text-center">
-        <h1 className="text-xl font-bold text-slate-800">真实交易工作台</h1>
-        <p className="mt-3 text-slate-600">这里是真数据库、真合同、真托管的联调区。请先登录（双窗口可用两个测试账号同时在线）。</p>
-        <button onClick={goLogin} className="mt-6 rounded-full bg-blue-600 px-6 py-2.5 font-medium text-white hover:bg-blue-700">
+        <h1 className="text-xl font-bold text-[var(--color-duo-eel)]">真实交易工作台</h1>
+        <p className="mt-3 text-[var(--color-duo-wolf)]">这里是真数据库、真合同、真托管的联调区。请先登录（双窗口可用两个测试账号同时在线）。</p>
+        <button onClick={goLogin} className="mt-6 inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-green)] border-b-2 border-[var(--color-duo-green-dark)] px-6 py-2.5 font-medium text-neutral-900 hover:brightness-105">
           去登录
         </button>
         {process.env.NODE_ENV !== "production" && (
           <div className="mt-4 flex flex-col items-center gap-2">
-            <p className="text-xs text-slate-400">本地开发快捷登录（生产环境不显示）</p>
+            <p className="text-xs text-[var(--color-duo-hare)]">本地开发快捷登录（生产环境不显示）</p>
             <button
               onClick={() => void quickLogin("demander.local@oto.test", "LocalTest123!")}
-              className="rounded-full border border-blue-300 bg-blue-50 px-4 py-1.5 text-sm text-blue-800 hover:bg-blue-100"
+              className="inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-blue)] bg-[var(--color-duo-blue-mist)] px-4 py-1.5 text-sm text-[var(--color-duo-blue-ink)] hover:brightness-105"
             >
               一键登录：测试用户 A（13000000001）
             </button>
             <button
               onClick={() => void quickLogin("provider.local@oto.test", "LocalTest456!")}
-              className="rounded-full border border-emerald-300 bg-emerald-50 px-4 py-1.5 text-sm text-emerald-800 hover:bg-emerald-100"
+              className="inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-green)] bg-[var(--color-duo-polar)] px-4 py-1.5 text-sm text-[var(--color-duo-green-ink)] hover:bg-[var(--color-duo-blue-mist)]"
             >
               一键登录：测试用户 B（13000000002）
             </button>
@@ -207,46 +221,34 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
   }
 
   return (
-    <ViewContext.Provider value={{ view, setView }}>
-      <header className="sticky top-0 z-40 border-b border-slate-200 bg-white/95 backdrop-blur">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-3 px-4 py-3">
-          <Link href="/workspace" className="text-base font-bold text-slate-900">
-            真实交易工作台
-          </Link>
-
-          <div className="flex overflow-hidden rounded-full border border-slate-300 text-sm" role="tablist" aria-label="身份视角切换">
-            <button
-              role="tab"
-              aria-selected={view === "demander"}
-              onClick={() => setView("demander")}
-              className={`px-4 py-1.5 ${view === "demander" ? "bg-blue-600 font-medium text-white" : "bg-white text-slate-700 hover:bg-slate-100"}`}
-            >
-              我是需求方（找人办事）
-            </button>
-            <button
-              role="tab"
-              aria-selected={view === "provider"}
-              onClick={() => setView("provider")}
-              className={`px-4 py-1.5 ${view === "provider" ? "bg-emerald-600 font-medium text-white" : "bg-white text-slate-700 hover:bg-slate-100"}`}
-            >
-              我是服务方（接单赚钱）
-            </button>
-          </div>
-
-          <div className="ml-auto flex items-center gap-2 text-sm text-slate-700">
-            <span className="hidden sm:inline">
-              <span className="font-medium text-slate-900">{profile?.name || user.name || user.email}</span>
-              <span className="ml-2 rounded-full bg-emerald-100 px-2 py-0.5 text-xs text-emerald-800">
-                {verificationLabel(profile?.verification_status)}
+    <ViewContext.Provider value={{ view, setView: setViewAndUrl }}>
+      <header className="sticky top-0 z-40 border-b border-[var(--color-duo-swan)] bg-white/95 backdrop-blur">
+        <div className="mx-auto max-w-6xl px-4">
+          <div className="flex flex-wrap items-center gap-2 py-2.5">
+            <Link href="/" className="flex items-center gap-2 text-base font-bold text-[var(--color-duo-eel)]">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--color-duo-blue)] text-white">
+                <Scroll className="size-4" />
               </span>
-              <span className="ml-2 text-slate-500">信用分</span>
-              <span className="font-bold text-slate-900">{profile?.credit_score ?? "—"}</span>
+              真实交易工作台
+            </Link>
+
+            <span className="hidden font-medium text-[var(--color-duo-eel)] sm:inline">
+              {profile?.name || user.name || user.email}
             </span>
+            {/* 4B 移动胶囊：375px 下仍可见实名与信用（不再整组隐藏） */}
+            <span className="inline-flex items-center gap-1 rounded-full bg-[var(--color-duo-blue-mist)] px-2 py-1 text-[11px] font-medium text-[var(--color-duo-blue-ink)]">
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${profile?.verification_status === "approved" ? "bg-[var(--color-duo-green)]" : "bg-[var(--color-duo-hare)]"}`}
+              />
+              {verificationLabel(profile?.verification_status)} · 信用 {profile?.credit_score ?? "—"}
+            </span>
+
+            <div className="ml-auto flex items-center gap-2 text-sm text-[var(--color-duo-wolf)]">
 
             <div className="relative" ref={bellRef}>
               <button
                 onClick={() => { setBellOpen((v) => !v); void loadNotifs(); }}
-                className="relative rounded-full border border-slate-300 bg-white px-3 py-1 hover:bg-slate-100"
+                className="relative inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-swan)] bg-white px-3 py-1 hover:bg-[var(--color-duo-polar)]"
                 aria-label="通知铃铛"
               >
                 🔔 通知
@@ -257,42 +259,66 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
                 )}
               </button>
               {bellOpen && (
-                <div className="absolute right-0 top-full z-50 mt-2 w-80 rounded-xl border border-slate-200 bg-white shadow-xl">
-                  <div className="flex items-center justify-between border-b border-slate-100 px-3 py-2">
+                <div className="absolute right-0 top-full z-50 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-[var(--color-duo-swan)] bg-white shadow-xl">
+                  <div className="flex items-center justify-between border-b border-[var(--color-duo-swan)] px-3 py-2">
                     <span className="text-sm font-medium">我的通知（真实数据库）</span>
-                    <button onClick={() => void markAllRead()} className="text-xs text-blue-600 hover:underline">
+                    <button onClick={() => void markAllRead()} className="text-xs text-[var(--color-duo-blue-ink)] hover:underline">
                       全部已读
                     </button>
                   </div>
                   <div className="max-h-80 overflow-y-auto">
-                    {notifs.length === 0 && <p className="px-3 py-4 text-sm text-slate-400">暂无通知</p>}
+                    {notifs.length === 0 && <p className="px-3 py-4 text-sm text-[var(--color-duo-hare)]">暂无通知</p>}
                     {notifs.map((n) => (
                       <button
                         key={n.id}
                         onClick={() => void openNotif(n)}
-                        className={`block w-full border-b border-slate-50 px-3 py-2 text-left hover:bg-slate-50 ${n.is_read ? "opacity-60" : ""}`}
+                        className={`block w-full border-b border-[var(--color-duo-swan)] px-3 py-2 text-left hover:bg-[var(--color-duo-polar)] ${n.is_read ? "opacity-60" : ""}`}
                       >
-                        <span className="block text-sm font-medium text-slate-800">
+                        <span className="block text-sm font-medium text-[var(--color-duo-eel)]">
                           {!n.is_read && <span className="mr-1 inline-block h-2 w-2 rounded-full bg-red-500" />}
                           {n.title}
                         </span>
-                        <span className="block truncate text-xs text-slate-500">{n.content}</span>
-                        <span className="block text-[11px] text-slate-400">{new Date(n.created_at).toLocaleString()}</span>
+                        <span className="block truncate text-xs text-[var(--color-duo-wolf)]">{n.content}</span>
+                        <span className="block text-[11px] text-[var(--color-duo-hare)]">{new Date(n.created_at).toLocaleString()}</span>
                       </button>
                     ))}
                   </div>
                 </div>
               )}
             </div>
+            </div>
+          </div>
+
+          {/* 双身份分段控件：窄屏全宽分段、桌面收拢；切换同步写回 ?view=（刷新/返回不丢视角） */}
+          <div className="pb-1.5">
+            <div className="flex w-full rounded-full border border-[var(--color-duo-swan)] bg-[var(--color-duo-polar)] p-1 text-sm sm:w-auto" role="tablist" aria-label="身份视角切换">
+              <button
+                role="tab"
+                aria-selected={view === "demander"}
+                onClick={() => setViewAndUrl("demander")}
+                className={`min-h-[44px] flex-1 rounded-full px-3 py-2 transition-colors sm:flex-none sm:px-4 ${view === "demander" ? "bg-[var(--color-duo-green)] font-medium text-neutral-900 shadow-sm" : "text-[var(--color-duo-wolf)] hover:bg-white"}`}
+              >
+                我是需求方（找人办事）
+              </button>
+              <button
+                role="tab"
+                aria-selected={view === "provider"}
+                onClick={() => setViewAndUrl("provider")}
+                className={`min-h-[44px] flex-1 rounded-full px-3 py-2 transition-colors sm:flex-none sm:px-4 ${view === "provider" ? "bg-[var(--color-duo-eel)] font-medium text-white shadow-sm" : "text-[var(--color-duo-wolf)] hover:bg-white"}`}
+              >
+                我是服务方（接单赚钱）
+              </button>
+            </div>
+            <p className="pt-1 text-center text-[11px] leading-4 text-[var(--color-duo-wolf)] sm:text-left">同一账号 · 双工作区自由切换</p>
           </div>
         </div>
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-2 px-4 pb-3">
-          <Link href="/workspace" className={quickBtn}>工作台大厅</Link>
-          <Link href="/workspace/skills" className={quickBtn}>我的技能档案（AI 预审）</Link>
-          <Link href="/" className={quickBtn}>返回首页演示</Link>
-          <button onClick={() => void logout()} className={`${quickBtn} ml-auto`}>退出登录</button>
-        </div>
       </header>
+      <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-2 px-4 py-2">
+        <Link href="/" className={quickBtn}>工作台大厅</Link>
+        <Link href="/workspace/skills" className={quickBtn}>我的技能档案（AI 预审）</Link>
+        <Link href="/demo" className={quickBtn}>3D 演示区</Link>
+        <button onClick={() => void logout()} className={`${quickBtn} ml-auto`}>退出登录</button>
+      </div>
       <main className="mx-auto max-w-6xl px-4 py-6">{children}</main>
     </ViewContext.Provider>
   );

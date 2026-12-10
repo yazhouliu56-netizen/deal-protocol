@@ -123,23 +123,23 @@ export default function StagedVerification({
               data-testid={`verify-step-${s.key}`}
               data-done={s.done}
               className={`flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-black ${
-                s.done ? "bg-emerald-500 text-white" : "bg-slate-200 text-slate-500"
+                s.done ? "bg-[var(--color-duo-polar)]0 text-white" : "bg-[var(--color-duo-swan)] text-[var(--color-duo-wolf)]"
               }`}
             >
               {s.done ? <Check className="size-3.5" /> : i + 1}
             </span>
-            <span className="text-xs font-bold text-slate-700">{s.label}</span>
-            {i < steps.length - 1 && <span className="h-0.5 flex-1 rounded bg-slate-200" />}
+            <span className="text-xs font-bold text-[var(--color-duo-wolf)]">{s.label}</span>
+            {i < steps.length - 1 && <span className="h-0.5 flex-1 rounded bg-[var(--color-duo-swan)]" />}
           </div>
         ))}
       </div>
 
       {/* 第一步：手机（SMS 登录即验证；本页只读态＋跳转） */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-5" data-testid="verify-card-phone">
-        <h3 className="text-sm font-bold text-slate-900">
-          第一步 · 手机验证 {stage.phoneDone && <span className="text-emerald-500">✓</span>}
+      <section className="rounded-2xl border border-[var(--color-duo-swan)] bg-white p-5" data-testid="verify-card-phone">
+        <h3 className="text-sm font-bold text-[var(--color-duo-eel)]">
+          第一步 · 手机验证 {stage.phoneDone && <span className="text-[var(--color-duo-green-ink)]">✓</span>}
         </h3>
-        <p className="mt-1 text-xs text-slate-500">
+        <p className="mt-1 text-xs text-[var(--color-duo-wolf)]">
           {stage.phoneDone ? "手机号已验证通过" : "用短信验证码登录一次即完成验证"}
         </p>
         {!stage.phoneDone && (
@@ -150,9 +150,9 @@ export default function StagedVerification({
       </section>
 
       {/* 第二步：身份证件 */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-5" data-testid="verify-card-id">
-        <h3 className="text-sm font-bold text-slate-900">
-          第二步 · 身份证件 {stage.idDone && <span className="text-emerald-500">✓</span>}
+      <section className="rounded-2xl border border-[var(--color-duo-swan)] bg-white p-5" data-testid="verify-card-id">
+        <h3 className="text-sm font-bold text-[var(--color-duo-eel)]">
+          第二步 · 身份证件 {stage.idDone && <span className="text-[var(--color-duo-green-ink)]">✓</span>}
         </h3>
         <div className="mt-3 space-y-3">
           <input
@@ -161,7 +161,7 @@ export default function StagedVerification({
             onChange={(e) => setRealName(e.target.value)}
             placeholder="与身份证一致的姓名"
             aria-label="真实姓名"
-            className="w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm focus:border-indigo-500 focus:outline-none"
+            className="w-full rounded-xl border border-[var(--color-duo-swan)] bg-white px-4 py-2.5 text-base focus:border-[var(--color-duo-blue)] focus:outline-none"
           />
           <input
             type="text"
@@ -170,7 +170,7 @@ export default function StagedVerification({
             placeholder="18位公民身份证号码"
             maxLength={18}
             aria-label="身份证号"
-            className="w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm focus:border-indigo-500 focus:outline-none"
+            className="w-full rounded-xl border border-[var(--color-duo-swan)] bg-white px-4 py-2.5 text-base focus:border-[var(--color-duo-blue)] focus:outline-none"
           />
           <Button onClick={submitId} disabled={busy !== null} className="w-full rounded-xl" data-testid="verify-id-submit">
             {busy === "id" ? (<><Loader2 className="mr-2 size-4 animate-spin" />核验中...</>) : stage.idDone ? "重新核验身份证件" : "提交身份证件核验"}
@@ -179,11 +179,11 @@ export default function StagedVerification({
       </section>
 
       {/* 第三步：人脸采集 */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-5" data-testid="verify-card-face">
-        <h3 className="text-sm font-bold text-slate-900">
-          第三步 · 人脸采集 {stage.faceDone && <span className="text-emerald-500">✓</span>}
+      <section className="rounded-2xl border border-[var(--color-duo-swan)] bg-white p-5" data-testid="verify-card-face">
+        <h3 className="text-sm font-bold text-[var(--color-duo-eel)]">
+          第三步 · 人脸采集 {stage.faceDone && <span className="text-[var(--color-duo-green-ink)]">✓</span>}
         </h3>
-        <p className="mt-1 text-xs text-slate-500">正对镜头光线充足处拍摄（活体厂商接入前为照片采集＋自动核验）</p>
+        <p className="mt-1 text-xs text-[var(--color-duo-wolf)]">正对镜头光线充足处拍摄（活体厂商接入前为照片采集＋自动核验）</p>
         <div className="mt-3 flex items-center gap-3">
           <Button variant="outline" onClick={() => faceInputRef.current?.click()} className="rounded-xl" data-testid="verify-face-pick">
             <Upload className="mr-1 size-4" /> {faceFile ? faceFile.name : "选择正脸照片"}
@@ -197,7 +197,7 @@ export default function StagedVerification({
             className="hidden"
           />
           {faceFile && (
-            <button type="button" onClick={() => setFaceFile(null)} aria-label="移除人脸照片" className="text-slate-400">
+            <button type="button" onClick={() => setFaceFile(null)} aria-label="移除人脸照片" className="text-[var(--color-duo-hare)]">
               <X className="size-4" />
             </button>
           )}
@@ -208,8 +208,8 @@ export default function StagedVerification({
       </section>
 
       {/* 加分项：技能证书（可选，旧单表能力保留） */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-5" data-testid="verify-card-cert">
-        <h3 className="text-sm font-bold text-slate-900">加分项 · 技能证书（可选）</h3>
+      <section className="rounded-2xl border border-[var(--color-duo-swan)] bg-white p-5" data-testid="verify-card-cert">
+        <h3 className="text-sm font-bold text-[var(--color-duo-eel)]">加分项 · 技能证书（可选）</h3>
         <div className="mt-3 flex items-center gap-3">
           <Button variant="outline" onClick={() => certInputRef.current?.click()} className="rounded-xl" data-testid="verify-cert-pick">
             <Upload className="mr-1 size-4" /> 已选 {certFiles.length} 张
@@ -230,7 +230,7 @@ export default function StagedVerification({
       </section>
 
       {stage.approved && (
-        <p className="flex items-center gap-1.5 text-sm font-bold text-emerald-600" data-testid="verify-all-done">
+        <p className="flex items-center gap-1.5 text-sm font-bold text-[var(--color-duo-green-ink)]" data-testid="verify-all-done">
           <ShieldCheck className="size-4" /> 三件齐活，系统已自动通过
         </p>
       )}

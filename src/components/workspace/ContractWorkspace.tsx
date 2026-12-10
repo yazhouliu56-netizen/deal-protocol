@@ -16,6 +16,7 @@ import {
   payActionLabel,
 } from "./status-labels";
 import ConfirmDialog from "./ConfirmDialog";
+import { ContractSkeleton } from "./Skeletons";
 
 interface ContractRow {
   id: string;
@@ -109,11 +110,11 @@ function renderMarkdownSafe(md: string): string {
 }
 
 const inputCls =
-  "w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none";
+  "w-full rounded-lg border border-[var(--color-duo-swan)] px-3 py-2 text-base focus:border-[var(--color-duo-blue)] focus:outline-none";
 const primaryBtn =
-  "rounded-full bg-blue-600 px-5 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50";
+  "inline-flex min-h-[44px] items-center justify-center rounded-full bg-[var(--color-duo-green)] border-b-2 border-[var(--color-duo-green-dark)] px-5 py-2 text-sm font-medium text-neutral-900 hover:brightness-105 disabled:opacity-50";
 const ghostBtn =
-  "rounded-full border border-slate-300 bg-white px-4 py-1.5 text-sm text-slate-700 hover:bg-slate-100 disabled:opacity-50";
+  "rounded-full border border-[var(--color-duo-swan)] bg-white px-4 py-1.5 text-sm min-h-[44px] inline-flex items-center text-[var(--color-duo-wolf)] hover:bg-[var(--color-duo-polar)] disabled:opacity-50";
 
 export default function ContractWorkspace() {
   const params = useParams();
@@ -121,6 +122,8 @@ export default function ContractWorkspace() {
   const { user } = useSession();
   const [contract, setContract] = useState<ContractRow | null>(null);
   const [demandStatus, setDemandStatus] = useState<string | null>(null);
+  const [demandProtocolId, setDemandProtocolId] = useState<string | null>(null);
+  const [sosSent, setSosSent] = useState(false);
   const [demandTitle, setDemandTitle] = useState("");
   const [milestones, setMilestones] = useState<MilestoneRow[]>([]);
   const [reviews, setReviews] = useState<ReviewRow[]>([]);
@@ -172,12 +175,13 @@ export default function ContractWorkspace() {
     if (crow.demand_id) {
       const { data: d } = await sb
         .from("demands")
-        .select("status, title")
+        .select("status, title, protocol_id")
         .eq("id", crow.demand_id)
         .maybeSingle();
       if (d) {
         setDemandStatus((d as { status: string }).status);
         setDemandTitle((d as { title: string }).title);
+        setDemandProtocolId((d as { protocol_id?: string | null }).protocol_id ?? null);
       }
     }
     const [{ data: ms }, { data: rev }, { data: sp }] = await Promise.all([
@@ -373,7 +377,7 @@ export default function ContractWorkspace() {
         <div className="space-y-1">
           <p>
             合同《{terms.title || demandTitle || "服务订单"}》全款{" "}
-            <span className="font-bold text-slate-900">¥{amountLabel}</span>
+            <span className="font-bold text-[var(--color-duo-eel)]">¥{amountLabel}</span>
           </p>
           <p>资金由平台担保保管，服务方履约后按期验收放款；托管成功后合同即进入履约状态。</p>
           {isMockPay && <p className="text-amber-700">当前为本地测试通道（模拟托管），不会真实扣款。</p>}
@@ -388,7 +392,7 @@ export default function ContractWorkspace() {
       body: (
         <div className="space-y-1">
           <p>
-            本期《{m.title}》放款 <span className="font-bold text-slate-900">¥{m.amount}</span>
+            本期《{m.title}》放款 <span className="font-bold text-[var(--color-duo-eel)]">¥{m.amount}</span>
           </p>
           <p>放款后款项不可撤回，请确认本期服务已按约定交付验收。</p>
         </div>
@@ -420,8 +424,31 @@ export default function ContractWorkspace() {
       confirmLabel: "确认发起争议",
       action: () => void openDispute(),
     });
+  // 4B 原生安全守护 SOS：真实 /api/sos/trigger（冻结订单 + 值班报警 + 证据锚点），确认后发送。
+  const doSos = () =>
+    act("sos", async () => {
+      if (!contract?.demand_id) return { ok: false, msg: "合同未关联需求。" };
+      const r = await postJson("/api/sos/trigger", {
+        protocolId: demandProtocolId || undefined,
+        waveId: contract.demand_id,
+        note: "合同履约紧急求助（合同页安全守护区）",
+        level: 3,
+      });
+      if (r.ok) setSosSent(true);
+      return r.ok
+        ? { ok: true, msg: "" }
+        : { ok: false, msg: `SOS 发送失败：${r.json.message || r.json.error || `状态码 ${r.status}`}` };
+    });
+  const askSos = () =>
+    setConfirmState({
+      title: "紧急 SOS 求助",
+      danger: true,
+      body: "确认触发吗？平台值班将立即收到报警，相关订单会被冻结并留存证据。请在确保自身安全的前提下操作。",
+      confirmLabel: "确认发送 SOS",
+      action: () => void doSos(),
+    });
 
-  if (loading) return <p className="py-16 text-center text-slate-500">正在打开智能协议…</p>;
+  if (loading) return <ContractSkeleton />;
   if (!contract) {
     return (
       <div className="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-800">{err || "合同不存在。"}</div>
@@ -446,23 +473,93 @@ export default function ContractWorkspace() {
   };
   const nextStatus = demandStatus ? nextAdvance[demandStatus] : undefined;
 
+  // 4B 全生命周期步骤条：接单定稿 → 全款托管 → 履约交付 → 验收结算 → 互评（当前步 + 下一步指引）。
+  const STEP_LABELS = ["接单定稿", "全款托管", "履约交付", "验收结算", "互评"];
+  const stepCurrent =
+    fund === "CANCELLED"
+      ? -1
+      : fund === "SETTLED"
+        ? myReview
+          ? 5
+          : 4
+        : fund === "HELD"
+          ? 2
+          : fund === "COMPLETED" || fund === "SATISFACTION_HELD"
+            ? 3
+            : 0;
+  const nextHint =
+    fund === "CANCELLED"
+      ? "本协议已作废，需求已释放回大厅。"
+      : fund === "SETTLED"
+        ? myReview
+          ? "双方评价已完成，感谢使用。"
+          : "下一步：给对方评个分（双边互评会真实调整信用分）。"
+        : fund === "HELD"
+          ? isProvider
+            ? "下一步：按履约步骤推进并逐期提交交付验收。"
+            : "下一步：服务方逐期交验后，请逐期确认验收并放款。"
+          : neg === "PENDING_COUNTERPARTY_CONFIRM"
+            ? contract.modified_by === user?.id
+              ? "下一步：等待对方确认微调（对方会收到通知）。"
+              : "下一步：查看上方红绿对比，确认无误后锁定或拒绝。"
+            : neg === "LOCKED"
+              ? isCustomer
+                ? "下一步：点击下方「全款担保托管」完成付款托管。"
+                : "下一步：等待需求方完成全款托管付款。"
+              : isCustomer
+                ? "下一步：确认协议并全款托管，或先发起一次微调。"
+                : "下一步：可发起一次协议微调，随后等待需求方确认并付款。";
+
   return (
     <div className="space-y-6">
-      <Link href="/workspace" className="text-sm text-blue-700 hover:underline">← 返回工作台</Link>
+      <nav aria-label="面包屑" className="flex min-h-[44px] items-center gap-1.5 text-sm text-[var(--color-duo-wolf)]">
+        <Link href="/" className="text-[var(--color-duo-blue-ink)] hover:underline">工作台</Link>
+        <span aria-hidden>/</span>
+        <Link href="/workspace" className="text-[var(--color-duo-blue-ink)] hover:underline">我的合同</Link>
+        <span aria-hidden>/</span>
+        <span className="font-medium text-[var(--color-duo-eel)]">智能协议详情</span>
+      </nav>
 
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <div className="flex flex-wrap items-start gap-3">
+      <section className="rounded-2xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm">
+        {/* 4B 步骤条：当前阶段高亮 + 下一步指引（小屏横向可滑） */}
+        <ol className="flex gap-1 overflow-x-auto pb-2" aria-label="合同进度">
+          {STEP_LABELS.map((label, i) => {
+            const done = stepCurrent === 5 || i < stepCurrent;
+            const current = i === stepCurrent;
+            return (
+              <li key={label} className="flex shrink-0 items-center gap-1">
+                <span
+                  className={`flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold ${
+                    done
+                      ? "bg-[var(--color-duo-green)] text-neutral-900"
+                      : current
+                        ? "bg-[var(--color-duo-blue)] text-white"
+                        : "bg-[var(--color-duo-polar)] text-[var(--color-duo-hare)]"
+                  }`}
+                >
+                  {done ? "✓" : i + 1}
+                </span>
+                <span className={`whitespace-nowrap text-sm ${current ? "font-bold text-[var(--color-duo-eel)]" : done ? "text-[var(--color-duo-blue-ink)]" : "text-[var(--color-duo-hare)]"}`}>
+                  {label}
+                </span>
+                {i < STEP_LABELS.length - 1 && <span aria-hidden className="px-0.5 text-[var(--color-duo-hare)]">→</span>}
+              </li>
+            );
+          })}
+        </ol>
+        <p className="pb-3 text-sm text-[var(--color-duo-blue-ink)]">{nextHint}</p>
+        <div className="flex flex-wrap items-start gap-3 border-t border-[var(--color-duo-swan)] pt-4">
           <div className="min-w-0 flex-1">
-            <h1 className="text-xl font-bold text-slate-900">{terms.title || demandTitle || "服务订单"}</h1>
-            <p className="mt-1 text-sm text-slate-500">
-              合同金额 <span className="font-bold text-slate-900">¥{terms.amountYuan ?? contract.amount ?? "—"}</span>
+            <h1 className="text-xl font-bold text-[var(--color-duo-eel)]">{terms.title || demandTitle || "服务订单"}</h1>
+            <p className="mt-1 text-sm text-[var(--color-duo-wolf)]">
+              合同金额 <span className="font-bold text-[var(--color-duo-eel)]">¥{terms.amountYuan ?? contract.amount ?? "—"}</span>
               {" · "}
               {FUND_STATUS_LABELS[fund] ?? UNKNOWN_STATUS_LABEL}
               {" · "}
               {NEGOTIATION_LABELS[neg] ?? UNKNOWN_STATUS_LABEL}
               {demandStatus && <> · 需求状态：{DEMAND_STATUS_LABELS[demandStatus] ?? UNKNOWN_STATUS_LABEL}</>}
             </p>
-            <p className="mt-1 text-xs text-slate-500">
+            <p className="mt-1 text-xs text-[var(--color-duo-wolf)]">
               需求方：{names[contract.customer_id ?? ""] ?? "—"} · 服务方：{names[contract.provider_id ?? ""] ?? "—"}
             </p>
           </div>
@@ -479,7 +576,7 @@ export default function ContractWorkspace() {
             </span>
             <span className="text-xs text-amber-800">超时未付款将自动作废合同，并把需求释放回大厅。</span>
             {isDev && isParty && (
-              <button onClick={() => void doDevExpire()} disabled={busy === "dev-expire"} className="ml-auto rounded-full border border-amber-500 px-3 py-1 text-xs text-amber-800 hover:bg-amber-100 disabled:opacity-50">
+              <button onClick={() => void doDevExpire()} disabled={busy === "dev-expire"} className="ml-auto inline-flex min-h-[44px] items-center rounded-full border border-amber-500 px-3 py-1 text-xs text-amber-800 hover:bg-amber-100 disabled:opacity-50">
                 [本地测试：模拟倒计时立即过期]
               </button>
             )}
@@ -488,7 +585,7 @@ export default function ContractWorkspace() {
 
         {err && <p className="mt-3 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-800">{err}</p>}
         {!isParty && user && (
-          <p className="mt-3 rounded-lg bg-slate-50 px-4 py-3 text-sm text-slate-600">您是旁观者，仅可查看协议内容，操作按钮不对您开放。</p>
+          <p className="mt-3 rounded-lg bg-[var(--color-duo-polar)] px-4 py-3 text-sm text-[var(--color-duo-wolf)]">您是旁观者，仅可查看协议内容，操作按钮不对您开放。</p>
         )}
       </section>
 
@@ -501,12 +598,12 @@ export default function ContractWorkspace() {
           </p>
           <ul className="mt-3 space-y-2">
             {diffs.map((d, i) => (
-              <li key={i} className="flex flex-wrap items-center gap-2 rounded-lg bg-white px-3 py-2 text-sm">
-                <span className="font-medium text-slate-800">{d.label}：</span>
+              <li key={i} className="flex flex-wrap items-center gap-2 rounded-lg bg-white px-3 py-2 text-base">
+                <span className="font-medium text-[var(--color-duo-eel)]">{d.label}：</span>
                 <span className="rounded bg-red-100 px-2 py-0.5 text-red-800 line-through">{formatDiffValue(d.before)}</span>
                 <span aria-hidden>→</span>
-                <span className="rounded bg-emerald-100 px-2 py-0.5 font-bold text-emerald-900">{formatDiffValue(d.after)}</span>
-                <span className="rounded-full bg-emerald-600 px-2 py-0.5 text-[11px] font-bold text-white">[已修改]</span>
+                <span className="rounded bg-[var(--color-duo-blue-mist)] px-2 py-0.5 font-bold text-[var(--color-duo-green-ink)]">{formatDiffValue(d.after)}</span>
+                <span className="rounded-full bg-[var(--color-duo-eel)] px-2 py-0.5 text-[11px] font-bold text-white">[已修改]</span>
               </li>
             ))}
           </ul>
@@ -514,17 +611,17 @@ export default function ContractWorkspace() {
       )}
 
       <section className="grid gap-6 lg:grid-cols-2">
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <h2 className="font-bold text-slate-900">条款摘要</h2>
-          <h3 className="mt-3 text-sm font-semibold text-slate-700">分期验收计划</h3>
-          <ol className="mt-1 list-decimal space-y-1 pl-5 text-sm text-slate-700">
+        <div className="rounded-2xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm">
+          <h2 className="font-bold text-[var(--color-duo-eel)]">条款摘要</h2>
+          <h3 className="mt-3 text-sm font-semibold text-[var(--color-duo-wolf)]">分期验收计划</h3>
+          <ol className="mt-1 list-decimal space-y-1 pl-5 text-sm text-[var(--color-duo-wolf)]">
             {(terms.stages ?? []).map((s, i) => (
               <li key={i}>{s.title}：¥{s.amountYuan ?? "—"}（验收：{s.acceptance}）</li>
             ))}
             {(terms.stages ?? []).length === 0 && <li>按订单整体验收</li>}
           </ol>
-          <h3 className="mt-4 text-sm font-semibold text-slate-700">违约 / 退款规则概要</h3>
-          <ul className="mt-1 list-disc space-y-1 pl-5 text-sm text-slate-700">
+          <h3 className="mt-4 text-sm font-semibold text-[var(--color-duo-wolf)]">违约 / 退款规则概要</h3>
+          <ul className="mt-1 list-disc space-y-1 pl-5 text-sm text-[var(--color-duo-wolf)]">
             {(terms.refundRules ?? []).slice(0, 8).map((r, i) => {
               const row = r as Record<string, unknown>;
               return (
@@ -537,28 +634,28 @@ export default function ContractWorkspace() {
             })}
             {(terms.refundRules ?? []).length === 0 && <li>按平台标准规则退款（未服务全退）</li>}
           </ul>
-          <h3 className="mt-4 text-sm font-semibold text-slate-700">履约证据要求</h3>
-          <p className="mt-1 text-sm text-slate-700">
+          <h3 className="mt-4 text-sm font-semibold text-[var(--color-duo-wolf)]">履约证据要求</h3>
+          <p className="mt-1 text-sm text-[var(--color-duo-wolf)]">
             {(terms.evidence ?? []).map((e) => `${e.label}${e.required ? "（必填）" : ""}`).join("、") || "完工照片"}
           </p>
-          <p className="mt-3 text-xs text-slate-500">
+          <p className="mt-3 text-xs text-[var(--color-duo-wolf)]">
             平台抽佣 {Math.round((terms.commission?.platform ?? 0) * 100)}% · 争议处理以本协议与证据为准
             {terms.arbitrationAgreement ? " · 双方已同意仲裁条款" : ""}
           </p>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <h2 className="font-bold text-slate-900">协议正文</h2>
+        <div className="rounded-2xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm">
+          <h2 className="font-bold text-[var(--color-duo-eel)]">协议正文</h2>
           <div
-            className="prose-sm mt-3 max-w-none text-sm leading-6 text-slate-800 [&_h1]:text-base [&_h1]:font-bold [&_h2]:mt-4 [&_h2]:font-bold [&_h3]:mt-3 [&_h3]:font-semibold [&_li]:my-0.5 [&_p]:my-1 [&_ul]:my-1"
+            className="prose-sm mt-3 max-w-none text-sm leading-6 text-[var(--color-duo-eel)] [&_h1]:text-base [&_h1]:font-bold [&_h2]:mt-4 [&_h2]:font-bold [&_h3]:mt-3 [&_h3]:font-semibold [&_li]:my-0.5 [&_p]:my-1 [&_ul]:my-1"
             dangerouslySetInnerHTML={{ __html: renderMarkdownSafe(contract.contract_doc_markdown ?? "（暂无正文）") }}
           />
         </div>
       </section>
 
       {isParty && fund === "PENDING_HELD" && neg === "DRAFT" && (
-        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <h2 className="font-bold text-slate-900">付款前协商（限 1 次微调）</h2>
+        <section className="rounded-2xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm">
+          <h2 className="font-bold text-[var(--color-duo-eel)]">付款前协商（限 1 次微调）</h2>
           <div className="mt-3 flex flex-wrap gap-2">
             <button onClick={openNegotiate} className={ghostBtn}>发起协议微调（限 1 次）</button>
             {isCustomer && (
@@ -568,27 +665,27 @@ export default function ContractWorkspace() {
             )}
           </div>
           {showNegotiate && (
-            <div className="mt-4 space-y-3 rounded-xl bg-slate-50 p-4">
+            <div className="mt-4 space-y-3 rounded-xl bg-[var(--color-duo-polar)] p-4">
               <div className="grid gap-3 sm:grid-cols-3">
                 <div>
-                  <label className="block text-sm font-medium text-slate-700">协议金额（元）</label>
+                  <label className="block text-sm font-medium text-[var(--color-duo-wolf)]">协议金额（元）</label>
                   <input type="number" min="1" className={inputCls} value={negAmount} onChange={(e) => setNegAmount(e.target.value)} />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-slate-700">约定开始时间</label>
+                  <label className="block text-sm font-medium text-[var(--color-duo-wolf)]">约定开始时间</label>
                   <input type="datetime-local" className={inputCls} value={negStartsAt} onChange={(e) => setNegStartsAt(e.target.value)} />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-slate-700">修改原因</label>
+                  <label className="block text-sm font-medium text-[var(--color-duo-wolf)]">修改原因</label>
                   <input className={inputCls} placeholder="例如：议价让步" value={negReason} onChange={(e) => setNegReason(e.target.value)} />
                 </div>
               </div>
               <div>
-                <label className="block text-sm font-medium text-slate-700">补充特别约定</label>
+                <label className="block text-sm font-medium text-[var(--color-duo-wolf)]">补充特别约定</label>
                 <input className={inputCls} placeholder="例如：自带工具，周六上午到场" value={negNotes} onChange={(e) => setNegNotes(e.target.value)} />
               </div>
               <div>
-                <span className="block text-sm font-medium text-slate-700">分期验收计划</span>
+                <span className="block text-sm font-medium text-[var(--color-duo-wolf)]">分期验收计划</span>
                 <div className="mt-2 space-y-2">
                   {negStages.map((s, i) => (
                     <div key={i} className="grid gap-2 sm:grid-cols-3">
@@ -632,9 +729,9 @@ export default function ContractWorkspace() {
       )}
 
       {isParty && fund === "PENDING_HELD" && neg === "LOCKED" && isCustomer && (
-        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <h2 className="font-bold text-slate-900">全款托管</h2>
-          <p className="mt-1 text-sm text-slate-500">
+        <section className="rounded-2xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm">
+          <h2 className="font-bold text-[var(--color-duo-eel)]">全款托管</h2>
+          <p className="mt-1 text-sm text-[var(--color-duo-wolf)]">
             协议已锁定。点击后按合同金额全款进入平台担保托管，履约验收后逐期放款。
             {isMockPay && "（当前为本地测试通道，模拟托管不会真实扣款。）"}
           </p>
@@ -645,11 +742,11 @@ export default function ContractWorkspace() {
       )}
 
       {isParty && fund === "HELD" && (
-        <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <h2 className="font-bold text-slate-900">履约与分期验收</h2>
+        <section className="space-y-4 rounded-2xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm">
+          <h2 className="font-bold text-[var(--color-duo-eel)]">履约与分期验收</h2>
           {isProvider && nextStatus && (
-            <div className="rounded-xl bg-slate-50 p-4">
-              <p className="text-sm text-slate-600">
+            <div className="rounded-xl bg-[var(--color-duo-polar)] p-4">
+              <p className="text-sm text-[var(--color-duo-wolf)]">
                 当前进度：{DEMAND_STATUS_LABELS[demandStatus ?? ""] ?? UNKNOWN_STATUS_LABEL}
               </p>
               {nextStatus === "COMPLETED" && (
@@ -666,11 +763,11 @@ export default function ContractWorkspace() {
 
           <div className="space-y-3">
             {milestones.map((m) => (
-              <div key={m.id} className="rounded-xl border border-slate-200 px-4 py-3">
+              <div key={m.id} className="rounded-xl border border-[var(--color-duo-swan)] px-4 py-3">
                 <div className="flex flex-wrap items-center gap-2 text-sm">
-                  <span className="font-medium text-slate-900">第{m.step_number}期 · {m.title}</span>
-                  <span className="text-slate-500">¥{m.amount}</span>
-                  <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">{MILESTONE_LABELS[m.status] ?? UNKNOWN_STATUS_LABEL}</span>
+                  <span className="font-medium text-[var(--color-duo-eel)]">第{m.step_number}期 · {m.title}</span>
+                  <span className="text-[var(--color-duo-wolf)]">¥{m.amount}</span>
+                  <span className="rounded-full bg-[var(--color-duo-polar)] px-2 py-0.5 text-xs text-[var(--color-duo-wolf)]">{MILESTONE_LABELS[m.status] ?? UNKNOWN_STATUS_LABEL}</span>
                 </div>
                 {isProvider && (m.status === "PENDING" || m.status === "HELD") && (
                   <div className="mt-2 flex flex-wrap gap-2">
@@ -692,12 +789,27 @@ export default function ContractWorkspace() {
                 )}
               </div>
             ))}
-            {milestones.length === 0 && <p className="text-sm text-slate-500">暂无分期行（旧合同走整单验收）。</p>}
+            {milestones.length === 0 && <p className="text-sm text-[var(--color-duo-wolf)]">暂无分期行（旧合同走整单验收）。</p>}
           </div>
 
-          <div className="rounded-xl bg-slate-50 p-4">
-            <h3 className="text-sm font-semibold text-slate-800">取消 / 争议（演示入口）</h3>
-            <p className="mt-1 text-xs text-slate-500">付款前可由需求方按统一规则取消；履约争议建议通过下方入口发起，平台按证据与协议裁决。</p>
+          {/* 4B 原生安全守护 SOS：真实报警链（冻结/值班/存证），二次确认后发送 */}
+          <div className="rounded-xl border border-red-200 bg-red-50 p-4">
+            <h3 className="text-sm font-semibold text-red-800">安全守护</h3>
+            <p className="mt-1 text-xs leading-5 text-red-700">
+              履约中遇到人身安全威胁时，可一键触发 SOS：平台值班将立即收到报警，相关订单将被冻结并留存证据。
+            </p>
+            <button
+              onClick={askSos}
+              disabled={sosSent || busy === "sos"}
+              className="mt-3 inline-flex min-h-[44px] items-center rounded-full bg-red-600 px-5 py-2 text-sm font-bold text-white hover:bg-red-700 disabled:opacity-50"
+            >
+              {sosSent ? "SOS 已发出 · 平台处理中" : busy === "sos" ? "发送中…" : "紧急 SOS 求助"}
+            </button>
+          </div>
+
+          <div className="rounded-xl bg-[var(--color-duo-polar)] p-4">
+            <h3 className="text-sm font-semibold text-[var(--color-duo-eel)]">取消 / 争议（演示入口）</h3>
+            <p className="mt-1 text-xs text-[var(--color-duo-wolf)]">付款前可由需求方按统一规则取消；履约争议建议通过下方入口发起，平台按证据与协议裁决。</p>
             <div className="mt-2 flex flex-wrap gap-2">
               {isCustomer && (
                 <button onClick={askCancel} disabled={busy === "cancel-demand"} className={ghostBtn}>
@@ -705,12 +817,12 @@ export default function ContractWorkspace() {
                 </button>
               )}
               <input
-                className="w-full max-w-xs rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
+                className="w-full max-w-xs rounded-lg border border-[var(--color-duo-swan)] px-3 py-1.5 text-base min-h-[44px]"
                 placeholder="争议原因（可选）"
                 value={disputeReason}
                 onChange={(e) => setDisputeReason(e.target.value)}
               />
-              <button onClick={askDispute} disabled={busy === "dispute"} className="rounded-full border border-red-300 px-4 py-1.5 text-sm text-red-700 hover:bg-red-50 disabled:opacity-50">
+              <button onClick={askDispute} disabled={busy === "dispute"} className="rounded-full border border-red-300 px-4 py-1.5 text-sm min-h-[44px] inline-flex items-center text-red-700 hover:bg-red-50 disabled:opacity-50">
                 {busy === "dispute" ? "发起中…" : "发起争议"}
               </button>
             </div>
@@ -719,12 +831,12 @@ export default function ContractWorkspace() {
       )}
 
       {isParty && fund === "SETTLED" && (
-        <section className="space-y-4 rounded-2xl border border-emerald-200 bg-emerald-50 p-5">
-          <h2 className="font-bold text-emerald-900">已结算 · 分账结果</h2>
+        <section className="space-y-4 rounded-2xl border border-[var(--color-duo-green)]/40 bg-[var(--color-duo-polar)] p-5">
+          <h2 className="font-bold text-[var(--color-duo-green-ink)]">已结算 · 分账结果</h2>
           {splits.length === 0 ? (
-            <p className="text-sm text-emerald-800">分账记录生成中…</p>
+            <p className="text-sm text-[var(--color-duo-green-ink)]">分账记录生成中…</p>
           ) : (
-            <ul className="space-y-1 text-sm text-emerald-900">
+            <ul className="space-y-1 text-sm text-[var(--color-duo-green-ink)]">
               {splits.map((s) => (
                 <li key={s.id}>
                   {s.receiver_type === "PROVIDER" ? "服务方实得" : s.receiver_type === "PLATFORM" ? "平台（含佣金/通道/质管）" : s.receiver_type}
@@ -735,8 +847,8 @@ export default function ContractWorkspace() {
           )}
 
           <div className="rounded-xl bg-white p-4">
-            <h3 className="text-sm font-semibold text-slate-800">双方互评</h3>
-            <div className="mt-2 space-y-1 text-sm text-slate-600">
+            <h3 className="text-sm font-semibold text-[var(--color-duo-eel)]">双方互评</h3>
+            <div className="mt-2 space-y-1 text-sm text-[var(--color-duo-wolf)]">
               {reviews.map((r) => (
                 <p key={r.id}>
                   {names[r.reviewer_id] ?? r.reviewer_id.slice(0, 6)} → {names[r.reviewee_id] ?? "对方"}：
@@ -748,23 +860,23 @@ export default function ContractWorkspace() {
             </div>
             {!myReview && (
               <div className="mt-3 flex flex-wrap items-center gap-2">
-                <span className="text-sm text-slate-600">我给对方打分：</span>
+                <span className="text-sm text-[var(--color-duo-wolf)]">我给对方打分：</span>
                 {[1, 2, 3, 4, 5].map((n) => (
                   <button
                     key={n}
                     onClick={() => setMyRating(n)}
-                    className={`rounded-full px-2.5 py-1 text-sm ${myRating === n ? "bg-amber-500 text-white" : "border border-slate-300 bg-white text-slate-600"}`}
+                    className={`rounded-full px-2.5 py-1 text-sm ${myRating === n ? "bg-amber-500 text-white" : "border border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-wolf)]"}`}
                   >
                     {n}★
                   </button>
                 ))}
-                <input className="w-full max-w-xs rounded-lg border border-slate-300 px-3 py-1.5 text-sm" placeholder="评价一句话（可选）" value={myComment} onChange={(e) => setMyComment(e.target.value)} />
+                <input className="w-full max-w-xs rounded-lg border border-[var(--color-duo-swan)] px-3 py-1.5 text-base min-h-[44px]" placeholder="评价一句话（可选）" value={myComment} onChange={(e) => setMyComment(e.target.value)} />
                 <button onClick={() => void submitReview()} disabled={busy === "review"} className={primaryBtn}>
                   {busy === "review" ? "提交中…" : "提交评价"}
                 </button>
               </div>
             )}
-            {myReview && <p className="mt-2 text-sm text-emerald-800">您已评价过本合同（{myReview.rating}★），感谢反馈。</p>}
+            {myReview && <p className="mt-2 text-sm text-[var(--color-duo-green-ink)]">您已评价过本合同（{myReview.rating}★），感谢反馈。</p>}
           </div>
         </section>
       )}

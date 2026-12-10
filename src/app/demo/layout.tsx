@@ -1,5 +1,4 @@
 import type { Metadata, Viewport } from "next";
-import localFont from "next/font/local";
 import PwaServiceWorker from "@/components/oto-ui/PwaServiceWorker";
 import OnlineStatusBridge from "@/components/oto-ui/OnlineStatusBridge";
 import IdentityRehydrator from "@/components/oto-ui/IdentityRehydrator";
@@ -7,23 +6,7 @@ import FactoryShelfBridge from "@/components/oto-ui/FactoryShelfBridge";
 import A2HSPromptHost from "@/components/oto-ui/A2HSPromptHost";
 import "./globals.css";
 
-/* Duo 圆体：Feather Bold 官方平替（拉丁+数字圆润粗体，中文回退系统粗黑）。
- * 自托管（public/fonts variable woff2，scripts/vendor-fonts.mjs 可复现）：
- * next/font/google 构建期拉取 Google Fonts，CI 无出站即崩（2026-09-27 血训），
- * 本地文件构建期零网络。字形与线上 Google 版同源（同版本同子集），零视觉差。 */
-const duoRounded = localFont({
-  src: "../../../public/fonts/nunito-latin-var.woff2",
-  variable: "--font-duo-rounded",
-  weight: "200 1000",
-  display: "swap",
-});
-
-const geistMono = localFont({
-  src: "../../../public/fonts/geist-mono-latin-var.woff2",
-  variable: "--font-geist-mono",
-  weight: "100 900",
-  display: "swap",
-});
+/* 4B 字体单轨：Nunito 已收口至根布局加载（--font-nunito），本层不再重复声明字体面（原 --font-duo-rounded/--font-geist-mono 全仓零消费，一并出清）。 */
 
 /**
  * (oto) 路由组嵌套 Layout（D-09/D-10 裁决）：
@@ -65,7 +48,7 @@ export default function OtoLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <div className={`oto-app ${duoRounded.variable} ${geistMono.variable} h-full`}>
+    <div className="oto-app h-full">
       {children}
       {/* W6 总装：全局弱网离线指示器（navigator.onLine 桥，断网琥珀条 / 恢复绿 Toast） */}
       <OnlineStatusBridge />

@@ -23,7 +23,11 @@ body {
 @theme inline {
   --color-background: hsl(var(--background));
   --color-foreground: hsl(var(--foreground));
-  --font-sans: "Nunito", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  /* 4B 字体单轨：Nunito 字体面由根布局 next/font/local 注入 --font-nunito（拉丁圆体），中文平滑系统回退。 */
+  --font-sans: var(--font-nunito), "Nunito", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  /* 4B 品牌 Token 收编（原 demo @theme 平移至此，全站唯一 Tailwind 入口统一供数）：text-brandCyan/text-brandPurple 仅 /demo 演示区消费。 */
+  --color-brandPurple: #7b61ff;
+  --color-brandCyan: #00f0ff;
   --font-mono: "SF Mono", Monaco, "Cascadia Code", "Consolas", "Liberation Mono", monospace;
   /* Duo display 栈：圆润粗体标题/按钮（Feather Bold 官方平替 Regular→Nunito 800；中文走系统粗黑） */
   --font-display: "Nunito", "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", sans-serif;

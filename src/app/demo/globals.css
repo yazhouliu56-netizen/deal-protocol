@@ -1,19 +1,9 @@
-/* ⚠️ Tailwind v4 内容扫描白名单（治本 · 2026-08-16）：
-   - source(none) 彻底禁用「自动内容检测」：防止 docs/ 下 Markdown 历史记录中的
-     bottom-[calc(env(…))] 字面量被提取为非法任意值类名 → PostCSS 解析崩溃；
-   - 本入口（src/app/(oto)/globals.css）向上两级即 src/，仅显式 @source UI 源码。 */
-@import "tailwindcss" source(none);
-@source "../../**/*.{js,ts,jsx,tsx,mdx}";
+/* 4B 合并（P2-1）：本文件不再是 Tailwind 入口——第二次 tailwind 导入与重复 @source 扫描已移除，
+   全站唯一 Tailwind 入口为根 src/app/globals.css（其 @source 已覆盖本区类名；brandPurple/brandCyan Token 已迁入根 @theme）。
+   本文件只保留 /demo 作用域纯 CSS（.oto-app 容器类），在根样式之后加载，不污染正式浅色产品。 */
 
 /* ⚠️ D-10 隔离契约：本文件全部自定义样式作用域化到 .oto-app 容器，
-   变量统一 --oto-* 前缀，严禁覆盖根 shadcn 主题变量（--background 等）。
-   @theme 颜色 token（brandPurple/brandCyan）为 oto 独占命名，与根主题无同名冲突，
-   组件以 text-brandCyan/text-brandPurple 类直接消费。 */
-
-@theme {
-  --color-brandPurple: #7b61ff;
-  --color-brandCyan: #00f0ff;
-}
+   变量统一 --oto-* 前缀，严禁覆盖根 shadcn 主题变量（--background 等）。 */
 
 /* P9-8 瘦身：Figma 1:1 :root 字典已出清（全仓 0 消费；品牌色走 @theme；Duo 谱系走根 globals.css） */
 
@@ -70,7 +60,7 @@
   background: #f7f7f7;
   color: #4b4b4b;
   font-family:
-    var(--font-duo-rounded), "Nunito", -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC",
+    var(--font-nunito), "Nunito", -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC",
     "Hiragino Sans GB", "Segoe UI", Roboto, "Noto Sans SC",
     "Microsoft YaHei", sans-serif;
   overflow-x: hidden;
