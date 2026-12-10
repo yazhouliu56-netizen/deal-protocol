@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { generateAmmoFromSentence } from "@/adapters/ai/sentence-to-ammo";
+import { withAuth } from "@/lib/api-auth";
 import { compileAmmoPrompt } from "@/base/ai/prompt-compiler";
 import { getServiceClient } from "@/lib/supabase-client";
 
@@ -8,7 +9,8 @@ import { getServiceClient } from "@/lib/supabase-client";
  * 薄层：编译预览 + 适配器直调（缺省 gateway decompose 任务）。
  * Key 留服务端，浏览器只收 JSON（函数字段会被 JSON 自然省略）。
  */
-export async function POST(req: Request) {
+// Phase0 F-03：量产实验台属内部调试面，收口 withAuth（无登录 401），不再对外裸奔烧模型配额。
+export const POST = withAuth(async (req: Request) => {
   const body = (await req.json().catch(() => ({}))) as {
     sentence?: unknown;
     categoryHint?: unknown;
@@ -43,4 +45,4 @@ export async function POST(req: Request) {
       userPrompt: compiled.userPrompt,
     },
   });
-}
+});

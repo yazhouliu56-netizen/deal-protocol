@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { mockDecompose } from "@/base/ai/decompose";
+import { aiIpGuard, clampStr } from "@/lib/ai-public-guard";
 import { completeText } from "@/adapters/ai/gateway/engine";
 import { configureLlmCompleteText } from "@/base/ai/llm-port";
 
@@ -80,12 +81,15 @@ function normalizeWeights(
 }
 
 export async function POST(req: Request) {
+  // Phase0 F-03：发单助手类游客 AI——IP 限流 6/min（与 publish/interpret 同档）+ 输入长度收口。
+  const limited = aiIpGuard(req, "decompose", 6);
+  if (limited) return limited;
   const payload = (await req.json().catch(() => ({}))) as DecomposePayload;
   const prompt = DECOMPOSE_PROMPT(
     JSON.stringify({
-      category: payload.category,
-      time: payload.time,
-      note: payload.note,
+      category: clampStr(payload.category, 100),
+      time: clampStr(payload.time, 100) || undefined,
+      note: clampStr(payload.note, 800) || undefined,
     })
   );
 

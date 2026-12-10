@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { mockDiagnose, type DiagnosisAdvice } from "@/base/ai/diagnostic";
+import { aiIpGuard, clampStr } from "@/lib/ai-public-guard";
 import { completeText } from "@/adapters/ai/gateway/engine";
 import { configureLlmCompleteText } from "@/base/ai/llm-port";
 
@@ -59,6 +60,9 @@ function parseAdvice(text: string): DiagnosisAdvice[] {
 }
 
 export async function POST(req: Request) {
+  // Phase0 F-03：落地页诊断属游客 AI——IP 限流 10/min + 输入长度收口后进 prompt。
+  const limited = aiIpGuard(req, "diagnose", 10);
+  if (limited) return limited;
   const payload = (await req.json().catch(() => ({}))) as Partial<DiagnosePayload>;
 
   // Fresh waves are not diagnosable — nothing to advise yet.
@@ -66,7 +70,22 @@ export async function POST(req: Request) {
     return NextResponse.json({ advice: [] });
   }
 
-  const prompt = DIAGNOSE_PROMPT(JSON.stringify(payload));
+  const prompt = DIAGNOSE_PROMPT(
+    JSON.stringify({
+      id: clampStr(payload.id, 64),
+      budget: payload.budget,
+      basics: {
+        category: clampStr(payload.basics.category, 100),
+        radiusKm: payload.basics.radiusKm,
+      },
+      customs: Array.isArray(payload.customs)
+        ? payload.customs.slice(0, 10).map((c) => ({ text: clampStr(c?.text, 200) }))
+        : undefined,
+      negotiable: payload.negotiable,
+      capacity: payload.capacity,
+      createdAt: payload.createdAt,
+    }),
+  );
 
   const outcome = await completeText({
     task: "diagnose",

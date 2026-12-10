@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { mockClusterTags } from "@/base/ai/cluster";
+import { aiIpGuard, clampStr } from "@/lib/ai-public-guard";
 import { completeText } from "@/adapters/ai/gateway/engine";
 import { configureLlmCompleteText } from "@/base/ai/llm-port";
 
@@ -46,12 +47,20 @@ function parseTags(text: string): string[] {
 }
 
 export async function POST(req: Request) {
+  // Phase0 F-03：发单助手类游客 AI——IP 限流 10/min + 输入长度收口后进 prompt。
+  const limited = aiIpGuard(req, "cluster", 10);
+  if (limited) return limited;
   const payload = (await req.json().catch(() => ({}))) as ClusterPayload;
   const prompt = CLUSTER_PROMPT(
     JSON.stringify({
-      category: payload.category,
-      customs: payload.customs,
-      negotiableNote: payload.negotiableNote,
+      category: clampStr(payload.category, 100),
+      customs: Array.isArray(payload.customs)
+        ? payload.customs.slice(0, 20).map((c) => ({
+            text: clampStr(c?.text, 200),
+            tags: c?.tags,
+          }))
+        : payload.customs,
+      negotiableNote: clampStr(payload.negotiableNote, 500) || undefined,
     })
   );
 

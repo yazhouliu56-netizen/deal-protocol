@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { triggerSOS } from "@/modules/m10-sos/sos-service";
+import { withAuth } from "@/lib/api-auth";
 // P0-2 收编：危机链路经 base 确定性引擎（src/base/safe/crisis-tracker.ts）——
 // 触发即初始化升级链（TRIGGERED + EPA 通知载荷）+ 位置面包屑入审计轨迹。
 import {
@@ -12,10 +13,10 @@ import { getServiceClient } from "@/lib/supabase-client";
 
 const VALID_LEVELS = [0, 1, 2, 3];
 
-export async function POST(request: Request) {
+export const POST = withAuth(async (request: Request, user) => {
   try {
     const body = await request.json();
-    const { userId, protocolId, latitude, longitude, note, waveId, snapshot } =
+    const { protocolId, latitude, longitude, note, waveId, snapshot } =
       body as {
         userId?: string;
         protocolId?: string;
@@ -26,8 +27,30 @@ export async function POST(request: Request) {
         snapshot?: ISosForensicSnapshot | null;
       };
 
-    if (!userId) {
-      return NextResponse.json({ error: "缺少必要参数" }, { status: 400 });
+    // Phase0 F-02：触发人身份只认登录会话。body 自报 userId 与会话不一致 → 403；
+    // 后续冻结/扣信用的作用对象恒为会话用户本人，杜绝任意路人替他人拉 SOS。
+    const bodyUserId = (body as { userId?: string }).userId;
+    if (bodyUserId && bodyUserId !== user.id) {
+      return NextResponse.json({ error: "forbidden-user-mismatch" }, { status: 403 });
+    }
+    const userId = user.id;
+
+    // 有单场景再验当事方：协议行 demander/provider 与会话不一致 → 403。
+    // 查询异常（老库无 provider_id 列等）不阻断报警本身（宪法 #10），冻结链自有校验。
+    if (protocolId) {
+      try {
+        const { data: proto } = await getServiceClient()
+          .from("protocols")
+          .select("demander_id, provider_id")
+          .eq("id", protocolId)
+          .maybeSingle();
+        const p = proto as { demander_id?: string | null; provider_id?: string | null } | null;
+        if (p && p.demander_id !== user.id && p.provider_id !== user.id) {
+          return NextResponse.json({ error: "forbidden-not-party" }, { status: 403 });
+        }
+      } catch {
+        /* 当事方核验不可用时继续走触发链（报警优先） */
+      }
     }
 
     const lat = Number.isFinite(latitude) ? Number(latitude) : 0;
@@ -112,4 +135,4 @@ export async function POST(request: Request) {
     console.error("SOS trigger error:", err);
     return NextResponse.json({ error: "SOS 触发失败" }, { status: 500 });
   }
-}
+});

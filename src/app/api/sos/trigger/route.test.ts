@@ -22,13 +22,29 @@ vi.mock("@/lib/supabase-client", () => ({
   getServiceClient: () => mockSupabase,
 }))
 
+// Phase0 F-02：登录态以 x-test-user 头模拟（无头 → 401）
+vi.mock("@/lib/api-auth", () => ({
+  withAuth: (fn: (req: Request, user: { id: string }, ...rest: unknown[]) => unknown) =>
+    async (req: Request, ...rest: unknown[]) => {
+      const uid = req.headers.get("x-test-user")
+      if (!uid) return { status: 401, json: async () => ({ error: "Unauthorized" }) }
+      return fn(req, { id: uid }, ...rest)
+    },
+}))
+
 const { POST } = await import("./route")
 const { computeEvidenceHash } = await import("@/base/safe/evidence-chain")
 
-function makeReq(body: unknown): Request {
+function makeReq(body: unknown, opts?: { user?: string | null }): Request {
+  const headers: Record<string, string> = { "content-type": "application/json" }
+  const uid =
+    opts?.user === null
+      ? null
+      : (opts?.user ?? (body as { userId?: string })?.userId ?? "u-e2e")
+  if (uid) headers["x-test-user"] = uid
   return new Request("http://localhost:3000/api/sos/trigger", {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers,
     body: JSON.stringify(body),
   })
 }
@@ -167,10 +183,24 @@ describe("/api/sos/trigger · P1-3 权威存证路由", () => {
     expect(json.frozenAt).toBe("2026-08-25T10:00:00.000Z")
   })
 
-  it("非法载荷：缺 userId → 400 拦截", async () => {
-    const res = await POST(makeReq({ level: 3, note: "no user" }))
-    expect(res.status).toBe(400)
+  it("Phase0 F-02 负向：body 自报他人 userId（与登录态不一致）→ 403 不触发", async () => {
+    const res = await POST(makeReq({ userId: "victim", level: 3, note: "冒名拉闸" }, { user: "u-e2e" }))
+    expect(res.status).toBe(403)
     expect(triggerSOSMock).not.toHaveBeenCalled()
     expect(insertMock).not.toHaveBeenCalled()
+  })
+
+  it("Phase0 F-02 负向：无登录态 → 401 不触发", async () => {
+    const res = await POST(makeReq({ userId: "u-e2e", level: 3, note: "no auth" }, { user: null }))
+    expect(res.status).toBe(401)
+    expect(triggerSOSMock).not.toHaveBeenCalled()
+    expect(insertMock).not.toHaveBeenCalled()
+  })
+
+  it("登录态为准：body 不带 userId 也可触发（作用对象恒为会话用户）", async () => {
+    const res = await POST(makeReq({ level: 3, note: "街头求助" }, { user: "u-e2e" }))
+    const json = (await res.json()) as { success: boolean }
+    expect(res.status).toBe(200)
+    expect(json.success).toBe(true)
   })
 })

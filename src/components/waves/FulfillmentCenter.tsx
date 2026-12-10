@@ -323,7 +323,7 @@ export default function FulfillmentCenter({
           fromState: state,
           toState: res.state,
           expectedVersion: -1,
-          ammoSnapshot: ammoDef,
+          ammoId: ammoDef.ammoId,
         },
         transitionReason: "FULFILMENT_COCKPIT_TRANSITION",
       }),
@@ -366,7 +366,7 @@ export default function FulfillmentCenter({
             fromState: state,
             toState: "SETTLED",
             expectedVersion: -1,
-            ammoSnapshot: ammoDef,
+            ammoId: ammoDef.ammoId,
             termination: {
               kind: "BREACH_SETTLED",
               payload: { refundAmount: dProposal.refundAmount },

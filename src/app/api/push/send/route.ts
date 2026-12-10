@@ -1,6 +1,7 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import webpush from "web-push";
+import { withAuth } from "@/lib/api-auth";
 
 export const dynamic = "force-dynamic";
 
@@ -10,13 +11,30 @@ const vapidPub = process.env.VAPID_PUBLIC_KEY;
 const vapidPriv = process.env.VAPID_PRIVATE_KEY;
 const vapidSubject = process.env.VAPID_SUBJECT ?? "mailto:admin@oto.app";
 
+function userIsAdmin(prof: { role?: string | null; roles?: string | null } | null): boolean {
+  if (!prof) return false;
+  const bag: string[] = [];
+  if (prof.role) bag.push(String(prof.role));
+  if (prof.roles) {
+    try {
+      const parsed = JSON.parse(String(prof.roles)) as unknown;
+      if (Array.isArray(parsed)) bag.push(...parsed.map(String));
+      else bag.push(String(parsed));
+    } catch {
+      bag.push(...String(prof.roles).split(",").map((s) => s.trim()));
+    }
+  }
+  return bag.some((r) => r.toLowerCase() === "admin");
+}
+
 /**
- * PWA 真推（LAUNCH-GAP E 组）：POST /api/push/send
+ * PWA 真推（LAUNCH-GAP E 组）：POST /api/push/send（须登录；Phase0 F-02 加固）
  * body: { title, body?, tag?, icon?, badge?, url?, userId? }
- *  - userId 指定 → 发给该用户全部订阅；省略 → 发给全部订阅。
+ *  - 给他人发送或省略 userId 全广播 → 仅管理员；
+ *  - 普通用户仅可给自己发送（userId === 会话 id）。
  * 返回逐订阅发送结果（web-push 端点失败自动清理无效订阅）。
  */
-export async function POST(req: NextRequest) {
+export const POST = withAuth(async (req: Request, user) => {
   if (!supabaseUrl || !serviceKey) {
     // 红线 5：无 Supabase 时沙盒模拟（方向 3）
     return NextResponse.json({ ok: true, mocked: true, reason: "supabase-not-configured", sent: 0, failed: 0, cleaned: 0, results: [] });
@@ -49,6 +67,26 @@ export async function POST(req: NextRequest) {
   });
 
   const supabase = createClient(supabaseUrl, serviceKey);
+
+  // Phase0 F-02：发送权——全广播仅管理员；指定他人仅管理员；本人发送放行。
+  let isAdmin = false;
+  try {
+    const { data: prof } = await supabase
+      .from("profiles")
+      .select("role, roles")
+      .eq("id", user.id)
+      .maybeSingle();
+    isAdmin = userIsAdmin(prof as { role?: string | null; roles?: string | null } | null);
+  } catch {
+    isAdmin = false;
+  }
+  if (!body.userId && !isAdmin) {
+    return NextResponse.json({ ok: false, error: "broadcast-admin-only" }, { status: 403 });
+  }
+  if (body.userId && body.userId !== user.id && !isAdmin) {
+    return NextResponse.json({ ok: false, error: "forbidden-other-user" }, { status: 403 });
+  }
+
   let query = supabase.from("push_subscriptions").select("endpoint, p256dh, auth");
   if (body.userId) {
     query = query.eq("user_id", body.userId);
@@ -100,4 +138,4 @@ export async function POST(req: NextRequest) {
     cleaned: dead.length,
     results,
   });
-}
+});

@@ -14,16 +14,17 @@ interface ChatMessage {
 
 export async function POST(request: Request) {
   try {
-    const { messages, userContext } = await request.json()
+    const { messages } = await request.json()
 
-    if (!userContext) {
-      const session = await auth()
-      if (!session?.user?.id) {
-        return new Response("Unauthorized", { status: 401 })
-      }
+    // Phase0 F-02：身份只认登录会话——彻底移除「body 带 userContext 即跳过登录
+    // 并盲信客户端 userId/信用/地址」后门分支（审计 F-02）。userContext 字段
+    // 即使老客户端仍在发送也一律忽略，不进入鉴权与提示词。
+    const session = await auth()
+    if (!session?.user?.id) {
+      return new Response("Unauthorized", { status: 401 })
     }
 
-    const userId = userContext?.userId ?? (await auth())?.user?.id
+    const userId = session.user.id
 const lastUserMsg = (messages as ChatMessage[]).filter((m) => m.role === 'user').pop()
   let riskWarning = ''
   if (lastUserMsg) {
@@ -43,14 +44,13 @@ const lastUserMsg = (messages as ChatMessage[]).filter((m) => m.role === 'user')
     return { role: msg.role, content }
   })
 
-  const userInfo = userContext
-    ? `当前用户信息：
-- 名称：${userContext.name ?? "用户"}
-- 信用分：${userContext.creditScore ?? "暂无"} / 1000
-- 信用等级：${userContext.level ?? "暂无"}
-- 默认地址：${userContext.address ?? "未设置"}
-- 角色：${userContext.role ?? "客户"}`
-    : ""
+  // 用户卡只取登录会话可信字段；信用/地址无可信来源时如实记「暂无」，不再采信请求体。
+  const userInfo = `当前用户信息：
+- 名称：${session.user.name ?? "用户"}
+- 信用分：暂无 / 1000
+- 信用等级：暂无
+- 默认地址：未设置
+- 角色：${session.user.role === "PROVIDER" ? "服务者" : "客户"}`
 
   const todayStr = new Date().toISOString().split('T')[0]
 

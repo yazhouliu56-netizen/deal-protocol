@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getAIModel } from "@/lib/ai-provider";
 import { generateText } from "ai";
+import { aiIpGuard } from "@/lib/ai-public-guard";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -17,6 +18,9 @@ const MODEL = process.env.ZHIPU_ASR_MODEL ?? "glm-asr-2512";
  * - 不落任何缓存/日志（语音隐私血液，宪法 #8）。
  */
 export async function POST(req: Request) {
+  // Phase0 F-03：语音转写属游客 AI——IP 限流 10/min，音频体积上限 25MB。
+  const limited = aiIpGuard(req, "asr", 10);
+  if (limited) return limited;
   let form: FormData;
   try {
     form = await req.formData();
@@ -29,11 +33,17 @@ export async function POST(req: Request) {
   const audio = form.get("audio") as Blob | null;
 
   if (file instanceof Blob && file.size > 0) {
+    if (file.size > 25 * 1024 * 1024) {
+      return NextResponse.json({ error: "audio too large (>25MB)" }, { status: 400 });
+    }
     return transcribe(file);
   }
 
   let inputText = rawText;
   if (audio && audio.size > 0) {
+    if (audio.size > 25 * 1024 * 1024) {
+      return NextResponse.json({ error: "audio too large (>25MB)" }, { status: 400 });
+    }
     const arrayBuffer = await audio.arrayBuffer();
     const base64 = Buffer.from(arrayBuffer).toString("base64");
     const model = getAIModel();
@@ -59,6 +69,8 @@ export async function POST(req: Request) {
   if (!inputText || !inputText.trim()) {
     return NextResponse.json({ success: false, error: "No input text or audio provided" }, { status: 400 });
   }
+  // Phase0 F-03：进提取 prompt 前收口长度（转写超长文本同样截断）。
+  inputText = inputText.slice(0, 4000);
 
   try {
     const model = getAIModel();

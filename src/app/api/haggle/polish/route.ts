@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { completeText } from "@/adapters/ai/gateway/engine";
+import { aiIpGuard } from "@/lib/ai-public-guard";
 import { configureLlmCompleteText } from "@/base/ai/llm-port";
 import { sanitizePolishDraft } from "@/base/order/haggle";
 
@@ -19,6 +20,9 @@ function sanitizeInput(v: unknown): string | null {
 }
 
 export async function POST(req: Request) {
+  // Phase0 F-03：磋商润色属游客 AI——IP 限流 10/min；草稿长度由 sanitizePolishDraft 收口。
+  const limited = aiIpGuard(req, "haggle-polish", 10);
+  if (limited) return limited;
   const body = (await req.json().catch(() => ({}))) as {
     draft?: unknown;
     priceYuan?: unknown;

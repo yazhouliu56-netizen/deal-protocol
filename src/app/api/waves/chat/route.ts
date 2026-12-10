@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { streamChat, completeText } from "@/adapters/ai/gateway/engine";
+import { aiIpGuard } from "@/lib/ai-public-guard";
 import { configureLlmCompleteText } from "@/base/ai/llm-port";
 
 configureLlmCompleteText(completeText);
@@ -22,16 +23,23 @@ interface ChatBody {
  * MockEngine 降级。
  */
 export async function POST(req: Request) {
+  // Phase0 F-03：波次聊天属游客 AI——IP 限流 20/min + 消息条数/单条长度收口。
+  const limited = aiIpGuard(req, "waves-chat", 20);
+  if (limited) return limited;
   let body: ChatBody = {};
   try {
     body = await req.json();
   } catch {
     return NextResponse.json({ error: "bad request" }, { status: 400 });
   }
-  const messages = body.messages;
-  if (!Array.isArray(messages) || messages.length === 0) {
+  const rawMessages = body.messages;
+  if (!Array.isArray(rawMessages) || rawMessages.length === 0) {
     return NextResponse.json({ error: "messages required" }, { status: 400 });
   }
+  const messages = rawMessages.slice(-50).map((m) => ({
+    ...m,
+    content: typeof m.content === "string" ? m.content.slice(0, 4000) : m.content,
+  }));
 
   const outcome = await streamChat(messages);
   if (outcome.status !== 200) {

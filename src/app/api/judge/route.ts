@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { completeText } from "@/adapters/ai/gateway/engine";
+import { withAuth } from "@/lib/api-auth";
 import { configureLlmCompleteText } from "@/base/ai/llm-port";
 
 configureLlmCompleteText(completeText);
@@ -43,7 +44,8 @@ const JUDGE_PROMPT = (payload: string) =>
 
 ${payload}`;
 
-export async function POST(req: Request) {
+// Phase0 F-03：争议裁决建议属登录业务接口，统一收口 withAuth（无登录 401）。
+export const POST = withAuth(async (req: Request) => {
   const payload = (await req.json().catch(() => ({}))) as Partial<JudgeInput>;
 
   if (!payload.reason || !payload.evidence?.trim() || !Number.isFinite(payload.amountYuan)) {
@@ -98,4 +100,4 @@ export async function POST(req: Request) {
   }
 
   return withSettlement(ruleJudge(input), "mock");
-}
+});

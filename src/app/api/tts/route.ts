@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { MsEdgeTTS, OUTPUT_FORMAT } from "msedge-tts";
+import { aiIpGuard } from "@/lib/ai-public-guard";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -34,6 +35,10 @@ const GLM_MIME = "audio/wav";
  * - 两链共享 8s 总预算，超时 504（TTS_TIMEOUT_ERROR）。
  */
 export async function POST(req: Request) {
+  // Phase0 F-03：TTS 属游客 AI——IP 限流 30/min（朗读为逐句调用，额度给足防误伤），
+  // 输入长度上限 1024 沿既有校验。
+  const limited = aiIpGuard(req, "tts", 30);
+  if (limited) return limited;
   let body: { input?: unknown; voice?: unknown; speed?: unknown };
   try {
     body = await req.json();

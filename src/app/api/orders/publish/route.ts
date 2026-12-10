@@ -1,14 +1,17 @@
 import { NextResponse } from "next/server";
 import { getServiceClient } from "@/lib/supabase-client";
+import { withAuth } from "@/lib/api-auth";
 
 export const dynamic = "force-dynamic";
 
 /**
- * 服务端权威订单创建（Step 2 核心接电 · P0-A）。
+ * 服务端权威订单创建（Step 2 核心接电 · P0-A；Phase0 F-02 加固）。
  *
- * POST /api/orders/publish
+ * POST /api/orders/publish（须登录）
  * 客户端 payWave/publishWave 支付捕获成功后调用 —— 「支付完成 = PUBLISHED」，
  * 未支付的 pending 态是纯 UI 态不入权威库（红线 2 六态封闭）。
+ * 身份强制取自登录会话：body.userId 若与会话不一致直接 403，杜绝自报他人
+ * userId 伪造「已支付」权威订单（审计 F-02）。
  *
  * 幂等：order_no 全局唯一 —— 同号重复提交返回既有行（idempotent:true），
  * 离线队列重放零副作用（红线 5）。
@@ -18,7 +21,8 @@ export const dynamic = "force-dynamic";
 interface PublishBody {
   /** 客户端 wave.id（天然幂等键，免 ID 映射）。 */
   orderNo: string;
-  userId: string;
+  /** 仅作一致性核对：须等于登录会话用户，缺省则以登录态为准。 */
+  userId?: string;
   providerId?: string;
   categoryCode: string;
   ammoId?: string;
@@ -33,7 +37,7 @@ interface PublishBody {
   splitPlan?: Record<string, unknown>;
 }
 
-export async function POST(request: Request) {
+export const POST = withAuth(async (request: Request, user) => {
   let body: PublishBody;
   try {
     body = await request.json();
@@ -43,7 +47,7 @@ export async function POST(request: Request) {
 
   const {
     orderNo,
-    userId,
+    userId: bodyUserId,
     providerId,
     categoryCode,
     ammoId,
@@ -57,9 +61,16 @@ export async function POST(request: Request) {
     splitPlan = {},
   } = body ?? {};
 
-  if (!orderNo || !userId || !categoryCode) {
+  // Phase0 F-02：身份只认登录会话。客户端自报 userId 与会话不一致 → 403；
+  // 落库 user_id 恒取会话 id，禁止冒名建单。
+  if (bodyUserId && bodyUserId !== user.id) {
+    return NextResponse.json({ error: "forbidden-user-mismatch" }, { status: 403 });
+  }
+  const userId = user.id;
+
+  if (!orderNo || !categoryCode) {
     return NextResponse.json(
-      { error: "missing-required-fields", required: ["orderNo", "userId", "categoryCode"] },
+      { error: "missing-required-fields", required: ["orderNo", "categoryCode"] },
       { status: 400 },
     );
   }
@@ -124,9 +135,9 @@ export async function POST(request: Request) {
     to_state: "PUBLISHED",
     version_at_trans: 0,
     operator_type: "system",
-    operator_id: "orders-publish-api",
+    operator_id: user.id,
     transition_reason: "ORDER_PUBLISHED_AFTER_PAYMENT_CAPTURE",
   });
 
   return NextResponse.json({ idempotent: false, order: inserted.data }, { status: 201 });
-}
+});

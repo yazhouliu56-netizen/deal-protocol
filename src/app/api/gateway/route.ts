@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { intentPrompt } from "@/base/ai/voice/voiceIntent";
 import { jsonChat, streamChat, completeText } from "@/adapters/ai/gateway/engine";
+import { withAuth } from "@/lib/api-auth";
 import { configureLlmCompleteText } from "@/base/ai/llm-port";
 
 configureLlmCompleteText(completeText);
@@ -22,7 +23,8 @@ const TASKS: GatewayTask[] = ["chat", "voice-intent"];
  * - `voice-intent`：POST { task: "voice-intent", text } → { intent }
  * chat 返回 SSE；voice-intent 返回 JSON。
  */
-export async function POST(req: Request) {
+// Phase0 F-03：统一网关入口属登录业务接口，收口 withAuth（无登录 401）。
+export const POST = withAuth(async (req: Request) => {
   let body: Record<string, unknown> = {};
   try {
     body = await req.json();
@@ -61,4 +63,4 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: outcome.error }, { status: 503 });
   }
   return NextResponse.json({ intent: outcome.json });
-}
+});

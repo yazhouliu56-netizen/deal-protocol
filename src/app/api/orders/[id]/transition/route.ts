@@ -1,23 +1,32 @@
 ﻿import { NextResponse } from "next/server";
 import { getServiceClient } from "@/lib/supabase-client";
+import { withAuth } from "@/lib/api-auth";
 import {
   advanceLifecycle,
   type AdvanceResult,
 } from "@/base/ammo/runner";
 import type { IAmmoDefinition } from "@/types/ammo-schema";
+import {
+  getAmmoById,
+  getAmmoDefinition,
+  listRegisteredAmmos,
+} from "@/ammo/registry";
 
 export const dynamic = "force-dynamic";
 
 /**
- * 服务端权威跃迁端点（Step 2 核心接电 · P0-A / 红线 1 隔离墙）。
+ * 服务端权威跃迁端点（Step 2 核心接电 · P0-A / 红线 1 隔离墙；Phase0 F-02 加固）。
  *
- * POST /api/orders/[id]/transition    （[id] = order_no = 客户端 wave.id）
+ * POST /api/orders/[id]/transition    （[id] = order_no = 客户端 wave.id，须登录）
  * Headers: X-Idempotency-Key?（离线队列重放防重 —— 红线 5）
- * Body: { toState, expectedVersion, ammoSnapshot?, payload?, termination? }
+ * Body: { toState, expectedVersion, ammoId?, payload?, termination? }
  *
  * 状态与资金计算 100% 委托 runner.advanceLifecycle 纯函数（红线 1：路由零
- * 手写分账/状态跳跃）；ammoSnapshot 复用快照冻结机制——动态弹药在客户端
- * registry，随请求冻结传输（MVP 信任边界：生产换服务端权威注册表）。
+ * 手写分账/状态跳跃）。Phase0 起**停收客户端 ammoSnapshot 整弹快照**：
+ * 规则一律由服务端按 ammoId 从可信注册表（@/ammo/registry）解析，未知 id
+ * 回落订单行 category_code 的服务端聚合，再无则 422 fail-closed——客户端
+ * 无法再自编规则把订单推到终局并落假分账（审计 F-02）。
+ * 权限：仅订单当事方（user_id / provider_id 与登录会话一致）可跃迁。
  * CAS 双保险：runner 版本比对 + UPDATE ... WHERE version=expected 受影响行数
  * 校验；冲突一律 409 OPTIMISTIC_LOCK_CONFLICT。
  * SETTLED 终局按 ledger 自动落库 split_records（uniq_split_out_order 幂等）。
@@ -28,8 +37,8 @@ interface TransitionBody {
   fromState?: string;
   toState: string;
   expectedVersion: number;
-  /** 弹药整弹快照（快照冻结机制 · 热更新免疫）。 */
-  ammoSnapshot?: IAmmoDefinition;
+  /** 弹药 id（仅标识，定义由服务端注册表解析；整弹快照字段一律忽略）。 */
+  ammoId?: string;
   payload?: Record<string, unknown>;
   termination?: { kind: string; payload?: Record<string, unknown> };
   transitionReason?: string;
@@ -42,11 +51,12 @@ function conflict(detail: unknown) {
   );
 }
 
-export async function POST(
+export const POST = withAuth(async (
   request: Request,
-  ctx: { params: Promise<{ id: string }> },
-) {
-  const { id: orderNo } = await ctx.params;
+  user,
+  ...args: unknown[]
+) => {
+  const { id: orderNo } = await (args[0] as { params: Promise<{ id: string }> }).params;
 
   let body: TransitionBody;
   try {
@@ -108,17 +118,43 @@ export async function POST(
     payable_amount: number;
     ammo_id: string | null;
     kind: string;
+    user_id?: string | number | null;
+    provider_id?: string | number | null;
+    category_code?: string | null;
   };
 
-  // 快照冻结机制：服务端 registry 无动态弹药，整弹快照必须随请求冻结传输
-  // （MVP 信任边界；生产换服务端权威注册表按 ammo_id 取快照）
-  if (!body?.ammoSnapshot?.ammoId || !Array.isArray(body.ammoSnapshot.fiveStateHooks)) {
+  // Phase0 F-02：仅订单当事方（客户/服务者）可跃迁——登录态与订单行身份比对，
+  // 两侧归一为字符串（遗留 BIGINT 行与 UUID 行并存期不因类型差异误放行/误杀）。
+  const isParty =
+    (row.user_id != null && String(row.user_id) === String(user.id)) ||
+    (row.provider_id != null && String(row.provider_id) === String(user.id));
+  if (!isParty) {
+    return NextResponse.json({ error: "forbidden-not-party" }, { status: 403 });
+  }
+
+  // Phase0 F-02：规则只由服务端注册表解析，客户端 ammoSnapshot 整弹一律忽略。
+  // 解析序：请求 ammoId（须为注册表已知 id，否则不采信）→ 订单行 ammo_id →
+  // 订单行 category_code 服务端聚合；全无 → 422 fail-closed。
+  const knownAmmoIds = new Set(listRegisteredAmmos().map((a) => a.ammoId));
+  const requestedAmmoId =
+    typeof body.ammoId === "string" && body.ammoId ? body.ammoId : undefined;
+  const resolvedAmmoId =
+    (requestedAmmoId && knownAmmoIds.has(requestedAmmoId) ? requestedAmmoId : undefined) ??
+    (row.ammo_id && knownAmmoIds.has(row.ammo_id) ? row.ammo_id : undefined);
+  const ammoSnapshot: IAmmoDefinition | undefined = resolvedAmmoId
+    ? getAmmoById(resolvedAmmoId)
+    : row.category_code
+      ? getAmmoDefinition(row.category_code)
+      : undefined;
+  if (!ammoSnapshot) {
     return NextResponse.json(
-      { error: "missing-ammo-snapshot", detail: "ammoSnapshot{ammoId,fiveStateHooks} is required" },
-      { status: 400 },
+      {
+        error: "ammo-not-found",
+        detail: "服务端注册表无此 ammoId/category，拒绝按客户端规则跃迁",
+      },
+      { status: 422 },
     );
   }
-  const ammoSnapshot = body.ammoSnapshot;
   // 客户端投影态与权威态漂移 → 让调用方重读后再试（乐观锁语义的一部分）
   if (body.fromState && body.fromState !== row.status) {
     return conflict({
@@ -183,7 +219,7 @@ export async function POST(
     to_state: result.state,
     version_at_trans: row.version,
     operator_type: "system",
-    operator_id: "orders-transition-api",
+    operator_id: user.id,
     hook_name: result.hookOutcomes[0]?.hookId,
     hook_payload: body.payload ? JSON.parse(JSON.stringify(body.payload)) : null,
     hook_signature: hookSignature || null,
@@ -258,4 +294,4 @@ export async function POST(
     hookOutcomes: result.hookOutcomes,
     ledger,
   });
-}
+});

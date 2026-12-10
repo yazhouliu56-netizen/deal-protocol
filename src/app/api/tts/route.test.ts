@@ -9,7 +9,7 @@ vi.mock("next/server", () => ({
   },
 }))
 
-const { consumeTtsStreamWithDeadline } = await import("./route")
+const { consumeTtsStreamWithDeadline, POST } = await import("./route")
 
 async function* fastStream(chunks: number[]): AsyncGenerator<Uint8Array> {
   for (const n of chunks) {
@@ -61,5 +61,24 @@ describe("TTS 8s 看门狗：consumeTtsStreamWithDeadline", () => {
     const outcome = await consumeTtsStreamWithDeadline(fastStream([4]), 1000, onTimeout)
     expect(outcome.kind).toBe("ok")
     expect(onTimeout).not.toHaveBeenCalled()
+  })
+})
+
+describe("POST /api/tts · Phase0 F-03 IP 限流", () => {
+  it("同 IP 第 31 次调用 → 429（30/min，先于 body 校验计数）", async () => {
+    const ip = "203.0.113.99"
+    let lastStatus = 0
+    for (let i = 0; i < 31; i++) {
+      const res = await POST(
+        new Request("http://localhost:3000/api/tts", {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-forwarded-for": ip },
+          body: JSON.stringify({}),
+        })
+      )
+      lastStatus = res.status
+      if (i < 30) expect(res.status).toBe(400)
+    }
+    expect(lastStatus).toBe(429)
   })
 })
