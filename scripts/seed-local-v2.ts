@@ -45,10 +45,14 @@ interface TestAccount {
   password: string;
   name: string;
   phone: string;
-  role: "demander" | "provider";
+  /** 3A 双身份：两账号均为 both（profiles.role CHECK 已放宽，解析层展开双身份） */
+  role: "both";
   rolesJson: string;
   creditScore: number;
   idNumber: string;
+  presetSkills: string[];
+  presetRiskTier: "low" | "medium" | "high";
+  bio: string;
 }
 
 const ACCOUNTS: TestAccount[] = [
@@ -57,20 +61,26 @@ const ACCOUNTS: TestAccount[] = [
     password: "LocalTest123!",
     name: "测试需求方阿珍",
     phone: "13000000001",
-    role: "demander",
-    rolesJson: JSON.stringify(["CUSTOMER"]),
+    role: "both",
+    rolesJson: JSON.stringify(["CUSTOMER", "PROVIDER"]),
     creditScore: 100,
     idNumber: "110101199001011234",
+    presetSkills: ["日常保洁", "收纳整理"],
+    presetRiskTier: "low",
+    bio: "本地测试需求方（双身份），兼职保洁收纳",
   },
   {
     email: "provider.local@oto.test",
     password: "LocalTest456!",
     name: "测试师傅阿强",
     phone: "13000000002",
-    role: "provider",
-    rolesJson: JSON.stringify(["PROVIDER"]),
+    role: "both",
+    rolesJson: JSON.stringify(["CUSTOMER", "PROVIDER"]),
     creditScore: 92,
     idNumber: "110101199001011235",
+    presetSkills: ["家电维修", "水电安装"],
+    presetRiskTier: "medium",
+    bio: "本地测试师傅（双身份），家电水电维修",
   },
 ];
 
@@ -127,8 +137,13 @@ async function main(): Promise<void> {
         verification_id_number: acc.idNumber,
         phone_verified_at: nowIso,
         face_verified_at: nowIso,
-        accepts_custom: acc.role === "provider",
+        accepts_custom: true,
         vehicle: "twoWheel",
+        bio: acc.bio,
+        skills: acc.presetSkills,
+        skills_risk_tier: acc.presetRiskTier,
+        skills_gate: acc.presetRiskTier === "high" ? "CERT_REQUIRED" : "OPEN",
+        skills_audited_at: nowIso,
       },
       { onConflict: "id" },
     );
@@ -158,6 +173,54 @@ async function main(): Promise<void> {
       if (error) throw new Error(`category_configs 插入失败(${cat.category}): ${error.message}`);
     }
     console.log(`[seed-v2] category ready: ${cat.category}`);
+  }
+
+  // 3A 预置行业模板落 ammo_templates（definition = IHolographicAmmoConfig 纯 JSON；
+  // 读取时经 registerDynamicAmmo 重新装配，形状与 ammo/generate 模板降级一致）。
+  const templates = [
+    {
+      ammoId: "housekeeping-v1",
+      category: "家政保洁",
+      version: "1.0.0",
+      supplyCluster: "C2_IN_HOME",
+      pricingModel: { kind: "HOURLY", rateYuan: 60, minHours: 2 },
+      fuzePolicy: { kind: "IMPACT_INHOME" },
+      forwardHooks: [],
+    },
+    {
+      ammoId: "meetup-social-v1",
+      category: "组局社交",
+      version: "1.0.0",
+      supplyCluster: "C1_MOBILITY",
+      pricingModel: { kind: "PER_SEAT", perSeatYuan: 80, minSeats: 2 },
+      fuzePolicy: { kind: "IMPACT" },
+      forwardHooks: [],
+    },
+    {
+      ammoId: "appliance-repair-v1",
+      category: "家电维修",
+      version: "1.0.0",
+      supplyCluster: "C2_IN_HOME",
+      pricingModel: { kind: "FIXED", amountYuan: 150 },
+      fuzePolicy: { kind: "IMPACT_INHOME" },
+      forwardHooks: [],
+    },
+  ];
+  for (const t of templates) {
+    const { error } = await supabase.from("ammo_templates").upsert(
+      {
+        ammo_id: t.ammoId,
+        category: t.category,
+        version: t.version,
+        definition: t,
+        source: "seed",
+        enabled: true,
+        updated_at: nowIso,
+      },
+      { onConflict: "ammo_id" },
+    );
+    if (error) throw new Error(`ammo_templates upsert 失败(${t.ammoId}): ${error.message}`);
+    console.log(`[seed-v2] ammo template ready: ${t.ammoId}`);
   }
 
   console.log("[seed-v2] done.");

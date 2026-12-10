@@ -11,6 +11,7 @@ import {
   getAmmoDefinition,
   listRegisteredAmmos,
 } from "@/ammo/registry";
+import { loadAmmoTemplate } from "@/ammo/template-store";
 
 export const dynamic = "force-dynamic";
 
@@ -141,11 +142,15 @@ export const POST = withAuth(async (
   const resolvedAmmoId =
     (requestedAmmoId && knownAmmoIds.has(requestedAmmoId) ? requestedAmmoId : undefined) ??
     (row.ammo_id && knownAmmoIds.has(row.ammo_id) ? row.ammo_id : undefined);
-  const ammoSnapshot: IAmmoDefinition | undefined = resolvedAmmoId
+  let ammoSnapshot: IAmmoDefinition | undefined = resolvedAmmoId
     ? getAmmoById(resolvedAmmoId)
-    : row.category_code
-      ? getAmmoDefinition(row.category_code)
-      : undefined;
+    : undefined;
+  if (!ammoSnapshot) {
+    // 3A Task3：注册表未命中（进程重启后动态弹药失忆）→ 回查 ammo_templates 落库配置
+    ammoSnapshot =
+      (await loadAmmoTemplate(row.ammo_id ?? requestedAmmoId ?? "")) ??
+      (row.category_code ? getAmmoDefinition(row.category_code) : undefined);
+  }
   if (!ammoSnapshot) {
     return NextResponse.json(
       {

@@ -36,13 +36,44 @@ function toProtocolCategoryFields(body: Record<string, unknown>, info?: Record<s
   // 增长归因透传（m20/f20 投流：零 DDL，category_fields 扩展位直存，ROI 口径）。
   if (body.attribution != null && typeof body.attribution === "object") fields.attribution = body.attribution
   if (info?.attribution != null && typeof info.attribution === "object") fields.attribution = info.attribution
+  // 3A Task3 H8：动态字段全存库——弹药 id / 动态表单参数袋 / 结构化开始时间此前
+  // 在 DB 发单路径被整体丢弃，现统一落 category_fields 扩展位（零 DDL）。
+  if (typeof body.ammoId === "string" && body.ammoId) fields.ammoId = body.ammoId
+  if (body.bizParams != null && typeof body.bizParams === "object") fields.bizParams = body.bizParams
+  if (typeof body.startsAt === "string" && body.startsAt) fields.startsAt = body.startsAt
+  else if (typeof body.startsAt === "number" && Number.isFinite(body.startsAt)) fields.startsAt = new Date(body.startsAt).toISOString()
   return fields
 }
 
-function makeProtocolPayload(userId: string, body: Record<string, unknown>, info?: Record<string, unknown>) {
+async function makeProtocolPayload(userId: string, body: Record<string, unknown>, info?: Record<string, unknown>) {
   const category = (info?.category ?? body.category) as string
-  const riskTier = 'low'
-  const responseMode = 'grab_first'
+  // 3A Task3：risk_tier/response_mode 不再写死——按 ammoId（显式）或类目自由文本
+  // 解析模板：transferPolicy.riskTier R1/R2/R3 → low/medium/high；responseMode
+  // 取 holographic 声明值（模板 JSON 可携带），缺省 grab_first。
+  let riskTier = 'low'
+  let responseMode = 'grab_first'
+  try {
+    const { getAmmoById, resolveAmmoByFreeText, listRegisteredAmmos } =
+      await import("@/ammo/registry")
+    const ammoId = typeof body.ammoId === "string" ? body.ammoId : undefined
+    let ammo: ReturnType<typeof getAmmoById> | undefined
+    if (ammoId && listRegisteredAmmos().some((a) => a.ammoId === ammoId)) {
+      ammo = getAmmoById(ammoId)
+    } else if (category) {
+      const hit = resolveAmmoByFreeText(String(category))
+      if (hit) ammo = getAmmoById(hit.ammoId)
+    }
+    const holo = ammo?.holographic as unknown as Record<string, unknown> | undefined
+    const tp = ((ammo as unknown as Record<string, unknown>)?.transferPolicy ??
+      holo?.transferPolicy) as { riskTier?: string } | undefined
+    const rt = tp?.riskTier
+    if (rt === "R2") riskTier = "medium"
+    else if (rt === "R3") riskTier = "high"
+    const rm = (ammo?.holographic as unknown as Record<string, unknown> | undefined)?.responseMode
+    if (typeof rm === "string" && rm) responseMode = rm
+  } catch {
+    /* 注册表不可用时回落默认档（low/grab_first） */
+  }
 
   const payload: Record<string, unknown> = {
     demander_id: userId,
@@ -316,7 +347,7 @@ export const POST = withAuth(async (req, user) => {  const userResult = checkRat
       const { classifyDemand } = await import("@/lib/demand/classifier")
       const info = await classifyDemand(body.text)
 
-      const payload = makeProtocolPayload(user.id, body, info as unknown as Record<string, unknown>)
+      const payload = await makeProtocolPayload(user.id, body, info as unknown as Record<string, unknown>)
       // P5a＋P7：先验（建单前，400 拦截，零孤儿单）。
       const pre = await validateCustom(svc, user.id, body, resolveDemandPrice(body, info as unknown as Record<string, unknown>) ?? 0)
       if (pre.validationError) {
@@ -346,7 +377,7 @@ export const POST = withAuth(async (req, user) => {  const userResult = checkRat
       return NextResponse.json({ demand: { id: protocol.id, ...payload }, classified: info, custom }, { status: 201 })
     }
 
-    const payload = makeProtocolPayload(user.id, body)
+    const payload = await makeProtocolPayload(user.id, body)
     const pre = await validateCustom(svc, user.id, body, resolveDemandPrice(body) ?? 0)
     if (pre.validationError) {
       return NextResponse.json({ error: `定制项不满足最低价: ${pre.validationError}` }, { status: 400 })

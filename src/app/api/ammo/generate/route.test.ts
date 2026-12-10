@@ -32,7 +32,7 @@ test("ammo generate route: 模板降级 + Markdown 清洗 + 热注入", async ()
   expect(txt).toContain("templateConfig");
   expect(txt).toContain("extractJson");
   expect(txt).toContain("```");
-  expect(txt).toContain("deepseek");
+  expect(txt).toContain("completeText");
   expect(txt).toContain("holographic");
 });
 

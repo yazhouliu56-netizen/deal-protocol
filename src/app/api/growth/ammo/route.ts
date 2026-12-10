@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { generateAmmoFromSentence } from "@/adapters/ai/sentence-to-ammo";
+import { persistAmmoTemplate } from "@/ammo/template-store";
 import { withAuth } from "@/lib/api-auth";
 import { compileAmmoPrompt } from "@/base/ai/prompt-compiler";
 import { getServiceClient } from "@/lib/supabase-client";
@@ -22,6 +23,11 @@ export const POST = withAuth(async (req: Request) => {
     typeof body.categoryHint === "string" ? body.categoryHint : undefined;
   const compiled = compileAmmoPrompt(body.sentence, { categoryHint });
   const result = await generateAmmoFromSentence(body.sentence, { categoryHint });
+  // 3A Task3：量产成功即落库 ammo_templates（best-effort，失败不阻断响应，persisted 透出）
+  let persisted = false;
+  if (result.ok && result.config) {
+    persisted = await persistAmmoTemplate(result.config);
+  }
   // 网关 strict 决策数仓：attempts 分布落库（失败永不阻断主流程）。
   try {
     await getServiceClient().from("metric_events").insert({
@@ -37,6 +43,7 @@ export const POST = withAuth(async (req: Request) => {
   }
   return NextResponse.json({
     ...result,
+    persisted,
     compiled: {
       targetCategory: compiled.targetCategory,
       sanitizedInput: compiled.sanitizedInput,

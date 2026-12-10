@@ -42,6 +42,8 @@ export interface ISentenceToAmmoResult {
   ok: boolean;
   ammoId?: string;
   ammo?: IAmmoDefinition;
+  /** 3A：装配输入配置（纯 JSON），供调用方落 ammo_templates 持久化。 */
+  config?: IHolographicAmmoConfig;
   errors?: string[];
   latencyMs: number;
   tokens?: { prompt: number; completion: number };
@@ -371,6 +373,7 @@ export async function generateAmmoFromSentence(
       ok: true,
       ammoId: registered.ammo.ammoId,
       ammo: registered.ammo as IAmmoDefinition,
+      config: candidate as unknown as IHolographicAmmoConfig,
       autoRepaired,
       ...(lastTokens ? { tokens: lastTokens } : {}),
     });

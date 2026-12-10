@@ -24,7 +24,7 @@ import { IMPACT_FUZE_TEMPLATE } from "../../types/fuze-policy.ts";
  * （专线函数退役为 CATEGORY_PROTOCOL_META 数据字典，输出必须逐键等价）
  * ══════════════════════════════════════════════════════════════════════ */
 
-test("快照：protocol_housekeeping 投影指纹与重构前逐键等价", () => {
+test("快照：protocol_housekeeping 投影指纹（3A 合并语义：退款档 holographic 优先）", () => {
   const d = getProtocol("protocol_housekeeping");
   assert.ok(d, "protocol_housekeeping 必须存在");
   assert.equal(d!.id, "protocol_housekeeping");
@@ -36,7 +36,8 @@ test("快照：protocol_housekeeping 投影指纹与重构前逐键等价", () =
   assert.equal(d!.funding.fees.satisfaction_hold, 0.15);
   assert.equal(d!.funding.autoReleaseTimeout, 7 * 86400);
   assert.deepEqual(d!.slaPhases, { ACCEPTED: 1800, DEPARTED: 3600 });
-  assert.equal(d!.refundRules?.length, 7);
+  // 3A 前为静态表独占 7 档；现 holographic 声明档优先 + BOOKED 自动档 + 静态补缺 = 8 档
+  assert.equal(d!.refundRules?.length, 8);
   assert.deepEqual(
     d!.evidence.map((e) => e.type),
     ["before_photo", "after_photo", "chat_log", "gps_track", "receipt"],

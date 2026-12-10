@@ -35,10 +35,13 @@ const roleGuard = (allowed: string[]) => (ctx: TransitionCtx) => {
   return null
 }
 
+/** 管理员放行（大小写不敏感：行为者 role 可为 DB 小写 admin 或契约大写 ADMIN）。 */
+const isAdminActor = (ctx: TransitionCtx) => String(ctx.actor.role).toLowerCase() === "admin"
+
 /** guard：绑定到合约参与方实人（含 ADMIN 放行），与旧 housekeeping/dating 语义一致。 */
 const idGuard = (expectedRole: string, expectedId: string, message: string) => (ctx: TransitionCtx) => {
   const id = expectedRole === "customer" ? ctx.contract.customerId : ctx.contract.providerId
-  if (ctx.actor.id !== id && ctx.actor.role !== "ADMIN") return message
+  if (ctx.actor.id !== id && !isAdminActor(ctx)) return message
   return null
 }
 
@@ -210,6 +213,55 @@ export function projectRefundRules(ammo: IAmmoDefinition): ProtocolDef["refundRu
   return rules.filter((r): r is NonNullable<typeof r> => r !== null)
 }
 
+type RefundRuleEntry = NonNullable<ProtocolDef["refundRules"]>[number]
+
+/**
+ * 3A Task3 去静态覆盖：退款规则改为「holographic 投影优先、静态 meta 按档补缺」合并。
+ * 键 = (stage, withinHours)：投影已声明的档以投影值准（改表即生效），投影未声明的
+ * 档由 meta 静态表补齐（保留固定语义档如 stage5）。结果按 stage/withinHours 升序，
+ * 无时间限定（withinHours 缺省=0）排在同 stage 当日档之前（与既有静态表序一致）。
+ */
+function mergeRefundRules(
+  projected: ProtocolDef["refundRules"],
+  metaRules: ProtocolDef["refundRules"],
+): ProtocolDef["refundRules"] {
+  if (!projected) return metaRules
+  if (!metaRules) return projected
+  const key = (r: RefundRuleEntry) => `${r.stage}|${r.withinHours ?? ""}`
+  const seen = new Set(projected.map(key))
+  const merged = [...projected, ...metaRules.filter((r) => !seen.has(key(r)))]
+  return merged.sort(
+    (a, b) => a.stage - b.stage || (a.withinHours ?? 0) - (b.withinHours ?? 0),
+  )
+}
+
+type EvidenceEntry = ProtocolDef["evidence"][number]
+
+/**
+ * 3A Task3 去静态覆盖：证据契约按 type 并集合并——静态 meta 条目（含
+ * required/maxCount 固定语义）为底，holographic 传感投影新增的证据类型追加。
+ * 投影条目对 meta 已有类型不覆盖（不弱化必填门禁；删类型类收敛留待后续）。
+ */
+function mergeEvidence(
+  projected: ProtocolDef["evidence"],
+  metaEvidence: ProtocolDef["evidence"],
+): ProtocolDef["evidence"] {
+  if (!projected || projected.length === 0) return metaEvidence
+  if (!metaEvidence || metaEvidence.length === 0) return projected
+  const types = new Set(metaEvidence.map((e: EvidenceEntry) => e.type))
+  // WATERMARK_CAMERA 投影出的通用 "photo" 与 meta 的 before/after_photo 同族：
+  // 已有 _photo 条目时不重复追加（避免证据清单出现语义重复项）。
+  const photoCovered = metaEvidence.some(
+    (e: EvidenceEntry) => e.type === "photo" || e.type.endsWith("_photo"),
+  )
+  return [
+    ...metaEvidence,
+    ...projected.filter(
+      (e: EvidenceEntry) => !types.has(e.type) && !(e.type === "photo" && photoCovered),
+    ),
+  ]
+}
+
 /** D4 传感名单 → 证据契约（requiredSensors → evidence 类型）。 */
 function projectSensorsToEvidence(ammo: IAmmoDefinition): ProtocolDef["evidence"] {
   const sensors = ammo.holographic?.requiredSensors ?? []
@@ -281,14 +333,14 @@ function projectAmmoToProtocol(
     serviceStages: SERVICE_STAGES,
     // Microkernel 2.0 战役 1（P1-4）：SLA 阶段时间纪律随弹药全息镜像投影
     slaPhases: ammo.holographic?.slaPhases,
-    refundRules: meta.refundRules ?? projectRefundRules(ammo),
+    refundRules: mergeRefundRules(projectRefundRules(ammo), meta.refundRules),
     completion: {
       ...meta.completion,
       autoTimeoutSeconds: projectAutoTimeoutSeconds(ammo),
     },
     default: meta.default,
     review: meta.review,
-    evidence: meta.evidence,
+    evidence: mergeEvidence(projectSensorsToEvidence(ammo), meta.evidence),
     // ADR-0021 · 宪法 #5 引信跟弹药走：弹药 holographic.arbitrationPolicy
     // 投影为协议争议签发策略；未声明 = undefined → resolver 回落全局默认。
     dispute: {
@@ -409,7 +461,7 @@ const HOUSEKEEPING_PROTO_META: Parameters<typeof projectAmmoToProtocol>[1] = {
           from: "HELD", to: "COMPLETED",
           allowedRoles: ["customer", "admin"],
           guard: (ctx) => {
-            if (ctx.actor.id !== ctx.contract.customerId && ctx.actor.role !== "ADMIN") return "只有客户能确认完成"
+            if (ctx.actor.id !== ctx.contract.customerId && !isAdminActor(ctx)) return "只有客户能确认完成"
             return null
           },
         },
@@ -443,7 +495,7 @@ const HOUSEKEEPING_PROTO_META: Parameters<typeof projectAmmoToProtocol>[1] = {
           allowedRoles: ["customer"],
           guard: (ctx) => {
             if (ctx.contract.disputeStatus) return "争议已存在"
-            if (ctx.actor.id !== ctx.contract.customerId && ctx.actor.role !== "ADMIN") return "只有客户能发起争议"
+            if (ctx.actor.id !== ctx.contract.customerId && !isAdminActor(ctx)) return "只有客户能发起争议"
             return null
           },
         },

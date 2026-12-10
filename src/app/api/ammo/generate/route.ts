@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/api-auth";
 import { assembleAmmo, registerDynamicAmmo, validateAmmoConfig } from "@/ammo/factory";
+import { persistAmmoTemplate } from "@/ammo/template-store";
+import { completeText } from "@/adapters/ai/gateway/engine";
 import type { IHolographicAmmoConfig } from "@/types/ammo-schema";
 
 // 5/min 限流（单实例内存 LRU）
@@ -74,30 +76,22 @@ export const POST = withAuth(async (req, user) => {
   if (!prompt) return NextResponse.json({ ok: false, error: "prompt required" }, { status: 400 });
 
   let rawJson: string | null = null;
-  // 尝试调用 LLM（deepseek），无 Key 或失败则走模板降级（红线 5 永不 500）
-  const apiKey = process.env.DEEPSEEK_API_KEY ?? process.env.LLM_API_KEY ?? "";
-  if (apiKey) {
-    try {
-      const res = await fetch("https://api.deepseek.com/v1/chat/completions", {
-        method: "POST",
-        headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
-        body: JSON.stringify({
-          model: "deepseek-chat",
-          messages: [
-            { role: "system", content: SYSTEM_PROMPT },
-            { role: "user", content: `prompt: ${prompt}\ncategory: ${category ?? ""}` },
-          ],
-          temperature: 0.2,
-        }),
-      });
-      if (res.ok) {
-        const data = (await res.json().catch(() => ({}))) as { choices?: { message?: { content?: string } }[] };
-        const content = data.choices?.[0]?.message?.content ?? "";
-        rawJson = extractJson(content);
-      }
-    } catch {
-      rawJson = null;
-    }
+  // 3A Task2 收口：走统一网关 chat 链（N 模型排队 + 熔断轮询），不再直连 DeepSeek。
+  // 无可用 provider / 失败 → 模板降级（红线 5 永不 500）。
+  try {
+    const outcome = await completeText({
+      task: "chat",
+      messages: [
+        { role: "system", content: SYSTEM_PROMPT },
+        { role: "user", content: `prompt: ${prompt}\ncategory: ${category ?? ""}` },
+      ],
+      temperature: 0.2,
+      maxTokens: 2048,
+      timeoutMs: 30_000,
+    });
+    if (outcome.ok) rawJson = extractJson(outcome.content);
+  } catch {
+    rawJson = null;
   }
 
   let config: IHolographicAmmoConfig;
@@ -126,11 +120,14 @@ export const POST = withAuth(async (req, user) => {
   if (!reg.ok) {
     return NextResponse.json({ ok: false, error: "register failed", errors: reg.errors }, { status: 422 });
   }
+  // 3A Task3：注册成功即落库 ammo_templates（best-effort，persisted 透出）
+  const persisted = await persistAmmoTemplate(config);
   return NextResponse.json({
     ok: true,
     ammoId: assembled.ammo.ammoId,
     category: assembled.ammo.category,
     holographic: assembled.ammo.holographic,
+    persisted,
     // P4-T3：全量 config 随包下发，供控制台落盘（上架持久化）；已过 validate，可直接回池
     config,
   });
