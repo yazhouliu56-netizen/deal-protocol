@@ -8,9 +8,9 @@
  *     updated_at timestamptz default now()
  *   );
  *   alter table public.p2p_broadcast enable row level security;
- *   create policy "anon read" on public.p2p_broadcast for select using (true);
- *   create policy "anon write" on public.p2p_broadcast for insert with check (true);
- *   create policy "anon update" on public.p2p_broadcast for update using (true);
+ *   -- Phase0 F-01（20261210_p2p_anon_lockdown）：anon/authenticated 权限已全撤销、
+ *   -- 放行策略已删，仅 service_role 可达。浏览器匿名通道读写被拒后自动降级本地
+ *   -- 通道（单机演示不受影响）；跨设备同步待已鉴权通道重设计，禁回开 anon。
  *   -- Realtime must be enabled on the table in the dashboard (Realtime > tables).
  *
  * Reads are cached in memory (sync `read()` for zustand persist); the cache is
@@ -41,10 +41,13 @@ interface P2pErrorLike {
 function isMissingTable(err: P2pErrorLike | null | undefined): boolean {
   if (!err) return false;
   if (err.code === "PGRST205") return true;
+  // Phase0 F-01 锁定后 anon 读写被拒（42501/permission denied）同样走本地降级
+  if (err.code === "42501") return true;
   if (err.status === 404) return true;
   const msg = (err.message ?? "") + " " + (err.hint ?? "");
   return (
     msg.includes("Could not find the table") ||
+    msg.includes("permission denied") ||
     msg.includes("doesn't exist") ||
     msg.includes("does not exist") ||
     msg.includes("relation") ||
