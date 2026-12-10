@@ -7,6 +7,7 @@ import { getBrowserSupabase } from "@/lib/supabase-browser";
 import { DEMAND_STATUS_LABELS, FUND_STATUS_LABELS, UNKNOWN_STATUS_LABEL } from "./status-labels";
 import ConfirmDialog from "./ConfirmDialog";
 import { ListSkeleton } from "./Skeletons";
+import AiDemandCabin, { type CabinPublishResult } from "./AiDemandCabin";
 
 interface TemplateRow {
   ammo_id: string;
@@ -34,11 +35,13 @@ const inputCls =
   "w-full rounded-lg border border-[var(--color-duo-swan)] px-3 py-2 text-base focus:border-[var(--color-duo-blue)] focus:outline-none";
 const labelCls = "block text-sm font-medium text-[var(--color-duo-wolf)]";
 const primaryBtn =
-  "inline-flex min-h-[44px] items-center justify-center rounded-full bg-[var(--color-duo-green)] border-b-2 border-[var(--color-duo-green-dark)] px-5 py-2 text-sm font-medium text-neutral-900 hover:brightness-105 disabled:opacity-50";
+  "inline-flex min-h-[44px] items-center justify-center rounded-full bg-[var(--color-duo-green)] shadow-sm px-5 py-2 text-sm font-medium text-neutral-900 hover:brightness-105 disabled:opacity-50";
 
 export default function DemanderView() {
   const { user } = useSession();
   const [templates, setTemplates] = useState<TemplateRow[]>([]);
+  // 5B：AI 对话舱为默认主角；传统填表下沉折叠。
+  const [showLegacyForm, setShowLegacyForm] = useState(false);
   const [sentence, setSentence] = useState("");
   const [genBusy, setGenBusy] = useState(false);
   const [genMsg, setGenMsg] = useState("");
@@ -219,6 +222,27 @@ export default function DemanderView() {
     }
   };
 
+  // 5B 对话舱发射：桥已组装请求体，这里只负责真实 POST 与结果回收（含实名门禁透传）。
+  const publishFromCabin = async (body: Record<string, unknown>): Promise<CabinPublishResult> => {
+    setNeedVerif(false);
+    try {
+      const res = await fetch("/api/demands", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const j = (await res.json().catch(() => ({}))) as { error?: string; message?: string; reason?: string; code?: string };
+      if (!res.ok) {
+        if (j.code === "VERIFICATION_REQUIRED") setNeedVerif(true);
+        return { ok: false, code: j.code, message: `发布失败：${j.reason || j.message || j.error || "请稍后重试"}` };
+      }
+      await loadDemands();
+      return { ok: true, message: "发布成功！系统已开始为你匹配服务方，匹配到人后会第一时间通知对方。" };
+    } catch {
+      return { ok: false, message: "发布请求失败，请检查网络后重试。" };
+    }
+  };
+
   const cancelDemand = async (d: DemandRow) => {
     try {
       const res = await fetch(`/api/demands/${d.id}/cancel`, { method: "POST" });
@@ -238,8 +262,28 @@ export default function DemanderView() {
 
   return (
     <div className="space-y-8">
-      <section className="rounded-2xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm">
-        <h2 className="text-lg font-bold text-[var(--color-duo-eel)]">发布新需求</h2>
+      {/* 5B AI 对话舱（默认主角）+ 折叠传统填表入口 */}
+      <section>
+        <div className="flex items-center justify-between gap-3 pb-3">
+          <h2 className="text-lg font-bold text-[var(--color-duo-eel)]">AI 对话发单</h2>
+          <button
+            type="button"
+            onClick={() => setShowLegacyForm((v) => !v)}
+            aria-expanded={showLegacyForm}
+            className="inline-flex min-h-[44px] shrink-0 items-center rounded-full border border-[var(--color-duo-swan)] bg-white px-3.5 py-1.5 text-xs text-[var(--color-duo-wolf)] shadow-sm hover:bg-[var(--color-duo-polar)]"
+          >
+            {showLegacyForm ? "收起传统填表" : "切换传统手动填表"}
+          </button>
+        </div>
+        <AiDemandCabin
+          onPublish={publishFromCabin}
+          knownAmmoIdFor={(category) => templates.find((t) => t.category === category)?.ammo_id ?? null}
+        />
+      </section>
+
+      {showLegacyForm && (
+      <section className="duo-card p-5">
+        <h2 className="text-lg font-bold text-[var(--color-duo-eel)]">发布新需求（传统填表）</h2>
         <p className="mt-1 text-sm text-[var(--color-duo-wolf)]">选模板（或一句话生成新模板）→ 填预算与时间 → 系统自动匹配服务方并通知到对方铃铛。</p>
 
         <div className="mt-4 rounded-xl bg-[var(--color-duo-polar)] p-3">
@@ -341,9 +385,10 @@ export default function DemanderView() {
           {submitting ? "发布中…" : "发布需求并开始匹配"}
         </button>
       </section>
+      )}
 
       <section>
-        <h2 className="text-lg font-bold text-[var(--color-duo-eel)]">我发布的需求</h2>
+        <h2 className="text-lg font-bold text-[var(--color-duo-eel)]">我发布的需求与进行中订单</h2>
         {demandsLoading ? (
           <ListSkeleton rows={2} />
         ) : demands.length === 0 ? (
@@ -351,7 +396,7 @@ export default function DemanderView() {
             <p className="text-sm text-[var(--color-duo-wolf)]">还没有发布过需求，先在上方发一单试试。</p>
             <button
               onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
-              className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-green)] border-b-2 border-[var(--color-duo-green-dark)] px-4 py-1.5 text-sm font-medium text-neutral-900 hover:brightness-105"
+              className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-green)] shadow-sm px-4 py-1.5 text-sm font-medium text-neutral-900 hover:brightness-105"
             >
               发布第一笔需求
             </button>

@@ -1,0 +1,180 @@
+// @vitest-environment jsdom
+/**
+ * 5B 对话需求舱考卷：示例胶囊 → interpret 追问/引导芯片 → 草案预览 → 桥接真实发单体。
+ * 语音 Hook 打桩（原生通道在 useVoiceConversation.test 已覆盖）。
+ */
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@/adapters/ai/voice/useVoiceConversation", () => ({
+  useVoiceConversation: () => ({
+    webSpeechSupported: true,
+    browserTtsSupported: true,
+    listening: false,
+    speaking: false,
+    startListening: vi.fn(async () => {}),
+    stopListening: vi.fn(),
+    speakText: vi.fn(async () => {}),
+    stopSpeaking: vi.fn(),
+  }),
+}));
+
+import AiDemandCabin from "./AiDemandCabin";
+
+const interpretQueue: Array<Record<string, unknown>> = [];
+function jsonRes(body: unknown, status = 200) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => body,
+    text: async () => JSON.stringify(body),
+    headers: { get: () => "application/json" },
+  };
+}
+
+const mounted: Array<{ root: ReturnType<typeof createRoot>; container: HTMLDivElement }> = [];
+function mount(el: React.ReactElement) {
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  act(() => {
+    root.render(el);
+  });
+  mounted.push({ root, container });
+  return container;
+}
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+beforeEach(() => {
+  interpretQueue.length = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).includes("/api/publish/interpret")) {
+        return jsonRes(interpretQueue.shift() ?? { error: "no queued response" }, 200);
+      }
+      if (String(url).includes("/api/growth/ammo")) {
+        return jsonRes({ ok: true, ammoId: "errand-v1" });
+      }
+      void init;
+      return jsonRes({ error: "unhandled" }, 500);
+    }),
+  );
+});
+afterEach(() => {
+  for (const m of mounted.splice(0)) {
+    act(() => m.root.unmount());
+    m.container.remove();
+  }
+  vi.unstubAllGlobals();
+});
+
+const baseDraft = {
+  category: "同城跑腿",
+  time: "明天下午",
+  area: "国贸",
+  budgetYuan: 40,
+  note: "文件比较贵重",
+};
+const extras = {
+  domainProfile: { scene: "同城跑腿", focusTags: ["取送双址核销", "贵重物品保价"] },
+  suggestedStages: [{ title: "取送交接", weightPct: 100, acceptance: "双端核销拍照" }],
+  liveProtocolPreview: {
+    title: "同城跑腿服务协议",
+    responsibilities: ["按时取送并双端核销"],
+    acceptanceRules: ["取送交接（100%）：双端核销拍照"],
+    breachNotes: ["超时未送达按约定赔付"],
+  },
+};
+
+describe("AiDemandCabin 对话舱", () => {
+  it("示例胶囊触发第一轮分析，引导芯片渲染，确认后经桥发单", async () => {
+    interpretQueue.push({
+      draft: baseDraft,
+      missing: [],
+      question: null,
+      source: "llm",
+      photoFacts: [],
+      ...extras,
+      guidedFields: [
+        { key: "itemInfo", question: "是什么物品？贵重或易碎吗？", options: ["普通物品", "易碎品"], required: true, value: "" },
+      ],
+    });
+    interpretQueue.push({
+      draft: baseDraft,
+      missing: [],
+      question: null,
+      source: "llm",
+      photoFacts: [],
+      ...extras,
+      guidedFields: [
+        { key: "itemInfo", question: "是什么物品？贵重或易碎吗？", options: ["普通物品", "易碎品"], required: true, value: "易碎品" },
+      ],
+    });
+
+    const onPublish = vi.fn(async () => ({ ok: true, message: "发布成功！系统已开始为你匹配服务方。" }));
+    const c = mount(<AiDemandCabin onPublish={onPublish} />);
+
+    // 欢迎与四示例
+    expect(c.textContent).toContain("今天需要找人帮什么忙");
+    expect(c.textContent).toContain("同城急件跑腿");
+    expect(c.textContent).toContain("医院陪护看护");
+    expect(c.textContent).toContain("卫生间/厨房装修");
+    expect(c.textContent).toContain("90分钟上门按摩");
+    expect(c.textContent).toContain("语音说");
+
+    // 点示例跑腿 → 第一轮
+    const chip = [...c.querySelectorAll("button")].find((b) => b.textContent?.includes("同城急件跑腿"))!;
+    await act(async () => {
+      chip.click();
+      await wait(30);
+    });
+    expect(c.textContent).toContain("取送双址核销");
+    expect(c.textContent).toContain("是什么物品？贵重或易碎吗？");
+
+    // 点引导芯片「易碎品」→ 第二轮回填
+    const opt = [...c.querySelectorAll("button")].find((b) => b.textContent?.trim() === "易碎品")!;
+    await act(async () => {
+      opt.click();
+      await wait(30);
+    });
+    expect(c.textContent).toContain("已确认：易碎品");
+    expect(c.textContent).toContain("取送交接");
+
+    // 确认发布 → 桥组装 + onPublish 收到真实体
+    const confirm = [...c.querySelectorAll("button")].find((b) => b.textContent?.includes("确认协议草案并发布匹配"))!;
+    expect((confirm as HTMLButtonElement).disabled).toBe(false);
+    await act(async () => {
+      confirm.click();
+      await wait(30);
+    });
+    expect(onPublish).toHaveBeenCalledTimes(1);
+    const body = (onPublish.mock.calls as unknown as Array<[Record<string, unknown>]>)[0][0];
+    expect(body.ammoId).toBe("errand-v1");
+    expect(body.category).toBe("同城跑腿");
+    expect(body.budget).toBe(40);
+    const biz = body.bizParams as Record<string, unknown>;
+    const focus = biz.domainFocus as Record<string, unknown>;
+    expect((focus.guided as Record<string, string>).itemInfo).toBe("易碎品");
+    expect(c.textContent).toContain("发布成功！系统已开始为你匹配服务方。");
+  });
+
+  it("信息不完备时确认按钮禁用并提示还差什么", () => {
+    interpretQueue.push({
+      draft: { category: "同城跑腿", time: "", area: "", budgetYuan: 0, note: "" },
+      missing: ["time", "area", "budget"],
+      question: "希望什么时候上门？",
+      source: "llm",
+      photoFacts: [],
+      ...extras,
+      guidedFields: [],
+    });
+    const onPublish = vi.fn(async () => ({ ok: true }));
+    const c = mount(<AiDemandCabin onPublish={onPublish} />);
+    const confirm = [...c.querySelectorAll("button")].find((b) => b.textContent?.includes("确认协议草案并发布匹配"))!;
+    expect((confirm as HTMLButtonElement).disabled).toBe(true);
+    expect(c.textContent).toContain("期望时间");
+  });
+});
