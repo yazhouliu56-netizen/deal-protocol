@@ -8,6 +8,7 @@
  * Pure + unit-testable; no runtime imports.
  */
 import {
+  applyPhotoEvidence,
   buildDomainProfile,
   buildGuidedFields,
   buildLiveProtocolPreview,
@@ -34,7 +35,7 @@ export const INTERPRET_MAX_PHOTOS = 3;
 export function interpretSystemPrompt(): string {
   return [
     "你是 OTO 本地生活发单助手。把用户的口语需求抽成 JSON 草稿，只回 JSON：",
-    '{"category":"服务品类（如上门做饭）","time":"时间（如明天上午10点）","area":"地点","budgetYuan":数字,"note":"补充要求","domainProfile":{"scene":"行业场景名","focusTags":["风控侧重点标签"]},"guidedFields":[{"key":"字段键","question":"引导问题","options":["快捷选项"],"required":true,"value":"已提取值或空"}],"suggestedStages":[{"title":"阶段名","weightPct":数字,"acceptance":"验收标准"}],"liveProtocolPreview":{"title":"协议标题","responsibilities":["双方权责要点"],"acceptanceRules":["验收规则"],"breachNotes":["违约保障要点"]}}',
+    '{"category":"服务品类（如上门做饭）","time":"时间（如明天上午10点）","area":"地点","budgetYuan":数字,"note":"补充要求","domainProfile":{"scene":"行业场景名","focusTags":["风控侧重点标签"]},"guidedFields":[{"key":"字段键","question":"引导问题","options":["快捷选项"],"required":true,"value":"已提取值或空","widget":"chips|toggle|number_step|stage_ratio|time_slot 之一，可缺省"}],"suggestedStages":[{"title":"阶段名","weightPct":数字,"acceptance":"验收标准"}],"liveProtocolPreview":{"title":"协议标题","responsibilities":["双方权责要点"],"acceptanceRules":["验收规则"],"breachNotes":["违约保障要点"]}}',
     "缺项留空字符串、budget 缺失填 0；不要 markdown；guidedFields 按行业给 2~4 个最关键问题（options 可空数组），suggestedStages 给 1~3 期且权重合计 100。",
   ].join("\n");
 }
@@ -89,12 +90,19 @@ export function assembleInterpret(
   const guide = resolveIndustryGuide(corpus);
   const extras = (extrasRaw && typeof extrasRaw === "object" ? extrasRaw : {}) as Record<string, unknown>;
   const domainProfile = normalizeDomainProfile(extras.domainProfile) ?? buildDomainProfile(draft, guide);
-  const guidedFields = normalizeGuidedFields(extras.guidedFields) ?? buildGuidedFields(draft, guide);
-  const suggestedStages =
+  const guided0 = normalizeGuidedFields(extras.guidedFields) ?? buildGuidedFields(draft, guide);
+  const stages0 =
     normalizeSuggestedStages(extras.suggestedStages) ?? guide.stages.map((s) => ({ ...s }));
-  const liveProtocolPreview =
+  const preview0 =
     normalizeLiveProtocolPreview(extras.liveProtocolPreview) ??
-    buildLiveProtocolPreview(draft, guide, suggestedStages);
+    buildLiveProtocolPreview(draft, guide, stages0);
+  // 6 批拍照联动：有照片事实时，现场特征进引导项、对比照要求进每期验收与预览规则（规则/LLM 两路皆生效）。
+  const { guidedFields, suggestedStages, liveProtocolPreview } = applyPhotoEvidence({
+    guidedFields: guided0,
+    suggestedStages: stages0,
+    liveProtocolPreview: preview0,
+    photoFacts,
+  });
   return {
     draft,
     missing,

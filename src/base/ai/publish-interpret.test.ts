@@ -6,7 +6,7 @@ import {
   interpretSystemPrompt,
   parseInterpretJson,
 } from "./publish-interpret.ts";
-import { emptyDraft } from "../order/publish-draft.ts";
+import { emptyDraft, resolveGuidedWidget } from "../order/publish-draft.ts";
 
 test("parseInterpretJson: 合法JSON→草稿，毒丸→null", () => {
   const d = parseInterpretJson('{"category":"保洁","budgetYuan":150}');
@@ -99,4 +99,65 @@ test("5A 引导值抽取：备注命中快捷选项即回填 value", () => {
   const byKey = Object.fromEntries(r.guidedFields.map((g) => [g.key, g.value]));
   assert.equal(byKey.materials, "包工包料");
   assert.equal(byKey.highRiskWork, "涉及高压电工");
+});
+
+test("6 声明式微件白名单：合法保留、非法/注入丢弃、规则层自带类型", () => {
+  const r = assembleInterpret(
+    emptyDraft(),
+    { category: "装修维修", time: "下周", area: "海淀区", budgetYuan: 5000, note: "" },
+    [],
+    {
+      guidedFields: [
+        { key: "a", question: "包工包料？", options: ["包工包料"], required: true, value: "", widget: "toggle" },
+        { key: "b", question: "注入题", options: ["x"], required: false, value: "", widget: "<script>alert(1)</script>" },
+        { key: "c", question: "别名题", options: [], required: false, value: "", component: "number_step" },
+      ],
+    },
+  );
+  const byKey = Object.fromEntries(r.guidedFields.map((g) => [g.key, g.widget]));
+  assert.equal(byKey.a, "toggle");
+  assert.equal(byKey.b, undefined, "非法微件类型必须丢弃（回落推导）");
+  assert.equal(byKey.c, "number_step", "component 别名应被接受");
+  assert.equal(resolveGuidedWidget({ widget: "toggle", options: [] }), "toggle");
+  assert.equal(resolveGuidedWidget({ widget: undefined, options: ["x"] }), "chips");
+  assert.equal(resolveGuidedWidget({ widget: undefined, options: [] }), "text");
+  assert.equal(resolveGuidedWidget({ widget: "evil" as never, options: [] }), "text");
+
+  // 规则层：行业引导自带声明类型
+  const rules = assembleInterpret(
+    emptyDraft(),
+    { category: "上门按摩", time: "", area: "", budgetYuan: 0, note: "" },
+    [],
+  );
+  assert.equal(rules.guidedFields.find((g) => g.key === "supplies")?.widget, "toggle");
+  const errand = assembleInterpret(
+    emptyDraft(),
+    { category: "同城跑腿", time: "", area: "", budgetYuan: 0, note: "" },
+    [],
+  );
+  assert.equal(errand.guidedFields.find((g) => g.key === "deadline")?.widget, "time_slot");
+});
+
+test("6 拍照联动：现场事实进引导项-siteFacts，每期验收与预览同步对比照要求", () => {
+  const r = assembleInterpret(
+    emptyDraft(),
+    { category: "卫生间维修", time: "明天下午", area: "幸福家园", budgetYuan: 300, note: "" },
+    ["卫生间漏水，墙面霉斑", "水管接口锈蚀"],
+  );
+  const site = r.guidedFields.find((g) => g.key === "siteFacts");
+  assert.ok(site, "应产出现场识别引导项");
+  assert.ok(site.value.includes("漏水") && site.value.includes("锈蚀"));
+  assert.ok(r.suggestedStages.every((s) => s.acceptance.includes("对比照片")), "每期验收须含对比照");
+  assert.ok(
+    r.liveProtocolPreview.acceptanceRules.some((x) => x.includes("对比照片")),
+    "预览验收规则须含对比照",
+  );
+  // 无照片时不产出、不改写验收（引用口径：无对比照片字样）
+  const none = assembleInterpret(
+    emptyDraft(),
+    { category: "卫生间维修", time: "明天下午", area: "幸福家园", budgetYuan: 300, note: "" },
+    [],
+  );
+  assert.equal(none.guidedFields.some((g) => g.key === "siteFacts"), false);
+  assert.ok(none.suggestedStages.every((s) => !s.acceptance.includes("现场对比照片")));
 });

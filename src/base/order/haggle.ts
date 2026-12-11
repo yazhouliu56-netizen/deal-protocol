@@ -61,6 +61,85 @@ export function sanitizePolishDraft(v: unknown): string | null {
 }
 
 /**
+ * 6 批微调结构化解析（纯核）：大白话 → 建议新金额/时间/分期/条款/理由（仅供表单回填，人核后才提交）。
+ * 围栏：金额须正数有界；startsAtISO 须可解析且为 ISO 形态（相对说法走 timeText 人工确认）；
+ * 分期 ≤3 且权重合计恰 100，否则整组丢弃（不回填半成品分期）。
+ */
+export interface PolishStructured {
+  polished: string;
+  amountYuan?: number;
+  startsAtISO?: string;
+  timeText?: string;
+  stages?: Array<{ title: string; weightPct: number; acceptance: string }>;
+  notes?: string;
+  reason?: string;
+}
+
+function cleanShort(v: unknown, max: number): string {
+  return typeof v === "string" ? v.trim().replace(/```/g, "").slice(0, max) : "";
+}
+
+export function normalizePolishStructured(raw: unknown): PolishStructured | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const polished = cleanShort(r.polished, 300);
+  const out: PolishStructured = { polished };
+
+  const amt = Number(r.amountYuan);
+  if (Number.isFinite(amt) && amt > 0 && amt <= 10_000_000) out.amountYuan = Math.round(amt);
+
+  const iso = typeof r.startsAtISO === "string" ? r.startsAtISO.trim() : "";
+  if (iso && iso.includes("T") && !Number.isNaN(Date.parse(iso))) out.startsAtISO = iso;
+  const timeText = cleanShort(r.timeText, 40);
+  if (timeText) out.timeText = timeText;
+
+  if (Array.isArray(r.stages)) {
+    const stages: PolishStructured["stages"] = [];
+    for (const item of r.stages) {
+      if (stages.length >= 3) break;
+      const o = item as Record<string, unknown> | null;
+      if (!o || typeof o !== "object") continue;
+      const title = cleanShort(o.title, 24);
+      const weightPct = Number(o.weightPct);
+      if (!title || !Number.isFinite(weightPct) || weightPct < 1 || weightPct > 99) continue;
+      stages.push({
+        title,
+        weightPct: Math.round(weightPct),
+        acceptance: cleanShort(o.acceptance, 80) || "验收确认",
+      });
+    }
+    if (stages.length > 0 && stages.reduce((s, x) => s + x.weightPct, 0) === 100) {
+      out.stages = stages;
+    }
+  }
+
+  const notes = cleanShort(r.notes, 300);
+  if (notes) out.notes = notes;
+  const reason = cleanShort(r.reason, 120);
+  if (reason) out.reason = reason;
+
+  const hasAny =
+    polished.length > 0 ||
+    out.amountYuan !== undefined ||
+    out.startsAtISO !== undefined ||
+    out.timeText !== undefined ||
+    out.stages !== undefined ||
+    out.notes !== undefined ||
+    out.reason !== undefined;
+  return hasAny ? out : null;
+}
+
+/** LLM 文本 → 结构化润色（剥围栏后 JSON.parse；失败回 null 由调用方走纯文本润色）。 */
+export function parsePolishStructuredText(content: string): PolishStructured | null {
+  const t = content.trim().replace(/```(?:json)?/gi, "");
+  try {
+    return normalizePolishStructured(JSON.parse(t) as unknown);
+  } catch {
+    return null;
+  }
+}
+
+/**
  * T2 磋商确认卡适配（与 L1 同构件）：仅改价（price≠budget）时产卡；
  * 未改价/无价回落 null（原价走既有谈成按钮，不添乱）。
  */

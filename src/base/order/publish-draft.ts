@@ -29,7 +29,7 @@ export interface InterpretResult {
   /** 照片转写出的文本事实（并入 note 之前）。 */
   photoFacts: string[];
   source: "llm" | "rules";
-  /* 5A 升维输出（向后兼容：旧客户端忽略即可） */
+  /* 5A 升维输出（向后兼容：旧客户端忽略即可；photoFacts 本轮必填见上） */
   domainProfile?: DomainProfile | null;
   guidedFields?: GuidedField[];
   suggestedStages?: SuggestedStage[];
@@ -49,7 +49,48 @@ export interface GuidedField {
   options: string[];
   required: boolean;
   value: string;
+  /** 6 批声明式微件类型（白名单外一律回落 chips/text，绝不按未校验类型渲染）。 */
+  widget?: GuidedWidgetKind;
 }
+
+/** 6 批 GenUI 声明式微件白名单：前端只映射预注册组件，防注入。 */
+export type GuidedWidgetKind =
+  | "chips"
+  | "toggle"
+  | "number_step"
+  | "stage_ratio"
+  | "time_slot"
+  | "text";
+
+export const GUIDED_WIDGET_KINDS: readonly GuidedWidgetKind[] = [
+  "chips",
+  "toggle",
+  "number_step",
+  "stage_ratio",
+  "time_slot",
+  "text",
+];
+
+/** 白名单归一：非法/缺省回 undefined（由 resolveGuidedWidget 按选项推导）。 */
+export function normalizeGuidedWidget(raw: unknown): GuidedWidgetKind | undefined {
+  return typeof raw === "string" &&
+    (GUIDED_WIDGET_KINDS as readonly string[]).includes(raw)
+    ? (raw as GuidedWidgetKind)
+    : undefined;
+}
+
+/** 渲染侧最终类型：声明优先，缺省有选项→chips、无选项→text。 */
+export function resolveGuidedWidget(field: Pick<GuidedField, "widget" | "options">): GuidedWidgetKind {
+  if (field.widget && (GUIDED_WIDGET_KINDS as readonly string[]).includes(field.widget)) {
+    return field.widget;
+  }
+  return field.options && field.options.length > 0 ? "chips" : "text";
+}
+
+/** 照片识别引导项的固定键（发单桥据此把现场事实带入 bizParams.domainFocus）。 */
+export const SITE_FACTS_KEY = "siteFacts";
+/** 完工对比照片验收语（同步写进每期验收标准与预览的验收规则）。 */
+export const COMPLETION_PHOTO_ACCEPTANCE = "完工须提供现场对比照片（与发单时现场图对照）";
 
 /** 5A 行业推荐验收阶段（weightPct 合计应为 100）。 */
 export interface SuggestedStage {
@@ -140,7 +181,13 @@ export interface IndustryGuide {
   scene: string;
   patterns: RegExp[];
   focusTags: string[];
-  guided: Array<{ key: string; question: string; options: string[]; required: boolean }>;
+  guided: Array<{
+    key: string;
+    question: string;
+    options: string[];
+    required: boolean;
+    widget?: GuidedWidgetKind;
+  }>;
   stages: SuggestedStage[];
   responsibilities: string[];
   breachNotes: string[];
@@ -155,8 +202,8 @@ const INDUSTRY_GUIDES: IndustryGuide[] = [
     guided: [
       { key: "pickupAddress", question: "从哪里取件？", options: [], required: true },
       { key: "deliveryAddress", question: "送到哪里？", options: [], required: true },
-      { key: "itemInfo", question: "是什么物品？贵重或易碎吗？", options: ["普通物品", "一般贵重", "易碎品"], required: true },
-      { key: "deadline", question: "希望多久送到？", options: ["1小时内", "半天内", "当天内"], required: false },
+      { key: "itemInfo", question: "是什么物品？贵重或易碎吗？", options: ["普通物品", "一般贵重", "易碎品"], required: true, widget: "chips" },
+      { key: "deadline", question: "希望多久送到？", options: ["1小时内", "半天内", "当天内"], required: false, widget: "time_slot" },
     ],
     stages: [{ title: "取送交接", weightPct: 100, acceptance: "取件与送达双端核销拍照确认" }],
     responsibilities: ["跑腿员按约定时间取件并送达，交接时双端拍照核销", "贵重或易碎物品须提前申报，破损按申报约定处理"],
@@ -170,8 +217,8 @@ const INDUSTRY_GUIDES: IndustryGuide[] = [
     guided: [
       { key: "patientInfo", question: "被照护人是什么情况？", options: [], required: true },
       { key: "hospital", question: "去哪家医院或哪个地址？", options: [], required: true },
-      { key: "companionTime", question: "需要陪同的时段？", options: ["半天", "一天", "连续几天"], required: true },
-      { key: "preference", question: "对护工有什么偏好？", options: ["不限性别", "同性别优先", "有经验优先"], required: false },
+      { key: "companionTime", question: "需要陪同的时段？", options: ["半天", "一天", "连续几天"], required: true, widget: "time_slot" },
+      { key: "preference", question: "对护工有什么偏好？", options: ["不限性别", "同性别优先", "有经验优先"], required: false, widget: "chips" },
     ],
     stages: [
       { title: "到院打卡陪诊", weightPct: 40, acceptance: "到院定位打卡 + 陪诊过程记录确认" },
@@ -187,9 +234,9 @@ const INDUSTRY_GUIDES: IndustryGuide[] = [
     focusTags: ["包工包料确认", "隐蔽工程验收", "闭水试验", "质保尾款", "高空高压资质"],
     guided: [
       { key: "workArea", question: "施工部位和面积大概多大？", options: [], required: true },
-      { key: "materials", question: "包工包料还是只做人工？", options: ["包工包料", "自带材料只人工", "现场商量"], required: true },
-      { key: "highRiskWork", question: "是否涉及高压电工或高空作业？", options: ["不涉及", "涉及高压电工", "涉及高空作业"], required: true },
-      { key: "warranty", question: "期望工期和质保怎么约？", options: ["一周内完工", "质保1年", "质保2年以上"], required: false },
+      { key: "materials", question: "包工包料还是只做人工？", options: ["包工包料", "自带材料只人工", "现场商量"], required: true, widget: "chips" },
+      { key: "highRiskWork", question: "是否涉及高压电工或高空作业？", options: ["不涉及", "涉及高压电工", "涉及高空作业"], required: true, widget: "chips" },
+      { key: "warranty", question: "期望工期和质保怎么约？", options: ["一周内完工", "质保1年", "质保2年以上"], required: false, widget: "time_slot" },
     ],
     stages: [
       { title: "开工与隐蔽工程验收", weightPct: 40, acceptance: "隐蔽工程/水电完工拍照验收通过" },
@@ -207,8 +254,8 @@ const INDUSTRY_GUIDES: IndustryGuide[] = [
     guided: [
       { key: "serviceType", question: "想做哪个项目和时长？", options: ["肩颈调理45分钟", "全身推拿60分钟", "运动放松90分钟"], required: true },
       { key: "contraindication", question: "有伤病或禁忌部位吗？", options: ["没有", "腰部不适", "颈部不适"], required: false },
-      { key: "therapistPref", question: "对技师有什么偏好？", options: ["不限", "女性技师优先", "男性技师优先"], required: false },
-      { key: "supplies", question: "耗材谁准备？", options: ["技师自带耗材", "自己准备"], required: false },
+      { key: "therapistPref", question: "对技师有什么偏好？", options: ["不限", "女性技师优先", "男性技师优先"], required: false, widget: "chips" },
+      { key: "supplies", question: "耗材谁准备？", options: ["技师自带耗材", "自己准备"], required: false, widget: "toggle" },
     ],
     stages: [{ title: "服务完成", weightPct: 100, acceptance: "服务结束确认 + 双边评价" }],
     responsibilities: ["技师持证上门并按约定项目与时长服务，自带约定耗材", "严格遵守隐私与身体边界，突发不适立即停止并协助联系家属"],
@@ -221,7 +268,7 @@ const INDUSTRY_GUIDES: IndustryGuide[] = [
     focusTags: ["故障现象描述", "配件归属确认", "保内保外判定"],
     guided: [
       { key: "fault", question: "是什么故障现象？", options: [], required: true },
-      { key: "parts", question: "配件谁负责？", options: ["师傅带配件", "对方购配件"], required: false },
+      { key: "parts", question: "配件谁负责？", options: ["师傅带配件", "对方购配件"], required: false, widget: "chips" },
     ],
     stages: [{ title: "上门检测维修", weightPct: 100, acceptance: "维修完成试机确认" }],
     responsibilities: ["师傅上门检测后报价确认再维修", "更换配件的归属与质保按约定执行"],
@@ -234,7 +281,7 @@ const INDUSTRY_GUIDES: IndustryGuide[] = [
     focusTags: ["到场保洁验收", "工具药剂自备", "贵重物品交代"],
     guided: [
       { key: "scope", question: "保洁范围是哪里？", options: ["厨房深度保洁", "全屋保洁", "收纳整理"], required: true },
-      { key: "tools", question: "工具药剂谁准备？", options: ["自带工具", "对方提供"], required: false },
+      { key: "tools", question: "工具药剂谁准备？", options: ["自带工具", "对方提供"], required: false, widget: "toggle" },
     ],
     stages: [{ title: "上门并完工", weightPct: 100, acceptance: "完工拍照验收确认" }],
     responsibilities: ["按约定范围完成保洁并拍照留痕", "贵重物品提前交代，损坏按约定处理"],
@@ -249,7 +296,7 @@ const GENERIC_GUIDE: IndustryGuide = {
   focusTags: ["按约履约", "完工验收留痕"],
   guided: [
     { key: "specialReq", question: "有什么特别要求？", options: [], required: false },
-    { key: "invoice", question: "需要开发票吗？", options: ["不需要", "需要发票"], required: false },
+    { key: "invoice", question: "需要开发票吗？", options: ["不需要", "需要发票"], required: false, widget: "toggle" },
   ],
   stages: [{ title: "服务完成", weightPct: 100, acceptance: "验收确认后放款" }],
   responsibilities: ["按约定内容与时间履约并留存交付凭证"],
@@ -279,6 +326,7 @@ export function buildGuidedFields(draft: TalkDraft, guide: IndustryGuide): Guide
     options: [...g.options],
     required: g.required,
     value: extractGuidedValue(g.options, corpus),
+    ...(g.widget ? { widget: g.widget } : {}),
   }));
 }
 
@@ -334,12 +382,14 @@ export function normalizeGuidedFields(raw: unknown): GuidedField[] | null {
     if (!item || typeof item !== "object") continue;
     const question = typeof item.question === "string" ? item.question.trim().slice(0, 80) : "";
     if (!question) continue;
+    const widget = normalizeGuidedWidget(item.widget ?? item.component);
     out.push({
       key: typeof item.key === "string" && item.key.trim() ? item.key.trim().slice(0, 32) : `field_${i}`,
       question,
       options: cleanStrList(item.options, 6, 20),
       required: item.required === true,
       value: typeof item.value === "string" ? item.value.trim().slice(0, 60) : "",
+      ...(widget ? { widget } : {}),
     });
   }
   return out.length > 0 ? out : null;
@@ -381,4 +431,58 @@ export function normalizeLiveProtocolPreview(raw: unknown): LiveProtocolPreview 
   const breachNotes = cleanStrList(r.breachNotes, 4, 80);
   if (!title && responsibilities.length === 0 && acceptanceRules.length === 0) return null;
   return { title: title || "智能协议草案", responsibilities, acceptanceRules, breachNotes };
+}
+
+/* ---- 6 批：拍照识物联动（现场事实 → 引导项 + 每期对比照验收 + 预览验收规则） ---- */
+
+/**
+ * 把照片识别事实同步进引导/分期/预览（纯函数，不改入参）：
+ * - guidedFields 增/更 siteFacts 项（值＝事实串，发单桥据此落 bizParams.domainFocus）；
+ * - suggestedStages 每期验收标准追加「完工现场对比照片」要求（合同期据此验收）；
+ * - liveProtocolPreview.acceptanceRules 置顶验收凭证条。
+ * 无事实时原样返回（引用不变，调用方零感知）。
+ */
+export function applyPhotoEvidence(input: {
+  guidedFields: GuidedField[];
+  suggestedStages: SuggestedStage[];
+  liveProtocolPreview: LiveProtocolPreview;
+  photoFacts: string[];
+}): {
+  guidedFields: GuidedField[];
+  suggestedStages: SuggestedStage[];
+  liveProtocolPreview: LiveProtocolPreview;
+} {
+  const facts = input.photoFacts
+    .map((f) => (typeof f === "string" ? f.trim().slice(0, 60) : ""))
+    .filter(Boolean)
+    .slice(0, MAX_PHOTO_FACTS);
+  if (facts.length === 0) return input;
+  const value = facts.join("；");
+  const hasSite = input.guidedFields.some((g) => g.key === SITE_FACTS_KEY);
+  const guidedFields = hasSite
+    ? input.guidedFields.map((g) => (g.key === SITE_FACTS_KEY ? { ...g, value } : g))
+    : [
+        ...input.guidedFields,
+        {
+          key: SITE_FACTS_KEY,
+          question: "现场照片识别",
+          options: [],
+          required: false,
+          value,
+          widget: "text" as GuidedWidgetKind,
+        },
+      ];
+  const suggestedStages = input.suggestedStages.map((s) =>
+    s.acceptance.includes("对比照片")
+      ? s
+      : { ...s, acceptance: `${s.acceptance}；${COMPLETION_PHOTO_ACCEPTANCE}` },
+  );
+  const rules = input.liveProtocolPreview.acceptanceRules;
+  const liveProtocolPreview = rules.some((r) => r.includes("对比照片"))
+    ? input.liveProtocolPreview
+    : {
+        ...input.liveProtocolPreview,
+        acceptanceRules: [`验收凭证：${COMPLETION_PHOTO_ACCEPTANCE}`, ...rules].slice(0, 6),
+      };
+  return { guidedFields, suggestedStages, liveProtocolPreview };
 }

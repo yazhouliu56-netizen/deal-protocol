@@ -14,6 +14,8 @@ export interface DraftDemandExtras {
   domainProfile?: DomainProfile | null;
   guidedFields?: GuidedField[];
   suggestedStages?: SuggestedStage[];
+  /** 6 批：拍照识物事实（interpret 返回 photoFacts），落 bizParams.domainFocus 供履约初检对照。 */
+  photoFacts?: string[];
 }
 
 export interface DraftToDemandOptions {
@@ -53,6 +55,11 @@ export function draftToDemandBody(
     domainFocus.focusTags = [...opts.extras.domainProfile.focusTags];
   }
   if (Object.keys(guidedValues).length > 0) domainFocus.guided = guidedValues;
+  const photoFacts = (opts.extras?.photoFacts ?? [])
+    .filter((f): f is string => typeof f === "string" && f.trim().length > 0)
+    .map((f) => f.trim().slice(0, 60))
+    .slice(0, 3);
+  if (photoFacts.length > 0) domainFocus.photoFacts = photoFacts;
 
   const bizParams: Record<string, unknown> = {};
   if (draft.area.trim()) bizParams.area = draft.area.trim();

@@ -93,3 +93,27 @@ describe("动态模板衔接", () => {
     expect(degraded.category).toBe("装修刷墙");
   });
 });
+
+describe("6 拍照事实进发单体", () => {
+  it("photoFacts 落 bizParams.domainFocus.photoFacts（截断收口）", () => {
+    const body = draftToDemandBody(draft, {
+      extras: {
+        photoFacts: ["卫生间漏水墙面霉斑", "  ", "水管锈蚀", "x".repeat(90), "第四条应被截"],
+      },
+      ammoId: "renovation-v1",
+    });
+    const biz = body.bizParams as Record<string, unknown>;
+    const focus = biz.domainFocus as Record<string, unknown>;
+    const facts = focus.photoFacts as string[];
+    expect(facts[0]).toBe("卫生间漏水墙面霉斑");
+    expect(facts.length).toBe(3);
+    expect(facts[1].length).toBeLessThanOrEqual(60);
+  });
+
+  it("无照片时不写 photoFacts 键", () => {
+    const body = draftToDemandBody(draft, { extras: { photoFacts: [] } });
+    const biz = (body.bizParams ?? {}) as Record<string, unknown>;
+    const focus = (biz.domainFocus ?? {}) as Record<string, unknown>;
+    expect("photoFacts" in focus).toBe(false);
+  });
+});
