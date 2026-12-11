@@ -8,6 +8,7 @@
   "scripts": {
     "prepare": "git config core.hooksPath scripts/hooks",
     "dev": "next dev",
+    "dev:lan": "next dev --experimental-https -H 0.0.0.0",
     "dev:all": "node scripts/dev-all.mjs",
     "build": "next build --webpack",
     "start": "next start",
