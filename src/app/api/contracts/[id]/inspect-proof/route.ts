@@ -1,0 +1,172 @@
+import { NextResponse } from "next/server";
+import { withAuth } from "@/lib/api-auth";
+import { getServiceClient } from "@/lib/supabase-client";
+import { checkRateLimit, rateLimitResponse } from "@/lib/rate-limit";
+import {
+  buildInspectPrompt,
+  INSPECT_FALLBACK_HINT,
+  parseInspectProofResult,
+  sanitizeInspectDescription,
+  sanitizeInspectImages,
+} from "@/base/ai/proof-inspect";
+
+export const runtime = "nodejs";
+export const maxDuration = 60;
+
+/**
+ * 6 批第四层：履约 AI 视觉初检（仅供买家参考，绝不自动放款）。
+ * POST /api/contracts/[id]/inspect-proof { milestoneId?, images?(dataURL ≤3), description? }
+ * → { ok, degraded, verdictHint, matchedPoints, riskPoints, acceptanceStandard, sceneFacts }
+ * 鉴权：withAuth + 仅合同 customer_id/provider_id 当事方（403）+ 限流 6/min。
+ * 降级：无图/无 Key/模型失败一律 200 degraded（不阻塞主链，仍由买家点确认放款）。
+ */
+const RULE_INSPECT = { windowMs: 60_000, maxRequests: 6 };
+
+interface StageLike {
+  title: string;
+  weightPct?: number;
+  acceptance?: string;
+}
+
+function sceneFactsOf(categoryFields: unknown): string[] {
+  if (!categoryFields || typeof categoryFields !== "object") return [];
+  const cf = categoryFields as Record<string, unknown>;
+  const bp = (cf.bizParams ?? {}) as Record<string, unknown>;
+  const df = (bp.domainFocus ?? {}) as Record<string, unknown>;
+  const raw = df.photoFacts;
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((f): f is string => typeof f === "string" && f.trim().length > 0)
+    .map((f) => f.trim().slice(0, 60))
+    .slice(0, 3);
+}
+
+async function visionInspect(args: {
+  images: string[];
+  prompt: string;
+}): Promise<string | null> {
+  const key = process.env.GEMINI_API_KEY;
+  if (!key || key === "mock" || args.images.length === 0) return null;
+  try {
+    const res = await fetch("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: "gemini-2.5-flash-lite",
+        messages: [
+          {
+            role: "user",
+            content: [
+              { type: "text", text: args.prompt },
+              ...args.images.map((url) => ({ type: "image_url", image_url: { url } })),
+            ],
+          },
+        ],
+        temperature: 0,
+        max_tokens: 400,
+      }),
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json().catch(() => null)) as {
+      choices?: Array<{ message?: { content?: unknown } }>;
+    } | null;
+    const content = data?.choices?.[0]?.message?.content;
+    return typeof content === "string" ? content : null;
+  } catch {
+    return null;
+  }
+}
+
+export const POST = withAuth(async (req: Request, user, ...args: unknown[]) => {
+  const { id: contractId } = await (args[0] as { params: Promise<{ id: string }> }).params;
+
+  const lim = checkRateLimit(`inspect-proof:${user.id}:${contractId}`, RULE_INSPECT);
+  if (!lim.allowed) return rateLimitResponse(lim.resetAt);
+
+  const svc = getServiceClient();
+  const { data: contract } = await svc
+    .from("contracts")
+    .select("id, customer_id, provider_id, protocol_id, terms")
+    .eq("id", contractId)
+    .single();
+  if (!contract) return NextResponse.json({ error: "合同不存在" }, { status: 404 });
+  const c = contract as {
+    id: string;
+    customer_id?: string | null;
+    provider_id?: string | null;
+    protocol_id?: string | null;
+    terms?: string | null;
+  };
+  if (c.customer_id !== user.id && c.provider_id !== user.id) {
+    return NextResponse.json({ error: "仅合同当事双方可使用 AI 初检" }, { status: 403 });
+  }
+
+  const body = (await req.json().catch(() => ({}))) as {
+    milestoneId?: unknown;
+    images?: unknown;
+    description?: unknown;
+  };
+  const images = sanitizeInspectImages(body.images);
+  const description = sanitizeInspectDescription(body.description);
+  const milestoneId = typeof body.milestoneId === "string" ? body.milestoneId : "";
+
+  // 验收标准：terms.stages 按里程碑序号对位（取不到则回落首期/通用口径）。
+  let stages: StageLike[] = [];
+  try {
+    const t = c.terms ? (JSON.parse(c.terms) as { stages?: StageLike[] }) : {};
+    if (Array.isArray(t.stages)) stages = t.stages;
+  } catch {
+    stages = [];
+  }
+  let acceptanceStandard = "";
+  let sceneFacts: string[] = [];
+  if (milestoneId) {
+    const { data: ms } = await svc
+      .from("milestone_schedules")
+      .select("id, contract_id, title, step_number")
+      .eq("id", milestoneId)
+      .eq("contract_id", contractId)
+      .maybeSingle();
+    const row = ms as { title?: string; step_number?: number } | null;
+    const stage = row?.step_number ? stages[row.step_number - 1] : stages[0];
+    acceptanceStandard = stage
+      ? `${stage.title}：${stage.acceptance ?? "验收确认"}`
+      : (row?.title ?? stages[0]?.title ?? "");
+  }
+  if (c.protocol_id) {
+    const { data: proto } = await svc
+      .from("protocols")
+      .select("category_fields")
+      .eq("id", c.protocol_id)
+      .maybeSingle();
+    sceneFacts = sceneFactsOf((proto as { category_fields?: unknown } | null)?.category_fields);
+  }
+
+  const prompt = buildInspectPrompt({ acceptanceStandard, sceneFacts, description });
+  const raw = await visionInspect({ images, prompt });
+  const parsed = raw ? parseInspectProofResult(raw) : null;
+  if (parsed) {
+    return NextResponse.json({
+      ok: true,
+      degraded: false,
+      verdictHint: parsed.verdictHint,
+      matchedPoints: parsed.matchedPoints,
+      riskPoints: parsed.riskPoints,
+      acceptanceStandard,
+      sceneFacts,
+    });
+  }
+  return NextResponse.json({
+    ok: true,
+    degraded: true,
+    verdictHint: "AI 初检未完成",
+    matchedPoints: [] as string[],
+    riskPoints: [
+      acceptanceStandard ? `请对照标准核对：${acceptanceStandard}` : "请按协议约定逐项核对交付凭证",
+      INSPECT_FALLBACK_HINT,
+    ],
+    acceptanceStandard,
+    sceneFacts,
+  });
+});
