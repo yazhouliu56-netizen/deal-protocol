@@ -10,6 +10,8 @@ import { ListSkeleton } from "./Skeletons";
 import AiProgressCard from "./AiProgress";
 import { useWorkspaceView } from "./WorkspaceNav";
 import { extractDomainFocus, type DomainFocusSummary } from "@/lib/demand/domain-focus";
+import { buildDemandReadingText } from "@/lib/demand/reading-text";
+import { speak, stopSpeaking } from "@/lib/speak";
 
 interface DemandRow {
   id: string;
@@ -49,6 +51,25 @@ export default function ProviderView() {
   const [errorMsg, setErrorMsg] = useState("");
   const [needsSkills, setNeedsSkills] = useState(false);
   const [needsVerif, setNeedsVerif] = useState(false);
+  // 6 批读单经纪人：展开的要点卡 id + 正在朗读的单 id（交互后状态，无水合风险）。
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [speakingId, setSpeakingId] = useState<string | null>(null);
+
+  const toggleSpeak = (d: DemandRow, focus: DomainFocusSummary | null) => {
+    if (speakingId === d.id) {
+      stopSpeaking();
+      setSpeakingId(null);
+      return;
+    }
+    stopSpeaking();
+    const ok = speak(buildDemandReadingText(d, focus));
+    setSpeakingId(ok ? d.id : null);
+    if (!ok) setExpandedId(d.id);
+  };
+
+  useEffect(() => () => {
+    stopSpeaking();
+  }, []);
 
   const loadAll = useCallback(async () => {
     const sb = getBrowserSupabase();
@@ -234,6 +255,34 @@ export default function ProviderView() {
                     {d.budget != null && <> · 报价 ¥{d.budget}</>}
                     {d.timeslot_start && <> · 约定开始 {new Date(d.timeslot_start).toLocaleString()}</>}
                   </div>
+                  {/* 6 批供给方经纪人：10 秒读单要点 + 听一听（忙碌师傅免细看） */}
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setExpandedId((v) => (v === d.id ? null : d.id))}
+                      aria-expanded={expandedId === d.id}
+                      className="inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-blue)] bg-white px-3.5 py-1.5 text-xs font-medium text-[var(--color-duo-blue-ink)] shadow-sm hover:bg-[var(--color-duo-blue-mist)]"
+                    >
+                      ✨ AI 读单要点
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => toggleSpeak(d, focus)}
+                      aria-pressed={speakingId === d.id}
+                      className={`inline-flex min-h-[44px] items-center rounded-full px-3.5 py-1.5 text-xs font-medium shadow-sm transition ${
+                        speakingId === d.id
+                          ? "bg-[var(--color-duo-eel)] text-white"
+                          : "border border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-eel)] hover:bg-[var(--color-duo-polar)]"
+                      }`}
+                    >
+                      {speakingId === d.id ? "⏹ 停止播报" : "🔊 听一听要点"}
+                    </button>
+                  </div>
+                  {expandedId === d.id && (
+                    <p className="duo-rise mt-2 rounded-2xl bg-[var(--color-duo-blue-mist)] px-3 py-2 text-xs leading-5 text-[var(--color-duo-blue-ink)]">
+                      {buildDemandReadingText(d, focus)}
+                    </p>
+                  )}
                 </div>
                 <button
                   disabled={mine || grabbingId === d.id}

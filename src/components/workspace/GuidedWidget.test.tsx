@@ -1,0 +1,90 @@
+// @vitest-environment jsdom
+/** 6 批 GuidedWidget 考卷：白名单映射、非法回落、toggle/number_step 回送口径。 */
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { GuidedField } from "@/base/order/publish-draft";
+import GuidedWidget from "./GuidedWidget";
+
+const mounted: Array<{ root: ReturnType<typeof createRoot>; container: HTMLDivElement }> = [];
+function mount(el: React.ReactElement) {
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  act(() => {
+    root.render(el);
+  });
+  mounted.push({ root, container });
+  return container;
+}
+afterEach(() => {
+  for (const m of mounted.splice(0)) {
+    act(() => m.root.unmount());
+    m.container.remove();
+  }
+});
+
+const base: GuidedField = {
+  key: "k",
+  question: "是什么物品？",
+  options: ["普通物品", "易碎品"],
+  required: true,
+  value: "",
+};
+
+function clickBtn(c: HTMLElement, label: string) {
+  const b = [...c.querySelectorAll("button")].find((x) => x.textContent?.trim() === label);
+  if (!b) throw new Error(`button not found: ${label}`);
+  act(() => {
+    (b as HTMLButtonElement).click();
+  });
+}
+
+describe("GuidedWidget", () => {
+  it("chips：点选以统一口径回送", () => {
+    const onAnswer = vi.fn();
+    const c = mount(<GuidedWidget field={{ ...base, widget: "chips" }} onAnswer={onAnswer} />);
+    clickBtn(c, "易碎品");
+    expect(onAnswer).toHaveBeenCalledWith("关于「是什么物品？」：易碎品");
+  });
+
+  it("toggle：双态分段（包工包料示例）", () => {
+    const onAnswer = vi.fn();
+    const c = mount(
+      <GuidedWidget
+        field={{ ...base, question: "耗材谁准备？", options: ["技师自带耗材", "自己准备"], widget: "toggle" }}
+        onAnswer={onAnswer}
+      />,
+    );
+    clickBtn(c, "自己准备");
+    expect(onAnswer).toHaveBeenCalledWith("关于「耗材谁准备？」：自己准备");
+  });
+
+  it("非法微件类型回落文本提示（不渲染注入内容）", () => {
+    const onAnswer = vi.fn();
+    const evil = { ...base, options: [], widget: "<img src=x onerror=alert(1)>" as never };
+    const c = mount(<GuidedWidget field={evil} onAnswer={onAnswer} />);
+    expect(c.textContent).toContain("在下方直接打字或语音回答这题");
+    expect(c.querySelector("img")).toBeNull();
+    expect(c.querySelectorAll("button").length).toBe(0);
+    expect(onAnswer).not.toHaveBeenCalled();
+  });
+
+  it("number_step：步进后确认回送数字", () => {
+    const onAnswer = vi.fn();
+    const c = mount(
+      <GuidedWidget field={{ ...base, question: "面积多大？", options: [], widget: "number_step" }} onAnswer={onAnswer} />,
+    );
+    clickBtn(c, "＋");
+    clickBtn(c, "＋");
+    clickBtn(c, "确认");
+    expect(onAnswer).toHaveBeenCalledWith("关于「面积多大？」：2");
+  });
+
+  it("已有值时只显示已确认、无可点按钮", () => {
+    const onAnswer = vi.fn();
+    const c = mount(<GuidedWidget field={{ ...base, value: "易碎品", widget: "chips" }} onAnswer={onAnswer} />);
+    expect(c.textContent).toContain("已确认：易碎品");
+    expect(c.querySelectorAll("button").length).toBe(0);
+  });
+});

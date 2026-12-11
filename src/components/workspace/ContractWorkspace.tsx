@@ -68,6 +68,17 @@ interface TermsShape {
   commission?: { platform: number; satisfactionHold?: number };
   generatedBy?: string;
   arbitrationAgreement?: boolean;
+  customNotes?: string | null;
+  area?: string | null;
+}
+
+interface InspectHint {
+  degraded?: boolean;
+  verdictHint?: string;
+  matchedPoints?: string[];
+  riskPoints?: string[];
+  acceptanceStandard?: string;
+  hint?: string;
 }
 
 function esc(s: string): string {
@@ -161,6 +172,10 @@ export default function ContractWorkspace() {
   // 水合安全：初值恒 0（两端一致），真实时钟由下方 effect 挂载后注入，杜绝首帧 Date 分叉。
   const [nowMs, setNowMs] = useState(0);
   const [showNegotiate, setShowNegotiate] = useState(false);
+  // 6 批：法律全文默认折叠；AI 初检结果按里程碑分存（仅展示参考，绝不自动放款）。
+  const [showFullDoc, setShowFullDoc] = useState(false);
+  const [inspectBusyId, setInspectBusyId] = useState("");
+  const [inspectResults, setInspectResults] = useState<Record<string, InspectHint>>({});
   const [negAmount, setNegAmount] = useState("");
   const [negStartsAt, setNegStartsAt] = useState("");
   const [negNotes, setNegNotes] = useState("");
@@ -307,6 +322,7 @@ export default function ContractWorkspace() {
     });
 
   // 5A 一句话润色：把口语/语音转文字的大白话补充约定润色为规范条款（失败不阻断手填提交）。
+  // 6 批结构化回填：AI 解析出新金额/时间/分期/条款/理由后自动填表（人核对后才点提交；失败走原文）。
   const polishNotes = async () => {
     const draft = negNotes.trim() || negReason.trim();
     setPolishMsg("");
@@ -318,12 +334,60 @@ export default function ContractWorkspace() {
     try {
       const r = await postJson("/api/haggle/polish", {
         draft,
+        structuredDraft: true,
         priceYuan: terms.amountYuan ?? contract?.amount ?? undefined,
       });
-      const polished = (r.json as { polished?: string }).polished?.trim();
-      if (r.ok && polished) {
-        setNegNotes(polished);
-        setPolishMsg("AI 已润色为规范条款，可继续编辑后提交微调。");
+      const j = r.json as {
+        polished?: string;
+        structured?: {
+          amountYuan?: number;
+          startsAtISO?: string;
+          timeText?: string;
+          stages?: Array<{ title: string; weightPct: number; acceptance: string }>;
+          notes?: string;
+          reason?: string;
+        } | null;
+      };
+      const polished = j.polished?.trim();
+      const st = j.structured ?? null;
+      if (r.ok && (polished || st)) {
+        const filled: string[] = [];
+        if (st?.notes?.trim()) {
+          setNegNotes(st.notes.trim());
+          filled.push("条款");
+        } else if (polished) {
+          setNegNotes(polished);
+          filled.push("条款");
+        }
+        if (st?.amountYuan) {
+          setNegAmount(String(st.amountYuan));
+          filled.push("金额");
+        }
+        if (st?.stages && st.stages.length > 0) {
+          setNegStages(st.stages.map((s) => ({ title: s.title, weightPct: s.weightPct, acceptance: s.acceptance })));
+          filled.push("分期");
+        }
+        if (st?.reason?.trim()) {
+          setNegReason(st.reason.trim());
+          filled.push("理由");
+        }
+        if (st?.startsAtISO) {
+          const d = new Date(st.startsAtISO);
+          if (!Number.isNaN(d.getTime())) {
+            const p2 = (n: number) => String(n).padStart(2, "0");
+            setNegStartsAt(
+              `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}T${p2(d.getHours())}:${p2(d.getMinutes())}`,
+            );
+            filled.push("时间");
+          }
+        } else if (st?.timeText?.trim()) {
+          filled.push(`时间说法「${st.timeText.trim()}」请在时间框手动确认`);
+        }
+        setPolishMsg(
+          filled.length > 0
+            ? `AI 已自动填好${filled.join("、")}，请核对后提交微调（不对可直接改）。`
+            : "AI 已润色为规范条款，可继续编辑后提交微调。",
+        );
       } else {
         setPolishMsg("AI 润色暂时不可用，可直接用原文提交微调。");
       }
@@ -394,6 +458,33 @@ export default function ContractWorkspace() {
       const r = await postJson(`/api/milestones/${row.id}/release`, {});
       return r.ok ? { ok: true, msg: "" } : { ok: false, msg: `放款失败：${r.json.message || r.json.error || `状态码 ${r.status}`}` };
     });
+
+  // 6 批 AI 视觉初检：只读参考（绝不自动放款），失败温柔降级，不影响确认放款主链。
+  const inspectMilestone = async (row: MilestoneRow) => {
+    setInspectBusyId(row.id);
+    try {
+      const r = await postJson(`/api/contracts/${contractId}/inspect-proof`, { milestoneId: row.id });
+      if (r.ok) {
+        setInspectResults((prev) => ({ ...prev, [row.id]: r.json as InspectHint }));
+      } else {
+        setInspectResults((prev) => ({
+          ...prev,
+          [row.id]: {
+            degraded: true,
+            verdictHint: "AI 初检请求失败",
+            riskPoints: [String(r.json.message || r.json.error || "请稍后重试，或直接按验收标准核对凭证")],
+          },
+        }));
+      }
+    } catch {
+      setInspectResults((prev) => ({
+        ...prev,
+        [row.id]: { degraded: true, verdictHint: "AI 初检请求失败", riskPoints: ["网络异常，请直接按验收标准核对凭证"] },
+      }));
+    } finally {
+      setInspectBusyId("");
+    }
+  };
 
   const cancelDemand = () =>
     act("cancel-demand", async () => {
@@ -665,18 +756,69 @@ export default function ContractWorkspace() {
         </section>
       )}
 
-      <section className="grid gap-6 lg:grid-cols-2">
-        <div className="rounded-3xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm">
-          <h2 className="font-bold text-[var(--color-duo-eel)]">条款摘要</h2>
-          <h3 className="mt-3 text-sm font-semibold text-[var(--color-duo-wolf)]">分期验收计划</h3>
-          <ol className="mt-1 list-decimal space-y-1 pl-5 text-sm text-[var(--color-duo-wolf)]">
+      {/* 6 批 80/20：人话契约执行卡片为主视觉（占 80%），完整法律全文折叠收纳于底部 */}
+      <section className="grid gap-4 lg:grid-cols-2">
+        <div className="duo-card p-5">
+          <h2 className="font-bold text-[var(--color-duo-eel)]">① 交付清单与核心要求</h2>
+          <p className="mt-1 text-sm font-medium text-[var(--color-duo-wolf)]">
+            {terms.title || demandTitle || "本订单服务"}
+          </p>
+          <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm leading-6 text-[var(--color-duo-wolf)]">
             {(terms.stages ?? []).map((s, i) => (
-              <li key={i}>{s.title}：¥{s.amountYuan ?? "—"}（验收：{s.acceptance}）</li>
+              <li key={i}>
+                <span className="font-medium text-[var(--color-duo-eel)]">{s.title}</span>：{s.acceptance}
+              </li>
             ))}
-            {(terms.stages ?? []).length === 0 && <li>按订单整体验收</li>}
+            {(terms.stages ?? []).length === 0 && <li>按订单整体交付并验收</li>}
           </ol>
-          <h3 className="mt-4 text-sm font-semibold text-[var(--color-duo-wolf)]">违约 / 退款规则概要</h3>
-          <ul className="mt-1 list-disc space-y-1 pl-5 text-sm text-[var(--color-duo-wolf)]">
+          <p className="mt-2 text-sm text-[var(--color-duo-wolf)]">
+            <span className="font-medium text-[var(--color-duo-eel)]">履约证据：</span>
+            {(terms.evidence ?? []).map((e) => `${e.label}${e.required ? "（必填）" : ""}`).join("、") || "完工照片"}
+          </p>
+          {terms.customNotes && (
+            <p className="mt-2 rounded-2xl bg-[var(--color-duo-blue-mist)] px-3 py-2 text-sm leading-6 text-[var(--color-duo-blue-ink)]">
+              特别约定：{terms.customNotes}
+            </p>
+          )}
+        </div>
+
+        <div className="duo-card p-5">
+          <h2 className="font-bold text-[var(--color-duo-eel)]">② 时间与地点约定</h2>
+          <div className="mt-2 space-y-1 text-sm leading-6 text-[var(--color-duo-wolf)]">
+            <p>
+              <span className="font-medium text-[var(--color-duo-eel)]">约定开始：</span>
+              {terms.startsAt ? new Date(terms.startsAt).toLocaleString() : "待双方约定（以订单时间口径为准）"}
+            </p>
+            <p>
+              <span className="font-medium text-[var(--color-duo-eel)]">服务地点：</span>
+              {terms.area || "按订单约定地点履约（见需求详情）"}
+            </p>
+            <p>
+              <span className="font-medium text-[var(--color-duo-eel)]">履约进度：</span>
+              {DEMAND_STATUS_LABELS[demandStatus ?? ""] ?? UNKNOWN_STATUS_LABEL}
+            </p>
+          </div>
+          <h3 className="mt-4 text-sm font-bold text-[var(--color-duo-eel)]">③ 总金额与分期里程碑</h3>
+          <p className="mt-1 text-sm text-[var(--color-duo-wolf)]">
+            总金额 <span className="text-base font-bold text-[var(--color-duo-eel)]">¥{amountLabel}</span>
+            {" · 担保状态："}
+            {FUND_STATUS_LABELS[fund ?? ""] ?? UNKNOWN_STATUS_LABEL}
+            {" · 平台全款担保，验收后逐期放款"}
+          </p>
+          <ol className="mt-1 list-decimal space-y-1 pl-5 text-sm leading-6 text-[var(--color-duo-wolf)]">
+            {(terms.stages ?? []).map((s, i) => (
+              <li key={i}>
+                {s.title}（{s.weightPct}%）：¥{s.amountYuan ?? "—"}
+                <span className="text-[var(--color-duo-hare)]"> · 凭证：{s.acceptance}</span>
+              </li>
+            ))}
+            {(terms.stages ?? []).length === 0 && <li>整单验收后一次性放款</li>}
+          </ol>
+        </div>
+
+        <div className="duo-card p-5 lg:col-span-2">
+          <h2 className="font-bold text-[var(--color-duo-eel)]">④ 行业保障与违约赔付摘要</h2>
+          <ul className="mt-1 list-disc space-y-1 pl-5 text-sm leading-6 text-[var(--color-duo-wolf)]">
             {(terms.refundRules ?? []).slice(0, 8).map((r, i) => {
               const row = r as Record<string, unknown>;
               return (
@@ -689,22 +831,28 @@ export default function ContractWorkspace() {
             })}
             {(terms.refundRules ?? []).length === 0 && <li>按平台标准规则退款（未服务全退）</li>}
           </ul>
-          <h3 className="mt-4 text-sm font-semibold text-[var(--color-duo-wolf)]">履约证据要求</h3>
-          <p className="mt-1 text-sm text-[var(--color-duo-wolf)]">
-            {(terms.evidence ?? []).map((e) => `${e.label}${e.required ? "（必填）" : ""}`).join("、") || "完工照片"}
-          </p>
-          <p className="mt-3 text-xs text-[var(--color-duo-wolf)]">
-            平台抽佣 {Math.round((terms.commission?.platform ?? 0) * 100)}% · 争议处理以本协议与证据为准
+          <p className="mt-2 text-xs leading-5 text-[var(--color-duo-wolf)]">
+            平台抽佣 {Math.round((terms.commission?.platform ?? 0) * 100)}% · 退款由合同规则核计算（仲裁裁决额除外）· 争议处理以本协议与证据为准
             {terms.arbitrationAgreement ? " · 双方已同意仲裁条款" : ""}
           </p>
         </div>
 
-        <div className="rounded-3xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm">
-          <h2 className="font-bold text-[var(--color-duo-eel)]">协议正文</h2>
-          <div
-            className="prose-sm mt-3 max-w-none text-sm leading-6 text-[var(--color-duo-eel)] [&_h1]:text-base [&_h1]:font-bold [&_h2]:mt-4 [&_h2]:font-bold [&_h3]:mt-3 [&_h3]:font-semibold [&_li]:my-0.5 [&_p]:my-1 [&_ul]:my-1"
-            dangerouslySetInnerHTML={{ __html: renderMarkdownSafe(contract.contract_doc_markdown ?? "（暂无正文）") }}
-          />
+        {/* 20% 折叠全文：完整法律文本默认收起（先转义后渲染，沿用既有安全渲染） */}
+        <div className="duo-card p-5 lg:col-span-2">
+          <button
+            type="button"
+            onClick={() => setShowFullDoc((v) => !v)}
+            aria-expanded={showFullDoc}
+            className="inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-swan)] bg-white px-4 py-1.5 text-sm font-medium text-[var(--color-duo-blue-ink)] shadow-sm hover:bg-[var(--color-duo-blue-mist)]"
+          >
+            {showFullDoc ? "收起完整法律约束全文 ▴" : "查看完整法律约束全文 ▾"}
+          </button>
+          {showFullDoc && (
+            <div
+              className="duo-rise prose-sm mt-3 max-w-none text-sm leading-6 text-[var(--color-duo-eel)] [&_h1]:text-base [&_h1]:font-bold [&_h2]:mt-4 [&_h2]:font-bold [&_h3]:mt-3 [&_h3]:font-semibold [&_li]:my-0.5 [&_p]:my-1 [&_ul]:my-1"
+              dangerouslySetInnerHTML={{ __html: renderMarkdownSafe(contract.contract_doc_markdown ?? "（暂无正文）") }}
+            />
+          )}
         </div>
       </section>
 
@@ -863,9 +1011,54 @@ export default function ContractWorkspace() {
                   </div>
                 )}
                 {isCustomer && m.status === "SUBMITTED" && (
-                  <button onClick={() => askRelease(m)} disabled={busy === `release-${m.id}`} className={`${primaryBtn} mt-2`}>
-                    {busy === `release-${m.id}` ? "放款中…" : "确认验收并放款本期"}
-                  </button>
+                  <div className="mt-2">
+                    <div className="flex flex-wrap gap-2">
+                      <button onClick={() => askRelease(m)} disabled={busy === `release-${m.id}`} className={primaryBtn}>
+                        {busy === `release-${m.id}` ? "放款中…" : "确认验收并放款本期"}
+                      </button>
+                      <button
+                        onClick={() => void inspectMilestone(m)}
+                        disabled={inspectBusyId === m.id}
+                        className={`${ghostBtn} border-[var(--color-duo-blue)] text-[var(--color-duo-blue-ink)]`}
+                      >
+                        {inspectBusyId === m.id ? "AI 初检中…" : "✨ AI 帮我看一眼凭证"}
+                      </button>
+                    </div>
+                    {inspectResults[m.id] && (
+                      <div className="duo-rise mt-2 rounded-2xl bg-[var(--color-duo-blue-mist)] px-4 py-3 text-sm leading-6 text-[var(--color-duo-blue-ink)]" data-testid="inspect-panel">
+                        <p className="font-bold">
+                          🤖 AI 初检参考：{inspectResults[m.id].verdictHint || "已生成核对清单"}
+                          {inspectResults[m.id].degraded ? "（降级模式）" : ""}
+                        </p>
+                        {(inspectResults[m.id].matchedPoints ?? []).length > 0 && (
+                          <ul className="mt-1 list-disc pl-5">
+                            {(inspectResults[m.id].matchedPoints ?? []).map((p) => (
+                              <li key={p}>
+                                <span className="text-[var(--color-duo-green-ink)]">✓ 符合：</span>
+                                {p}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                        {(inspectResults[m.id].riskPoints ?? []).length > 0 && (
+                          <ul className="mt-1 list-disc pl-5">
+                            {(inspectResults[m.id].riskPoints ?? []).map((p) => (
+                              <li key={p}>
+                                <span className="text-amber-700">⚠️ 请重点核对：</span>
+                                {p}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                        {inspectResults[m.id].acceptanceStandard && (
+                          <p className="mt-1 text-xs">本期标准：{inspectResults[m.id].acceptanceStandard}</p>
+                        )}
+                        <p className="mt-1 text-xs">
+                          初检仅供参考，不会自动放款——请亲自核对凭证后点「确认验收并放款本期」。
+                        </p>
+                      </div>
+                    )}
+                  </div>
                 )}
               </div>
             ))}

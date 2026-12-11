@@ -14,6 +14,7 @@ import { buildDemandBodyFromDraft } from "@/lib/demand/draft-to-demand";
 import { readVoiceBroadcastPref } from "@/lib/voice-pref";
 import { useVoiceConversation } from "@/adapters/ai/voice/useVoiceConversation";
 import ProtocolPreviewCard from "./ProtocolPreviewCard";
+import GuidedWidget from "./GuidedWidget";
 
 export interface CabinPublishResult {
   ok: boolean;
@@ -87,6 +88,7 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor }: AiDemandCab
   const [publishing, setPublishing] = useState(false);
   const [publishMsg, setPublishMsg] = useState<CabinPublishResult | null>(null);
   const [photos, setPhotos] = useState<string[]>([]);
+  const [photoFacts, setPhotoFacts] = useState<string[]>([]);
   const [previewVersion, setPreviewVersion] = useState(0);
   const scrollRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -130,9 +132,17 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor }: AiDemandCab
         }
         setDraft(j.draft);
         setResult(j);
+        const facts = (j.photoFacts ?? []).filter(Boolean);
+        if (facts.length > 0) setPhotoFacts(facts);
         if (j.suggestedStages && j.suggestedStages.length > 0) setStages(j.suggestedStages);
         setPreviewVersion((v) => v + 1);
         if (pics.length > 0) setPhotos([]);
+        if (pics.length > 0 && facts.length > 0) {
+          appendMsg(
+            "assistant",
+            `📷 已看清现场：${facts.join("；")}。完工时须提供现场对比照片，这条已写进验收条款。`,
+          );
+        }
         const preview = j.liveProtocolPreview;
         const assistantText =
           j.question ??
@@ -194,6 +204,7 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor }: AiDemandCab
             domainProfile: result?.domainProfile ?? null,
             guidedFields: result?.guidedFields ?? [],
             suggestedStages: stages,
+            photoFacts,
           },
           ammoId: knownAmmoIdFor?.(draft.category) ?? null,
         },
@@ -209,12 +220,28 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor }: AiDemandCab
     } finally {
       setPublishing(false);
     }
-  }, [appendMsg, draft, knownAmmoIdFor, onPublish, publishing, result, stages]);
+  }, [appendMsg, draft, knownAmmoIdFor, onPublish, photoFacts, publishing, result, stages]);
 
   return (
     <div className="grid items-start gap-4 lg:grid-cols-[3fr_2fr]">
       {/* 左：对话舱 */}
       <div className="duo-card flex min-h-[480px] min-w-0 flex-col p-4 sm:p-5">
+        {/* 6 批 C 位：拍照识物发单（差异化入口，点击直达相册/相机） */}
+        <button
+          type="button"
+          onClick={() => fileRef.current?.click()}
+          className="mb-3 flex w-full items-center gap-3 rounded-3xl border border-[var(--color-duo-blue)]/40 bg-gradient-to-r from-[var(--color-duo-blue-mist)] to-white px-4 py-3 text-left shadow-sm transition hover:brightness-105"
+          data-testid="photo-publish-entry"
+        >
+          <span aria-hidden className="text-2xl">📷</span>
+          <span className="min-w-0">
+            <span className="block text-sm font-bold text-[var(--color-duo-eel)]">拍现场照发单</span>
+            <span className="block text-xs leading-5 text-[var(--color-duo-wolf)]">
+              拍漏水/维修/家政/搬家现场，AI 自动看图估量，并把完工对比照片写进验收条款
+            </span>
+          </span>
+          <span aria-hidden className="ml-auto shrink-0 text-[var(--color-duo-blue-ink)]">→</span>
+        </button>
         <div className="flex flex-wrap gap-2 pb-3" aria-label="情境示例">
           {EXAMPLES.map((ex) => (
             <button
@@ -232,7 +259,11 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor }: AiDemandCab
 
         <div ref={scrollRef} className="max-h-[380px] flex-1 space-y-3 overflow-y-auto pr-1" data-testid="chat-scroll">
           {messages.map((m, i) => (
-            <div key={i} className={`duo-rise flex ${m.role === "user" ? "justify-end" : "justify-start"}`}>
+            <div
+              key={i}
+              style={{ animationDelay: `${Math.min(i, 6) * 60}ms` }}
+              className={`duo-rise flex ${m.role === "user" ? "justify-end" : "justify-start"}`}
+            >
               <div
                 className={`max-w-[85%] whitespace-pre-wrap rounded-3xl px-4 py-2.5 text-sm leading-6 ${
                   m.role === "user"
@@ -263,31 +294,18 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor }: AiDemandCab
                     {f.question}
                     {f.required && !f.value ? <span className="ml-1 text-red-500">*</span> : null}
                   </p>
-                  {f.value ? (
-                    <p className="mt-1 text-sm text-[var(--color-duo-blue-ink)]">已确认：{f.value}</p>
-                  ) : f.options.length > 0 ? (
-                    <div className="mt-2 flex flex-wrap gap-1.5">
-                      {f.options.map((o) => (
-                        <button
-                          key={o}
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void send(`关于「${f.question}」：${o}`)}
-                          className="inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-blue)] bg-white px-3.5 py-1.5 text-sm text-[var(--color-duo-blue-ink)] transition hover:bg-[var(--color-duo-blue-mist)] disabled:opacity-50"
-                        >
-                          {o}
-                        </button>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="mt-1 text-xs text-[var(--color-duo-hare)]">在下方直接打字或语音回答这题</p>
-                  )}
+                  <GuidedWidget field={f} disabled={busy} onAnswer={(t) => void send(t)} />
                 </div>
               ))}
             </div>
           )}
         </div>
 
+        {photos.length > 0 && (
+          <p className="pt-2 text-xs text-[var(--color-duo-blue-ink)]">
+            已选 {photos.length} 张现场照，点发送后 AI 会看图，并把完工对比照片要求写进验收条款。
+          </p>
+        )}
         {photos.length > 0 && (
           <div className="flex flex-wrap gap-2 pt-2">
             {photos.map((p, i) => (
@@ -323,7 +341,7 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor }: AiDemandCab
           <button
             type="button"
             aria-label="拍照或传图补充需求"
-            title="传图补充细节"
+            title="拍现场照发单"
             onClick={() => fileRef.current?.click()}
             className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-lg hover:bg-[var(--color-duo-polar)]"
           >
@@ -372,6 +390,7 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor }: AiDemandCab
           guidedFields={result?.guidedFields ?? []}
           stages={stages}
           liveProtocolPreview={result?.liveProtocolPreview ?? null}
+          photoFacts={photoFacts}
           missingLabels={missingLabels}
           publishing={publishing}
           onStagesChange={setStages}

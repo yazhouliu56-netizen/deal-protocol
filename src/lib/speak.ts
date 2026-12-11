@@ -18,7 +18,8 @@ export function stopSpeaking(): boolean {
 
 export function speak(text: string): boolean {
   try {
-    const t = text.trim().slice(0, 120);
+    // 6 批：读单要点可达 ~400 字，放宽截断上限（仍有界，防长文死循环播报）。
+    const t = text.trim().slice(0, 400);
     if (!t) return false;
     if (typeof window === "undefined") return false;
     const synth = window.speechSynthesis;
