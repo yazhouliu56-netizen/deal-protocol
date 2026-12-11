@@ -52,6 +52,7 @@
     "@ai-sdk/openai-compatible": "^3.0.6",
     "@ai-sdk/react": "^4.0.19",
     "@base-ui/react": "^1.6.0",
+    "@google/genai": "^3.9.0",
     "@react-three/drei": "^10.7.7",
     "@react-three/fiber": "^9.7.0",
     "@react-three/xr": "^6.6.30",
