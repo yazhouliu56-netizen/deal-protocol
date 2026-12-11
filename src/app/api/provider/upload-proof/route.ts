@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { withAuth } from '@/lib/api-auth'
 import { getRouteClient } from '@/lib/supabase-route-client'
 import { hasAnyRole } from '@/lib/role'
+import { sanitizeStoredProofImages } from '@/base/ai/proof-inspect'
 
 export const POST = withAuth(async (req, user) => {
   if (!hasAnyRole(user, 'PROVIDER')) {
@@ -9,7 +10,10 @@ export const POST = withAuth(async (req, user) => {
   }
 
   const body = await req.json()
-  const { contractId, imageData, description } = body
+  const { contractId, imageData, description, images, milestoneId } = body
+  // 7B 真图存证：仅收有界压缩 dataURL（≤3 张），逐图真 SHA-256；无 images 时沿用「只存摘要」旧口径。
+  const storedImages = sanitizeStoredProofImages(images)
+  const imageSha256List = await Promise.all(storedImages.map((img) => sha256Hex(img)))
 
   if (!contractId || !imageData) {
     return NextResponse.json({ error: '缺少合同 ID 或图片数据' }, { status: 400 })
@@ -56,6 +60,10 @@ export const POST = withAuth(async (req, user) => {
       description,
       timestamp,
       uploadedBy: user.id,
+      ...(storedImages.length > 0
+        ? { images: storedImages, imageSha256List, imageCount: storedImages.length }
+        : {}),
+      ...(typeof milestoneId === 'string' && milestoneId ? { milestoneId } : {}),
     },
     hash,
     prev_hash: prevHash,
@@ -72,6 +80,7 @@ export const POST = withAuth(async (req, user) => {
     hash,
     prevHash,
     timestamp,
+    imageCount: storedImages.length,
   })
 })
 

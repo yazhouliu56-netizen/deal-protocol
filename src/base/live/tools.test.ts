@@ -24,11 +24,11 @@ test("模型解析：环境优先、安全收口、默认 gemini-4-live（本机
   assert.equal(resolveLiveModelName("x".repeat(100)), "gemini-4-live");
 });
 
-test("工具声明：三工具齐全且全部 NON_BLOCKING", () => {
+test("工具声明：四工具齐全且全部 NON_BLOCKING", () => {
   const decls = LIVE_TOOL_DECLARATIONS.flatMap((t) => t.functionDeclarations);
   assert.deepEqual(
     decls.map((d) => d.name).sort(),
-    [LIVE_TOOL_NAMES.patch, LIVE_TOOL_NAMES.widgets, LIVE_TOOL_NAMES.camera].sort(),
+    [LIVE_TOOL_NAMES.patch, LIVE_TOOL_NAMES.widgets, LIVE_TOOL_NAMES.camera, LIVE_TOOL_NAMES.negotiate].sort(),
   );
   for (const d of decls) assert.equal(d.behavior, "NON_BLOCKING", d.name);
   assert.ok(LIVE_SYSTEM_INSTRUCTION.includes("智能交易经纪人"));
@@ -95,6 +95,31 @@ test("sanitizeLiveToolCall：未知工具与非法状态拦截", () => {
   assert.deepEqual(cam, { kind: "camera", suggestion: { reason: "确认漏水接口", target: "水管" } });
   const patch = sanitizeLiveToolCall(LIVE_TOOL_NAMES.patch, { area: "国贸" });
   assert.equal(patch?.kind, "patch");
+});
+
+test("7B patch_negotiation_draft 围栏：金额/时间写法/分期/条款/理由", () => {
+  const ok = sanitizeLiveToolCall(LIVE_TOOL_NAMES.negotiate, {
+    amountYuan: 250,
+    timeText: "明天下午四点",
+    startsAtISO: "not-iso",
+    stages: [
+      { title: "到场", weightPct: 50, acceptance: "打卡" },
+      { title: "完工", weightPct: 50, acceptance: "照片确认" },
+    ],
+    notes: "明天下午四点到场，分两期验收。",
+    reason: "材料涨价",
+  });
+  assert.equal(ok?.kind, "negotiate");
+  if (ok?.kind === "negotiate") {
+    assert.equal(ok.patch.amountYuan, 250);
+    assert.equal(ok.patch.timeText, "明天下午四点");
+    assert.equal(ok.patch.startsAtISO, undefined, "相对/非法时间不硬转 ISO");
+    assert.equal(ok.patch.stages?.length, 2);
+    assert.equal(ok.patch.reason, "材料涨价");
+  }
+  assert.equal(sanitizeLiveToolCall(LIVE_TOOL_NAMES.negotiate, { amountYuan: -1 }), null);
+  const ctx = composeLiveSessionContext({ mode: "negotiate", draftSnapshot: { category: "装修合同" } });
+  assert.ok(ctx.includes("微调协商"));
 });
 
 test("buildLiveToolResponse：SILENT 调度且不回显长错误", () => {

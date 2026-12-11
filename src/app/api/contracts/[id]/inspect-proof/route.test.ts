@@ -7,6 +7,7 @@ const state = vi.hoisted(() => ({
   contract: null as Record<string, unknown> | null,
   milestone: null as Record<string, unknown> | null,
   categoryFields: null as Record<string, unknown> | null,
+  evidenceRows: [] as Array<Record<string, unknown>>,
 }));
 
 vi.mock("@/lib/api-auth", () => ({
@@ -41,6 +42,19 @@ const svcFrom = vi.fn((table: string) => {
     return {
       select: () => ({
         eq: () => ({ maybeSingle: async () => ({ data: state.categoryFields ? { category_fields: state.categoryFields } : null, error: null }) }),
+      }),
+    };
+  }
+  if (table === "evidence_log") {
+    return {
+      select: () => ({
+        eq: () => ({
+          eq: () => ({
+            order: () => ({
+              limit: async () => ({ data: state.evidenceRows, error: null }),
+            }),
+          }),
+        }),
       }),
     };
   }
@@ -89,6 +103,7 @@ beforeEach(() => {
   state.categoryFields = {
     bizParams: { domainFocus: { photoFacts: ["卫生间漏水墙面霉斑"] } },
   };
+  state.evidenceRows = [];
   setKey(undefined);
 });
 afterEach(() => {
@@ -156,6 +171,49 @@ describe("POST /api/contracts/[id]/inspect-proof", () => {
     expect(j.degraded).toBe(false);
     expect(j.verdictHint).toBe("基本符合");
     expect(j.matchedPoints).toEqual(["完工对比照齐全"]);
+  });
+
+  it("7B 存证真图联动：请求无图时自动取该期存证图做视觉比对", async () => {
+    setKey("test-gemini-key");
+    state.evidenceRows = [
+      { payload: { milestoneId: "m-other", images: ["data:image/jpeg;base64,OTHER"] } },
+      { payload: { milestoneId: "m1", images: ["data:image/jpeg;base64,STOREDREAL"] } },
+    ];
+    let seenImageUrls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body ?? "{}")) as {
+          messages: Array<{ content: Array<{ type: string; image_url?: { url: string } }> }>;
+        };
+        seenImageUrls = body.messages[0].content
+          .filter((p) => p.type === "image_url")
+          .map((p) => p.image_url?.url ?? "");
+        return {
+          ok: true,
+          json: async () => ({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    verdictHint: "与现场对比基本一致",
+                    matchedPoints: ["漏水点已修复"],
+                    riskPoints: ["墙面霉斑需复核"],
+                  }),
+                },
+              },
+            ],
+          }),
+        };
+      }),
+    );
+    const res = await call("buyer-1", { milestoneId: "m1" });
+    expect(res.status).toBe(200);
+    const j = await res.json();
+    expect(j.degraded).toBe(false);
+    expect(j.usedStoredImages).toBe(true);
+    expect(j.imageCount).toBe(1);
+    expect(seenImageUrls).toEqual(["data:image/jpeg;base64,STOREDREAL"]);
   });
 
   it("非法图片串被过滤走降级（不调视觉）", async () => {

@@ -46,6 +46,23 @@ export function sanitizeInspectDescription(raw: unknown): string {
   return typeof raw === "string" ? raw.trim().replace(/```/g, "").slice(0, 500) : "";
 }
 
+/** 7B 存证图围栏：只收有界压缩 dataURL（≤3 张、单图 ≤260K 字符 ≈195KB），供 evidence_log 存证与初检取图。 */
+export const MAX_STORED_IMAGES = 3;
+export const MAX_STORED_IMAGE_CHARS = 260_000;
+
+export function sanitizeStoredProofImages(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  for (const v of raw) {
+    if (typeof v !== "string") continue;
+    if (!v.startsWith("data:image/")) continue;
+    if (v.length > MAX_STORED_IMAGE_CHARS) continue;
+    out.push(v);
+    if (out.length >= MAX_STORED_IMAGES) break;
+  }
+  return out;
+}
+
 /** LLM 初检结果围栏：verdictHint 必填收口，符合点/风险点各 ≤4 条。 */
 export function parseInspectProofResult(content: string): InspectProofHint | null {
   const t = content.trim().replace(/```(?:json)?/gi, "");

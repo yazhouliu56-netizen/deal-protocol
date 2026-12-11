@@ -8,6 +8,7 @@ import {
   parseInspectProofResult,
   sanitizeInspectDescription,
   sanitizeInspectImages,
+  sanitizeStoredProofImages,
 } from "@/base/ai/proof-inspect";
 
 export const runtime = "nodejs";
@@ -143,8 +144,30 @@ export const POST = withAuth(async (req: Request, user, ...args: unknown[]) => {
     sceneFacts = sceneFactsOf((proto as { category_fields?: unknown } | null)?.category_fields);
   }
 
+  // 7B 真图联动：请求未带图时，从存证记录取该期真实完工图（有界压缩图）做多模态比对。
+  let usedStoredImages = false;
+  let effectiveImages = images;
+  if (effectiveImages.length === 0 && milestoneId) {
+    const { data: proofs } = await svc
+      .from("evidence_log")
+      .select("payload")
+      .eq("order_id", contractId)
+      .eq("event_type", "proof_upload")
+      .order("created_at", { ascending: false })
+      .limit(5);
+    const rows = (proofs ?? []) as Array<{ payload?: Record<string, unknown> }>;
+    const pick =
+      rows.find((r) => r.payload?.milestoneId === milestoneId && Array.isArray(r.payload?.images)) ??
+      rows.find((r) => Array.isArray(r.payload?.images));
+    const stored = sanitizeStoredProofImages(pick?.payload?.images);
+    if (stored.length > 0) {
+      effectiveImages = stored;
+      usedStoredImages = true;
+    }
+  }
+
   const prompt = buildInspectPrompt({ acceptanceStandard, sceneFacts, description });
-  const raw = await visionInspect({ images, prompt });
+  const raw = await visionInspect({ images: effectiveImages, prompt });
   const parsed = raw ? parseInspectProofResult(raw) : null;
   if (parsed) {
     return NextResponse.json({
@@ -155,6 +178,8 @@ export const POST = withAuth(async (req: Request, user, ...args: unknown[]) => {
       riskPoints: parsed.riskPoints,
       acceptanceStandard,
       sceneFacts,
+      usedStoredImages,
+      imageCount: effectiveImages.length,
     });
   }
   return NextResponse.json({
@@ -168,5 +193,7 @@ export const POST = withAuth(async (req: Request, user, ...args: unknown[]) => {
     ],
     acceptanceStandard,
     sceneFacts,
+    usedStoredImages,
+    imageCount: effectiveImages.length,
   });
 });

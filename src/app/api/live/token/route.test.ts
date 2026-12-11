@@ -147,10 +147,28 @@ describe("POST /api/live/token", () => {
     expect(constraints.config.systemInstruction).toContain("智能交易经纪人");
     expect(constraints.config.systemInstruction).toContain("同城跑腿");
     const names = constraints.config.tools[0].functionDeclarations.map((d) => d.name).sort();
-    expect(names).toEqual(["patch_contract_draft", "set_guided_widgets", "suggest_camera_inspection"]);
+    expect(names).toEqual([
+      "patch_contract_draft",
+      "patch_negotiation_draft",
+      "set_guided_widgets",
+      "suggest_camera_inspection",
+    ]);
     for (const d of constraints.config.tools[0].functionDeclarations) {
       expect(d.behavior).toBe("NON_BLOCKING");
     }
+  });
+
+  it("7B negotiate 模式：系统提示含微调协商上下文且白名单外字段不透传", async () => {
+    const res = await call({
+      mode: "negotiate",
+      draftSnapshot: { category: "装修合同", budgetYuan: 5000, apiKey: "never-leak-me" },
+    });
+    expect(res.status).toBe(200);
+    const cfg = state.createCalls[state.createCalls.length - 1];
+    const constraints = cfg.liveConnectConstraints as { config: { systemInstruction: string } };
+    expect(constraints.config.systemInstruction).toContain("微调协商");
+    expect(constraints.config.systemInstruction).toContain("装修合同");
+    expect(constraints.config.systemInstruction).not.toContain("never-leak-me");
   });
 
   it("GEMINI_LIVE_MODEL 环境变量覆盖默认模型", async () => {

@@ -47,6 +47,7 @@ export const LIVE_TOOL_NAMES = {
   patch: "patch_contract_draft",
   widgets: "set_guided_widgets",
   camera: "suggest_camera_inspection",
+  negotiate: "patch_negotiation_draft",
 } as const;
 
 const str = (description: string) => ({ type: "string", description });
@@ -113,6 +114,35 @@ export const LIVE_TOOL_DECLARATIONS = [
             },
           },
           required: ["widgets"],
+        },
+      },
+      {
+        name: LIVE_TOOL_NAMES.negotiate,
+        description:
+          "仅微调协商会话：把用户口述的修改意见增量填入微调表单（新金额/时间/分期/补充条款/理由），只传明确说出的字段。相对时间（如明天下午四点）放 timeText 不要硬转 startsAtISO。",
+        behavior: "NON_BLOCKING",
+        parametersJsonSchema: {
+          type: "object",
+          properties: {
+            amountYuan: num("用户明确说的新协议金额（元）"),
+            startsAtISO: str("用户说出确切日期时间时给 ISO 字符串，否则留空"),
+            timeText: str("用户的时间原话，如 明天下午四点"),
+            stages: {
+              type: "array",
+              description: "建议分期计划 1~3 期，weightPct 合计必须 100",
+              items: {
+                type: "object",
+                properties: {
+                  title: str("阶段名"),
+                  weightPct: num("占比百分数"),
+                  acceptance: str("验收标准"),
+                },
+                required: ["title", "weightPct"],
+              },
+            },
+            notes: str("规范补充条款正文"),
+            reason: str("简短修改理由"),
+          },
         },
       },
       {
@@ -237,10 +267,40 @@ export function sanitizeSuggestCameraInspection(args: unknown): CameraSuggest | 
   return { reason, ...(target ? { target } : {}) };
 }
 
+/** 7B 微调口述增量（与 polish 结构化同构：只提取明确说出的，不编造）。 */
+export interface NegotiatePatchDelta {
+  amountYuan?: number;
+  startsAtISO?: string;
+  timeText?: string;
+  stages?: SuggestedStage[];
+  notes?: string;
+  reason?: string;
+}
+
+export function sanitizeNegotiationDraft(args: unknown): NegotiatePatchDelta | null {
+  if (!args || typeof args !== "object") return null;
+  const r = args as Record<string, unknown>;
+  const out: NegotiatePatchDelta = {};
+  const amt = Number(r.amountYuan);
+  if (Number.isFinite(amt) && amt > 0 && amt <= 10_000_000) out.amountYuan = Math.round(amt);
+  const iso = cleanStr(r.startsAtISO, 40);
+  if (iso && iso.includes("T") && !Number.isNaN(Date.parse(iso))) out.startsAtISO = iso;
+  const timeText = cleanStr(r.timeText, 40);
+  if (timeText) out.timeText = timeText;
+  const stages = normalizeSuggestedStages(r.stages);
+  if (stages) out.stages = stages;
+  const notes = cleanStr(r.notes, 300);
+  if (notes) out.notes = notes;
+  const reason = cleanStr(r.reason, 120);
+  if (reason) out.reason = reason;
+  return Object.keys(out).length > 0 ? out : null;
+}
+
 export type LiveToolDelta =
   | { kind: "patch"; patch: PatchContractDraftDelta }
   | { kind: "widgets"; widgets: GuidedWidgetPush[] }
-  | { kind: "camera"; suggestion: CameraSuggest };
+  | { kind: "camera"; suggestion: CameraSuggest }
+  | { kind: "negotiate"; patch: NegotiatePatchDelta };
 
 /** 工具名 + 参数 → 白名单增量；未知工具/非法参数回 null（调用方静默回错误响应）。 */
 export function sanitizeLiveToolCall(name: unknown, args: unknown): LiveToolDelta | null {
@@ -256,6 +316,10 @@ export function sanitizeLiveToolCall(name: unknown, args: unknown): LiveToolDelt
   if (name === LIVE_TOOL_NAMES.camera) {
     const suggestion = sanitizeSuggestCameraInspection(args);
     return suggestion ? { kind: "camera", suggestion } : null;
+  }
+  if (name === LIVE_TOOL_NAMES.negotiate) {
+    const patch = sanitizeNegotiationDraft(args);
+    return patch ? { kind: "negotiate", patch } : null;
   }
   return null;
 }
@@ -300,9 +364,13 @@ export function composeLiveSessionContext(input: {
   draftSnapshot?: unknown;
 }): string {
   const lines: string[] = [];
-  const mode = input.mode === "provider" ? "provider" : input.mode === "demander" ? "demander" : null;
+  const mode =
+    input.mode === "provider" || input.mode === "demander" || input.mode === "negotiate"
+      ? input.mode
+      : null;
   if (mode === "demander") lines.push("当前模式：需求方发单");
   if (mode === "provider") lines.push("当前模式：供给方读单与微调");
+  if (mode === "negotiate") lines.push("当前模式：合同微调协商（把口述意见用 patch_negotiation_draft 填入微调表单）");
   const snap = (input.draftSnapshot && typeof input.draftSnapshot === "object"
     ? input.draftSnapshot
     : {}) as Record<string, unknown>;

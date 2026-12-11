@@ -87,6 +87,32 @@ describe("POST /api/provider/upload-proof · 真哈希", () => {
     expect(typeof payload.imageBytes).toBe("number");
   });
 
+  it("7B 真图存证：有界图逐图 SHA-256 + milestoneId 入 payload；超限图被过滤", async () => {
+    const good = "data:image/jpeg;base64," + "A".repeat(400);
+    const tooBig = "data:image/jpeg;base64," + "B".repeat(300_000);
+    const req = new Request("http://localhost:3000/api/provider/upload-proof", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-test-user": "prov-1" },
+      body: JSON.stringify({
+        contractId: "c-1",
+        imageData: "完工说明",
+        description: "第1期交付：隐蔽验收",
+        milestoneId: "m-1",
+        images: [good, tooBig, "https://evil.example/x.jpg"],
+      }),
+    });
+    const res = await POST(req);
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as { imageCount: number };
+    expect(json.imageCount).toBe(1);
+    const payload = inserted?.payload as Record<string, unknown>;
+    expect(payload.images).toEqual([good]);
+    expect(payload.milestoneId).toBe("m-1");
+    const list = payload.imageSha256List as string[];
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatch(/^[0-9a-f]{64}$/);
+  });
+
   it("负向：非服务方（他人冒充 provider 身份行不符）→ 403", async () => {
     const res = await POST(makeReq("someone-else"));
     expect(res.status).toBe(403);
