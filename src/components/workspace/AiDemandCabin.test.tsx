@@ -20,6 +20,32 @@ vi.mock("@/adapters/ai/voice/useVoiceConversation", () => ({
   }),
 }));
 
+// 7B Live Hook 打桩：状态可控、选项可捕获（驱动 onPatch/onWidgets 验证联动）。
+const liveMockState = vi.hoisted(() => ({
+  state: "idle" as string,
+  options: null as Record<string, unknown> | null,
+  connect: vi.fn(async () => {}),
+  disconnect: vi.fn(),
+  interrupt: vi.fn(),
+  setMuted: vi.fn(),
+  sendImageFrame: vi.fn(),
+}));
+vi.mock("@/lib/live/useGeminiLiveSession", () => ({
+  useGeminiLiveSession: (opts: Record<string, unknown>) => {
+    liveMockState.options = opts;
+    return {
+      state: liveMockState.state,
+      muted: false,
+      connect: liveMockState.connect,
+      disconnect: liveMockState.disconnect,
+      interrupt: liveMockState.interrupt,
+      setMuted: liveMockState.setMuted,
+      sendImageFrame: liveMockState.sendImageFrame,
+      sendText: vi.fn(),
+    };
+  },
+}));
+
 import AiDemandCabin from "./AiDemandCabin";
 
 const interpretQueue: Array<Record<string, unknown>> = [];
@@ -48,6 +74,10 @@ function mount(el: React.ReactElement) {
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 beforeEach(() => {
+  liveMockState.state = "idle";
+  liveMockState.options = null;
+  liveMockState.connect.mockClear();
+  liveMockState.disconnect.mockClear();
   interpretQueue.length = 0;
   vi.stubGlobal(
     "fetch",
@@ -159,6 +189,57 @@ describe("AiDemandCabin 对话舱", () => {
     const focus = biz.domainFocus as Record<string, unknown>;
     expect((focus.guided as Record<string, string>).itemInfo).toBe("易碎品");
     expect(c.textContent).toContain("发布成功！系统已开始为你匹配服务方。");
+  });
+
+  it("7B 实时通话：未登录点击走登录引导；已登录 idle 态显示通话按钮", async () => {
+    liveMockState.connect.mockClear();
+    const onPublish = vi.fn(async () => ({ ok: true }));
+    const onRequestLogin = vi.fn();
+    const c = mount(<AiDemandCabin onPublish={onPublish} isAuthed={false} onRequestLogin={onRequestLogin} />);
+    const callBtn = [...c.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === "实时通话")!;
+    expect(callBtn).toBeTruthy();
+    await act(async () => {
+      callBtn.click();
+    });
+    expect(onRequestLogin).toHaveBeenCalledTimes(1);
+    expect(liveMockState.connect).not.toHaveBeenCalled();
+  });
+
+  it("7B 实时通话：patch 增量合并进契约卡，widgets 动态渲染并可点选同步", async () => {
+    liveMockState.state = "listening";
+    const onPublish = vi.fn(async () => ({ ok: true }));
+    const c = mount(<AiDemandCabin onPublish={onPublish} />);
+    expect(c.textContent).toContain("正在聆听");
+    expect(c.textContent).toContain("给 AI 看一眼现场");
+
+    const opts = liveMockState.options as unknown as {
+      onPatch: (p: Record<string, unknown>) => void;
+      onWidgets: (w: unknown[]) => void;
+      onInputTranscript: (t: string, f: boolean) => void;
+      onOutputTranscript: (t: string) => void;
+      onTurnComplete: () => void;
+    };
+    await act(async () => {
+      opts.onInputTranscript("我要找人跑腿", true);
+      opts.onOutputTranscript("好的，我来记。");
+      opts.onTurnComplete();
+      opts.onPatch({ category: "同城跑腿", budgetYuan: 40, needsComparisonPhoto: true });
+      opts.onWidgets([{ key: "itemInfo", question: "物品贵重吗？", widget: "chips", options: ["贵重"] }]);
+    });
+    expect(c.textContent).toContain("我要找人跑腿");
+    expect(c.textContent).toContain("好的，我来记。");
+    expect(c.textContent).toContain("同城跑腿");
+    expect(c.textContent).toContain("对比照片");
+
+    const chip = [...c.querySelectorAll("[data-testid='live-widgets'] button")].find(
+      (b) => b.textContent?.trim() === "贵重",
+    )! as HTMLButtonElement;
+    expect(chip).toBeTruthy();
+    await act(async () => {
+      chip.click();
+    });
+    expect(c.textContent).toContain("已确认：贵重");
+    liveMockState.state = "idle";
   });
 
   it("信息不完备时确认按钮禁用并提示还差什么", () => {

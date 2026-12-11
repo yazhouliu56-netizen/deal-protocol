@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useSession } from "@/components/SessionProvider";
 import { getBrowserSupabase } from "@/lib/supabase-browser";
 import { DEMAND_STATUS_LABELS, FUND_STATUS_LABELS, UNKNOWN_STATUS_LABEL } from "./status-labels";
@@ -39,6 +40,7 @@ const primaryBtn =
 
 export default function DemanderView() {
   const { user } = useSession();
+  const router = useRouter();
   const [templates, setTemplates] = useState<TemplateRow[]>([]);
   // 5B：AI 对话舱为默认主角；传统填表下沉折叠。
   const [showLegacyForm, setShowLegacyForm] = useState(false);
@@ -278,6 +280,8 @@ export default function DemanderView() {
         <AiDemandCabin
           onPublish={publishFromCabin}
           knownAmmoIdFor={(category) => templates.find((t) => t.category === category)?.ammo_id ?? null}
+          isAuthed={!!user}
+          onRequestLogin={() => router.push("/login?next=%2F")}
         />
       </section>
 

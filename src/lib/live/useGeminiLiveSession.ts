@@ -23,6 +23,7 @@ import {
   type CameraSuggest,
   type GuidedWidgetPush,
   type LiveDraftSnapshotLike,
+  type NegotiatePatchDelta,
   type PatchContractDraftDelta,
 } from "@/base/live/tools";
 import { LiveAudioQueue, createWebAudioPlaybackBackend } from "./audio-queue";
@@ -41,6 +42,10 @@ export interface GeminiLiveSessionHandlers {
   onPatch?: (patch: PatchContractDraftDelta) => void;
   onWidgets?: (widgets: GuidedWidgetPush[]) => void;
   onCameraSuggest?: (suggestion: CameraSuggest) => void;
+  /** 7B 微调模式：口述意见解析增量（回填微调表单）。 */
+  onNegotiate?: (patch: NegotiatePatchDelta) => void;
+  /** 一轮生成结束（输出转写收尾冲刷用）。 */
+  onTurnComplete?: () => void;
   onInputTranscript?: (text: string, final: boolean) => void;
   onOutputTranscript?: (text: string) => void;
   onError?: (message: string) => void;
@@ -48,7 +53,7 @@ export interface GeminiLiveSessionHandlers {
 }
 
 export interface GeminiLiveSessionOptions extends GeminiLiveSessionHandlers {
-  mode?: "demander" | "provider";
+  mode?: "demander" | "provider" | "negotiate";
   /** 重连/首连时取当前权威草案概要（由界面持有，Hook 不自持业务状态）。 */
   getDraftSnapshot?: () => LiveDraftSnapshotLike | undefined;
   /** 无任何往来自动挂断毫秒数（默认 180s；≤0 不启用）。 */
@@ -248,13 +253,17 @@ export function useGeminiLiveSession(options: GeminiLiveSessionOptions): GeminiL
           if (stateRef.current !== "speaking") setStatus("speaking");
         }
       }
-      if (sc?.turnComplete && stateRef.current === "speaking") setStatus("listening");
+      if (sc?.turnComplete) {
+        handlers.onTurnComplete?.();
+        if (stateRef.current === "speaking") setStatus("listening");
+      }
 
       for (const fc of msg.toolCall?.functionCalls ?? []) {
         const delta = sanitizeLiveToolCall(fc.name, fc.args);
         if (delta?.kind === "patch") handlers.onPatch?.(delta.patch);
         else if (delta?.kind === "widgets") handlers.onWidgets?.(delta.widgets);
         else if (delta?.kind === "camera") handlers.onCameraSuggest?.(delta.suggestion);
+        else if (delta?.kind === "negotiate") handlers.onNegotiate?.(delta.patch);
         const resp = buildLiveToolResponse(
           fc.id,
           fc.name ?? "",

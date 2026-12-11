@@ -17,6 +17,10 @@ import {
 } from "./status-labels";
 import ConfirmDialog from "./ConfirmDialog";
 import { useVoiceConversation } from "@/adapters/ai/voice/useVoiceConversation";
+import { useGeminiLiveSession } from "@/lib/live/useGeminiLiveSession";
+import { downscalePhotoToDataUrl } from "@/lib/photo";
+import type { NegotiatePatchDelta } from "@/base/live/tools";
+import LiveCallDock from "./LiveCallDock";
 import { ContractSkeleton } from "./Skeletons";
 
 interface ContractRow {
@@ -79,6 +83,16 @@ interface InspectHint {
   riskPoints?: string[];
   acceptanceStandard?: string;
   hint?: string;
+  usedStoredImages?: boolean;
+  imageCount?: number;
+}
+
+/** ISO → datetime-local 输入值（本地时区口径，与 polish 自动回填共用）。 */
+function toDatetimeLocalValue(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const p2 = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}T${p2(d.getHours())}:${p2(d.getMinutes())}`;
 }
 
 function esc(s: string): string {
@@ -186,6 +200,9 @@ export default function ContractWorkspace() {
   const [proof1, setProof1] = useState("");
   const [proof2, setProof2] = useState("");
   const [submitNotes, setSubmitNotes] = useState<Record<string, string>>({});
+  // 7B 服务方交验真图（按里程碑分存的压缩 dataURL，提交时随存证上行）
+  const [proofImages, setProofImages] = useState<Record<string, string[]>>({});
+  const [liveNegLine, setLiveNegLine] = useState<string | null>(null);
   const [disputeReason, setDisputeReason] = useState("");
   const [myRating, setMyRating] = useState(5);
   const [myComment, setMyComment] = useState("");
@@ -197,6 +214,57 @@ export default function ContractWorkspace() {
       return {};
     }
   }, [contract]);
+
+  // 7B 协商 Live 口述：口述增量自动回填微调表单（金额/时间/分期/条款/理由），人核对后才提交。
+  const applyNegotiatePatch = useCallback((patch: NegotiatePatchDelta) => {
+    const filled: string[] = [];
+    if (patch.amountYuan) {
+      setNegAmount(String(patch.amountYuan));
+      filled.push("金额");
+    }
+    if (patch.startsAtISO) {
+      const local = toDatetimeLocalValue(patch.startsAtISO);
+      if (local) {
+        setNegStartsAt(local);
+        filled.push("时间");
+      }
+    } else if (patch.timeText) {
+      filled.push(`时间说法「${patch.timeText}」请在时间框手动确认`);
+    }
+    if (patch.stages && patch.stages.length > 0) {
+      setNegStages(patch.stages.map((s) => ({ title: s.title, weightPct: s.weightPct, acceptance: s.acceptance })));
+      filled.push("分期");
+    }
+    if (patch.notes) {
+      setNegNotes(patch.notes);
+      filled.push("条款");
+    }
+    if (patch.reason) {
+      setNegReason(patch.reason);
+      filled.push("理由");
+    }
+    if (filled.length > 0) {
+      setPolishMsg(`📞 AI 已自动填好${filled.join("、")}，请核对后提交微调（不对可直接改）。`);
+    }
+  }, []);
+
+  const liveNeg = useGeminiLiveSession({
+    mode: "negotiate",
+    idleTimeoutMs: 120_000,
+    getDraftSnapshot: () => ({
+      category: terms.title || demandTitle || undefined,
+      budgetYuan: terms.amountYuan ?? contract?.amount ?? undefined,
+    }),
+    onNegotiate: applyNegotiatePatch,
+    onInputTranscript: (text, final) => {
+      if (final) setNegNotes((prev) => (prev.trim() ? `${prev.trim()} ${text}` : text));
+    },
+    onOutputTranscript: (text) => setLiveNegLine(text),
+    onError: (m) => setPolishMsg(m),
+  });
+  const liveNegActive = liveNeg.state !== "idle" && liveNeg.state !== "closed";
+  const liveNegConnected =
+    liveNeg.state === "connected" || liveNeg.state === "listening" || liveNeg.state === "speaking";
 
   const loadAll = useCallback(async () => {
     const sb = getBrowserSupabase();
@@ -441,17 +509,38 @@ export default function ContractWorkspace() {
   const submitMilestone = (row: MilestoneRow) =>
     act(`submit-${row.id}`, async () => {
       const note = (submitNotes[row.id] ?? "").trim();
-      if (note) {
-        // 交付说明先存证（upload-proof 只存摘要），失败不阻断交验
+      const imgs = proofImages[row.id] ?? [];
+      if (note || imgs.length > 0) {
+        // 交付说明 + 真图先存证（服务端逐图真 SHA-256 并有界存图），失败不阻断交验
         await fetch("/api/provider/upload-proof", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ contractId, imageData: note, description: `第${row.step_number}期交付：${row.title}` }),
+          body: JSON.stringify({
+            contractId,
+            imageData: note || `第${row.step_number}期完工照片×${imgs.length}`,
+            description: `第${row.step_number}期交付：${row.title}`,
+            milestoneId: row.id,
+            images: imgs,
+          }),
         }).catch(() => {});
       }
       const r = await postJson(`/api/milestones/${row.id}/submit`, {});
       return r.ok ? { ok: true, msg: "" } : { ok: false, msg: `交验失败：${r.json.message || r.json.error || `状态码 ${r.status}`}` };
     });
+
+  // 7B 交验选图：压缩后按期分存（≤3 张），缩略图可逐张移除。
+  const pickProofImages = async (rowId: string, files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    const picked: string[] = [];
+    for (const f of Array.from(files).slice(0, 3)) {
+      if (!f.type.startsWith("image/")) continue;
+      const url = await downscalePhotoToDataUrl(f);
+      if (url) picked.push(url);
+    }
+    if (picked.length > 0) {
+      setProofImages((prev) => ({ ...prev, [rowId]: [...(prev[rowId] ?? []), ...picked].slice(0, 3) }));
+    }
+  };
 
   const releaseMilestone = (row: MilestoneRow) =>
     act(`release-${row.id}`, async () => {
@@ -886,7 +975,23 @@ export default function ContractWorkspace() {
               <div>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <label className="block text-sm font-medium text-[var(--color-duo-wolf)]">补充特别约定</label>
-                  <span className="flex gap-1.5">
+                  <span className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        liveNegActive
+                          ? liveNeg.disconnect()
+                          : void liveNeg.connect().catch(() => {})
+                      }
+                      aria-pressed={liveNegActive}
+                      className={`inline-flex min-h-[44px] items-center rounded-full px-3 py-1 text-xs font-medium shadow-sm transition ${
+                        liveNegActive
+                          ? "bg-red-600 text-white hover:bg-red-700"
+                          : "bg-[var(--color-duo-green)] text-neutral-900 hover:brightness-105"
+                      }`}
+                    >
+                      {liveNegActive ? "📴 挂断口述" : "📞 语音口述微调"}
+                    </button>
                     <button
                       type="button"
                       onClick={toggleNegVoice}
@@ -911,6 +1016,16 @@ export default function ContractWorkspace() {
                 </div>
                 <input className={inputCls} placeholder="例如：自带工具，周六上午到场（也可语音转文字后点润色）" value={negNotes} onChange={(e) => setNegNotes(e.target.value)} />
                 {polishMsg && <p className="mt-1 text-xs text-[var(--color-duo-blue-ink)]">{polishMsg}</p>}
+                <LiveCallDock
+                  state={liveNeg.state}
+                  muted={liveNeg.muted}
+                  liveConnected={liveNegConnected}
+                  onToggleMute={() => liveNeg.setMuted(!liveNeg.muted)}
+                  onInterrupt={() => liveNeg.interrupt()}
+                  onHangup={() => liveNeg.disconnect()}
+                  showCamera={false}
+                  lastLine={liveNegLine}
+                />
               </div>
               <div>
                 <span className="block text-sm font-medium text-[var(--color-duo-wolf)]">分期验收计划</span>
@@ -998,16 +1113,59 @@ export default function ContractWorkspace() {
                   <span className="rounded-full bg-[var(--color-duo-polar)] px-2 py-0.5 text-xs text-[var(--color-duo-wolf)]">{MILESTONE_LABELS[m.status] ?? UNKNOWN_STATUS_LABEL}</span>
                 </div>
                 {isProvider && (m.status === "PENDING" || m.status === "HELD") && (
-                  <div className="mt-2 flex flex-wrap gap-2">
-                    <input
-                      className={`${inputCls} max-w-md`}
-                      placeholder="交付说明（可选，提交时存证）"
-                      value={submitNotes[m.id] ?? ""}
-                      onChange={(e) => setSubmitNotes((prev) => ({ ...prev, [m.id]: e.target.value }))}
-                    />
-                    <button onClick={() => void submitMilestone(m)} disabled={busy === `submit-${m.id}`} className={ghostBtn}>
-                      {busy === `submit-${m.id}` ? "提交中…" : "提交交付验收"}
-                    </button>
+                  <div className="mt-2">
+                    <div className="flex flex-wrap gap-2">
+                      <input
+                        className={`${inputCls} max-w-md`}
+                        placeholder="交付说明（可选，提交时存证）"
+                        value={submitNotes[m.id] ?? ""}
+                        onChange={(e) => setSubmitNotes((prev) => ({ ...prev, [m.id]: e.target.value }))}
+                      />
+                      <button onClick={() => void submitMilestone(m)} disabled={busy === `submit-${m.id}`} className={ghostBtn}>
+                        {busy === `submit-${m.id}` ? "提交中…" : "提交交付验收"}
+                      </button>
+                    </div>
+                    {/* 7B 交验真图：拍照/选图（自动压缩），提交后存证供买家 AI 初检真图比对 */}
+                    <div className="mt-2" data-testid="proof-upload">
+                      {(proofImages[m.id] ?? []).length > 0 && (
+                        <div className="mb-2 flex flex-wrap gap-2">
+                          {(proofImages[m.id] ?? []).map((p, i) => (
+                            <span key={i} className="relative inline-block">
+                              {/* eslint-disable-next-line @next/next/no-img-element -- 本地预览 dataURL */}
+                              <img src={p} alt={`完工照片${i + 1}`} className="h-16 w-16 rounded-xl object-cover" />
+                              <button
+                                type="button"
+                                aria-label="移除照片"
+                                onClick={() =>
+                                  setProofImages((prev) => ({
+                                    ...prev,
+                                    [m.id]: (prev[m.id] ?? []).filter((_, x) => x !== i),
+                                  }))
+                                }
+                                className="absolute -right-1.5 -top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-[var(--color-duo-eel)] text-xs text-white"
+                              >
+                                ×
+                              </button>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      <input
+                        type="file"
+                        accept="image/*"
+                        capture="environment"
+                        multiple
+                        aria-label={`第${m.step_number}期完工照片`}
+                        className="block w-full max-w-md text-sm text-[var(--color-duo-wolf)] file:mr-2 file:min-h-[44px] file:rounded-full file:border file:border-[var(--color-duo-swan)] file:bg-white file:px-3 file:text-xs file:font-medium"
+                        onChange={(e) => {
+                          void pickProofImages(m.id, e.target.files);
+                          e.target.value = "";
+                        }}
+                      />
+                      <p className="mt-1 text-xs text-[var(--color-duo-hare)]">
+                        选好完工现场照片（自动压缩，最多 3 张）随提交存证并生成摘要，买家将用真图做 AI 初检比对。
+                      </p>
+                    </div>
                   </div>
                 )}
                 {isCustomer && m.status === "SUBMITTED" && (
@@ -1030,6 +1188,11 @@ export default function ContractWorkspace() {
                           🤖 AI 初检参考：{inspectResults[m.id].verdictHint || "已生成核对清单"}
                           {inspectResults[m.id].degraded ? "（降级模式）" : ""}
                         </p>
+                        {(inspectResults[m.id].usedStoredImages || (inspectResults[m.id].imageCount ?? 0) > 0) && (
+                          <p className="text-xs">
+                            📷 已用本期真实完工图 ×{inspectResults[m.id].imageCount ?? 0} 做多模态比对
+                          </p>
+                        )}
                         {(inspectResults[m.id].matchedPoints ?? []).length > 0 && (
                           <ul className="mt-1 list-disc pl-5">
                             {(inspectResults[m.id].matchedPoints ?? []).map((p) => (

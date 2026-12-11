@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   emptyDraft,
@@ -12,9 +12,14 @@ import {
 } from "@/base/order/publish-draft";
 import { buildDemandBodyFromDraft } from "@/lib/demand/draft-to-demand";
 import { readVoiceBroadcastPref } from "@/lib/voice-pref";
+import { stopSpeaking } from "@/lib/speak";
 import { useVoiceConversation } from "@/adapters/ai/voice/useVoiceConversation";
+import { useGeminiLiveSession } from "@/lib/live/useGeminiLiveSession";
+import { applyLivePatchToCabinState, toInterpretResult } from "@/lib/live/apply-patch";
+import type { GuidedField } from "@/base/order/publish-draft";
 import ProtocolPreviewCard from "./ProtocolPreviewCard";
 import GuidedWidget from "./GuidedWidget";
+import LiveCallDock from "./LiveCallDock";
 
 export interface CabinPublishResult {
   ok: boolean;
@@ -27,6 +32,9 @@ export interface AiDemandCabinProps {
   onPublish: (body: Record<string, unknown>) => Promise<CabinPublishResult>;
   /** 库内既有模板直查（命中免生成）。 */
   knownAmmoIdFor?: (category: string) => string | null | undefined;
+  /** 7B：登录态（未登录点实时通话走登录引导）。缺省视为已登录（兼容既有挂载）。 */
+  isAuthed?: boolean;
+  onRequestLogin?: () => void;
 }
 
 interface ChatMsg {
@@ -77,7 +85,7 @@ async function downscalePhoto(file: File): Promise<string | null> {
  * AI 语音对话需求舱（5B）：一句话进 → 多轮引导 → 协议草案实时生长 → 一键真实发单。
  * 语音双通道：原生 Web Speech 实时出字（hook 内优先）/ 录音转写兜底；播报受右上角开关控制。
  */
-export default function AiDemandCabin({ onPublish, knownAmmoIdFor }: AiDemandCabinProps) {
+export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = true, onRequestLogin }: AiDemandCabinProps) {
   const voice = useVoiceConversation();
   const [messages, setMessages] = useState<ChatMsg[]>([{ role: "assistant", text: WELCOME }]);
   const [input, setInput] = useState("");
@@ -90,6 +98,28 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor }: AiDemandCab
   const [photos, setPhotos] = useState<string[]>([]);
   const [photoFacts, setPhotoFacts] = useState<string[]>([]);
   const [previewVersion, setPreviewVersion] = useState(0);
+  // 7B Live 实时通话状态（微件推送/相机建议/错误行）
+  const [liveWidgets, setLiveWidgets] = useState<GuidedField[]>([]);
+  const [cameraSuggest, setCameraSuggest] = useState<string | null>(null);
+  const [liveError, setLiveError] = useState<string | null>(null);
+  const [liveLastLine, setLiveLastLine] = useState<string | null>(null);
+  const outputBufferRef = useRef("");
+  const draftRef = useRef(draft);
+  const resultRef = useRef(result);
+  const stagesRef = useRef<SuggestedStage[]>([]);
+  const photoFactsRef = useRef<string[]>([]);
+  useEffect(() => {
+    draftRef.current = draft;
+  }, [draft]);
+  useEffect(() => {
+    resultRef.current = result;
+  }, [result]);
+  useEffect(() => {
+    stagesRef.current = stages;
+  }, [stages]);
+  useEffect(() => {
+    photoFactsRef.current = photoFacts;
+  }, [photoFacts]);
   const scrollRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const busyRef = useRef(false);
@@ -102,6 +132,92 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor }: AiDemandCab
   const appendMsg = useCallback((role: ChatMsg["role"], text: string) => {
     setMessages((prev) => [...prev.slice(-11), { role, text }]);
   }, []);
+
+  // 7B Gemini Live 实时通话：转写进气泡流、工具增量合并进草案（STATE_DELTA）、微件动态渲染。
+  const live = useGeminiLiveSession({
+    mode: "demander",
+    getDraftSnapshot: () => ({
+      category: draftRef.current.category,
+      scene: resultRef.current?.domainProfile?.scene,
+      focusTags: resultRef.current?.domainProfile?.focusTags,
+      time: draftRef.current.time,
+      area: draftRef.current.area,
+      budgetYuan: draftRef.current.budgetYuan,
+      deliveryNotes: draftRef.current.note || undefined,
+    }),
+    onPatch: (patch) => {
+      const next = applyLivePatchToCabinState(
+        {
+          draft: draftRef.current,
+          domainProfile: resultRef.current?.domainProfile ?? null,
+          guidedFields: resultRef.current?.guidedFields ?? [],
+          stages: stagesRef.current,
+          photoFacts: photoFactsRef.current,
+          liveProtocolPreview: resultRef.current?.liveProtocolPreview ?? null,
+        },
+        patch,
+      );
+      setDraft(next.draft);
+      setStages(next.stages);
+      setResult(toInterpretResult(next));
+      setPreviewVersion((v) => v + 1);
+    },
+    onWidgets: (widgets) => {
+      const mapped: GuidedField[] = widgets.map((w) => ({
+        key: w.key,
+        question: w.question,
+        widget: w.widget,
+        options: w.options,
+        required: false,
+        value: "",
+      }));
+      setLiveWidgets((prev) => [...prev.filter((p) => !mapped.some((m) => m.key === p.key)), ...mapped].slice(-3));
+    },
+    onCameraSuggest: (s) => setCameraSuggest(s.reason),
+    onInputTranscript: (text, final) => {
+      if (final) {
+        appendMsg("user", text);
+        setInput("");
+      } else {
+        setInput(text);
+      }
+    },
+    onOutputTranscript: (text) => {
+      outputBufferRef.current += text;
+      setLiveLastLine(text);
+    },
+    onTurnComplete: () => {
+      const t = outputBufferRef.current.trim();
+      if (t) appendMsg("assistant", t);
+      outputBufferRef.current = "";
+    },
+    onError: (m) => setLiveError(m),
+    onIdleTimeout: () => {
+      appendMsg("assistant", "实时通话已自动挂断（长时间无语音往来），右侧草案已保留，继续打字告诉我即可。");
+    },
+  });
+
+  const liveActive = live.state !== "idle" && live.state !== "closed";
+  const liveConnected = live.state === "connected" || live.state === "listening" || live.state === "speaking";
+
+  const startLiveCall = useCallback(() => {
+    if (!isAuthed) {
+      onRequestLogin?.();
+      return;
+    }
+    // 防双重语音：进 Live 前先静默旧版浏览器 TTS 与原生播报。
+    stopSpeaking();
+    voice.stopSpeaking();
+    setLiveError(null);
+    setCameraSuggest(null);
+    void live.connect().catch(() => {});
+  }, [isAuthed, live, onRequestLogin, voice]);
+
+  const hangupLive = useCallback(() => {
+    live.disconnect();
+    setCameraSuggest(null);
+    appendMsg("assistant", "通话结束，右侧草案已保留完整——可以继续打字补充，也可以直接确认发布匹配。");
+  }, [appendMsg, live]);
 
   const send = useCallback(
     async (rawText: string, withPhotos?: string[]) => {
@@ -191,6 +307,22 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor }: AiDemandCab
   }, []);
 
   const missingLabels = missingOf(draft).map((f) => FIELD_LABELS[f]);
+  // 解读引导 + Live 推送微件合并展示/发单（微件点选值同步进草案）。
+  const displayGuided = useMemo(
+    () => [...(result?.guidedFields ?? []), ...liveWidgets],
+    [result, liveWidgets],
+  );
+
+  const answerLiveWidget = useCallback(
+    (field: GuidedField, text: string) => {
+      const value = text.includes("：") ? text.slice(text.indexOf("：") + 1) : text;
+      setLiveWidgets((prev) => prev.map((w) => (w.key === field.key ? { ...w, value } : w)));
+      appendMsg("user", text);
+      setDraft((prev) => ({ ...prev, note: [prev.note, text].filter(Boolean).join("；").slice(0, 300) }));
+      setPreviewVersion((v) => v + 1);
+    },
+    [appendMsg],
+  );
 
   const handleConfirmPublish = useCallback(async () => {
     if (publishing) return;
@@ -202,7 +334,7 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor }: AiDemandCab
         {
           extras: {
             domainProfile: result?.domainProfile ?? null,
-            guidedFields: result?.guidedFields ?? [],
+            guidedFields: displayGuided,
             suggestedStages: stages,
             photoFacts,
           },
@@ -220,7 +352,7 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor }: AiDemandCab
     } finally {
       setPublishing(false);
     }
-  }, [appendMsg, draft, knownAmmoIdFor, onPublish, photoFacts, publishing, result, stages]);
+  }, [appendMsg, displayGuided, draft, knownAmmoIdFor, onPublish, photoFacts, publishing, result, stages]);
 
   return (
     <div className="grid items-start gap-4 lg:grid-cols-[3fr_2fr]">
@@ -299,6 +431,21 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor }: AiDemandCab
               ))}
             </div>
           )}
+
+          {/* 7B Live 推送微件：点选即同步进草案状态 */}
+          {liveWidgets.length > 0 && (
+            <div className="space-y-2 pt-1" data-testid="live-widgets">
+              {liveWidgets.map((f) => (
+                <div key={f.key} className="duo-rise rounded-3xl border border-[var(--color-duo-blue)]/40 bg-white px-4 py-3 shadow-sm">
+                  <p className="text-sm font-medium text-[var(--color-duo-eel)]">
+                    {f.value ? "✓ " : ""}
+                    {f.question}
+                  </p>
+                  <GuidedWidget field={f} disabled={busy} onAnswer={(t) => answerLiveWidget(f, t)} />
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
         {photos.length > 0 && (
@@ -325,6 +472,22 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor }: AiDemandCab
           </div>
         )}
 
+        {/* 7B 实时通话状态条（仅通话进行中渲染；草案状态通话结束后完整保留） */}
+        {liveActive && (
+          <LiveCallDock
+            state={live.state}
+            muted={live.muted}
+            liveConnected={liveConnected}
+            onToggleMute={() => live.setMuted(!live.muted)}
+            onInterrupt={() => live.interrupt()}
+            onHangup={hangupLive}
+            onSendFrame={(dataUrl) => live.sendImageFrame(dataUrl)}
+            cameraSuggestReason={cameraSuggest}
+            lastLine={liveLastLine}
+            error={liveError}
+          />
+        )}
+
         {/* ChatGPT 式底部输入胶囊 */}
         <div className="flex items-center gap-1.5 rounded-full border border-[var(--color-duo-swan)] bg-white p-1.5 shadow-[0_6px_24px_-8px_rgba(15,23,42,0.18)]">
           <input
@@ -338,6 +501,17 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor }: AiDemandCab
               e.target.value = "";
             }}
           />
+          {!liveActive && (
+            <button
+              type="button"
+              onClick={startLiveCall}
+              aria-label="实时通话"
+              title="实时通话：像打电话一样跟 AI 聊需求"
+              className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-full bg-[var(--color-duo-green)] px-3 text-sm font-bold text-neutral-900 shadow-sm transition hover:brightness-105"
+            >
+              📞<span className="hidden sm:inline">通话</span>
+            </button>
+          )}
           <button
             type="button"
             aria-label="拍照或传图补充需求"
@@ -387,7 +561,7 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor }: AiDemandCab
         <ProtocolPreviewCard
           draft={draft}
           domainProfile={result?.domainProfile ?? null}
-          guidedFields={result?.guidedFields ?? []}
+          guidedFields={displayGuided}
           stages={stages}
           liveProtocolPreview={result?.liveProtocolPreview ?? null}
           photoFacts={photoFacts}
