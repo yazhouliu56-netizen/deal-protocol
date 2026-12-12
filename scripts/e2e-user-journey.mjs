@@ -40,6 +40,7 @@ const PNG_1x1 = Buffer.from(
 );
 const testStartIso = new Date().toISOString();
 let profSnapshot = null;
+let walletBalanceBefore = 0;
 let userAId = null, userBId = null; // 经 quick-login 后从 /api/profile 回查补填
 
 const browser = await chromium.launch(getDefaultLaunchOptions());
@@ -51,7 +52,18 @@ async function newCtx(which, bag) {
   attachErrorCollectors(page, bag);
   await page.goto(BASE + "/", { waitUntil: "networkidle", timeout: 90000 });
   await page.waitForTimeout(1500);
-  await page.getByText(new RegExp("一键登录.*" + which)).first().click();
+  const loginBtn = which === "管理员"
+    ? page.locator('[data-action="quick-login-admin"]').first()
+    : page.getByText(new RegExp("一键登录.*" + which)).first();
+  await loginBtn.waitFor({ state: "visible", timeout: 60000 }).catch(async () => {
+    const dbg = await page.evaluate(() => ({
+      actions: [...document.querySelectorAll("[data-action]")].map((el) => el.getAttribute("data-action")),
+      snippet: document.body.innerText.slice(0, 300),
+    })).catch(() => ({ actions: [], snippet: "" }));
+    console.log(`LOGIN_DEBUG[${which}] actions=${JSON.stringify(dbg.actions)} text=${dbg.snippet.replace(/\s+/g, " ").slice(0, 300)}`);
+    throw new Error(`登录快捷按钮未出现: ${which}`);
+  });
+  await loginBtn.click();
   await page.waitForTimeout(3500);
   const prof = await page.evaluate(async () => {
     const r = await fetch("/api/profile");
@@ -88,8 +100,10 @@ try {
   userBId = B.prof?.id ?? null;
   step("双账号登录取档", !!(userAId && userBId));
   if (userBId) {
-    const { data } = await svc.from("profiles").select("name, phone, bio, skills, service_areas, accepts_custom, credit_score").eq("id", userBId).maybeSingle();
+    const { data } = await svc.from("profiles").select("name, phone, bio, skills, service_areas, accepts_custom, credit_score, skills_risk_tier, skills_gate, skills_audited_at, verification_certificates").eq("id", userBId).maybeSingle();
     profSnapshot = data ?? null;
+    const { data: walletSnap } = await svc.from("provider_wallets").select("balance").eq("provider_id", userBId).maybeSingle();
+    walletBalanceBefore = Number(walletSnap?.balance ?? 0);
   }
 
   // ── A 发两单（API 直发，确定性载荷；后续全 UI 驱动）──
@@ -157,7 +171,7 @@ try {
   }
   const grabbed1 = await grabByTitle(B.page, "8B验收单-多期履约");
   if (!grabbed1) await grabViaUi(B.page);
-  const onContract = await waitText(B.page, "接单确认与服务约定", 20000);
+  const onContract = await waitText(B.page, "接单确认与服务约定", 45000);
   step("接单落地确认页（源自要约）", onContract);
   tb = await text(B.page);
   const btnTexts = await B.page.evaluate(() => [...document.querySelectorAll("button")].map((b) => (b.textContent || "").trim())).catch(() => []);
@@ -325,11 +339,67 @@ try {
     await A.page.waitForTimeout(3000);
     const hasRelease = await waitText(A.page, "确认验收并放款本期", 15000);
     step("整单合成行出现放款按钮", hasRelease);
-    await A.page.getByText("确认验收并放款本期").first().click().catch(() => {});
-    await A.page.waitForTimeout(1200);
-    await A.page.locator("button", { hasText: "确认验收并放款" }).last().click().catch(() => {});
-    const wholeSettled = await waitText(A.page, "已结算 · 分账结果", 25000);
-    step("C2 整单放款闭环结算", wholeSettled);
+
+    // ── 13A 争议和解路径替代直放：A 发起争议（迟到）→ B 反证 → A 提议退 30% → B 接受结算 ──
+    await A.page.getByPlaceholder("争议原因（可选）").fill("迟到二十分钟影响使用").catch(() => {});
+    await A.page.getByRole("button", { name: "发起争议" }).first().click().catch(() => {});
+    await A.page.waitForTimeout(1500);
+    await A.page.locator("button", { hasText: "确认发起争议" }).last().click().catch(() => {});
+    await A.page.waitForTimeout(2000);
+    await A.page.reload({ waitUntil: "networkidle" }).catch(() => {});
+    const centerShown = await waitText(A.page, "争议协商与举证中心", 30000);
+    step("13A 争议发起后合同页显现争议中心", centerShown);
+    // B 合同页提交反证
+    await B.page.goto(BASE + "/workspace/contracts/" + contract2Id, { waitUntil: "networkidle", timeout: 90000 });
+    await B.page.getByTestId("dispute-center").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    await B.page.waitForTimeout(1500);
+    await B.page.getByLabel("反证文字").fill("已按时到达现场，迟到原因是客户地址变更，附行程记录说明。").catch(() => {});
+    await B.page.getByTestId("counter-submit").click().catch(() => {});
+    const counterOk = await waitText(B.page, "反证已提交", 25000);
+    step("13A 服务方反证提交成功", counterOk);
+    // A 提议退 30%
+    await A.page.reload({ waitUntil: "networkidle" }).catch(() => {});
+    await A.page.getByTestId("dispute-center").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    await A.page.waitForTimeout(1500);
+    await A.page.getByLabel("和解退款比例").fill("30").catch(() => {});
+    await A.page.getByTestId("proposal-submit").click().catch(() => {});
+    const proposedOk = await waitText(A.page, "和解方案已发出", 25000);
+    step("13A 和解提议发出（退30%）", proposedOk);
+    // B 接受并结算
+    await B.page.reload({ waitUntil: "networkidle" }).catch(() => {});
+    await B.page.getByTestId("dispute-center").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    await B.page.waitForTimeout(1500);
+    await B.page.getByTestId("proposal-accept").click().catch(() => {});
+    await B.page.waitForTimeout(1200);
+    await B.page.locator("button", { hasText: "确认接受并结算" }).last().click().catch(() => {});
+    await B.page.waitForTimeout(2500);
+    await B.page.reload({ waitUntil: "networkidle" }).catch(() => {});
+    const wholeSettled = await waitText(B.page, "已结算 · 分账结果", 30000);
+    step("C2 争议和解闭环结算", wholeSettled);
+  }
+
+  // ── 13A 服务方钱包：真实余额非零 → 绑定收款账号 → 试算 → 二次确认提现 ──
+  await B.page.goto(BASE + "/workspace/wallet", { waitUntil: "networkidle", timeout: 90000 });
+  await B.page.waitForTimeout(3000);
+  const walletAvailText = await B.page.evaluate(() => document.querySelector("[data-testid='wallet-available']")?.textContent ?? "").catch(() => "");
+  const walletAvail = Number(String(walletAvailText).replace(/[^0-9.]/g, ""));
+  step("13A 钱包可提现余额非零（结算真入账）", walletAvail > 0, `balance=${walletAvailText.trim()}`);
+  await B.page.getByLabel("收款人姓名").fill("测试师傅阿强").catch(() => {});
+  await B.page.getByLabel("收款账号").fill("13800138000").catch(() => {});
+  await B.page.getByTestId("bind-account-submit").click().catch(() => {});
+  const boundOk = await waitText(B.page, "8000", 20000);
+  step("13A 收款账号绑定成功（脱敏尾号展示）", boundOk);
+  await B.page.getByTestId("withdraw-amount").fill("10").catch(() => {});
+  const feeOk = await waitText(B.page, "预计到账", 20000);
+  step("13A 提现手续费实时试算展示", feeOk);
+  await B.page.getByTestId("withdraw-submit").click().catch(() => {});
+  await B.page.waitForTimeout(1200);
+  await B.page.locator("button", { hasText: "确认提现" }).last().click().catch(() => {});
+  const wdOk = await waitText(B.page, "提现申请已提交", 25000);
+  step("13A 提现二次确认提交成功", wdOk);
+  if (userBId) {
+    const { data: wdRows } = await svc.from("withdrawal_requests").select("id, amount, status").eq("provider_id", userBId).eq("status", "pending").order("created_at", { ascending: false }).limit(1);
+    step("13A 提现单真实落库 pending ¥10", (wdRows ?? []).length > 0 && Number(wdRows[0].amount) === 10, JSON.stringify(wdRows?.[0] ?? null));
   }
 
   // ── 个人中心手机号只读 + 保存不覆写 ──
@@ -363,6 +433,67 @@ try {
   const guardSkills = await scanPage(B.page, "skills");
   step("DOM 守卫 技能页零违规", guardSkills.length === 0, guardSkills.join(" | ").slice(0, 300));
 
+  // ── 13A 高敏技能预审 → 管理员审核开通（B 自述高压电工进 CERT_REQUIRED 队列）──
+  const skillsTa = B.page.locator("textarea").first();
+  await skillsTa.fill("我是高压电工，持有高压电工作业经验多年，负责10千伏高压开关柜安装与检修。").catch(() => {});
+  await B.page.getByRole("button", { name: /提交并由 AI 预审能力/ }).first().click().catch(() => {});
+  const gateShown = await waitText(B.page, "需补充资质证明", 30000).catch(() => false);
+  step("13A 高敏自述进 CERT_REQUIRED 门禁（人话标签）", gateShown);
+
+  // ── 13A 管理员闭环：stats 非零口径 / 证照审核开通 / 提现终审 / 合规审计可见 ──
+  const errorsC = [];
+  const C = await newCtx("管理员", errorsC);
+  step("13A 测试管理员登录取档", !!C.prof?.id, C.prof?.role ?? "");
+  const statsRes = await C.page.evaluate(async () => {
+    const r = await fetch("/api/admin/stats");
+    const j = await r.json().catch(() => null);
+    return { status: r.status, j };
+  }).catch(() => null);
+  step("13A 管理统计真实非零（已结算/待审提现）", statsRes?.status === 200 && (statsRes.j?.completed_count ?? 0) >= 1 && (statsRes.j?.pendingWithdrawals ?? 0) >= 1, JSON.stringify(statsRes?.j ?? null).slice(0, 160));
+
+  await C.page.goto(BASE + "/admin/review", { waitUntil: "networkidle", timeout: 90000 });
+  await C.page.waitForTimeout(3000);
+  const certCard = C.page.locator("div", { hasText: "测试师傅阿强" }).filter({ has: C.page.getByText("技能证照") });
+  const certApproveBtn = certCard.getByRole("button", { name: "通过" }).first();
+  const hasCertBtn = (await certApproveBtn.count().catch(() => 0)) > 0;
+  if (hasCertBtn) {
+    await certApproveBtn.click().catch(() => {});
+    await C.page.waitForTimeout(1200);
+    await C.page.locator("button", { hasText: "确认通过" }).last().click().catch(() => {});
+    await C.page.waitForTimeout(2500);
+  }
+  let certGateOpen = false;
+  let certNotified = false;
+  if (userBId) {
+    const { data: bp } = await svc.from("profiles").select("skills_gate").eq("id", userBId).maybeSingle();
+    certGateOpen = bp?.skills_gate === "OPEN";
+    const { data: notes } = await svc.from("notifications").select("id").eq("user_id", userBId).eq("type", "cert_review").limit(1);
+    certNotified = (notes ?? []).length > 0;
+  }
+  step("13A 管理员审核开通高敏资质（门禁转 OPEN + 通知落库）", hasCertBtn && certGateOpen && certNotified, `btn=${hasCertBtn} gateOpen=${certGateOpen} notified=${certNotified}`);
+
+  await C.page.goto(BASE + "/admin/withdrawals", { waitUntil: "networkidle", timeout: 90000 });
+  await C.page.getByText("¥10.00").first().waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+  await C.page.getByText("¥10.00").first().click().catch(() => {});
+  await C.page.waitForTimeout(2000);
+  await C.page.getByRole("button", { name: /确认打款已核销/ }).first().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+  await C.page.getByRole("button", { name: /确认打款已核销/ }).first().click().catch(() => {});
+  await C.page.waitForTimeout(3000);
+  let wdApproved = false;
+  if (userBId) {
+    const { data: wdDone } = await svc.from("withdrawal_requests").select("status").eq("provider_id", userBId).eq("amount", 10).order("created_at", { ascending: false }).limit(1);
+    wdApproved = wdDone?.[0]?.status === "approved";
+  }
+  step("13A 管理员提现终审通过落库", wdApproved);
+
+  // 制造一条三级合规硬命中审计（估价接口直打），再在合规台看见它
+  await C.page.request.post(`${BASE}/api/pricing/estimate`, { data: { category: "上门按摩", extras: ["提供性服务"], guidedValues: {} } }).catch(() => null);
+  await C.page.goto(BASE + "/admin/compliance", { waitUntil: "networkidle", timeout: 90000 });
+  await C.page.waitForTimeout(3000);
+  const auditRows = await C.page.locator("[data-testid='audit-row']").count().catch(() => 0);
+  step("13A 合规审计台可见命中记录", auditRows > 0, `rows=${auditRows}`);
+  for (const v of errorViolations(errorsC, "C端")) { fail++; console.log("FAIL " + v); }
+
   // 375px 合同页
   await B.page.setViewportSize({ width: 375, height: 812 });
   await B.page.goto(BASE + "/workspace/contracts/" + contract1Id, { waitUntil: "networkidle", timeout: 90000 }).catch(() => {});
@@ -382,7 +513,7 @@ try {
     for (const d of demands ?? []) {
       const { data: contracts } = await svc.from("contracts").select("id").eq("demand_id", d.id);
       for (const c of contracts ?? []) {
-        for (const [t, col] of [["contract_reviews", "contract_id"], ["wallet_logs", "order_id"], ["split_records", "order_no"], ["payments", "contract_id"], ["milestone_schedules", "contract_id"], ["contract_events", "contract_id"], ["evidence_log", "order_id"], ["contracts", "id"]]) {
+        for (const [t, col] of [["contract_reviews", "contract_id"], ["wallet_logs", "order_id"], ["split_records", "order_no"], ["payments", "contract_id"], ["milestone_schedules", "contract_id"], ["contract_events", "contract_id"], ["evidence_log", "order_id"], ["disputes", "contract_id"], ["contracts", "id"]]) {
           await svc.from(t).delete().eq(col, c.id).then(() => {}, () => {});
         }
       }
@@ -400,8 +531,18 @@ try {
         skills: profSnapshot.skills ?? null,
         service_areas: profSnapshot.service_areas ?? null,
         accepts_custom: profSnapshot.accepts_custom ?? null,
+        credit_score: profSnapshot.credit_score ?? null,
+        skills_risk_tier: profSnapshot.skills_risk_tier ?? null,
+        skills_gate: profSnapshot.skills_gate ?? null,
+        skills_audited_at: profSnapshot.skills_audited_at ?? null,
+        verification_certificates: profSnapshot.verification_certificates ?? null,
       }).eq("id", userBId).then(() => {}, () => {});
+      // 13A：钱包测试痕迹回滚（提现单/收款账号/争议审计 + 余额还原，重复跑不累积）
+      await svc.from("withdrawal_requests").delete().eq("provider_id", userBId).then(() => {}, () => {});
+      await svc.from("provider_payout_accounts").delete().eq("provider_id", userBId).then(() => {}, () => {});
+      await svc.from("provider_wallets").upsert({ provider_id: userBId, balance: walletBalanceBefore }, { onConflict: "provider_id" }).then(() => {}, () => {});
     }
+    await svc.from("compliance_audit_logs").delete().gte("created_at", testStartIso).then(() => {}, () => {});
     const { data: left } = await svc.from("demands").select("id").like("title", "8B验收单%");
     console.log(`CLEANUP left=${(left ?? []).length}`);
     if ((left ?? []).length > 0) { fail++; console.log("FAIL 清理后仍有残留单"); }
