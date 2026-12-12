@@ -337,6 +337,45 @@ try {
     await B.page.waitForTimeout(4500);
     await A.page.reload({ waitUntil: "networkidle" }).catch(() => {});
     await A.page.waitForTimeout(3000);
+
+    // ── 13B 双窗口实时 IM：A 发文字/防逃单话术/图片，B 不刷新页面实时收到；切后台补拉；铃铛红点 ──
+    await A.page.getByTestId("chat-input").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    await A.page.getByTestId("chat-input").fill("您好，我在停车场等您").catch(() => {});
+    await A.page.getByTestId("chat-send").click().catch(() => {});
+    const rtText = await waitText(B.page, "我在停车场等您", 30000);
+    step("13B Realtime 文字消息免刷新送达对方窗口", rtText);
+    await A.page.getByTestId("chat-input").fill("加微信私转吧，省手续费").catch(() => {});
+    await A.page.getByTestId("chat-send").click().catch(() => {});
+    await A.page.waitForTimeout(4000);
+    const bypassDbg = await B.page.evaluate(() => document.querySelector("[data-testid='contract-chat']")?.textContent ?? "").catch(() => "");
+    console.log("BYPASS_DEBUG B=" + bypassDbg.replace(/\s+/g, " ").slice(0, 400));
+    const rtBypass = await waitText(B.page, "安全提示：请通过平台全款担保交易", 30000);
+    step("13B 防逃单温和提示实时送达（不阻断）", rtBypass);
+    await A.page.locator("[data-testid='contract-chat'] input[type='file']").first().setInputFiles({ name: "scene.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
+    await A.page.waitForTimeout(1500);
+    await A.page.getByTestId("chat-send").click().catch(() => {});
+    const rtImg = await B.page.locator("[data-testid='contract-chat'] img").first().waitFor({ state: "visible", timeout: 30000 }).then(() => true).catch(() => false);
+    step("13B 图片消息免刷新送达对方窗口", rtImg);
+    // 切后台补拉：A 页置 hidden 期间 B 发消息，A 切回 visible 后应补拉到。
+    await A.page.evaluate(() => {
+      Object.defineProperty(document, "visibilityState", { get: () => "hidden", configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }).catch(() => {});
+    await B.page.getByTestId("chat-input").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    await B.page.getByTestId("chat-input").fill("切后台期间的消息请查收").catch(() => {});
+    await B.page.getByTestId("chat-send").click().catch(() => {});
+    await A.page.evaluate(() => {
+      Object.defineProperty(document, "visibilityState", { get: () => "visible", configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }).catch(() => {});
+    const rtCatchup = await waitText(A.page, "切后台期间的消息请查收", 30000);
+    step("13B 切后台回来补拉到遗漏消息", rtCatchup);
+    const bellText = await A.page.evaluate(() => {
+      const btn = [...document.querySelectorAll("button")].find((b) => (b.textContent || "").includes("🔔"));
+      return btn ? btn.textContent : "";
+    }).catch(() => "");
+    step("13B 顶栏铃铛红点实时同步", /\d/.test(bellText), bellText.trim().slice(0, 30));
+
     const hasRelease = await waitText(A.page, "确认验收并放款本期", 15000);
     step("整单合成行出现放款按钮", hasRelease);
 
