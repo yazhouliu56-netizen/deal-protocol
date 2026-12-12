@@ -83,8 +83,11 @@ function mockBody(text) {
       guidedFields: guided({ itemInfo: "其他", weight: "5kg以内", fragile: "易碎品", pickup: "公司前台" }),
     };
   }
-  if (text.includes("上门按摩做全身推拿")) {
+  if (text.includes("上门按摩做全身推拿") || text.includes("对技师有什么偏好") || text.includes("需要多长时间")) {
     // 8C Problem2 锁：address 题声明 chips 但 options 为空 —— 必须强制渲染真输入框（绝不空白卡）。
+    // 11 批：故意混入三条同槽位重复项（全身spa×3）与可改时长/性别偏好，验证归一去重与保留。
+    const durVal = text.includes("：360") ? "360" : "90分钟";
+    const genderVal = text.includes("关于「对技师有什么偏好」：女性技师优先") ? "女性技师优先" : text.includes("关于「对技师有什么偏好」：男性技师优先") ? "男性技师优先" : "";
     return {
       draft: { category: "上门按摩", time: "今天", area: "", budgetYuan: 150, note: "全身推拿90分钟，女性技师优先" },
       missing: ["area"],
@@ -93,8 +96,14 @@ function mockBody(text) {
       source: "llm",
       domainProfile: { scene: "上门按摩", focusTags: ["技师资质", "服务安全"] },
       guidedFields: [
+        { key: "serviceItem", question: "想做哪个项目？", options: ["全身推拿", "全身SPA"], required: true, value: "全身spa", widget: "chips" },
+        { key: "projectName", question: "具体服务项目是什么？", options: [], required: true, value: "全身spa", widget: "chips" },
+        { key: "serviceType", question: "想做的项目", options: [], required: true, value: "全身spa", widget: "chips" },
+        { key: "duration", question: "需要多长时间？", options: ["45分钟", "90分钟"], required: true, value: durVal, widget: "chips" },
+        { key: "contraindication", question: "有伤病或禁忌部位吗？", options: ["没有", "腰部不适"], required: false, value: "", widget: "toggle" },
+        { key: "healthNote", question: "最近身体有什么要注意的？", options: [], required: false, value: "", widget: "text" },
+        { key: "therapistPref", question: "对技师有什么偏好？", options: ["不限", "女性技师优先", "男性技师优先"], required: false, value: genderVal, widget: "chips" },
         { key: "address", question: "请提供详细地址（小区/门牌号）", options: [], required: true, value: "", widget: "chips" },
-        { key: "duration", question: "需要多长时间？", options: ["45分钟", "90分钟"], required: true, value: "90分钟", widget: "chips" },
       ],
       suggestedStages: [{ title: "技师上门与服务", weightPct: 100, acceptance: "完成推拿服务" }],
       liveProtocolPreview: {
@@ -182,6 +191,70 @@ try {
   step("切换前：按摩草案生成", sw1);
   const addrInputCount = await page.locator("[data-testid='guided-fields'] input").count().catch(() => 0);
   step("8C 空白卡封杀：详细地址题渲染真输入框", addrInputCount > 0, `inputs=${addrInputCount}`);
+
+  // ── 11 批：槽位去重 / 性别偏好保留 / 时长等比定价 / 附加要求涨价 / 合规拦截 / 隐私禁拍 ──
+  const readRecPrice = async () => {
+    const bt = await page.evaluate(() => document.querySelector("[data-testid='price-basis']")?.textContent ?? "").catch(() => "");
+    const m = bt.match(/建议价 ¥(\d+)/);
+    return m ? Number(m[1]) : null;
+  };
+  const spaRows = await page.locator("[data-testid='protocol-preview'] button", { hasText: "全身spa" }).count().catch(() => -1);
+  step("11批 三行全身spa 归一为一行", spaRows === 1, `rows=${spaRows}`);
+  const privacyTxt = await page.evaluate(() => document.querySelector("[data-testid='privacy-no-photo']")?.textContent ?? "").catch(() => "");
+  const photoSwitchBtns = await page.locator("[data-testid='protocol-preview'] button", { hasText: "完工对比照片" }).count().catch(() => -1);
+  step("11批 按摩隐私禁拍：无对比照开关+打卡核销提示", privacyTxt.includes("不拍对比照片") && photoSwitchBtns === 0, `switches=${photoSwitchBtns}`);
+  step("11批 条款多行文本域（不截断）", (await page.locator("textarea[aria-label='交付要求1']").count().catch(() => 0)) > 0);
+
+  // 性别偏好在「其余待选」收拢条里找得回并可选
+  await page.getByRole("button", { name: /其余待选\/可选偏好/ }).click();
+  await page.getByRole("button", { name: "女性技师优先", exact: true }).first().click();
+  const genderOk = await waitFor(async () => (await page.evaluate(() => document.querySelector("[data-testid='confirmed-bar']")?.textContent ?? "").catch(() => "")).includes("女性技师优先"), "性别偏好确认", 60000);
+  step("11批 技师性别偏好不丢失（收拢条可选并确认）", genderOk);
+
+  // 展开参考价依据，记录改时长前的建议价
+  await page.locator("[data-testid='price-suggestion'] button").first().click().catch(() => {});
+  await page.waitForTimeout(600);
+  const recBefore = await readRecPrice();
+  step("11批 改时长前建议价可读", recBefore !== null && recBefore > 0, `¥${recBefore}`);
+
+  // 时长改 360：点已确认胶囊原地改 → 参考价等比上浮、依据写明 360 分钟（6 小时）
+  await page.getByRole("button", { name: "修改已确认项：需要多长时间？" }).click().catch(() => {});
+  await page.waitForTimeout(500);
+  await page.getByLabel("修改需要多长时间？").fill("360");
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(1200);
+  const recAfter360 = await readRecPrice();
+  const basisAfter360 = await page.evaluate(() => document.querySelector("[data-testid='price-basis']")?.textContent ?? "").catch(() => "");
+  step("11批 360分钟参考价显著上浮且依据写明时长", recBefore !== null && recAfter360 !== null && recAfter360 >= recBefore * 3 && basisAfter360.includes("360 分钟（6 小时）"), `¥${recBefore}→¥${recAfter360}`);
+
+  // 加合法交付要求 → 参考价继续上浮且依据点名
+  await page.getByRole("button", { name: /加一条交付要求/ }).click();
+  await page.waitForTimeout(600);
+  const lastResp = page.locator("textarea[aria-label^='交付要求']").last();
+  await lastResp.fill("自带精油和毛巾");
+  await page.waitForTimeout(1200);
+  const recWithExtra = await readRecPrice();
+  const basisWithExtra = await page.evaluate(() => document.querySelector("[data-testid='price-basis']")?.textContent ?? "").catch(() => "");
+  step("11批 合法附加要求涨价并点名依据", recAfter360 !== null && recWithExtra !== null && recWithExtra > recAfter360 && basisWithExtra.includes("自带耗材/精油"), `¥${recWithExtra}`);
+
+  // 违规文字：卡片横幅拦截 + 该条不计价；改回合法后横幅消失
+  await lastResp.fill("要求穿特殊丝袜服务");
+  const warnShown = await waitFor(async () => (await page.locator("[data-testid='compliance-warning']").count().catch(() => 0)) > 0, "合规横幅", 30000);
+  step("11批 违规交付要求横幅拦截", warnShown);
+  await page.waitForTimeout(900);
+  const recBad = await readRecPrice();
+  step("11批 违规条目不涨价", recBad !== null && recAfter360 !== null && recBad <= recAfter360, `¥${recBad}`);
+  await lastResp.fill("自带精油和毛巾");
+  await page.waitForTimeout(900);
+  step("11批 改回合规后横幅消失", (await page.locator("[data-testid='compliance-warning']").count().catch(() => 0)) === 0);
+
+  // 对话输入违规：点发送当场被合规气泡拦截（不生成草案轮次）
+  const chatIn2 = page.locator("input[aria-label='需求输入']");
+  await chatIn2.fill("要求穿特殊丝袜服务");
+  await page.getByRole("button", { name: "发送" }).click();
+  const chatBlocked = await waitFor(async () => (await bodyText()).includes("平台合规"), "对话合规拦截", 30000);
+  step("11批 对话输入违规被拦截提示", chatBlocked);
+  await chatIn2.fill("").catch(() => {});
   // 9 批：分期默认关，先拨开开关展开编辑器再测布局，测完拨回关（不影响后续 R1 默认关断言）
   await page.getByTestId("staged-toggle").click().catch(() => {});
   await page.waitForTimeout(900);
@@ -285,6 +358,8 @@ try {
   await page.keyboard.press("Enter");
   await page.waitForTimeout(800);
   t = await bodyText();
+  const dbgPrice = await page.evaluate(() => document.querySelector("[data-testid='price-suggestion']")?.textContent ?? "(none)").catch(() => "?");
+  console.log("LOWBUDGET_DEBUG price=" + JSON.stringify(String(dbgPrice).slice(0, 300)) + " has16=" + t.includes("¥16"));
   step("低预算黄色预警出现", t.includes("低于同类需求常见参考价"));
   await page.getByRole("button", { name: /一键调整为参考价/ }).click().catch(() => {});
   await page.waitForTimeout(800);
@@ -373,6 +448,15 @@ try {
   const missingDbg = await page.evaluate(() => document.querySelector("[data-testid='missing-checklist']")?.textContent ?? "(no checklist)").catch(() => "?");
   console.log("MISSING_CHECKLIST=" + String(missingDbg).slice(0, 300));
   const enabled = !(await page.getByRole("button", { name: /确认协议草案并发布匹配/ }).first().isDisabled().catch(() => true));
+  if (!enabled) {
+    const dbgPub = await page.evaluate(() => {
+      const btn = [...document.querySelectorAll("button")].find((b) => (b.textContent || "").includes("确认协议草案并发布匹配"));
+      const warn = document.querySelector("[data-testid='compliance-warning']")?.textContent ?? "";
+      const price = document.querySelector("[data-testid='price-suggestion']")?.textContent ?? "";
+      return `btnDisabled=${btn ? btn.disabled : "?"} warn=${JSON.stringify(warn.slice(0, 120))} price=${JSON.stringify(price.slice(0, 160))}`;
+    }).catch(() => "?");
+    console.log("PUBLISH_DEBUG " + dbgPub);
+  }
   step("补齐后发布按钮启用", enabled);
   // 双击发布防重：同 tick 连点两次，只应落库一条
   await page.evaluate(() => {
