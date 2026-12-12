@@ -18,6 +18,7 @@
     "check:full": "node scripts/check.mjs --full",
     "detect:tier": "node scripts/detect-tier.mjs --worktree",
     "verify:scoped": "node scripts/verify-scoped.mjs",
+    "test:e2e:user": "node scripts/e2e-user-cabin.mjs && node scripts/e2e-user-journey.mjs",
     "check:convergence": "node scripts/convergence-check.mjs",
     "check:first-principle": "node scripts/verify-first-principle.mjs",
     "check:llm-providers": "tsx scripts/verify-chat-providers.mjs",

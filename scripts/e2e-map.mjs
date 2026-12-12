@@ -13,6 +13,8 @@ export const MANUAL_ONLY = new Set([
   "e2e-four-ammos.mjs",
   "e2e-sos-hardware.mjs",
   "e2e-roam-multidevice.mjs",
+  "e2e-user-cabin.mjs",
+  "e2e-user-journey.mjs",
 ]);
 
 /**
@@ -66,6 +68,8 @@ export const RULES = [
   { e2e: "e2e-dyn-slot.mjs", keys: ["DynamicAmmoSlot", "CockpitAmmoSlot", "dyn-slot"] },
   { e2e: "e2e-ux-budget.mjs", keys: ["ux-budget", "UxBudget", "FloatingSosButton", "MorePublishWays", "duo-motion", "goHomeTab"] },
   { e2e: "e2e-milestone.mjs", keys: ["milestone", "Milestone", "milestones", "MilestoneLadder", "milestone_schedules"] },
+  { e2e: "e2e-user-cabin.mjs", keys: ["AiDemandCabin", "GuidedWidget", "ProtocolPreviewCard", "e2e-user-cabin", "apply-patch", "useGeminiLiveSession"] },
+  { e2e: "e2e-user-journey.mjs", keys: ["ProviderView", "ContractWorkspace", "e2e-user-journey", "status-labels", "SkillsPanel", "StagedVerification", "LiveCallDock", "dom-guard", "release-single", "refund-display"] },
   { e2e: "e2e-four-ammos.mjs", keys: ["four-ammos", "four_ammos"] },
   { e2e: "e2e-sos-hardware.mjs", keys: ["sos-hardware", "SosHardware"] },
   { e2e: "e2e-roam-multidevice.mjs", keys: ["roam", "Roam", "multidevice"] },
