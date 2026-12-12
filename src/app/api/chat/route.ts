@@ -5,6 +5,8 @@ import { activeProviders } from "@/adapters/ai/gateway/providers"
 import { auth } from "@/lib/auth"
 import { interceptChatRisk } from "@/lib/risk-interceptor"
 import { buildConciergeContext } from "@/lib/concierge-agent"
+import { checkContentCompliance, COMPLIANCE_MESSAGE, SOFT_COMPLIANCE_MESSAGE } from "@/base/safe/content-compliance"
+import { logComplianceHit } from "@/lib/compliance/audit-log"
 
 interface ChatMessage {
   role: 'user' | 'assistant' | 'system'
@@ -32,6 +34,20 @@ const lastUserMsg = (messages as ChatMessage[]).filter((m) => m.role === 'user')
     const riskResult = interceptChatRisk(rawText)
     if (riskResult.hasRisk) {
       riskWarning = `\n\n【平台风控拦截】检测到用户试图进行私下交易或交换联系方式。已自动屏蔽联系方式。请回复时坚持平台交易原则，引导用户在平台内完成正规交易。`
+    }
+    // 12 批三级合规（聊天全链覆盖）：🔴违法红线直接 400 不进流式生成；🟠场景偏好注入温和提示不拦截。
+    const comp = checkContentCompliance(rawText)
+    if (comp.tier !== "ok") {
+      await logComplianceHit({ userId, source: "chat", tier: comp.tier, reasons: comp.reasons, text: rawText })
+    }
+    if (comp.tier === "hard") {
+      return Response.json(
+        { error: COMPLIANCE_MESSAGE, code: "COMPLIANCE_BLOCKED", tier: comp.tier, reasons: comp.reasons },
+        { status: 400 },
+      )
+    }
+    if (comp.tier === "soft") {
+      riskWarning += `\n\n【合规温馨提示】${SOFT_COMPLIANCE_MESSAGE}请在回复中自然提示用户。`
     }
   }
 

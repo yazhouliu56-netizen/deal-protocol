@@ -4,7 +4,7 @@
  * （客户端卡片实时联动与服务端估价接口共用）。类目基准为本地轻量副本（与指南口径对齐）。
  * 合规铁律：违规附加要求（着装诱导/年龄限制等）一律排除计价，绝不为违规内容上浮价格。
  */
-import { checkContentCompliance } from "../safe/content-compliance.ts";
+import { checkContentCompliance, isSoftPreferenceText } from "../safe/content-compliance.ts";
 import {
   extractDurationMinutes,
   formatDurationMinutes,
@@ -144,9 +144,12 @@ export function suggestPrice(ctx: PricingContext): PriceSuggestion {
     }
   }
 
-  // 11 批合法附加交付要求：已知规则单独计价，未知条目按条聚合；违规条目直接排除（不涨价）。
+  // 11 批合法附加交付要求：已知规则单独计价，未知条目按条聚合；12 批三级：hard 排除不计价，
+  // 着装/年龄等场景偏好类条目（soft 模式）同样不加价（哪怕公开场景放行，偏好不构成成本加项）。
   const extras = (ctx.extras ?? []).map((s) => String(s ?? "").trim()).filter(Boolean);
-  const legalExtras = extras.filter((s) => checkContentCompliance(s).ok);
+  const legalExtras = extras.filter(
+    (s) => checkContentCompliance(s, { category: ctx.category }).tier === "ok" && !isSoftPreferenceText(s),
+  );
   const unknownExtras: string[] = [];
   for (const ex of legalExtras) {
     const hit = EXTRA_RULES.find((r) => r.re.test(ex));

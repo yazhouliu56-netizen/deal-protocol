@@ -12,6 +12,7 @@ import { classifyBudget, type PriceSuggestion } from "@/base/pricing/suggest-pri
 import {
   checkTextsCompliance,
   COMPLIANCE_MESSAGE,
+  SOFT_COMPLIANCE_MESSAGE,
   isPrivacySensitiveText,
 } from "@/base/safe/content-compliance";
 
@@ -212,12 +213,15 @@ export default function ProtocolPreviewCard({
     !privacySensitive &&
     (needsComparisonPhoto ?? (facts.length > 0 || stages.some((s) => s.acceptance.includes("对比照片"))));
   const staged = stagedEnabled ?? stages.length > 1;
-  // 11 批合规横幅：交付要求/违约条款/已确认值命中违规时当场拦截并禁用发布（服务端落库再验一层）。
-  const compliance = checkTextsCompliance([
-    ...(liveProtocolPreview?.responsibilities ?? []),
-    ...(liveProtocolPreview?.breachNotes ?? []),
-    ...gathered.map((g) => g.value),
-  ]);
+  // 12 批三级合规横幅：🔴违法红线红色拦截并禁用发布；🟠场景偏好琥珀色温和提醒（不禁用、不扣帽子）。
+  const compliance = checkTextsCompliance(
+    [
+      ...(liveProtocolPreview?.responsibilities ?? []),
+      ...(liveProtocolPreview?.breachNotes ?? []),
+      ...gathered.map((g) => g.value),
+    ],
+    { category: draft.category, scene: domainProfile?.scene },
+  );
 
   const setStage = (idx: number, patch: Partial<SuggestedStage>) =>
     onStagesChange(stages.map((s, i) => (i === idx ? { ...s, ...patch } : s)));
@@ -752,7 +756,7 @@ export default function ProtocolPreviewCard({
             </p>
           )
         )}
-        {!compliance.ok && (
+        {compliance.tier === "hard" && (
           <p
             className="mb-2 rounded-2xl bg-red-50 px-3 py-2.5 text-sm leading-6 text-red-700"
             role="alert"
@@ -761,11 +765,20 @@ export default function ProtocolPreviewCard({
             {COMPLIANCE_MESSAGE}
           </p>
         )}
+        {compliance.tier === "soft" && (
+          <p
+            className="mb-2 rounded-2xl bg-amber-50 px-3 py-2.5 text-sm leading-6 text-amber-800"
+            role="status"
+            data-testid="compliance-notice"
+          >
+            {SOFT_COMPLIANCE_MESSAGE}
+          </p>
+        )}
         <button
           onClick={onConfirm}
-          disabled={!ready || !stagesValid || publishing || budgetGap?.kind === "belowFloor" || !compliance.ok}
+          disabled={!ready || !stagesValid || publishing || budgetGap?.kind === "belowFloor" || compliance.tier === "hard"}
           title={
-            !compliance.ok
+            compliance.tier === "hard"
               ? COMPLIANCE_MESSAGE
               : budgetGap?.kind === "belowFloor"
                 ? `预算低于平台最低保障价 ¥${priceSuggestion?.floorYuan}`

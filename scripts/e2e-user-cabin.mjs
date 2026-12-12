@@ -237,23 +237,43 @@ try {
   const basisWithExtra = await page.evaluate(() => document.querySelector("[data-testid='price-basis']")?.textContent ?? "").catch(() => "");
   step("11批 合法附加要求涨价并点名依据", recAfter360 !== null && recWithExtra !== null && recWithExtra > recAfter360 && basisWithExtra.includes("自带耗材/精油"), `¥${recWithExtra}`);
 
-  // 违规文字：卡片横幅拦截 + 该条不计价；改回合法后横幅消失
+  // 12 批三级：私密场景着装偏好只给琥珀温和提醒（无红色横幅、不扣涉黄帽子）且不加价
   await lastResp.fill("要求穿特殊丝袜服务");
-  const warnShown = await waitFor(async () => (await page.locator("[data-testid='compliance-warning']").count().catch(() => 0)) > 0, "合规横幅", 30000);
-  step("11批 违规交付要求横幅拦截", warnShown);
+  const softShown = await waitFor(async () => (await page.locator("[data-testid='compliance-notice']").count().catch(() => 0)) > 0, "合规软提醒", 30000);
+  step("12批 私密着装偏好软提醒（非涉黄拦截）", softShown && (await page.locator("[data-testid='compliance-warning']").count().catch(() => 0)) === 0);
   await page.waitForTimeout(900);
   const recBad = await readRecPrice();
-  step("11批 违规条目不涨价", recBad !== null && recAfter360 !== null && recBad <= recAfter360, `¥${recBad}`);
+  step("12批 偏好条目不涨价", recBad !== null && recAfter360 !== null && recBad <= recAfter360, `¥${recBad}`);
   await lastResp.fill("自带精油和毛巾");
   await page.waitForTimeout(900);
-  step("11批 改回合规后横幅消失", (await page.locator("[data-testid='compliance-warning']").count().catch(() => 0)) === 0);
+  step("12批 改回合规后软提醒消失", (await page.locator("[data-testid='compliance-notice']").count().catch(() => 0)) === 0);
 
-  // 对话输入违规：点发送当场被合规气泡拦截（不生成草案轮次）
+  // 公开商业场景着装放行 + 估价接口三级（页面内 fetch，鉴权同源）+ 审计入库断言
+  const estChecks = await page.evaluate(async () => {
+    const post = async (body) => {
+      const r = await fetch("/api/pricing/estimate", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      const j = await r.json().catch(() => null);
+      return { status: r.status, j };
+    };
+    const pub = await post({ category: "摄影活动", extras: ["cosplay服装造型"], guidedValues: {} });
+    const priv = await post({ category: "上门按摩", extras: ["要求穿特殊丝袜服务"], guidedValues: {} });
+    const base = await post({ category: "上门按摩", extras: [], guidedValues: {} });
+    const hard = await post({ category: "上门按摩", extras: ["提供性服务"], guidedValues: {} });
+    return { pub: pub.status, priv: priv.status, hard: hard.status, privRec: priv.j?.suggestion?.recommendedYuan ?? null, baseRec: base.j?.suggestion?.recommendedYuan ?? null };
+  }).catch(() => null);
+  step("12批 公开场景估价放行/私密偏好放行不加价/违法400", !!estChecks && estChecks.pub === 200 && estChecks.priv === 200 && estChecks.hard === 400 && estChecks.privRec === estChecks.baseRec, JSON.stringify(estChecks));
+  if (svc) {
+    await sleep(1200);
+    const { data: auditRows } = await svc.from("compliance_audit_logs").select("id,tier,source").eq("source", "pricing.estimate").gte("created_at", startedAt).limit(5);
+    step("12批 合规命中审计入库", (auditRows ?? []).length >= 2, `rows=${(auditRows ?? []).length}`);
+  }
+
+  // 对话输入违法红线：点发送当场被合规气泡拦截（不生成草案轮次）
   const chatIn2 = page.locator("input[aria-label='需求输入']");
-  await chatIn2.fill("要求穿特殊丝袜服务");
+  await chatIn2.fill("提供上门性服务陪睡");
   await page.getByRole("button", { name: "发送" }).click();
   const chatBlocked = await waitFor(async () => (await bodyText()).includes("平台合规"), "对话合规拦截", 30000);
-  step("11批 对话输入违规被拦截提示", chatBlocked);
+  step("12批 对话输入违法红线被拦截提示", chatBlocked);
   await chatIn2.fill("").catch(() => {});
   // 9 批：分期默认关，先拨开开关展开编辑器再测布局，测完拨回关（不影响后续 R1 默认关断言）
   await page.getByTestId("staged-toggle").click().catch(() => {});

@@ -47,12 +47,22 @@ export const POST = withAuth(async (req: Request, user, ...args: unknown[]) => {
     amount?: unknown; startsAt?: unknown; stages?: unknown; customNotes?: unknown; reason?: unknown;
   };
 
-  // 11 批合规红线：协商文本（备注/理由/阶段验收）命中违规直接 400，不写入合同。
+  // 12 批三级合规：协商文本（备注/理由/阶段验收）🔴违法红线 400 不写入合同；🟠偏好放行（前端已提醒）。
   {
     const comp = checkTextsCompliance(collectStrings(body));
-    if (!comp.ok) {
+    if (comp.tier !== "ok") {
+      const { logComplianceHit } = await import("@/lib/compliance/audit-log");
+      await logComplianceHit({
+        userId: user.id,
+        source: "contracts.negotiate",
+        tier: comp.tier,
+        reasons: comp.reasons,
+        text: collectStrings(body).join(" "),
+      });
+    }
+    if (comp.tier === "hard") {
       return NextResponse.json(
-        { error: COMPLIANCE_MESSAGE, code: "COMPLIANCE_BLOCKED", reasons: comp.reasons },
+        { error: COMPLIANCE_MESSAGE, code: "COMPLIANCE_BLOCKED", tier: comp.tier, reasons: comp.reasons },
         { status: 400 },
       );
     }

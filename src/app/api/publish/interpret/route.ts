@@ -116,15 +116,27 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "text or photos required" }, { status: 400 });
   }
 
-  // 11 批合规红线（对话发单输入）：本轮文本或随行引导值命中违规 → 当场拦截（前端展示合规提示，不生成草案）。
+  // 12 批三级合规（对话发单输入）：🔴违法红线当场拦截不生成草案；🟠场景偏好放行（前端温和提醒 + 审计留痕）。
   {
     const guidedVals = Array.isArray(body.guidedFields)
       ? (body.guidedFields as Array<{ value?: unknown }>).map((g) => (typeof g?.value === "string" ? g.value : ""))
       : [];
-    const comp = checkTextsCompliance([text, ...guidedVals]);
-    if (!comp.ok) {
+    const comp = checkTextsCompliance([text, ...guidedVals], {
+      category: typeof prev.category === "string" ? prev.category : null,
+    });
+    if (comp.tier !== "ok") {
+      const { logComplianceHit } = await import("@/lib/compliance/audit-log");
+      await logComplianceHit({
+        source: "interpret",
+        tier: comp.tier,
+        reasons: comp.reasons,
+        text,
+        categoryKey: typeof prev.category === "string" ? prev.category : null,
+      });
+    }
+    if (comp.tier === "hard") {
       return NextResponse.json(
-        { error: COMPLIANCE_MESSAGE, code: "COMPLIANCE_BLOCKED", reasons: comp.reasons },
+        { error: COMPLIANCE_MESSAGE, code: "COMPLIANCE_BLOCKED", tier: comp.tier, reasons: comp.reasons },
         { status: 400 },
       );
     }

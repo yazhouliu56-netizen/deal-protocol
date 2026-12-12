@@ -9,6 +9,8 @@ import {
   skillsGateFor,
   type SkillsRiskTier,
 } from "@/base/safe/skills-audit";
+import { checkContentCompliance, COMPLIANCE_MESSAGE } from "@/base/safe/content-compliance";
+import { logComplianceHit } from "@/lib/compliance/audit-log";
 
 /**
  * POST /api/provider/skills/audit（3A Task1 · LLM 技能能力预审与风险门禁）
@@ -55,6 +57,20 @@ export const POST = withAuth(async (req: Request, user) => {
   }
   if (text.length > 2000) {
     return NextResponse.json({ error: "text too long (<=2000 chars)" }, { status: 400 });
+  }
+
+  // 12 批三级合规（技能自述全链覆盖）：🔴违法红线拦截不走预审落库；🟠偏好放行 + 审计留痕。
+  {
+    const comp = checkContentCompliance(text);
+    if (comp.tier !== "ok") {
+      await logComplianceHit({ userId: user.id, source: "skills.audit", tier: comp.tier, reasons: comp.reasons, text });
+    }
+    if (comp.tier === "hard") {
+      return NextResponse.json(
+        { error: COMPLIANCE_MESSAGE, code: "COMPLIANCE_BLOCKED", tier: comp.tier, reasons: comp.reasons },
+        { status: 400 },
+      );
+    }
   }
 
   const ruleTier = assessSkillsRiskByRules(text);

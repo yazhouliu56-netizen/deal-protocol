@@ -16,6 +16,7 @@ import {
   checkContentCompliance,
   checkTextsCompliance,
   COMPLIANCE_MESSAGE,
+  SOFT_COMPLIANCE_MESSAGE,
   isPrivacySensitiveText,
 } from "@/base/safe/content-compliance";
 import { buildDemandBodyFromDraft } from "@/lib/demand/draft-to-demand";
@@ -349,8 +350,9 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
       const text = rawText.trim();
       const pics = withPhotos ?? photos;
       if ((!text && pics.length === 0) || busyRef.current) return;
-      // 11 批合规红线（对话输入前端先拦）：命中违规不发请求、不生成草案，当场温和提示。
-      if (text && !checkContentCompliance(text).ok) {
+      // 12 批三级合规：🔴违法红线前端先拦不发请求；🟠场景偏好放行并给温和中立提醒（不扣涉黄帽子）。
+      const compNow = text ? checkContentCompliance(text, { category: draftRef.current.category }) : null;
+      if (compNow?.tier === "hard") {
         appendMsg("assistant", COMPLIANCE_MESSAGE);
         return;
       }
@@ -359,6 +361,7 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
       setPublishMsg(null);
       voice.stopSpeaking();
       appendMsg("user", text || "（发送了一张图片）");
+      if (compNow?.tier === "soft") appendMsg("assistant", SOFT_COMPLIANCE_MESSAGE);
       setInput("");
       try {
         const res = await fetch("/api/publish/interpret", {
@@ -447,10 +450,14 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
   const answerGuided = useCallback(
     (field: GuidedField, text: string) => {
       const value = text.includes("：") ? text.slice(text.indexOf("：") + 1) : text;
-      // 11 批合规：自定义作答命中违规直接拦截（不乐观确认、草案不落脏值）。
-      if (!checkContentCompliance(value).ok) {
-        appendMsg("assistant", COMPLIANCE_MESSAGE);
-        return;
+      // 12 批三级合规：🔴违法作答直接拦截（不乐观确认）；🟠场景偏好放行并温和提醒。
+      {
+        const c = checkContentCompliance(value, { category: draftRef.current.category });
+        if (c.tier === "hard") {
+          appendMsg("assistant", COMPLIANCE_MESSAGE);
+          return;
+        }
+        if (c.tier === "soft") appendMsg("assistant", SOFT_COMPLIANCE_MESSAGE);
       }
       manualDirtyRef.current.add(`guided:${field.key}`);
       manualDirtyRef.current.add("note");
@@ -572,13 +579,12 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
   const pricingCtxKey = JSON.stringify(pricingCtx);
   useEffect(() => {
     if (!pricingCtx.category) return;
-    // 违规上下文不发估价请求（本地纯引擎已排除违规条目计价，且避免无谓 400 噪声）。
+    // 🔴违法上下文不发估价请求（本地纯引擎已排除违规/偏好条目计价，且避免无谓 400 噪声）。
     if (
-      !checkTextsCompliance([
-        pricingCtx.note,
-        ...Object.values(pricingCtx.guidedValues),
-        ...(pricingCtx.extras ?? []),
-      ]).ok
+      checkTextsCompliance(
+        [pricingCtx.note, ...Object.values(pricingCtx.guidedValues), ...(pricingCtx.extras ?? [])],
+        { category: pricingCtx.category },
+      ).tier === "hard"
     ) {
       return;
     }
@@ -644,9 +650,9 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
   }, []);
 
   const handleDraftChange = useCallback((patch: Partial<TalkDraft>) => {
-    // 11 批合规：右侧手改字段命中违规不应用，明确提示（与服务端落库拦截同口径）。
+    // 12 批三级合规：右侧手改 🔴违法不应用并明确提示；🟠场景偏好放行（卡上同步给温和提醒）。
     const patchTexts = Object.values(patch).filter((v): v is string => typeof v === "string");
-    if (!checkTextsCompliance(patchTexts).ok) {
+    if (checkTextsCompliance(patchTexts, { category: draftRef.current.category }).tier === "hard") {
       setPublishMsg({ ok: false, message: COMPLIANCE_MESSAGE });
       return;
     }
@@ -657,7 +663,7 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
   }, []);
 
   const handleGuidedChange = useCallback((key: string, value: string) => {
-    if (!checkContentCompliance(value).ok) {
+    if (checkContentCompliance(value, { category: draftRef.current.category }).tier === "hard") {
       setPublishMsg({ ok: false, message: COMPLIANCE_MESSAGE });
       return;
     }
@@ -773,15 +779,18 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
   }, []);
 
   const handleConfirmPublish = useCallback(async () => {
-    // 11 批合规双保险：发布前再验交付要求/违约条款/已确认值，命中违规绝不发请求（服务端落库再验）。
+    // 12 批三级合规双保险：发布前再验——仅 🔴违法红线绝不发请求（🟠偏好放行，卡上有温和提醒）。
     {
-      const comp = checkTextsCompliance([
-        ...(result?.liveProtocolPreview?.responsibilities ?? []),
-        ...(result?.liveProtocolPreview?.breachNotes ?? []),
-        ...displayGuided.filter((g) => g.value).map((g) => g.value),
-        draft.note,
-      ]);
-      if (!comp.ok) {
+      const comp = checkTextsCompliance(
+        [
+          ...(result?.liveProtocolPreview?.responsibilities ?? []),
+          ...(result?.liveProtocolPreview?.breachNotes ?? []),
+          ...displayGuided.filter((g) => g.value).map((g) => g.value),
+          draft.note,
+        ],
+        { category: draft.category },
+      );
+      if (comp.tier === "hard") {
         setPublishMsg({ ok: false, message: COMPLIANCE_MESSAGE });
         return;
       }

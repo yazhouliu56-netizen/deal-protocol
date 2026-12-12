@@ -1,9 +1,15 @@
 /**
- * 冻结账本门禁（P9 · 用户裁决 2026-09-18）。
+ * 冻结账本门禁（P9 · 用户裁决 2026-09-18；12 批明确边界定位）。
  * profiles.balance / pending_withdrawal 已停写（R11 冻结）；
  * wallet_logs/transactions 的 platform_fee 类型已统一为 quality_forfeit 系。
  * 任一新增写入即 fail。node scripts/check-frozen-ledgers.mjs（check.mjs quick 内调用）。
  * argv[2] 可选扫描根（考卷阴性对照用；缺省=仓库 src）。
+ *
+ * 边界定位（防高估）：本门禁是「字面模式防手滑」哨兵——只抓同文件字面
+ * .update({...balance}) 与 type:'platform_fee' 两种直写形态；变量间接写、
+ * 跨文件常量拼接、RPC 侧写不在其射程内，靠 code review + 数据库约束兜底。
+ * SKIP 面（有意豁免，勿扩大）：测试文件、database.types 生成物、
+ * useIdentityStore（身份投影合法写面）、deposit.ts（押金账本合法写面）。
  */
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";

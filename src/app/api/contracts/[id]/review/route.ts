@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/api-auth";
 import { getServiceClient } from "@/lib/supabase-client";
+import { checkContentCompliance, COMPLIANCE_MESSAGE } from "@/base/safe/content-compliance";
+import { logComplianceHit } from "@/lib/compliance/audit-log";
 
 /**
  * POST /api/contracts/[id]/review（3B Task4 · 互评与信用闭环）
@@ -18,6 +20,20 @@ export const POST = withAuth(async (req: Request, user, ...args: unknown[]) => {
   }
   const comment =
     typeof body.comment === "string" ? body.comment.slice(0, 500) : null;
+
+  // 12 批三级合规（评价文本全链覆盖）：🔴违法红线拦截不落库；🟠偏好放行 + 审计留痕。
+  if (comment) {
+    const comp = checkContentCompliance(comment);
+    if (comp.tier !== "ok") {
+      await logComplianceHit({ userId: user.id, source: "contracts.review", tier: comp.tier, reasons: comp.reasons, text: comment });
+    }
+    if (comp.tier === "hard") {
+      return NextResponse.json(
+        { error: COMPLIANCE_MESSAGE, code: "COMPLIANCE_BLOCKED", tier: comp.tier, reasons: comp.reasons },
+        { status: 400 },
+      );
+    }
+  }
 
   const svc = getServiceClient();
   const { data: contract } = await svc

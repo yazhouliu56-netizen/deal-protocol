@@ -382,12 +382,25 @@ export const POST = withAuth(async (req, user) => {  const userResult = checkRat
   try {
     const body = await req.json()
 
-    // 11 批合规红线（落库前全量扫描）：涉黄/着装诱导/敏感年龄等违规内容直接 400，绝不落库、不为违规上浮价格。
+    // 12 批三级合规（落库前全量扫描）：🔴违法红线 400 拒绝落库；🟠场景偏好放行（卡上已温和提醒，审计留痕）。
     {
-      const comp = checkTextsCompliance(collectStrings(body))
-      if (!comp.ok) {
+      const comp = checkTextsCompliance(collectStrings(body), {
+        category: typeof body.category === "string" ? body.category : null,
+      })
+      if (comp.tier !== "ok") {
+        const { logComplianceHit } = await import("@/lib/compliance/audit-log")
+        await logComplianceHit({
+          userId: user.id,
+          source: "demands.create",
+          tier: comp.tier,
+          reasons: comp.reasons,
+          text: collectStrings(body).join(" "),
+          categoryKey: typeof body.category === "string" ? body.category : null,
+        })
+      }
+      if (comp.tier === "hard") {
         return NextResponse.json(
-          { error: COMPLIANCE_MESSAGE, code: "COMPLIANCE_BLOCKED", reasons: comp.reasons },
+          { error: COMPLIANCE_MESSAGE, code: "COMPLIANCE_BLOCKED", tier: comp.tier, reasons: comp.reasons },
           { status: 400 },
         )
       }

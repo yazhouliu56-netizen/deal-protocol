@@ -4,6 +4,8 @@ import { persistAmmoTemplate } from "@/ammo/template-store";
 import { withAuth } from "@/lib/api-auth";
 import { compileAmmoPrompt } from "@/base/ai/prompt-compiler";
 import { getServiceClient } from "@/lib/supabase-client";
+import { checkTextsCompliance, COMPLIANCE_MESSAGE } from "@/base/safe/content-compliance";
+import { logComplianceHit } from "@/lib/compliance/audit-log";
 
 /**
  * 增长实验 · 一句话量产（/lab 看板后端）。
@@ -11,7 +13,7 @@ import { getServiceClient } from "@/lib/supabase-client";
  * Key 留服务端，浏览器只收 JSON（函数字段会被 JSON 自然省略）。
  */
 // Phase0 F-03：量产实验台属内部调试面，收口 withAuth（无登录 401），不再对外裸奔烧模型配额。
-export const POST = withAuth(async (req: Request) => {
+export const POST = withAuth(async (req: Request, user) => {
   const body = (await req.json().catch(() => ({}))) as {
     sentence?: unknown;
     categoryHint?: unknown;
@@ -21,6 +23,26 @@ export const POST = withAuth(async (req: Request) => {
   }
   const categoryHint =
     typeof body.categoryHint === "string" ? body.categoryHint : undefined;
+  // 12 批三级合规（模板生成全链覆盖）：🔴红线拦截不生成弹药；🟠偏好放行 + 审计留痕。
+  {
+    const comp = checkTextsCompliance([body.sentence, categoryHint ?? ""], { category: categoryHint });
+    if (comp.tier !== "ok") {
+      await logComplianceHit({
+        userId: user.id,
+        source: "growth.ammo",
+        tier: comp.tier,
+        reasons: comp.reasons,
+        text: body.sentence,
+        categoryKey: categoryHint ?? null,
+      });
+    }
+    if (comp.tier === "hard") {
+      return NextResponse.json(
+        { error: COMPLIANCE_MESSAGE, code: "COMPLIANCE_BLOCKED", tier: comp.tier, reasons: comp.reasons },
+        { status: 400 },
+      );
+    }
+  }
   const compiled = compileAmmoPrompt(body.sentence, { categoryHint });
   const result = await generateAmmoFromSentence(body.sentence, { categoryHint });
   // 3A Task3：量产成功即落库 ammo_templates（best-effort，失败不阻断响应，persisted 透出）

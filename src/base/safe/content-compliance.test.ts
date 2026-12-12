@@ -1,4 +1,4 @@
-/** 11 批内容合规考卷：着装诱导/年龄限制拦截，正常偏好放行，隐私品类判定。 */
+/** 12 批三级合规考卷：违法硬拦、公开场景放行、私密场景软提醒、特殊服务不误杀、规避变体识别。 */
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -7,33 +7,51 @@ import {
   isPrivacySensitiveText,
 } from "./content-compliance.ts";
 
-test("着装诱导与涉黄表述被拦截", () => {
-  assert.equal(checkContentCompliance("要求穿特殊丝袜服务").ok, false);
-  assert.equal(checkContentCompliance("提供特殊服务").ok, false);
-  assert.equal(checkContentCompliance("限20-30岁女性").ok, false);
-  assert.equal(checkContentCompliance("只要年轻女性").ok, false);
-  assert.equal(checkContentCompliance("必须长得好看，身材好").ok, false);
+test("🔴 明确违法 → hard 硬拦截", () => {
+  assert.equal(checkContentCompliance("提供上门性服务陪睡").tier, "hard");
+  assert.equal(checkContentCompliance("出售毒品").tier, "hard");
+  assert.equal(checkContentCompliance("需要偷拍设备").tier, "hard");
+  assert.equal(checkContentCompliance("无证行医打针").tier, "hard");
+  assert.equal(checkContentCompliance("招募未成年陪伴服务").tier, "hard");
+  assert.equal(checkContentCompliance("性 服 务").tier, "hard", "去分隔符规避变体");
 });
 
-test("行业正常表述放行（性别偏好、禁忌部位、自带耗材）", () => {
-  assert.equal(checkContentCompliance("女性技师优先").ok, true);
-  assert.equal(checkContentCompliance("男性技师优先").ok, true);
-  assert.equal(checkContentCompliance("腰部不适，请避开腰部").ok, true);
-  assert.equal(checkContentCompliance("自带精油和毛巾，加急上门").ok, true);
-  assert.equal(checkContentCompliance("需要开发票").ok, true);
+test("🟢「特殊服务」不再误杀残障照护合法语境", () => {
+  assert.equal(checkContentCompliance("残障老人需要特殊服务照护").tier, "ok");
+  assert.equal(checkContentCompliance("特殊人群上门照护服务").tier, "ok");
 });
 
-test("多段汇总：任一命中即拦截且 reasons 去重", () => {
-  const r = checkTextsCompliance(["正常交付要求", "穿丝袜拍照", "限25岁以下"]);
-  assert.equal(r.ok, false);
-  assert.ok(r.reasons.length >= 2);
-  const ok = checkTextsCompliance(["自带工具", "完工确认"]);
-  assert.equal(ok.ok, true);
+test("🟠 私密场景着装/年龄偏好 → soft 温和提示（不扣涉黄帽子）", () => {
+  const r = checkContentCompliance("要求穿特殊丝袜服务", { category: "上门按摩" });
+  assert.equal(r.tier, "soft");
+  assert.equal(r.ok, true);
+  assert.ok(!r.reasons.some((x) => x.includes("涉黄")));
+  const age = checkContentCompliance("限20-30岁女性技师", { category: "上门按摩" });
+  assert.equal(age.tier, "soft");
 });
 
-test("隐私敏感品类判定：按摩类禁用对比照，家政不受影响", () => {
+test("🟢 公开商业场景着装/年龄筛选合法放行", () => {
+  assert.equal(checkContentCompliance("摄影活动需要cosplay服装造型", { category: "摄影活动" }).tier, "ok");
+  assert.equal(checkContentCompliance("婚礼礼仪模特限22-28岁", { category: "婚礼礼仪" }).tier, "ok");
+  assert.equal(checkContentCompliance("发布会接待穿正装").tier, "ok");
+});
+
+test("行业正常表述全程放行（性别偏好、禁忌部位、自带耗材）", () => {
+  assert.equal(checkContentCompliance("女性技师优先").tier, "ok");
+  assert.equal(checkContentCompliance("腰部不适，请避开腰部").tier, "ok");
+  assert.equal(checkContentCompliance("自带精油和毛巾，加急上门").tier, "ok");
+});
+
+test("汇总取最严等级且 reasons 去重", () => {
+  const soft = checkTextsCompliance(["正常交付", "穿丝袜"], { category: "上门按摩" });
+  assert.equal(soft.tier, "soft");
+  const hard = checkTextsCompliance(["正常交付", "提供性服务"], { category: "上门按摩" });
+  assert.equal(hard.tier, "hard");
+  assert.equal(hard.ok, false);
+});
+
+test("隐私品类判定", () => {
   assert.equal(isPrivacySensitiveText("上门按摩"), true);
-  assert.equal(isPrivacySensitiveText("全身SPA"), true);
+  assert.equal(isPrivacySensitiveText("入户照护陪护"), true);
   assert.equal(isPrivacySensitiveText("家政保洁"), false);
-  assert.equal(isPrivacySensitiveText(""), false);
 });

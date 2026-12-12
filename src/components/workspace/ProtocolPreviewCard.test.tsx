@@ -113,13 +113,13 @@ describe("ProtocolPreviewCard 80/20", () => {
     expect(breach?.value).toContain("计入信用记录");
   });
 
-  it("11 批合规横幅：违规交付要求当场拦截并禁用发布", () => {
+  it("12 批三级合规：🔴违法交付要求红色横幅拦截并禁用发布", () => {
     const c = mount(
       <ProtocolPreviewCard
         {...props}
         liveProtocolPreview={{
           title: "草案",
-          responsibilities: ["要求穿特殊丝袜服务"],
+          responsibilities: ["提供上门性服务陪睡"],
           acceptanceRules: [],
           breachNotes: [],
         }}
@@ -128,6 +128,26 @@ describe("ProtocolPreviewCard 80/20", () => {
     expect(c.querySelector('[data-testid="compliance-warning"]')?.textContent).toContain("平台合规");
     const confirm = [...c.querySelectorAll("button")].find((b) => b.textContent?.includes("确认协议草案并发布匹配"))!;
     expect((confirm as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("12 批三级合规：🟠私密场景着装偏好只给琥珀提醒、不禁用发布", () => {
+    const c = mount(
+      <ProtocolPreviewCard
+        {...props}
+        draft={{ category: "上门按摩", time: "今晚8点", area: "小区", budgetYuan: 160, note: "" }}
+        domainProfile={{ scene: "上门按摩", focusTags: ["隐私合规"] }}
+        liveProtocolPreview={{
+          title: "草案",
+          responsibilities: ["要求穿特殊丝袜服务"],
+          acceptanceRules: [],
+          breachNotes: [],
+        }}
+      />,
+    );
+    expect(c.querySelector('[data-testid="compliance-notice"]')?.textContent).toContain("公序良俗");
+    expect(c.querySelector('[data-testid="compliance-warning"]')).toBeNull();
+    const confirm = [...c.querySelectorAll("button")].find((b) => b.textContent?.includes("确认协议草案并发布匹配"))!;
+    expect((confirm as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("缺项时确认按钮禁用并提示还差什么", () => {

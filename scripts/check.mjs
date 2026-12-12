@@ -112,6 +112,12 @@ step("frozen-ledgers", () => {
   if (r.status !== 0) fail("frozen-ledgers");
 });
 
+// 4.7 第一性原理门禁（12 批纳入本地检查，原仅 CI）：HOT_HINTS 归零 + Base 零 Store 引用。
+step("first-principle", () => {
+  const r = spawnSync(process.execPath, ["scripts/verify-first-principle.mjs"], { cwd: root, stdio: "inherit" });
+  if (r.status !== 0) fail("first-principle");
+});
+
 if (mode === "quick") {
   console.log("\n[check] QUICK PASS ✓ (tsc + lint + wild-tables + frozen-ledgers)");
   summary();

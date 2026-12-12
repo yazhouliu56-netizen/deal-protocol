@@ -389,8 +389,8 @@ export default function ContractWorkspace() {
       setNegErr(`分期权重合计是 ${sum}，须等于 100，请调整后再提交。`);
       return Promise.resolve();
     }
-    // 11 批合规红线：协商补充约定/理由/阶段验收命中违规前端先拦（服务端落库再验一层）。
-    if (!checkTextsCompliance([negNotes, negReason, ...negStages.flatMap((s) => [s.title, s.acceptance])]).ok) {
+    // 12 批三级合规：协商文本仅 🔴违法红线前端先拦（🟠偏好放行）；服务端落库再验一层。
+    if (checkTextsCompliance([negNotes, negReason, ...negStages.flatMap((s) => [s.title, s.acceptance])]).tier === "hard") {
       setNegErr(COMPLIANCE_MESSAGE);
       return Promise.resolve();
     }

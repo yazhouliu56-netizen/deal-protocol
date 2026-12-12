@@ -40,13 +40,25 @@ export const POST = withAuth(async (req: Request, user) => {
   const category = typeof body.category === "string" ? body.category.slice(0, 80) : "";
   const note = typeof body.note === "string" ? body.note.slice(0, 800) : "";
 
-  const comp = checkTextsCompliance([category, note, ...Object.values(guidedValues), ...extras]);
-  if (!comp.ok) {
+  const comp = checkTextsCompliance([category, note, ...Object.values(guidedValues), ...extras], { category });
+  if (comp.tier !== "ok") {
+    const { logComplianceHit } = await import("@/lib/compliance/audit-log");
+    await logComplianceHit({
+      userId: user.id,
+      source: "pricing.estimate",
+      tier: comp.tier,
+      reasons: comp.reasons,
+      text: [...extras, note].join(" "),
+      categoryKey: category || null,
+    });
+  }
+  if (comp.tier === "hard") {
     return NextResponse.json(
-      { error: COMPLIANCE_MESSAGE, code: "COMPLIANCE_BLOCKED", reasons: comp.reasons },
+      { error: COMPLIANCE_MESSAGE, code: "COMPLIANCE_BLOCKED", tier: comp.tier, reasons: comp.reasons },
       { status: 400 },
     );
   }
+  // 🟠 soft 场景偏好照常返回估价（偏好类条目在引擎内不加价），仅审计留痕。
 
   const ctx: PricingContext = {
     category,
