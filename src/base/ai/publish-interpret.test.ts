@@ -26,7 +26,8 @@ test("assembleInterpret: 合并+追问+来源标记", () => {
   const r = assembleInterpret(emptyDraft(), { category: "维修", time: "", area: "", budgetYuan: 0, note: "" }, ["挂机空调"]);
   assert.equal(r.source, "llm");
   assert.deepEqual(r.missing, ["time", "area", "budget"]);
-  assert.ok(r.question && r.question.includes("什么时候"));
+  // 10 批五步节奏：维修先定性（故障现象 step1）在时间（step3）之前
+  assert.ok(r.question && r.question.includes("故障现象"));
   assert.ok(r.draft.note.includes("挂机空调"));
   const r2 = assembleInterpret(emptyDraft(), null, []);
   assert.equal(r2.source, "rules");
@@ -163,7 +164,7 @@ test("6 拍照联动：现场事实进引导项-siteFacts，每期验收与预�
 });
 
 test("8A 鬼打墙防重：队列轮换，上一轮刚问过的题不连播（队列≥2）", () => {
-  // 缺 time 主字段 + 必填引导（fault）未答：首问 time；上一轮已问 time 时须轮换到下一项
+  // 10 批五步节奏：定性故障（step1）在时间（step3）之前；上一轮已问故障时须轮换到时间题
   const guided = [
     { key: "fault", question: "是什么故障现象？", options: [], required: true, value: "", widget: "text" as const },
   ];
@@ -173,16 +174,16 @@ test("8A 鬼打墙防重：队列轮换，上一轮刚问过的题不连播（�
     [],
     { guidedFields: guided },
   );
-  assert.equal(first.question, "希望什么时候上门？比如：明天上午 10 点");
+  assert.equal(first.question, "是什么故障现象？");
   const rotated = assembleInterpret(
     emptyDraft(),
     { category: "家电维修", time: "", area: "海淀区", budgetYuan: 200, note: "" },
     [],
     { guidedFields: guided },
     null,
-    "希望什么时候上门？比如：明天上午 10 点",
+    "是什么故障现象？",
   );
-  assert.equal(rotated.question, "是什么故障现象？", "上一轮问过 time，本轮必须换到下一项，不许连播原句");
+  assert.equal(rotated.question, "希望什么时候上门检修？", "上一轮问过定性题，本轮必须换到下一项，不许连播原句");
 });
 
 test("8C 意图切换：整句品类词触发 switch_demand，整单重置且新品类名绝不进 area", async () => {

@@ -26,6 +26,8 @@ export interface DraftToDemandOptions {
   ammoId?: string | null;
   /** 9 批防重幂等键（同用户同键重复提交服务端返回既有单，不重复写库）。 */
   clientRequestId?: string;
+  /** 10 批：允许服务方报价协商（低预算时开启，大厅展示「支持师傅报价」）。 */
+  allowProviderQuote?: boolean;
   extras?: DraftDemandExtras;
   latitude?: number;
   longitude?: number;
@@ -67,6 +69,7 @@ export function draftToDemandBody(
   if (draft.area.trim()) bizParams.area = draft.area.trim();
   if (notes.length > 0) bizParams.notes = notes;
   if (Object.keys(domainFocus).length > 0) bizParams.domainFocus = domainFocus;
+  if (opts.allowProviderQuote) bizParams.allowProviderQuote = true;
 
   const stages = validStages(opts.extras?.suggestedStages);
 

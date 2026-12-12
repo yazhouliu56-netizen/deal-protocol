@@ -55,6 +55,8 @@ export interface GuidedField {
   value: string;
   /** 6 批声明式微件类型（白名单外一律回落 chips/text，绝不按未校验类型渲染）。 */
   widget?: GuidedWidgetKind;
+  /** 10 批引导节奏步序（1 定性 / 2 核心约束 / 3 时间地点 / 4 预算 / 5 附加收尾）。 */
+  step?: number;
 }
 
 /** 6 批 GenUI 声明式微件白名单：前端只映射预注册组件，防注入。 */
@@ -174,19 +176,70 @@ const FIELD_QUESTION: Record<DraftField, string> = {
   budget: "预算大概多少？比如：100",
 };
 
-/** 统一待办追问项（8A）：主字段缺失 + 必填引导未答共用一条有序队列。 */
+/** 统一待办追问项（8A→10 批五步节奏）：步序 1 定性 / 2 核心约束 / 3 时间地点 / 4 预算 / 5 附加收尾。 */
 export interface QuestionItem {
   key: string;
   text: string;
   kind: "main" | "guided";
+  step: number;
 }
 
-/** 待办队列构建：主字段按固定顺序在前，必填未答引导项在后（已确认项自动出队）。 */
-export function buildQuestionQueue(missing: DraftField[], guided: GuidedField[] = []): QuestionItem[] {
-  const items: QuestionItem[] = missing.map((f) => ({ key: `main:${f}`, text: FIELD_QUESTION[f], kind: "main" as const }));
-  for (const g of guided) {
-    if (g.required && !g.value) items.push({ key: `guided:${g.key}`, text: g.question, kind: "guided" });
+/** 行业语境化时间/地点问法（step3 禁千篇一律模板）：按指南 key 给贴合行业的自然问法。 */
+export const FIELD_QUESTION_BY_GUIDE: Record<string, { time: string; area: string }> = {
+  errand: { time: "希望多久内送到？比如：1小时内、今天内", area: "从哪里取件、送到哪里？" },
+  care: { time: "大概从哪天开始、陪护几天？", area: "去哪家医院或哪个小区？" },
+  renovation: { time: "希望什么时候开工？工期几天比较合适？", area: "施工地址在哪里（哪个小区）？" },
+  massage: { time: "希望什么时候上门？", area: "请提供详细地址（小区/门牌号）" },
+  appliance: { time: "希望什么时候上门检修？", area: "设备在哪个地址？" },
+  housekeeping: { time: "希望什么时候来保洁？", area: "服务地址在哪里？" },
+};
+
+/** 引导项步序推断（LLM 项缺 step 时按 key/问法关键词归步）。 */
+export function inferGuidedStep(field: Pick<GuidedField, "key" | "question">): number {
+  const k = field.key.toLowerCase();
+  const q = field.question;
+  if (k === "specialreq" || /特别要求|注意事项|还有没有/.test(q)) return 5;
+  if (/pickup|delivery|hospital|address|companiontime|deadline|地点|地址|医院|小区|时间|时段|哪天|几时/.test(k) || /从哪里|送到哪里|哪家医院|哪个小区|详细地址|施工地址|服务地址|从哪天|陪护几天|多久送到|什么时候开工/.test(q)) return 3;
+  if (/patient|contraindication|iteminfo|contact|materials|highrisk|workarea|fault|preference|therapist/.test(k)) return 2;
+  if (/type|scope|category|项目|时长|类型|照护|陪护|康复/.test(k)) return 1;
+  return 2;
+}
+
+export function guidedStepOf(g: GuidedField): number {
+  return typeof g.step === "number" && g.step >= 1 && g.step <= 5 ? g.step : inferGuidedStep(g);
+}
+
+/**
+ * 待办队列构建（10 批五步节奏）：类目(step1) → 定性引导(1) → 核心约束(2) → 时间地点(3) → 预算(4) → 附加收尾(5)。
+ * step3 先行业引导项（取送双址/医院等具体问法）、再主字段时间/地点（指南语境化问法）；
+ * step5 收尾项（含非必填）排最后，已答（含已跳过「不需要」）自动出队。
+ */
+export function buildQuestionQueue(
+  missing: DraftField[],
+  guided: GuidedField[] = [],
+  guide?: { key: string } | null,
+): QuestionItem[] {
+  const items: QuestionItem[] = [];
+  const phrases = (guide && FIELD_QUESTION_BY_GUIDE[guide.key]) || null;
+  const unfilled = guided.filter((g) => !g.value);
+  const byStep = (s: number, requiredOnly: boolean) =>
+    unfilled.filter((g) => guidedStepOf(g) === s && (!requiredOnly || g.required));
+  if (missing.includes("category")) {
+    items.push({ key: "main:category", text: FIELD_QUESTION.category, kind: "main", step: 1 });
   }
+  for (const g of byStep(1, true)) items.push({ key: `guided:${g.key}`, text: g.question, kind: "guided", step: 1 });
+  for (const g of byStep(2, true)) items.push({ key: `guided:${g.key}`, text: g.question, kind: "guided", step: 2 });
+  for (const g of byStep(3, true)) items.push({ key: `guided:${g.key}`, text: g.question, kind: "guided", step: 3 });
+  if (missing.includes("time")) {
+    items.push({ key: "main:time", text: phrases?.time ?? FIELD_QUESTION.time, kind: "main", step: 3 });
+  }
+  if (missing.includes("area")) {
+    items.push({ key: "main:area", text: phrases?.area ?? FIELD_QUESTION.area, kind: "main", step: 3 });
+  }
+  if (missing.includes("budget")) {
+    items.push({ key: "main:budget", text: FIELD_QUESTION.budget, kind: "main", step: 4 });
+  }
+  for (const g of byStep(5, false)) items.push({ key: `guided:${g.key}`, text: g.question, kind: "guided", step: 5 });
   return items;
 }
 
@@ -195,8 +248,13 @@ export function buildQuestionQueue(missing: DraftField[], guided: GuidedField[] 
  * 若队首文本与上一轮已问文本相同且队列里还有其他项，轮换到下一项。
  * （队列仅剩一项时无可轮换，重复不可避免，此时原样返回。）
  */
-export function nextQuestion(missing: DraftField[], guided: GuidedField[] = [], lastAskedText?: string | null): string | null {
-  const queue = buildQuestionQueue(missing, guided);
+export function nextQuestion(
+  missing: DraftField[],
+  guided: GuidedField[] = [],
+  lastAskedText?: string | null,
+  guide?: { key: string } | null,
+): string | null {
+  const queue = buildQuestionQueue(missing, guided, guide);
   if (queue.length === 0) return null;
   if (lastAskedText && queue.length > 1) {
     const rotated = queue.find((q) => q.text !== lastAskedText);
@@ -221,6 +279,7 @@ export interface IndustryGuide {
     options: string[];
     required: boolean;
     widget?: GuidedWidgetKind;
+    step?: number;
   }>;
   stages: SuggestedStage[];
   responsibilities: string[];
@@ -234,11 +293,11 @@ const INDUSTRY_GUIDES: IndustryGuide[] = [
     patterns: [/跑腿/, /代[买购]/, /取送/, /帮取/, /同城配送/, /送文件/, /送花/],
     focusTags: ["取送双址核销", "物品贵重与易碎申报", "超时赔付约定", "交接拍照凭证"],
     guided: [
-      { key: "pickupAddress", question: "从哪里取件？", options: [], required: true },
-      { key: "deliveryAddress", question: "送到哪里？", options: [], required: true },
-      { key: "itemInfo", question: "是什么物品？贵重或易碎吗？", options: ["普通物品", "一般贵重", "易碎品"], required: true, widget: "chips" },
-      { key: "contactMethod", question: "取件联系谁、怎么交接？", options: ["当面交接", "放驿站/前台", "电话联系我"], required: true, widget: "chips" },
-      { key: "deadline", question: "希望多久送到？", options: ["1小时内", "半天内", "当天内"], required: false, widget: "time_slot" },
+      { key: "pickupAddress", question: "从哪里取件？", options: [], required: true, step: 3 },
+      { key: "deliveryAddress", question: "送到哪里？", options: [], required: true, step: 3 },
+      { key: "itemInfo", question: "是什么物品？贵重或易碎吗？", options: ["普通物品", "一般贵重", "易碎品"], required: true, widget: "chips", step: 2 },
+      { key: "contactMethod", question: "取件联系谁、怎么交接？", options: ["当面交接", "放驿站/前台", "电话联系我"], required: true, widget: "chips", step: 2 },
+      { key: "deadline", question: "希望多久送到？", options: ["1小时内", "半天内", "当天内"], required: false, widget: "time_slot", step: 3 },
     ],
     stages: [{ title: "取送交接", weightPct: 100, acceptance: "取件与送达双端核销拍照确认" }],
     responsibilities: ["跑腿员按约定时间取件并送达，交接时双端拍照核销", "贵重或易碎物品须提前申报，破损按申报约定处理"],
@@ -250,10 +309,11 @@ const INDUSTRY_GUIDES: IndustryGuide[] = [
     patterns: [/陪诊/, /护工/, /看护/, /照护/, /陪护/, /陪老人/],
     focusTags: ["到院离院打卡", "紧急联系人与安全边界", "资质经验与性别偏好", "全程留痕"],
     guided: [
-      { key: "patientInfo", question: "被照护人是什么情况？", options: [], required: true },
-      { key: "hospital", question: "去哪家医院或哪个地址？", options: [], required: true },
-      { key: "companionTime", question: "需要陪同的时段？", options: ["半天", "一天", "连续几天"], required: true, widget: "time_slot" },
-      { key: "preference", question: "对护工有什么偏好？", options: ["不限性别", "同性别优先", "有经验优先"], required: false, widget: "chips" },
+      { key: "careType", question: "是日常照护、病人陪护还是术后康复？", options: ["日常照护", "病人陪护", "术后康复护理"], required: true, widget: "chips", step: 1 },
+      { key: "patientInfo", question: "被照护人是什么情况？", options: [], required: true, step: 2 },
+      { key: "hospital", question: "去哪家医院或哪个地址？", options: [], required: true, step: 3 },
+      { key: "companionTime", question: "需要陪同的时段？", options: ["半天", "一天", "连续几天"], required: true, widget: "time_slot", step: 3 },
+      { key: "preference", question: "对护工有什么偏好？", options: ["不限性别", "同性别优先", "有经验优先"], required: false, widget: "chips", step: 2 },
     ],
     stages: [
       { title: "到院打卡陪诊", weightPct: 40, acceptance: "到院定位打卡 + 陪诊过程记录确认" },
@@ -268,10 +328,10 @@ const INDUSTRY_GUIDES: IndustryGuide[] = [
     patterns: [/装修/, /施工/, /水电改/, /刷墙/, /吊顶/, /铺砖/, /木工/, /电工/],
     focusTags: ["包工包料确认", "隐蔽工程验收", "闭水试验", "质保尾款", "高空高压资质"],
     guided: [
-      { key: "workArea", question: "施工部位和面积大概多大？", options: [], required: true },
-      { key: "materials", question: "包工包料还是只做人工？", options: ["包工包料", "自带材料只人工", "现场商量"], required: true, widget: "chips" },
-      { key: "highRiskWork", question: "是否涉及高压电工或高空作业？", options: ["不涉及", "涉及高压电工", "涉及高空作业"], required: true, widget: "chips" },
-      { key: "warranty", question: "期望工期和质保怎么约？", options: ["一周内完工", "质保1年", "质保2年以上"], required: false, widget: "time_slot" },
+      { key: "workArea", question: "施工部位和面积大概多大？", options: [], required: true, step: 2 },
+      { key: "materials", question: "包工包料还是只做人工？", options: ["包工包料", "自带材料只人工", "现场商量"], required: true, widget: "chips", step: 2 },
+      { key: "highRiskWork", question: "是否涉及高压电工或高空作业？", options: ["不涉及", "涉及高压电工", "涉及高空作业"], required: true, widget: "chips", step: 2 },
+      { key: "warranty", question: "期望工期和质保怎么约？", options: ["一周内完工", "质保1年", "质保2年以上"], required: false, widget: "time_slot", step: 5 },
     ],
     stages: [
       { title: "开工与隐蔽工程验收", weightPct: 40, acceptance: "隐蔽工程/水电完工拍照验收通过" },
@@ -287,10 +347,10 @@ const INDUSTRY_GUIDES: IndustryGuide[] = [
     patterns: [/按摩/, /推拿/, /理疗/, /肩颈/],
     focusTags: ["服务时长与项目", "身体禁忌声明", "资质与性别偏好", "隐私合规与SOS保障"],
     guided: [
-      { key: "serviceType", question: "想做哪个项目和时长？", options: ["肩颈调理45分钟", "全身推拿60分钟", "运动放松90分钟"], required: true },
-      { key: "contraindication", question: "有伤病或禁忌部位吗？", options: ["没有", "腰部不适", "颈部不适"], required: false },
-      { key: "therapistPref", question: "对技师有什么偏好？", options: ["不限", "女性技师优先", "男性技师优先"], required: false, widget: "chips" },
-      { key: "supplies", question: "耗材谁准备？", options: ["技师自带耗材", "自己准备"], required: false, widget: "toggle" },
+      { key: "serviceType", question: "想做哪个项目和时长？", options: ["肩颈调理45分钟", "全身推拿60分钟", "运动放松90分钟"], required: true, widget: "chips", step: 1 },
+      { key: "contraindication", question: "有伤病或禁忌部位吗？", options: ["没有", "腰部不适", "颈部不适"], required: false, step: 2 },
+      { key: "therapistPref", question: "对技师有什么偏好？", options: ["不限", "女性技师优先", "男性技师优先"], required: false, widget: "chips", step: 2 },
+      { key: "supplies", question: "耗材谁准备？", options: ["技师自带耗材", "自己准备"], required: false, widget: "toggle", step: 5 },
     ],
     stages: [{ title: "服务完成", weightPct: 100, acceptance: "服务结束确认 + 双边评价" }],
     responsibilities: ["技师持证上门并按约定项目与时长服务，自带约定耗材", "严格遵守隐私与身体边界，突发不适立即停止并协助联系家属"],
@@ -302,8 +362,8 @@ const INDUSTRY_GUIDES: IndustryGuide[] = [
     patterns: [/维修/, /空调/, /洗衣机/, /冰箱/, /热水器/, /故障/],
     focusTags: ["故障现象描述", "配件归属确认", "保内保外判定"],
     guided: [
-      { key: "fault", question: "是什么故障现象？", options: [], required: true },
-      { key: "parts", question: "配件谁负责？", options: ["师傅带配件", "对方购配件"], required: false, widget: "chips" },
+      { key: "fault", question: "是什么故障现象？", options: [], required: true, step: 1 },
+      { key: "parts", question: "配件谁负责？", options: ["师傅带配件", "对方购配件"], required: false, widget: "chips", step: 2 },
     ],
     stages: [{ title: "上门检测维修", weightPct: 100, acceptance: "维修完成试机确认" }],
     responsibilities: ["师傅上门检测后报价确认再维修", "更换配件的归属与质保按约定执行"],
@@ -315,8 +375,8 @@ const INDUSTRY_GUIDES: IndustryGuide[] = [
     patterns: [/保洁/, /家政/, /清洁/, /收纳/, /做饭/, /阿姨/],
     focusTags: ["到场保洁验收", "工具药剂自备", "贵重物品交代"],
     guided: [
-      { key: "scope", question: "保洁范围是哪里？", options: ["厨房深度保洁", "全屋保洁", "收纳整理"], required: true },
-      { key: "tools", question: "工具药剂谁准备？", options: ["自带工具", "对方提供"], required: false, widget: "toggle" },
+      { key: "scope", question: "保洁范围是哪里？", options: ["厨房深度保洁", "全屋保洁", "收纳整理"], required: true, widget: "chips", step: 1 },
+      { key: "tools", question: "工具药剂谁准备？", options: ["自带工具", "对方提供"], required: false, widget: "toggle", step: 5 },
     ],
     stages: [{ title: "上门并完工", weightPct: 100, acceptance: "完工拍照验收确认" }],
     responsibilities: ["按约定范围完成保洁并拍照留痕", "贵重物品提前交代，损坏按约定处理"],
@@ -330,8 +390,8 @@ const GENERIC_GUIDE: IndustryGuide = {
   patterns: [],
   focusTags: ["按约履约", "完工验收留痕"],
   guided: [
-    { key: "specialReq", question: "有什么特别要求？", options: [], required: false },
-    { key: "invoice", question: "需要开发票吗？", options: ["不需要", "需要发票"], required: false, widget: "toggle" },
+    { key: "specialReq", question: "还有没有其他特别要求或注意事项？", options: [], required: false, step: 5 },
+    { key: "invoice", question: "需要开发票吗？", options: ["不需要", "需要发票"], required: false, widget: "toggle", step: 5 },
   ],
   stages: [{ title: "服务完成", weightPct: 100, acceptance: "验收确认后放款" }],
   responsibilities: ["按约定内容与时间履约并留存交付凭证"],
@@ -442,14 +502,28 @@ export function extractGuidedValue(options: string[], corpus: string): string {
 /** 行业引导问题（含从已收集文本中抽到的值；LLM 版本优先时由 normalize 侧合并）。 */
 export function buildGuidedFields(draft: TalkDraft, guide: IndustryGuide): GuidedField[] {
   const corpus = `${draft.category} ${draft.note} ${draft.area} ${draft.time}`;
-  return guide.guided.map((g) => ({
+  const base = guide.guided.map((g) => ({
     key: g.key,
     question: g.question,
     options: [...g.options],
     required: g.required,
     value: extractGuidedValue(g.options, corpus),
     ...(g.widget ? { widget: g.widget } : {}),
+    ...(typeof g.step === "number" ? { step: g.step } : {}),
   }));
+  // 10 批 step5 收尾项：指南未自带特别要求题时统一附加（没有可直接跳过并发布）。
+  if (!base.some((g) => g.key === "specialReq")) {
+    base.push({
+      key: "specialReq",
+      question: "还有没有其他特别要求或注意事项？",
+      options: [],
+      required: false,
+      value: "",
+      widget: "text",
+      step: 5,
+    });
+  }
+  return base;
 }
 
 export function buildDomainProfile(draft: TalkDraft, guide: IndustryGuide): DomainProfile {
@@ -505,6 +579,7 @@ export function normalizeGuidedFields(raw: unknown): GuidedField[] | null {
     const question = typeof item.question === "string" ? item.question.trim().slice(0, 80) : "";
     if (!question) continue;
     const widget = normalizeGuidedWidget(item.widget ?? item.component);
+    const stepRaw = Number(item.step);
     out.push({
       key: typeof item.key === "string" && item.key.trim() ? item.key.trim().slice(0, 32) : `field_${i}`,
       question,
@@ -512,6 +587,7 @@ export function normalizeGuidedFields(raw: unknown): GuidedField[] | null {
       required: item.required === true,
       value: typeof item.value === "string" ? item.value.trim().slice(0, 60) : "",
       ...(widget ? { widget } : {}),
+      ...(Number.isInteger(stepRaw) && stepRaw >= 1 && stepRaw <= 5 ? { step: stepRaw } : {}),
     });
   }
   return out.length > 0 ? out : null;

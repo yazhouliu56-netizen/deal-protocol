@@ -15,6 +15,7 @@ import {
   emptyDraft,
   extractGuidedValue,
   hasComplexitySignals,
+  inferGuidedStep,
   mergeDraft,
   missingOf,
   nextQuestion,
@@ -144,7 +145,9 @@ export function assembleInterpret(
     : (guidedStatus ?? []).filter(
         (g) => !mergedGuided.some((x) => x.key === g.key || x.question === g.question),
       );
-  const guided0 = [...mergedGuided, ...retained].slice(0, 6);
+  const guided0 = [...mergedGuided, ...retained]
+    .slice(0, 6)
+    .map((g) => (typeof g.step === "number" ? g : { ...g, step: inferGuidedStep(g) }));
   // 9 批复杂度门禁：原生单期指南（跑腿/按摩/维修/保洁/通用）强制单期收口（大模型不得擅自拆期）；
   // 原生多期指南（看护/装修）或文本命中复杂信号才允许 LLM 分期，LLM 若只给单期则回 GUIDE 多期默认。
   const llmStages = normalizeSuggestedStages(extras.suggestedStages);
@@ -170,7 +173,7 @@ export function assembleInterpret(
   return {
     draft,
     missing,
-    question: nextQuestion(missing, guidedFields, lastAskedText),
+    question: nextQuestion(missing, guidedFields, lastAskedText, guide),
     source: patch ? "llm" : "rules",
     intentAction: isSwitch ? "switch_demand" : "continue",
     previousCategory: isSwitch ? switchInfo.previousCategory : null,

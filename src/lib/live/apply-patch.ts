@@ -99,9 +99,9 @@ export function mergeManualProtectedResult(input: {
     if (local?.value && (dirty.has(`guided:${g.key}`) || !g.value)) return { ...g, value: local.value };
     return g;
   });
-  // 9 批前端兜底保留：服务端新列表缺席但本地已确认的项按 key+文案追加回来（不蒸发）。
+  // 9 批前端兜底保留：服务端新列表缺席但本地已存在（已答或必填未答）的项按 key+文案追加回来（不蒸发），与服务端保留逻辑同口径。
   const retainedLocal = localGuided.filter(
-    (g) => g.value && !mapped.some((x) => x.key === g.key || x.question === g.question),
+    (g) => (g.value || g.required) && !mapped.some((x) => x.key === g.key || x.question === g.question),
   );
   const guidedFields = [...mapped, ...retainedLocal];
   const stages = dirty.has("stages") ? localStages : (server.suggestedStages ?? localStages);

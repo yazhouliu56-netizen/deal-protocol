@@ -24,6 +24,7 @@ export interface HallDemandOut {
   created_at: string;
   area: string | null;
   focus: ReturnType<typeof extractDomainFocus>;
+  allowProviderQuote: boolean;
 }
 
 function areaOf(categoryFields: unknown): string | null {
@@ -50,11 +51,14 @@ export const GET = withAuth(async () => {
   const pids = [...new Set(demands.map((d) => d.protocol_id).filter(Boolean))] as string[];
   const focusById: Record<string, ReturnType<typeof extractDomainFocus>> = {};
   const areaById: Record<string, string | null> = {};
+  const quoteById: Record<string, boolean> = {};
   if (pids.length > 0) {
     const { data: protos } = await svc.from("protocols").select("id, category_fields").in("id", pids);
     for (const p of (protos ?? []) as Array<{ id: string; category_fields: unknown }>) {
       focusById[p.id] = extractDomainFocus(p.category_fields);
       areaById[p.id] = areaOf(p.category_fields);
+      const bp = ((p.category_fields as Record<string, unknown> | null)?.bizParams ?? {}) as Record<string, unknown>;
+      quoteById[p.id] = bp.allowProviderQuote === true;
     }
   }
   const out: HallDemandOut[] = demands.map((d) => ({
@@ -70,6 +74,7 @@ export const GET = withAuth(async () => {
     created_at: String(d.created_at ?? ""),
     area: d.protocol_id ? (areaById[String(d.protocol_id)] ?? null) : null,
     focus: d.protocol_id ? (focusById[String(d.protocol_id)] ?? null) : null,
+    allowProviderQuote: d.protocol_id ? (quoteById[String(d.protocol_id)] ?? false) : false,
   }));
   return NextResponse.json({ demands: out });
 });
