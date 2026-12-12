@@ -17,6 +17,9 @@ import {
 } from "@/base/order/publish-draft";
 import { checkRateLimit, rateLimitResponse } from "@/lib/rate-limit";
 import { checkTextsCompliance, COMPLIANCE_MESSAGE } from "@/base/safe/content-compliance";
+import { consumeGuestInterpretQuota, GUEST_INTERPRET_MAX_TEXT } from "@/lib/guest-interpret-quota";
+import { createServerClient } from "@supabase/ssr";
+import { cookies } from "next/headers";
 
 configureLlmCompleteText(completeText);
 
@@ -87,9 +90,31 @@ async function visionFacts(photoDataUrl: string): Promise<string[]> {
   }
 }
 
+/** 可选鉴权：游客放行但走配额与零 vision 降级；登录态走原链路。会话解析失败按游客处理。 */
+async function resolveOptionalUser(): Promise<boolean> {
+  try {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+    const anon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    if (!url || !anon) return false;
+    const cookieStore = await cookies();
+    const supabase = createServerClient(url, anon, {
+      cookies: {
+        getAll: () => cookieStore.getAll(),
+        setAll: () => {},
+      },
+    });
+    const { data } = await supabase.auth.getUser();
+    return !!data.user;
+  } catch {
+    return false;
+  }
+}
+
 export async function POST(req: Request) {
   const lim = checkRateLimit(`publish:interpret:${clientIp(req)}`, RULE_INTERPRET);
   if (!lim.allowed) return rateLimitResponse(lim.resetAt);
+  const isAuthed = await resolveOptionalUser();
+  const isGuest = !isAuthed;
 
   let body: {
     text?: unknown;
@@ -104,12 +129,13 @@ export async function POST(req: Request) {
   } catch {
     return NextResponse.json({ error: "bad request" }, { status: 400 });
   }
-  const text = typeof body.text === "string" ? body.text.trim().slice(0, 800) : "";
+  const text = typeof body.text === "string" ? body.text.trim().slice(0, isGuest ? GUEST_INTERPRET_MAX_TEXT : 800) : "";
   const history = Array.isArray(body.history)
     ? body.history.filter((h): h is string => typeof h === "string").slice(-6)
     : [];
   const prev = normalizeDraft(body.draft ?? emptyDraft());
-  const photos = Array.isArray(body.photos)
+  // 游客严禁照片视觉识别（visionFacts 高耗）：传图参数直接丢弃，不触模型。
+  const photos = !isGuest && Array.isArray(body.photos)
     ? body.photos.filter(validPhoto).slice(0, INTERPRET_MAX_PHOTOS)
     : [];
   if (!text && photos.length === 0) {
@@ -139,6 +165,24 @@ export async function POST(req: Request) {
         { error: COMPLIANCE_MESSAGE, code: "COMPLIANCE_BLOCKED", tier: comp.tier, reasons: comp.reasons },
         { status: 400 },
       );
+    }
+  }
+
+  // 模块1 游客配额：按 IP 每 24h 最多 3 次真实 AI 调用；超额走本地规则应答，零 LLM 消耗。
+  let guestRemaining: number | undefined;
+  if (isGuest) {
+    const q = consumeGuestInterpretQuota(clientIp(req));
+    guestRemaining = q.remaining;
+    if (!q.allowed) {
+      const guidedStatus0 = normalizeGuidedFields(body.guidedFields);
+      const lastAssistant0 = [...history].reverse().find((h) => h.startsWith("AI："));
+      const local = assembleInterpret(prev, null, [], null, guidedStatus0, lastAssistant0 ? lastAssistant0.slice(3).trim() : null, null);
+      return NextResponse.json({
+        ...local,
+        photoFacts: [],
+        guestQuotaExceeded: true,
+        guestRemaining: 0,
+      });
     }
   }
 
@@ -175,5 +219,9 @@ export async function POST(req: Request) {
         }
       : null;
   const result = assembleInterpret(prev, patchPack.patch, facts, patchPack.json, guidedStatus, lastAskedText, switchInfo);
-  return NextResponse.json({ ...result, photoFacts: facts });
+  return NextResponse.json({
+    ...result,
+    photoFacts: facts,
+    ...(isGuest ? { guestQuotaExceeded: false, guestRemaining: guestRemaining ?? 0 } : {}),
+  });
 }

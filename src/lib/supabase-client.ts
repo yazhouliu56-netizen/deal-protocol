@@ -38,6 +38,18 @@ export function getServiceClient(): SupabaseClient {
   return serviceClient
 }
 
+/**
+ * 模块1 一次性隔离 service 客户端：signUp 等会灌入会话的操作必须用它，
+ * 绝不能用全局单例（会话污染会毒化其后所有 service 写入的身份）。
+ */
+export function createIsolatedServiceClient(): SupabaseClient {
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
+  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY!
+  return createClient(supabaseUrl, serviceRoleKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  })
+}
+
 // 测试用：注入 mock service client
 export function __setServiceClient(mock: SupabaseClient): void {
   serviceClient = mock

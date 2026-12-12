@@ -241,6 +241,23 @@ export default function AuthSheet() {
   const [password, setPassword] = useState("");
   const [emailBusy, setEmailBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  // 模块1 一站式：登录/注册双态 + 协议同意 + 忘记密码 + 注册引导态
+  const [mode, setMode] = useState<"login" | "register">("login");
+  const [agreed, setAgreedState] = useState(() => {
+    try { return window.localStorage.getItem("oto:agreed-terms") === "1"; } catch { return false; }
+  });
+  const setAgreed = (v: boolean) => {
+    setAgreedState(v);
+    try { window.localStorage.setItem("oto:agreed-terms", v ? "1" : "0"); } catch { /* 存储不可用则仅本次会话生效 */ }
+  };
+  const [forgotOpen, setForgotOpen] = useState(false);
+  const [resetEmail, setResetEmail] = useState("");
+  const [resetMsg, setResetMsg] = useState<string | null>(null);
+  const [regName, setRegName] = useState("");
+  const [regEmail, setRegEmail] = useState("");
+  const [regPassword, setRegPassword] = useState("");
+  const [regBusy, setRegBusy] = useState(false);
+  const [needsConfirm, setNeedsConfirm] = useState(false);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const { dragRef: gripDragRef } = useDragToDismiss({
@@ -340,13 +357,19 @@ export default function AuthSheet() {
       const data = (await res.json().catch(() => null)) as {
         success?: boolean;
         error?: string;
+        isNewUser?: boolean;
       } | null;
       if (!res.ok || !data?.success) {
         throw new Error(data?.error ?? "验证失败，请检查验证码");
       }
       const fresh = await refreshAuthAccount();
       if (fresh) setAccount(fresh);
-      toast(`✅ 已登录 · ${fresh?.nickname ?? phone}（真实身份）`, "success");
+      // 模块1 新人一步指引：短信建号首次登录给温柔欢迎（isNewUser 只在建号那次为 true）
+      if (data.isNewUser) {
+        toast("🎉 欢迎加入 OTO！可以先去体验发需求，或完善实名认证与技能档案。", "success");
+      } else {
+        toast(`✅ 已登录 · ${fresh?.nickname ?? phone}（真实身份）`, "success");
+      }
       if (!consumeAuthNextAndNavigate()) beginDismiss();
     } catch (err) {
       setFormError(err instanceof Error ? err.message : "验证失败");
@@ -378,6 +401,72 @@ export default function AuthSheet() {
       setFormError(err instanceof Error ? err.message : "登录失败");
     } finally {
       setEmailBusy(false);
+    }
+  }
+
+  /** 模块1 忘记密码：发重置邮件，链接落 /auth/reset-password 回调页设新密码。 */
+  async function handleForgot() {
+    const em = (resetEmail.trim() || email.trim());
+    setResetMsg(null);
+    if (!em) {
+      setResetMsg("请先填写邮箱");
+      return;
+    }
+    const supabase = getBrowserSupabase();
+    if (!supabase) {
+      setResetMsg("登录服务不可用，请稍后重试");
+      return;
+    }
+    const { error } = await supabase.auth.resetPasswordForEmail(em, {
+      redirectTo: `${window.location.origin}/auth/reset-password`,
+    });
+    if (error) {
+      setResetMsg(error.message.includes("rate") ? "发送太频繁，请稍后再试" : error.message);
+      return;
+    }
+    setResetMsg("重置邮件已发送，请查收邮箱并点击链接设置新密码。");
+  }
+
+  /** 模块1 新用户注册：接现成 POST /api/register；本地确认关闭直接签入，开启时给查收邮件引导态。 */
+  async function handleRegister() {
+    if (regBusy) return;
+    if (!agreed) {
+      setFormError("请先勾选并同意《平台服务协议与隐私政策》");
+      return;
+    }
+    setRegBusy(true);
+    setFormError(null);
+    setNeedsConfirm(false);
+    try {
+      const res = await fetch("/api/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: regName.trim(), email: regEmail.trim(), password: regPassword, role: "demander" }),
+      });
+      const data = (await res.json().catch(() => null)) as { error?: string; message?: string } | null;
+      if (res.status === 409) {
+        setFormError("该邮箱已注册，请切换到「登录」用密码登录，或点「忘记密码？」重置。");
+        return;
+      }
+      if (!res.ok) {
+        throw new Error(data?.message || "注册失败，请检查邮箱与密码后重试");
+      }
+      const supabase = getBrowserSupabase();
+      if (!supabase) throw new Error("登录服务不可用，请稍后重试");
+      const { error: signErr } = await supabase.auth.signInWithPassword({ email: regEmail.trim(), password: regPassword });
+      if (signErr) {
+        // 线上开启邮箱确认时：账号已建但需先验邮，给明确引导而非死胡同报错。
+        setNeedsConfirm(true);
+        return;
+      }
+      const fresh = await refreshAuthAccount();
+      if (fresh) setAccount(fresh);
+      toast(`🎉 欢迎加入 OTO，${regName.trim()}！可以先去发一条需求，或完善实名认证。`, "success");
+      if (!consumeAuthNextAndNavigate()) beginDismiss();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : "注册失败，请稍后重试");
+    } finally {
+      setRegBusy(false);
     }
   }
 
@@ -439,7 +528,33 @@ export default function AuthSheet() {
           </>
         ) : (
           <>
+            <div className="auth-tabs" role="tablist" aria-label="登录或注册切换">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === "login"}
+                data-action="tab-login"
+                data-testid="auth-tab-login"
+                className={`auth-tab ${mode === "login" ? "auth-tab-active" : ""}`}
+                onClick={() => { setMode("login"); setFormError(null); }}
+              >
+                登录
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === "register"}
+                data-action="tab-register"
+                data-testid="auth-tab-register"
+                className={`auth-tab ${mode === "register" ? "auth-tab-active" : ""}`}
+                onClick={() => { setMode("register"); setFormError(null); }}
+              >
+                新用户注册
+              </button>
+            </div>
             <div className="auth-body">
+            {mode === "login" ? (
+              <>
               {/* 邮箱+密码优先入口（3C：工作台/种子账号直登，不再被纯短信截胡） */}
               <div data-testid="tab-email">
                 <input
@@ -477,6 +592,40 @@ export default function AuthSheet() {
                 >
                   {emailBusy ? "登录中…" : "邮箱密码登录"}
                 </button>
+                <div className="mt-2 text-right">
+                  <button
+                    type="button"
+                    data-testid="forgot-password-toggle"
+                    className="text-xs font-bold text-[var(--color-duo-blue-ink)] underline"
+                    onClick={() => setForgotOpen((v) => !v)}
+                  >
+                    忘记密码？
+                  </button>
+                </div>
+                {forgotOpen && (
+                  <div className="mt-2" data-testid="forgot-box">
+                    <input
+                      className="auth-input"
+                      type="email"
+                      value={resetEmail}
+                      onChange={(e) => setResetEmail(e.target.value)}
+                      placeholder="输入注册邮箱，用于接收重置链接"
+                      aria-label="重置邮箱"
+                      data-testid="reset-email-input"
+                    />
+                    <button
+                      type="button"
+                      className="auth-primary"
+                      style={{ width: "100%", marginTop: 8 }}
+                      data-action="send-reset"
+                      data-testid="reset-send-btn"
+                      onClick={() => void handleForgot()}
+                    >
+                      发送重置邮件
+                    </button>
+                    {resetMsg && <p className="auth-hint" role="status">{resetMsg}</p>}
+                  </div>
+                )}
                 {process.env.NODE_ENV !== "production" && (
                   <div className="mt-3 flex flex-col gap-2">
                     <button
@@ -559,11 +708,24 @@ export default function AuthSheet() {
                     data-testid="sms-input"
                   />
                 )}
+                <label className="auth-hint" style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
+                  <input
+                    type="checkbox"
+                    data-testid="auth-agree"
+                    checked={agreed}
+                    onChange={(e) => setAgreed(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 shrink-0"
+                  />
+                  <span>
+                    我已阅读并同意
+                    <a href="/legal" target="_blank" rel="noreferrer" className="font-bold underline">《平台服务协议与隐私政策》</a>
+                  </span>
+                </label>
                 <button
                   type="button"
                   className="auth-primary"
                   style={{ width: "100%", marginTop: 12 }}
-                  disabled={!smsSent || smsCode.length !== 6 || verifying}
+                  disabled={!smsSent || smsCode.length !== 6 || verifying || !agreed}
                   data-action="phone-login"
                   onClick={handlePhoneLogin}
                 >
@@ -578,6 +740,80 @@ export default function AuthSheet() {
                   真实短信验证，登录态全站通用。未登录可继续游客浏览。
                 </p>
               </div>
+              </>
+            ) : (
+              <div data-testid="tab-register">
+                <input
+                  className="auth-input"
+                  type="text"
+                  autoComplete="name"
+                  value={regName}
+                  onChange={(e) => setRegName(e.target.value)}
+                  placeholder="昵称（展示在个人名片上）"
+                  aria-label="昵称"
+                  data-testid="register-name-input"
+                />
+                <input
+                  className="auth-input mt-2"
+                  type="email"
+                  autoComplete="email"
+                  value={regEmail}
+                  onChange={(e) => setRegEmail(e.target.value)}
+                  placeholder="邮箱（如 you@example.com）"
+                  aria-label="注册邮箱"
+                  data-testid="register-email-input"
+                />
+                <input
+                  className="auth-input mt-2"
+                  type="password"
+                  autoComplete="new-password"
+                  value={regPassword}
+                  onChange={(e) => setRegPassword(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && agreed && regName.trim() && regEmail.trim() && regPassword) void handleRegister();
+                  }}
+                  placeholder="设置登录密码"
+                  aria-label="注册密码"
+                  data-testid="register-password-input"
+                />
+                <label className="auth-hint" style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
+                  <input
+                    type="checkbox"
+                    data-testid="auth-agree"
+                    checked={agreed}
+                    onChange={(e) => setAgreed(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 shrink-0"
+                  />
+                  <span>
+                    我已阅读并同意
+                    <a href="/legal" target="_blank" rel="noreferrer" className="font-bold underline">《平台服务协议与隐私政策》</a>
+                    ，自愿注册账号。
+                  </span>
+                </label>
+                <button
+                  type="button"
+                  className="auth-primary"
+                  style={{ width: "100%", marginTop: 12 }}
+                  disabled={regBusy || !agreed || !regName.trim() || !regEmail.trim() || !regPassword}
+                  data-action="register"
+                  data-testid="register-submit"
+                  onClick={() => void handleRegister()}
+                >
+                  {regBusy ? "注册中…" : "注册并登录"}
+                </button>
+                {needsConfirm && (
+                  <p className="auth-hint" role="status" data-testid="register-confirm-hint">
+                    注册成功！验证邮件已发送到邮箱，请查收并点击链接完成确认，再用邮箱密码登录。
+                  </p>
+                )}
+                {formError && (
+                  <p className="auth-hint text-red-600" data-testid="auth-error">
+                    {formError}
+                  </p>
+                )}
+                <p className="auth-hint">注册即创建账号，登录后可直接发单体验；发布前需完成实名认证。</p>
+              </div>
+            )}
             </div>
           </>
         )}

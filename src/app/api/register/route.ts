@@ -1,5 +1,5 @@
-import { getServiceClient } from "@/lib/supabase-client";
 import { NextResponse } from "next/server";
+import { createIsolatedServiceClient } from "@/lib/supabase-client";
 
 export async function POST(request: Request) {
   try {
@@ -12,7 +12,10 @@ export async function POST(request: Request) {
       );
     }
 
-    const supabase = getServiceClient();
+    // 模块1 隔离：signUp 会把新用户会话灌进客户端，若用全局 service 单例会毒化其后所有
+    // service 写入（按新用户身份撞 RLS）。signUp 只用一次性客户端；provisioning 用独立新客户端。
+    const signUpClient = createIsolatedServiceClient();
+    const provisionClient = createIsolatedServiceClient();
 
     // role 白名单（users 表 CHECK 合法）：CUSTOMER/user/client 一律拒绝。
     const selectedRole = role === "provider" ? "provider" : role === "demander" ? "demander" : null;
@@ -24,7 +27,7 @@ export async function POST(request: Request) {
     }
 
     // Try standard Supabase Auth signUp first
-    const { data: authData, error: authError } = await supabase.auth.signUp({
+    const { data: authData, error: authError } = await signUpClient.auth.signUp({
       email,
       password,
       options: {
@@ -98,7 +101,7 @@ export async function POST(request: Request) {
     }
 
     // profiles 线上实测列：无 email/roles，role 取白名单值。
-    const { data: user, error: profileError } = await supabase
+    const { data: user, error: profileError } = await provisionClient
       .from('profiles')
       .insert({
         id: userId,
@@ -115,14 +118,17 @@ export async function POST(request: Request) {
     // 无手机号记 NULL（users.phone 已放空，见 20260906_users_phone_nullable）。
     // 否则邮箱号发单撞外键 500。短信号后续绑定时由 sms 回填覆盖 phone。
     {
-      const { error: userRowError } = await supabase
+      const { error: userRowError } = await provisionClient
         .from('users')
+        // users.phone 可空（20261213 部分唯一迁移）：无手机号落 NULL，短信绑定时回填覆盖。
         .upsert({ id: userId, phone: phone || null, role: selectedRole }, { onConflict: 'id', ignoreDuplicates: true });
       if (userRowError) throw userRowError;
     }
 
+    // 邮箱确认开启时 signUp 无 session（needs confirmation）；本地确认关闭则前端可直接签入。
+    const emailConfirmationRequired = !authData?.session;
     return NextResponse.json(
-      { message: "Registration successful", user },
+      { message: "Registration successful", user, emailConfirmationRequired },
       { status: 201 }
     );
   } catch (error) {

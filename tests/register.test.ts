@@ -13,18 +13,21 @@ const mockSignUp = vi.fn();
 const mockProfilesInsert = vi.fn();
 const mockUsersUpsert = vi.fn();
 
+const mockClient = () => ({
+  auth: {
+    signUp: (...args: unknown[]) => mockSignUp(...args),
+  },
+  from: (table: string) => {
+    if (table === "profiles") {
+      return { insert: (...args: unknown[]) => mockProfilesInsert(...args) };
+    }
+    return { upsert: (...args: unknown[]) => mockUsersUpsert(...args) };
+  },
+});
+
 vi.mock("@/lib/supabase-client", () => ({
-  getServiceClient: () => ({
-    auth: {
-      signUp: (...args: unknown[]) => mockSignUp(...args),
-    },
-    from: (table: string) => {
-      if (table === "profiles") {
-        return { insert: (...args: unknown[]) => mockProfilesInsert(...args) };
-      }
-      return { upsert: (...args: unknown[]) => mockUsersUpsert(...args) };
-    },
-  }),
+  getServiceClient: mockClient,
+  createIsolatedServiceClient: mockClient,
 }));
 
 const UNIT_PW = "unit-test-pw";

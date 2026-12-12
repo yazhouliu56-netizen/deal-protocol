@@ -23,6 +23,7 @@ vi.mock("@/lib/supabase-browser", () => ({
 }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn() }),
+  usePathname: () => "/",
 }));
 
 import WorkspaceShell from "./WorkspaceNav";
@@ -58,7 +59,7 @@ describe("WorkspaceShell SSR 首帧一致性", () => {
     expect(html).not.toContain("一键登录");
   });
 
-  it("客户端首帧与 SSR 同为占位；mounted 后切换正式登录卡（含开发快捷按钮）", async () => {
+  it("客户端首帧与 SSR 同为占位；mounted 后游客在首页见顶栏登录钮 + 子内容（模块1 拆墙）", async () => {
     const container = document.createElement("div");
     document.body.appendChild(container);
     const root = createRoot(container);
@@ -77,6 +78,8 @@ describe("WorkspaceShell SSR 首帧一致性", () => {
     });
     expect(container.textContent).toContain("通用 OTO 智能交易平台");
     expect(container.textContent).toContain("登录 / 注册");
+    // 模块1：游客在首页不再被登录墙吞掉 children（对话舱可体验）。
+    expect(container.textContent).toContain("child");
     expect(container.textContent).not.toContain("正在确认登录状态");
 
     // 5B：登录态顶栏含语音播报开关（mounted 后渲染，无水合风险）

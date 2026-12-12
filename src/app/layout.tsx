@@ -5,6 +5,7 @@ import Script from "next/script";
 import { UXProvider } from "@/components/providers/UXProvider";
 import ToastHost from "@/components/shared/ToastHost";
 import { NotificationProvider } from "@/components/providers/NotificationProvider";
+import AuthSheet from "@/components/shared/auth/AuthSheet";
 import "./globals.css";
 import { getSiteUrl } from "@/lib/site-url";
 
@@ -112,6 +113,8 @@ export default function RootLayout({
               <main className="flex-1">{children}</main>
               {/* P9-1 Toast 单轨：全路由唯一挂载（zustand store + Duo 样式） */}
               <ToastHost />
+              {/* 模块1：登录抽屉全局单挂载（此前仅考卷挂载、生产端 ?auth=open 无人应答） */}
+              <AuthSheet />
             </UXProvider>
             </NotificationProvider>
           <Script id="register-sw" strategy="afterInteractive">

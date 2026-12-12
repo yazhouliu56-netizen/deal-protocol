@@ -10,7 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useSession } from "@/components/SessionProvider";
 import { isAdminProfile } from "@/lib/role";
 import { useNotifications } from "@/components/providers/NotificationProvider";
@@ -50,6 +50,7 @@ const quickBtn =
 
 export default function WorkspaceShell({ children }: { children: ReactNode }) {
   const router = useRouter();
+  const pathname = usePathname();
   const { user, loading } = useSession();
   const [view, setView] = useState<WorkspaceView>("demander");
   const [profile, setProfile] = useState<ProfileBrief | null>(null);
@@ -154,10 +155,12 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
   };
 
   const goLogin = () => {
+    // 模块1：回跳目标用当前实际路径（含查询，如 /?view=provider），不再写死 /workspace。
+    const next = `${window.location.pathname}${window.location.search}`;
     try {
-      window.localStorage.setItem("oto:workspace-next", "/workspace");
+      window.localStorage.setItem("oto:workspace-next", next);
     } catch { /* ignore */ }
-    window.location.href = "/?auth=open";
+    window.location.href = `/?auth=open&next=${encodeURIComponent(next)}`;
   };
 
   const [quickError, setQuickError] = useState("");
@@ -191,6 +194,78 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
   }
 
   if (!user) {
+    // 模块1 拆墙：游客在首页 /（需求方）可完整体验对话舱；/?view=provider 与一切子路由仍登录守卫。
+    const isHome = pathname === "/";
+    const guestProviderAttempt = isHome && view === "provider";
+    const guestHeader = (
+      <header className="sticky top-0 z-40 border-b border-[var(--color-duo-swan)]/70 bg-white/75 shadow-[0_1px_16px_rgba(15,23,42,0.04)] backdrop-blur-xl">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-2 px-4 py-2.5">
+          <Link href="/" className="flex items-center gap-2 text-base font-bold text-[var(--color-duo-eel)]">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--color-duo-blue)] text-white">
+              <Scroll className="size-4" />
+            </span>
+            通用 OTO 智能交易平台
+          </Link>
+          <span className="hidden text-xs text-[var(--color-duo-wolf)] sm:inline">游客可先体验发单对话，发布时再登录</span>
+          <div className="ml-auto flex items-center gap-2">
+            <button
+              onClick={goLogin}
+              data-testid="guest-login-btn"
+              className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-green)] px-4 py-1.5 text-sm font-bold text-neutral-900 shadow-sm hover:brightness-105"
+            >
+              登录 / 注册
+            </button>
+          </div>
+        </div>
+        {process.env.NODE_ENV !== "production" && (
+          <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-2 px-4 pb-2">
+            <span className="text-[11px] text-[var(--color-duo-hare)]">本地开发快捷登录：</span>
+            <button
+              onClick={() => void quickLogin("demander.local@oto.test", "LocalTest123!")}
+              className="inline-flex min-h-[36px] items-center rounded-full border border-[var(--color-duo-blue)] bg-[var(--color-duo-blue-mist)] px-3 text-xs text-[var(--color-duo-blue-ink)]"
+            >
+              一键登录：测试用户 A（13000000001）
+            </button>
+            <button
+              onClick={() => void quickLogin("provider.local@oto.test", "LocalTest456!")}
+              className="inline-flex min-h-[36px] items-center rounded-full border border-[var(--color-duo-green)] bg-[var(--color-duo-polar)] px-3 text-xs text-[var(--color-duo-green-ink)]"
+            >
+              一键登录：测试用户 B（13000000002）
+            </button>
+            <button
+              data-action="quick-login-admin"
+              onClick={() => void quickLogin("admin.local@oto.test", "LocalAdmin123!")}
+              className="inline-flex min-h-[36px] items-center rounded-full border border-[var(--color-duo-blue)] bg-white px-3 text-xs text-[var(--color-duo-blue-ink)]"
+            >
+              🛡️ 一键登录：测试管理员（13000000003）
+            </button>
+            {quickError && <span className="text-xs text-red-600">{quickError}</span>}
+          </div>
+        )}
+      </header>
+    );
+    if (isHome && !guestProviderAttempt) {
+      return (
+        <>
+          {guestHeader}
+          <main className="mx-auto max-w-6xl px-4 py-6">{children}</main>
+        </>
+      );
+    }
+    if (guestProviderAttempt) {
+      return (
+        <>
+          {guestHeader}
+          <div className="mx-auto max-w-md px-4 py-20 text-center">
+            <h1 className="text-xl font-bold text-[var(--color-duo-eel)]">接单大厅需要先登录</h1>
+            <p className="mt-3 text-[var(--color-duo-wolf)]">登录后即可进入服务方大厅接单，刚才打开的页面会自动为你保留。</p>
+            <button onClick={goLogin} className="mt-6 inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-green)] shadow-sm px-6 py-2.5 font-medium text-neutral-900 hover:brightness-105">
+              登录 / 注册
+            </button>
+          </div>
+        </>
+      );
+    }
     return (
       <div className="mx-auto max-w-md px-4 py-20 text-center">
         <h1 className="text-xl font-bold text-[var(--color-duo-eel)]">通用 OTO 智能交易平台</h1>

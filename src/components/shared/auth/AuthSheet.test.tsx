@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mockGetSession = vi.fn();
 const mockSignOut = vi.fn();
 const mockSignInEmail = vi.fn();
+const mockResetPassword = vi.fn();
 
 vi.mock("@/lib/supabase-browser", () => ({
   getBrowserSupabase: () => ({
@@ -14,6 +15,7 @@ vi.mock("@/lib/supabase-browser", () => ({
       getSession: (...args: unknown[]) => mockGetSession(...args),
       signOut: (...args: unknown[]) => mockSignOut(...args),
       signInWithPassword: (...args: unknown[]) => mockSignInEmail(...args),
+      resetPasswordForEmail: (...args: unknown[]) => mockResetPassword(...args),
     },
   }),
 }));
@@ -51,6 +53,9 @@ beforeEach(() => {
   mockGetSession.mockReset();
   mockSignOut.mockReset();
   mockSignInEmail.mockReset();
+  mockResetPassword.mockReset();
+  mockResetPassword.mockResolvedValue({ error: null });
+  try { window.localStorage.removeItem("oto:agreed-terms"); } catch { /* jsdom 存储缺席则忽略 */ }
   mockGetSession.mockResolvedValue({ data: { session: null } });
   mockSignOut.mockResolvedValue({ error: null });
   mockSignInEmail.mockResolvedValue({ error: null });
@@ -90,6 +95,16 @@ function setInput(el: HTMLInputElement, value: string) {
 }
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** 模块1：协议同意勾选（未勾选时短信验证/注册提交禁用）；已勾选（本地持久化）则跳过。 */
+async function tickAgree(sheet: HTMLElement) {
+  const box = sheet.querySelector<HTMLInputElement>('[data-testid="auth-agree"]');
+  if (box && !box.checked) {
+    await act(async () => {
+      box.click();
+    });
+  }
+}
 
 describe("AuthSheet 真实短信单通道（Phase 2.2）", () => {
   it("未呼出：零渲染（不给前台任何侵入）", () => {
@@ -141,6 +156,7 @@ describe("AuthSheet 真实短信单通道（Phase 2.2）", () => {
       sheet.querySelector<HTMLButtonElement>('[data-action="send-sms"]')!.click();
     });
     setInput(sheet.querySelector<HTMLInputElement>('[data-testid="sms-input"]')!, "888888");
+    await tickAgree(sheet);
 
     mockGetSession.mockResolvedValue({ data: { session: SESSION_DEMANDER } });
     mockFetchOnce(() => ({ success: true }));
@@ -174,6 +190,7 @@ describe("AuthSheet 真实短信单通道（Phase 2.2）", () => {
       sheet.querySelector<HTMLButtonElement>('[data-action="send-sms"]')!.click();
     });
     setInput(sheet.querySelector<HTMLInputElement>('[data-testid="sms-input"]')!, "000000");
+    await tickAgree(sheet);
 
     (globalThis.fetch as unknown as ReturnType<typeof vi.fn>).mockImplementationOnce(async () => ({
       ok: false,
@@ -282,6 +299,51 @@ describe("AuthSheet 真实短信单通道（Phase 2.2）", () => {
     await clearAuthAccount();
     expect(mockSignOut).toHaveBeenCalled();
     expect(readAuthAccount()).toBeNull();
+  });
+});
+
+describe("AuthSheet 模块1 注册/忘记密码/协议同意", () => {
+  it("注册 Tab：未勾选协议时注册钮禁用；勾选并填齐后调 /api/register 并签入", async () => {
+    const { container, root } = mount(<AuthSheet />);
+    const sheet = await open(container);
+    await act(async () => {
+      sheet.querySelector<HTMLButtonElement>('[data-testid="auth-tab-register"]')!.click();
+    });
+    expect(sheet.querySelector('[data-testid="tab-register"]')).not.toBeNull();
+    setInput(sheet.querySelector<HTMLInputElement>('[data-testid="register-name-input"]')!, "小明");
+    setInput(sheet.querySelector<HTMLInputElement>('[data-testid="register-email-input"]')!, "new@x.test");
+    setInput(sheet.querySelector<HTMLInputElement>('[data-testid="register-password-input"]')!, "abc12345");
+    expect(sheet.querySelector<HTMLButtonElement>('[data-testid="register-submit"]')!.disabled).toBe(true);
+    await tickAgree(sheet);
+    expect(sheet.querySelector<HTMLButtonElement>('[data-testid="register-submit"]')!.disabled).toBe(false);
+
+    mockFetchOnce(() => ({ message: "Registration successful", emailConfirmationRequired: false }));
+    mockSignInEmail.mockResolvedValue({ error: null });
+    mockGetSession.mockResolvedValue({ data: { session: null } });
+    await act(async () => {
+      sheet.querySelector<HTMLButtonElement>('[data-testid="register-submit"]')!.click();
+    });
+    expect(mockSignInEmail).toHaveBeenCalledWith({ email: "new@x.test", password: "abc12345" });
+    unmount(root, container);
+  });
+
+  it("忘记密码：展开重置框并调用 resetPasswordForEmail（回调落 /auth/reset-password）", async () => {
+    const { container, root } = mount(<AuthSheet />);
+    const sheet = await open(container);
+    await act(async () => {
+      sheet.querySelector<HTMLButtonElement>('[data-testid="forgot-password-toggle"]')!.click();
+    });
+    expect(sheet.querySelector('[data-testid="forgot-box"]')).not.toBeNull();
+    setInput(sheet.querySelector<HTMLInputElement>('[data-testid="reset-email-input"]')!, "lost@x.test");
+    await act(async () => {
+      sheet.querySelector<HTMLButtonElement>('[data-testid="reset-send-btn"]')!.click();
+    });
+    expect(mockResetPassword).toHaveBeenCalledTimes(1);
+    const [em, opts] = mockResetPassword.mock.calls[0] as [string, { redirectTo?: string }];
+    expect(em).toBe("lost@x.test");
+    expect(opts.redirectTo).toContain("/auth/reset-password");
+    expect(sheet.textContent).toContain("重置邮件已发送");
+    unmount(root, container);
   });
 });
 

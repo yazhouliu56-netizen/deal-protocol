@@ -26,6 +26,7 @@ import { useVoiceConversation } from "@/adapters/ai/voice/useVoiceConversation";
 import { useGeminiLiveSession } from "@/lib/live/useGeminiLiveSession";
 import { applyLivePatchToCabinState, mergeManualProtectedResult, toInterpretResult } from "@/lib/live/apply-patch";
 import type { GuidedField } from "@/base/order/publish-draft";
+import { assembleInterpret } from "@/base/ai/publish-interpret";
 import ProtocolPreviewCard from "./ProtocolPreviewCard";
 import GuidedWidget from "./GuidedWidget";
 import LiveCallDock from "./LiveCallDock";
@@ -51,11 +52,29 @@ interface ChatMsg {
   text: string;
 }
 
-const EXAMPLES: Array<{ icon: string; label: string; sentence: string }> = [
-  { icon: "🚚", label: "同城急件跑腿", sentence: "明天下午帮我跑腿取一份文件送到国贸，文件比较贵重，预算40元" },
-  { icon: "🏥", label: "医院陪护看护", sentence: "明天下午陪我妈去协和复查，需要护工陪同，腿脚不便，预算300元" },
-  { icon: "🔧", label: "卫生间/厨房装修", sentence: "家里厨房水电改造加刷墙，十平米左右，需要包工包料，预算5000元" },
-  { icon: "💆", label: "90分钟上门按摩", sentence: "上门按摩做全身推拿90分钟，女性技师优先，预算150元" },
+const EXAMPLES: Array<{
+  icon: string;
+  label: string;
+  sentence: string;
+  /** 模块1 游客零成本冷启动：胶囊首轮本地预设草案（0 LLM Token）。 */
+  preset: { category: string; time: string; area: string; budgetYuan: number; note: string };
+}> = [
+  {
+    icon: "🚚", label: "同城急件跑腿", sentence: "明天下午帮我跑腿取一份文件送到国贸，文件比较贵重，预算40元",
+    preset: { category: "跑腿代办", time: "明天下午", area: "国贸", budgetYuan: 40, note: "明天下午帮我跑腿取一份文件送到国贸，文件比较贵重，预算40元" },
+  },
+  {
+    icon: "🏥", label: "医院陪护看护", sentence: "明天下午陪我妈去协和复查，需要护工陪同，腿脚不便，预算300元",
+    preset: { category: "陪护看护", time: "明天下午", area: "协和医院", budgetYuan: 300, note: "明天下午陪我妈去协和复查，需要护工陪同，腿脚不便，预算300元" },
+  },
+  {
+    icon: "🔧", label: "卫生间/厨房装修", sentence: "家里厨房水电改造加刷墙，十平米左右，需要包工包料，预算5000元",
+    preset: { category: "装修施工", time: "", area: "", budgetYuan: 5000, note: "家里厨房水电改造加刷墙，十平米左右，需要包工包料，预算5000元" },
+  },
+  {
+    icon: "💆", label: "90分钟上门按摩", sentence: "上门按摩做全身推拿90分钟，女性技师优先，预算150元",
+    preset: { category: "上门按摩", time: "", area: "", budgetYuan: 150, note: "上门按摩做全身推拿90分钟，女性技师优先，预算150元" },
+  },
 ];
 
 const FIELD_LABELS: Record<DraftField, string> = {
@@ -345,6 +364,44 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
     appendMsg("assistant", "通话结束，右侧草案已保留完整——可以继续打字补充，也可以直接确认发布匹配。");
   }, [appendMsg, live]);
 
+  /** 模块1 游客胶囊冷启动：本地纯装配预设草案，0 LLM Token；草案照常经 sessionStorage 保留待登录续接。 */
+  const sendGuestPreset = useCallback(
+    (ex: (typeof EXAMPLES)[number]) => {
+      if (busyRef.current) return;
+      appendMsg("user", ex.sentence);
+      const prev = draftRef.current;
+      const isSwitch = !!prev.category;
+      const assembled = assembleInterpret(
+        prev,
+        ex.preset,
+        [],
+        null,
+        [...(resultRef.current?.guidedFields ?? []), ...liveWidgetsRef.current],
+        null,
+        isSwitch ? { previousCategory: prev.category, newCategoryLabel: ex.preset.category, rawText: ex.sentence } : null,
+      );
+      if (isSwitch) {
+        manualDirtyRef.current.clear();
+        setRespBaseline(null);
+        setLiveWidgets([]);
+        setNeedsPhotoState(false);
+        setCameraSuggest(null);
+      }
+      setDraft(assembled.draft);
+      setResult(assembled as unknown as InterpretResult);
+      if (assembled.suggestedStages && assembled.suggestedStages.length > 0) setStages(assembled.suggestedStages);
+      setPreviewVersion((v) => v + 1);
+      const q =
+        assembled.question ??
+        `已按「${ex.label}」示例为你整理好草案（游客本地示例，不消耗 AI）。登录后草案会保留，可继续完善并发布。`;
+      appendMsg(
+        "assistant",
+        isSwitch ? `好的，已为您切换为「${assembled.draft.category || ex.preset.category}」。${q}` : q,
+      );
+    },
+    [appendMsg],
+  );
+
   const send = useCallback(
     async (rawText: string, withPhotos?: string[], opts?: { forceSwitch?: boolean }) => {
       const text = rawText.trim();
@@ -435,6 +492,13 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
           if (readVoiceBroadcastPref()) {
             void voice.speakText(assistantText);
           }
+        }
+        // 模块1 游客配额耗尽：服务端已降级本地规则应答，温柔引导登录续接（草案不丢）。
+        if ((j as unknown as { guestQuotaExceeded?: boolean }).guestQuotaExceeded) {
+          appendMsg(
+            "assistant",
+            "游客免费 AI 体验次数已用完（每天 3 次）。登录后草案会完整保留，可继续完善并正式发布。",
+          );
         }
       } catch {
         appendMsg("assistant", "网络好像断了一下，请再试一次。");
@@ -779,6 +843,12 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
   }, []);
 
   const handleConfirmPublish = useCallback(async () => {
+    // 模块1 游客发布前置：未登录先弹登录（草案经 sessionStorage 保留，登录回来可续发）。
+    if (!isAuthed) {
+      appendMsg("assistant", "登录后即可正式发布并匹配服务方，当前草案已为你保留，登录完成后回来继续即可。");
+      onRequestLogin?.();
+      return;
+    }
     // 12 批三级合规双保险：发布前再验——仅 🔴违法红线绝不发请求（🟠偏好放行，卡上有温和提醒）。
     {
       const comp = checkTextsCompliance(
@@ -858,7 +928,7 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
       publishingRef.current = false;
       setPublishing(false);
     }
-  }, [allowProviderQuote, displayGuided, draft, knownAmmoIdFor, onPublish, photoFacts, result, stagedEnabled, stages]);
+  }, [allowProviderQuote, appendMsg, displayGuided, draft, isAuthed, knownAmmoIdFor, onPublish, onRequestLogin, photoFacts, result, stagedEnabled, stages]);
 
   return (
     <div className="grid items-start gap-4 lg:grid-cols-[3fr_2fr]">
@@ -876,7 +946,14 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
         {/* 6 批 C 位：拍照识物发单（差异化入口，点击直达相册/相机） */}
         <button
           type="button"
-          onClick={() => fileRef.current?.click()}
+          onClick={() => {
+            if (!isAuthed) {
+              appendMsg("assistant", "登录后即可传图识别现场并估量需求，当前草案已保留，登录完成后回来继续即可。");
+              onRequestLogin?.();
+              return;
+            }
+            fileRef.current?.click();
+          }}
           className="mb-3 flex w-full items-center gap-3 rounded-3xl border border-[var(--color-duo-blue)]/40 bg-gradient-to-r from-[var(--color-duo-blue-mist)] to-white px-4 py-3 text-left shadow-sm transition hover:brightness-105"
           data-testid="photo-publish-entry"
         >
@@ -895,9 +972,14 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
               key={ex.label}
               type="button"
               disabled={busy}
-              onClick={() =>
-                void send(ex.sentence, undefined, { forceSwitch: !!draftRef.current.category })
-              }
+              onClick={() => {
+                // 模块1：游客点情境胶囊走本地预设冷启动（0 Token），登录用户走真实解读链。
+                if (!isAuthed) {
+                  sendGuestPreset(ex);
+                  return;
+                }
+                void send(ex.sentence, undefined, { forceSwitch: !!draftRef.current.category });
+              }}
               className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[var(--color-duo-swan)] bg-white px-3.5 py-1.5 text-sm text-[var(--color-duo-eel)] shadow-sm transition hover:border-[var(--color-duo-blue)] hover:bg-[var(--color-duo-blue-mist)] disabled:opacity-50"
             >
               <span aria-hidden>{ex.icon}</span>
@@ -1121,7 +1203,14 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
             type="button"
             aria-label="拍照或传图补充需求"
             title="拍现场照发单"
-            onClick={() => fileRef.current?.click()}
+            onClick={() => {
+              if (!isAuthed) {
+                appendMsg("assistant", "登录后即可传图识别现场，当前草案已保留，登录完成后回来继续即可。");
+                onRequestLogin?.();
+                return;
+              }
+              fileRef.current?.click();
+            }}
             className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-lg hover:bg-[var(--color-duo-polar)]"
           >
             📷
@@ -1232,7 +1321,12 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
           {!publishMsg.ok && publishMsg.code === "VERIFICATION_REQUIRED" && (
             <>
               {" "}
-              <Link href="/verification" className="font-medium underline">
+              <Link
+                href={`/verification?next=${encodeURIComponent(
+                  typeof window !== "undefined" ? `${window.location.pathname}${window.location.search}` : "/",
+                )}`}
+                className="font-medium underline"
+              >
                 去完成实名认证 →
               </Link>
             </>
