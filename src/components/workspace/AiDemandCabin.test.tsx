@@ -176,7 +176,13 @@ describe("AiDemandCabin 对话舱", () => {
       await wait(30);
     });
     expect(c.textContent).toContain("已确认：易碎品");
-    // 8A：阶段标题是可编辑输入框（值在 input.value 而非 textContent）
+    // 9 批：分期默认关闭时只显示整单摘要；拨开【分期验收付款】才展开阶段编辑器（标题为输入框值）
+    expect(c.textContent).toContain("整单完工一次验收放款");
+    const stagedToggle = [...c.querySelectorAll("button")].find((b) => b.getAttribute("data-testid") === "staged-toggle")!;
+    await act(async () => {
+      stagedToggle.click();
+      await wait(30);
+    });
     expect((c.querySelector("input[aria-label='阶段1名称']") as HTMLInputElement | null)?.value).toBe("取送交接");
 
     // 确认发布 → 桥组装 + onPublish 收到真实体

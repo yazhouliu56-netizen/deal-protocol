@@ -36,6 +36,11 @@ export interface ProtocolPreviewCardProps {
   onPreviewChange?: (next: LiveProtocolPreview) => void;
   needsComparisonPhoto?: boolean;
   onToggleComparisonPhoto?: (v: boolean) => void;
+  /** 9 批：分期验收开关（缺省由 stages 长度推导：>1 期视为开启）。 */
+  stagedEnabled?: boolean;
+  onToggleStaged?: (v: boolean) => void;
+  /** AI 基于品类/复杂度推荐分期（开关旁徽章）。 */
+  aiRecommendedStaged?: boolean;
 }
 
 const chipCls =
@@ -148,6 +153,9 @@ export default function ProtocolPreviewCard({
   onPreviewChange,
   needsComparisonPhoto,
   onToggleComparisonPhoto,
+  stagedEnabled,
+  onToggleStaged,
+  aiRecommendedStaged,
 }: ProtocolPreviewCardProps) {
   const [showFull, setShowFull] = useState(false);
   const [pulse, setPulse] = useState<DeltaBlock | null>(null);
@@ -160,6 +168,7 @@ export default function ProtocolPreviewCard({
   const facts = (photoFacts ?? []).filter(Boolean);
   const needPhoto =
     needsComparisonPhoto ?? (facts.length > 0 || stages.some((s) => s.acceptance.includes("对比照片")));
+  const staged = stagedEnabled ?? stages.length > 1;
 
   const setStage = (idx: number, patch: Partial<SuggestedStage>) =>
     onStagesChange(stages.map((s, i) => (i === idx ? { ...s, ...patch } : s)));
@@ -383,7 +392,36 @@ export default function ProtocolPreviewCard({
             <p className="mt-0.5 text-xs text-[var(--color-duo-wolf)]">
               平台全款担保 · 验收后逐期放款（金额按占比自动折算）
             </p>
-            {stages.length > 0 ? (
+            {onToggleStaged && (
+              <button
+                type="button"
+                role="switch"
+                aria-checked={staged}
+                aria-label="分期验收付款"
+                onClick={() => onToggleStaged(!staged)}
+                className="mt-2 flex min-h-[44px] w-full items-center justify-between rounded-2xl border border-[var(--color-duo-swan)] bg-white px-3 text-sm text-[var(--color-duo-eel)] shadow-sm"
+                data-testid="staged-toggle"
+              >
+                <span>
+                  分期验收付款
+                  {aiRecommendedStaged && (
+                    <span className="ml-2 rounded-full bg-[var(--color-duo-blue-mist)] px-2 py-0.5 text-[11px] font-medium text-[var(--color-duo-blue-ink)]">
+                      AI 建议分期
+                    </span>
+                  )}
+                </span>
+                <span className={`font-bold ${staged ? "text-[var(--color-duo-green-ink)]" : "text-[var(--color-duo-hare)]"}`}>
+                  {staged ? "已开启 ●" : "已关闭 ○"}
+                </span>
+              </button>
+            )}
+            {!staged ? (
+              <p className="mt-2 rounded-2xl bg-[var(--color-duo-polar)] px-3 py-2.5 text-sm leading-6 text-[var(--color-duo-wolf)]" data-testid="single-stage-summary">
+                整单完工一次验收放款 ¥{draft.budgetYuan > 0 ? draft.budgetYuan : "—"}（服务方按「到达现场 →
+                开始服务 → 结束离开」完成后，由您确认一次放款 100%）
+                {stages[0]?.acceptance ? ` · 验收凭证：${stages[0].acceptance}` : ""}
+              </p>
+            ) : stages.length > 0 ? (
               <div className="mt-2 space-y-2">
                 {stages.map((s, i) => (
                   <div key={i} className="rounded-2xl border border-[var(--color-duo-polar)] p-2" data-testid="stage-row">

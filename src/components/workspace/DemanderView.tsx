@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useSession } from "@/components/SessionProvider";
@@ -184,7 +184,12 @@ export default function DemanderView() {
 
   const weightSum = stages.reduce((s, x) => s + (Number(x.weightPct) || 0), 0);
 
+  // 9 批防重同步锁（传统表 + 对话舱两条发布路径共用同一把锁语义）。
+  const publishLockRef = useRef(false);
+
   const submitDemand = async () => {
+    if (publishLockRef.current) return;
+    publishLockRef.current = true;
     setFeedback("");
     setNeedVerif(false);
     const errs: { title?: string; budget?: string; stages?: string } = {};
@@ -195,6 +200,7 @@ export default function DemanderView() {
     }
     setFieldErrs(errs);
     if (Object.keys(errs).length > 0) {
+      publishLockRef.current = false;
       document.getElementById(errs.title ? "ws-title" : "ws-budget")?.focus();
       return;
     }
@@ -227,12 +233,17 @@ export default function DemanderView() {
     } catch {
       setFeedback("发布请求失败，请检查网络后重试。");
     } finally {
+      publishLockRef.current = false;
       setSubmitting(false);
     }
   };
 
   // 5B 对话舱发射：桥已组装请求体，这里只负责真实 POST 与结果回收（含实名门禁透传）。
   const publishFromCabin = async (body: Record<string, unknown>): Promise<CabinPublishResult> => {
+    if (publishLockRef.current) {
+      return { ok: false, message: "正在发布中，请稍候片刻（已防止重复提交）。" };
+    }
+    publishLockRef.current = true;
     setNeedVerif(false);
     try {
       const res = await fetch("/api/demands", {
@@ -249,6 +260,8 @@ export default function DemanderView() {
       return { ok: true, message: "发布成功！系统已开始为你匹配服务方，匹配到人后会第一时间通知对方。" };
     } catch {
       return { ok: false, message: "发布请求失败，请检查网络后重试。" };
+    } finally {
+      publishLockRef.current = false;
     }
   };
 

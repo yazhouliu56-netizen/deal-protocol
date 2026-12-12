@@ -119,6 +119,12 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
     liveWidgetsRef.current = liveWidgets;
   }, [liveWidgets]);
   const [needsPhotoState, setNeedsPhotoState] = useState(false);
+  // 9 批：分期开关（null=跟随服务端推荐），发布同步锁与幂等键，发布成功状态卡。
+  const [stagedState, setStagedState] = useState<boolean | null>(null);
+  const [showPublishedCard, setShowPublishedCard] = useState(false);
+  const publishingRef = useRef(false);
+  const publishReqIdRef = useRef<string | null>(null);
+  const prevStagesRef = useRef<SuggestedStage[]>([]);
   const chatInputRef = useRef<HTMLInputElement>(null);
 
   // 8A 会话暂存：切换视角/刷新不清空未发布对话与草案（mounted 后恢复，水合安全）。
@@ -138,6 +144,7 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
             photoFacts?: string[];
             needsPhotoState?: boolean;
             manualDirty?: string[];
+            stagedState?: boolean;
           };
           if (Array.isArray(saved.messages) && saved.messages.length > 0) setMessages(saved.messages.slice(-12));
           if (saved.draft) setDraft(saved.draft);
@@ -149,6 +156,7 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
           if (Array.isArray(saved.manualDirty)) {
             manualDirtyRef.current = new Set(saved.manualDirty.filter((x): x is string => typeof x === "string"));
           }
+          if (typeof saved.stagedState === "boolean") setStagedState(saved.stagedState);
         }
       } catch {
         /* 暂存不可用则从零开始 */
@@ -170,12 +178,13 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
           photoFacts,
           needsPhotoState,
           manualDirty: [...manualDirtyRef.current],
+          stagedState,
         }),
       );
     } catch {
       /* 配额超限静默降级不持久化 */
     }
-  }, [messages, draft, result, stages, liveWidgets, photoFacts, needsPhotoState]);
+  }, [messages, draft, result, stages, liveWidgets, photoFacts, needsPhotoState, stagedState]);
   const draftRef = useRef(draft);
   const resultRef = useRef(result);
   const stagesRef = useRef<SuggestedStage[]>([]);
@@ -301,6 +310,10 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
     setPhotos([]);
     setPhotoFacts([]);
     setNeedsPhotoState(false);
+    setStagedState(null);
+    setShowPublishedCard(false);
+    publishReqIdRef.current = null;
+    prevStagesRef.current = [];
     setCameraSuggest(null);
     setLiveError(null);
     setLiveLastLine(null);
@@ -579,21 +592,74 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
     [appendMsg],
   );
 
+  // 9 批分期开关：关=整单一次交付（发布时合成单期）；开=展开多期编辑（关时暂存原多期备恢复）。
+  const stagedEnabled = stagedState ?? stages.length > 1;
+  const toggleStaged = useCallback(
+    (v: boolean) => {
+      setStagedState(v);
+      manualDirtyRef.current.add("stages");
+      if (!v) {
+        prevStagesRef.current = stagesRef.current;
+        setStages([
+          {
+            title: "整单一次交付",
+            weightPct: 100,
+            acceptance: stagesRef.current[0]?.acceptance ?? "整体完工确认",
+          },
+        ]);
+      } else if (stagesRef.current.length <= 1) {
+        const cur = stagesRef.current[0];
+        setStages(
+          prevStagesRef.current.length > 1
+            ? prevStagesRef.current
+            : [
+                { title: cur?.title ?? "第一阶段", weightPct: 40, acceptance: cur?.acceptance ?? "阶段成果确认" },
+                { title: "完工验收", weightPct: 60, acceptance: "整体完工确认" },
+              ],
+        );
+      }
+    },
+    [],
+  );
+
+  // 9 批跳过本项：记为「不需要」出队（必填门禁视为已处理；服务端保留逻辑只留未答项）。
+  const skipGuided = useCallback((field: GuidedField) => {
+    manualDirtyRef.current.add(`guided:${field.key}`);
+    setResult((prev) =>
+      prev
+        ? { ...prev, guidedFields: (prev.guidedFields ?? []).map((g) => (g.key === field.key ? { ...g, value: "不需要" } : g)) }
+        : prev,
+    );
+    setLiveWidgets((prev) => prev.map((g) => (g.key === field.key ? { ...g, value: "不需要" } : g)));
+  }, []);
+
   const handleConfirmPublish = useCallback(async () => {
-    if (publishing) return;
+    // 9 批防重同步锁：ref 同步置位（不依赖渲染时序），慢网双击零窗口。
+    if (publishingRef.current) return;
+    publishingRef.current = true;
     setPublishing(true);
     setPublishMsg(null);
     try {
+      if (!publishReqIdRef.current) {
+        publishReqIdRef.current =
+          typeof crypto !== "undefined" && "randomUUID" in crypto
+            ? crypto.randomUUID()
+            : `req-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      }
+      const publishStages = stagedEnabled
+        ? stages
+        : [{ title: "整单一次交付", weightPct: 100, acceptance: stages[0]?.acceptance ?? "整体完工确认" }];
       const body = await buildDemandBodyFromDraft(
         draft,
         {
           extras: {
             domainProfile: result?.domainProfile ?? null,
             guidedFields: displayGuided,
-            suggestedStages: stages,
+            suggestedStages: publishStages,
             photoFacts,
           },
           ammoId: knownAmmoIdFor?.(draft.category) ?? null,
+          clientRequestId: publishReqIdRef.current,
         },
         {
           findByCategory: async (category) => knownAmmoIdFor?.(category) ?? null,
@@ -601,13 +667,33 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
       );
       const r = await onPublish(body);
       setPublishMsg(r);
-      if (r.ok) appendMsg("assistant", r.message ?? "发布成功，系统已开始为你匹配服务方。");
+      if (r.ok) {
+        // 9 批成功即清草稿：清空草案与暂存，只留成功状态卡，避免原样草案诱发重复发布。
+        manualDirtyRef.current.clear();
+        publishReqIdRef.current = null;
+        setDraft(emptyDraft());
+        setResult(null);
+        setStages([]);
+        setLiveWidgets([]);
+        setPhotoFacts([]);
+        setNeedsPhotoState(false);
+        setStagedState(null);
+        prevStagesRef.current = [];
+        setMessages([{ role: "assistant", text: "✅ 已成功发布！可去下方订单列表查看，或点此【发新需求】。" }]);
+        setShowPublishedCard(true);
+        try {
+          window.sessionStorage.removeItem("oto:cabin:v1");
+        } catch {
+          /* ignore */
+        }
+      }
     } catch {
       setPublishMsg({ ok: false, message: "发布失败，请检查网络后重试。" });
     } finally {
+      publishingRef.current = false;
       setPublishing(false);
     }
-  }, [appendMsg, displayGuided, draft, knownAmmoIdFor, onPublish, photoFacts, publishing, result, stages]);
+  }, [displayGuided, draft, knownAmmoIdFor, onPublish, photoFacts, result, stagedEnabled, stages]);
 
   return (
     <div className="grid items-start gap-4 lg:grid-cols-[3fr_2fr]">
@@ -698,6 +784,15 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
                     onAnswer={(t) => answerGuided(f, t)}
                     onVoiceAnswer={voiceAnswerGuided}
                   />
+                  {!f.value && (
+                    <button
+                      type="button"
+                      onClick={() => skipGuided(f)}
+                      className="mt-1 inline-flex min-h-[44px] items-center rounded-full px-3 text-xs text-[var(--color-duo-hare)] underline hover:text-[var(--color-duo-blue-ink)]"
+                    >
+                      跳过此项（不需要）
+                    </button>
+                  )}
                   {f.value && (
                     <button
                       type="button"
@@ -874,8 +969,38 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
           onPreviewChange={handlePreviewChange}
           needsComparisonPhoto={needPhotoDerived}
           onToggleComparisonPhoto={toggleComparisonPhoto}
+          stagedEnabled={stagedEnabled}
+          onToggleStaged={toggleStaged}
+          aiRecommendedStaged={stages.length > 1}
         />
       </div>
+
+      {showPublishedCard && (
+        <div
+          className="duo-rise rounded-3xl bg-[var(--color-duo-blue-mist)] px-4 py-4 text-sm leading-6 text-[var(--color-duo-blue-ink)] lg:col-span-2"
+          data-testid="published-card"
+          role="status"
+        >
+          <p className="font-bold">✅ 已成功发布！</p>
+          <p className="mt-1">可去下方订单列表查看，或直接开始下一单。</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" })}
+              className="inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-blue)] bg-white px-4 text-sm font-medium text-[var(--color-duo-blue-ink)] shadow-sm"
+            >
+              查看下方订单列表
+            </button>
+            <button
+              type="button"
+              onClick={resetCabin}
+              className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-green)] px-4 text-sm font-bold text-neutral-900 shadow-sm"
+            >
+              发新需求
+            </button>
+          </div>
+        </div>
+      )}
 
       {publishMsg && (
         <div

@@ -94,11 +94,16 @@ export function mergeManualProtectedResult(input: {
   if (dirty.has("budgetYuan")) draft.budgetYuan = localDraft.budgetYuan;
   if (dirty.has("note")) draft.note = localDraft.note;
   const localByKey = new Map(localGuided.map((g) => [g.key, g] as const));
-  const guidedFields = (server.guidedFields ?? []).map((g) => {
+  const mapped = (server.guidedFields ?? []).map((g) => {
     const local = localByKey.get(g.key);
     if (local?.value && (dirty.has(`guided:${g.key}`) || !g.value)) return { ...g, value: local.value };
     return g;
   });
+  // 9 批前端兜底保留：服务端新列表缺席但本地已确认的项按 key+文案追加回来（不蒸发）。
+  const retainedLocal = localGuided.filter(
+    (g) => g.value && !mapped.some((x) => x.key === g.key || x.question === g.question),
+  );
+  const guidedFields = [...mapped, ...retainedLocal];
   const stages = dirty.has("stages") ? localStages : (server.suggestedStages ?? localStages);
   return { ...server, draft, guidedFields, suggestedStages: stages };
 }
