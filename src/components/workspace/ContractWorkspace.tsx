@@ -23,6 +23,7 @@ import { buildRefundGroups } from "@/lib/contract/refund-display";
 import { checkTextsCompliance, COMPLIANCE_MESSAGE } from "@/base/safe/content-compliance";
 import type { NegotiatePatchDelta } from "@/base/live/tools";
 import LiveCallDock from "./LiveCallDock";
+import DisputeCenter from "./DisputeCenter";
 import { ContractSkeleton } from "./Skeletons";
 
 interface ContractRow {
@@ -33,6 +34,8 @@ interface ContractRow {
   protocol_id: string | null;
   ammo_id: string | null;
   fund_status: string | null;
+  service_stage?: number | null;
+  dispute_status?: string | null;
   negotiation_status: string | null;
   negotiation_round: number | null;
   terms_diff: Array<{ field: string; label: string; before: unknown; after: unknown; changeType: string }> | null;
@@ -1440,6 +1443,16 @@ export default function ContractWorkspace() {
             </div>
           </div>
         </section>
+      )}
+
+      {isParty && (
+        <DisputeCenter
+          key={`${contractId}:${String(contract?.dispute_status ?? "")}`}
+          contractId={contractId}
+          amountYuan={Number(contract?.amount ?? 0)}
+          stageLabel={["尚未开始", "已接单", "已出发", "已到达现场", "服务进行中", "已完成"][Math.max(0, Math.min(5, contract?.service_stage ?? 0))]}
+          onChanged={() => void loadAll()}
+        />
       )}
 
       {isParty && (fund === "COMPLETED" || fund === "SATISFACTION_HELD") && (

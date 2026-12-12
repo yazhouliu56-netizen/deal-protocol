@@ -16,8 +16,34 @@ export const POST = withAuth(async (req, user) => {
     return NextResponse.json({ error: "Forbidden: Admin access required" }, { status: 403 })
   }
 
-  const { orderId, action } = await req.json()
-  if (!orderId || !["refund", "force_settle"].includes(action)) {
+  const body = await req.json()
+  const { orderId, action, disputeId, refundPct } = body as {
+    orderId?: string; action?: string; disputeId?: string; refundPct?: unknown;
+  }
+
+  // 13A 新路径：disputes 新表（合同域）优先——按退款比例原子结算（与和解接受共用助手）。
+  if (disputeId) {
+    if (!["refund", "force_settle"].includes(action ?? "")) {
+      return NextResponse.json({ error: "Invalid parameters" }, { status: 400 })
+    }
+    const { settleDisputeByRatio } = await import("@/lib/dispute/proposal-settle")
+    const ratio =
+      action === "refund"
+        ? (typeof refundPct === "number" ? refundPct : 100)
+        : (typeof refundPct === "number" ? refundPct : 0)
+    try {
+      const settled = await settleDisputeByRatio(svc, disputeId, ratio, {
+        source: "admin",
+        resolutionNote: action === "refund" ? "平台裁决：全额退款需求方" : "平台裁决：资金结算至服务方",
+      })
+      return NextResponse.json({ success: true, message: "Arbitration settled via disputes (contract domain).", ...settled })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return NextResponse.json({ error: msg }, { status: msg.includes("ALREADY") ? 409 : 500 })
+    }
+  }
+
+  if (!orderId || !["refund", "force_settle"].includes(action ?? "")) {
     return NextResponse.json({ error: "Invalid parameters" }, { status: 400 })
   }
 

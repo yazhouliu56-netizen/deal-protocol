@@ -1,0 +1,210 @@
+import { getConfig } from "@/lib/platform/config";
+import { receiveChannelFee } from "@/lib/channel-fee";
+import { autoVerdict, type DisputeReason } from "@/base/order/dispute";
+
+/**
+ * 13A 争议结算助手：按退款比例原子结算（和解接受 与 管理员裁决共用）。
+ * 口径与逐期放款同源：实得 = 可分配额 − 佣金 − 通道费；钱包直写 + wallet_logs + split_records 三件套；
+ * 争议行 CAS 关闭（仅 OPEN 可结），合同 fund_status → SETTLED，双向通知。
+ */
+
+/** 自由文本原因 → 官方枚举（映射不上走 force-majeure 均摊上限 50）。 */
+export function mapReasonEnum(reasonText: string | null | undefined): DisputeReason {
+  const t = String(reasonText ?? "");
+  if (/未到|爽约|no-show/i.test(t)) return "no-show";
+  if (/迟到|早退|超时|late/i.test(t)) return "late";
+  if (/缺失|损坏|未交付|deliverable/i.test(t)) return "deliverable-missing";
+  if (/不符|不一致|效果|质量|mismatch/i.test(t)) return "result-mismatch";
+  if (/变更|取消|demand/i.test(t)) return "demander-change";
+  return "force-majeure";
+}
+
+/** 和解提议比例上限（复用 base 规则：全责类 100、协商类 60/50、需求方变更 0）。 */
+export function proposalCapForReason(reasonText: string | null | undefined): number {
+  const v = autoVerdict(mapReasonEnum(reasonText));
+  if (v.money.type === "fullrefund") return 100;
+  if (v.money.type === "negotiate") return v.money.maxPct;
+  return 0;
+}
+
+import type { SupabaseClient } from "@supabase/supabase-js";
+type Svc = SupabaseClient;
+
+export interface DisputeSettlementResult {
+  refundYuan: number;
+  providerNetYuan: number;
+  platformFeeYuan: number;
+}
+
+export async function settleDisputeByRatio(
+  svc: Svc,
+  disputeId: string,
+  refundRatioPct: number,
+  opts: { source: "proposal" | "admin"; resolutionNote: string },
+): Promise<DisputeSettlementResult> {
+  const { data: dispute } = await svc.from("disputes").select("*").eq("id", disputeId).maybeSingle();
+  const d = dispute as {
+    id: string; contract_id: string; status: string; initiator_id?: string;
+  } | null;
+  if (!d?.id) throw new Error("DISPUTE_NOT_FOUND");
+  if (d.status !== "OPEN") throw new Error("DISPUTE_ALREADY_RESOLVED");
+
+  const { data: contract } = await svc
+    .from("contracts")
+    .select("id, customer_id, provider_id, amount, fund_status")
+    .eq("id", d.contract_id)
+    .maybeSingle();
+  const c = contract as {
+    id: string; customer_id: string | null; provider_id: string | null; amount: number | null; fund_status: string | null;
+  } | null;
+  if (!c?.customer_id || !c?.provider_id) throw new Error("CONTRACT_NOT_FOUND");
+
+  const totalCents = Math.round(Number(c.amount ?? 0) * 100);
+  const ratio = Math.max(0, Math.min(100, refundRatioPct));
+  const refundCents = Math.round((totalCents * ratio) / 100);
+  const providerGrossCents = Math.max(0, totalCents - refundCents);
+
+  let commissionRate = 0;
+  let channelRates = { wechat: 0, alipay: 0, stripe: 0 };
+  try {
+    const cfg = await getConfig();
+    const r = cfg.fees.commissionRate ?? 0;
+    commissionRate = Number.isFinite(r) && r >= 0 && r <= 1 ? r : 0;
+    channelRates = cfg.fees.channelRates ?? channelRates;
+  } catch {
+    /* 免费政策方向 fail-safe */
+  }
+  let channelFeeCents = 0;
+  try {
+    const { data: payRows } = await svc
+      .from("payments")
+      .select("provider, amount")
+      .eq("contract_id", c.id)
+      .eq("status", "SUCCEEDED")
+      .order("created_at", { ascending: false })
+      .limit(1);
+    const payRow = ((payRows ?? []) as { provider?: string }[])[0];
+    if (payRow?.provider && providerGrossCents > 0) {
+      channelFeeCents = Math.round(receiveChannelFee(payRow.provider, providerGrossCents / 100, channelRates).fee * 100);
+    }
+  } catch {
+    /* 通道缺席回落 0 */
+  }
+  const commissionOnGross = Math.round(providerGrossCents * commissionRate);
+  const providerNetCents = Math.max(0, providerGrossCents - commissionOnGross - channelFeeCents);
+  const platformCents = totalCents - refundCents - providerNetCents;
+  const providerNetYuan = providerNetCents / 100;
+
+  // 钱包入账（先确保行存在）。
+  const { data: w } = await svc.from("provider_wallets").select("balance").eq("provider_id", c.provider_id).maybeSingle();
+  if (!w) {
+    await svc.from("provider_wallets").insert({ provider_id: c.provider_id, balance: 0 });
+  }
+  const before = Number((w as { balance?: number } | null)?.balance ?? 0);
+  const after = Math.round((before + providerNetYuan) * 100) / 100;
+  if (providerNetCents > 0) {
+    const { error: creditErr } = await svc
+      .from("provider_wallets")
+      .update({ balance: after, updated_at: new Date().toISOString() })
+      .eq("provider_id", c.provider_id);
+    if (creditErr) throw new Error(`CREDIT_FAILED:${creditErr.message}`);
+    const { error: logErr } = await svc.from("wallet_logs").insert({
+      provider_id: c.provider_id,
+      amount: providerNetYuan,
+      type: "dispute_settlement",
+      order_id: c.id,
+      description: `争议和解结算: 合同 ${c.id} 退款 ¥${(refundCents / 100).toFixed(2)}，服务方实得 ¥${providerNetYuan.toFixed(2)}（${opts.source === "proposal" ? "和解" : "平台裁决"}）`,
+    });
+    if (logErr) throw new Error(`LEDGER_FAILED:${logErr.message}`);
+  }
+  if (commissionOnGross > 0) {
+    await svc.from("transactions").insert({
+      user_id: c.provider_id,
+      type: "COMMISSION",
+      amount: -(commissionOnGross / 100),
+      balance_before: before,
+      balance_after: after,
+      description: `争议结算佣金: 合同 ${c.id}`,
+    });
+  }
+
+  const outBase = c.id.slice(0, 24);
+  const splitRows = [
+    ...(providerNetCents > 0
+      ? [{
+          split_no: `sp-${outBase}-dprov`.slice(0, 32),
+          order_no: c.id,
+          out_order_no: `${outBase}-dprov`.slice(0, 40),
+          receiver_mchid: "PROVIDER",
+          receiver_type: "PROVIDER",
+          split_amount: providerNetCents,
+          status: "SUCCESS",
+          retry_count: 0,
+        }]
+      : []),
+    ...(refundCents > 0
+      ? [{
+          split_no: `sp-${outBase}-dcust`.slice(0, 32),
+          order_no: c.id,
+          out_order_no: `${outBase}-dcust`.slice(0, 40),
+          receiver_mchid: "CUSTOMER",
+          receiver_type: "CUSTOMER",
+          split_amount: refundCents,
+          status: "SUCCESS",
+          retry_count: 0,
+        }]
+      : []),
+    ...(platformCents > 0
+      ? [{
+          split_no: `sp-${outBase}-dplat`.slice(0, 32),
+          order_no: c.id,
+          out_order_no: `${outBase}-dplat`.slice(0, 40),
+          receiver_mchid: "PLATFORM",
+          receiver_type: "PLATFORM",
+          split_amount: platformCents,
+          status: "SUCCESS",
+          retry_count: 0,
+        }]
+      : []),
+  ];
+  if (splitRows.length > 0) {
+    const { error: splitErr } = await svc.from("split_records").insert(splitRows);
+    if (splitErr && String(splitErr.code) !== "23505" && !String(splitErr.message).includes("duplicate")) {
+      throw new Error(`SPLIT_FAILED:${splitErr.message}`);
+    }
+  }
+
+  // CAS 关闭争议（仅 OPEN 行可结）。
+  const patch: Record<string, unknown> = {
+    status: "RESOLVED",
+    resolution: opts.resolutionNote,
+    ...(opts.source === "proposal" ? { proposal_status: "accepted" } : {}),
+  };
+  const { data: closed, error: closeErr } = await svc
+    .from("disputes")
+    .update(patch)
+    .eq("id", disputeId)
+    .eq("status", "OPEN")
+    .select("id");
+  if (closeErr || !closed || (closed as unknown[]).length === 0) {
+    throw new Error("DISPUTE_ALREADY_RESOLVED");
+  }
+
+  await svc
+    .from("contracts")
+    .update({ fund_status: "SETTLED", dispute_status: "RESOLVED", completed_at: new Date().toISOString() })
+    .eq("id", c.id)
+    .in("fund_status", ["HELD", "PENDING_HELD"]);
+
+  const notes = [
+    { user_id: c.customer_id, title: "争议已和解/裁决结案", content: `合同争议已结算：退款 ¥${(refundCents / 100).toFixed(2)}。${opts.resolutionNote}`, type: "dispute_resolved" },
+    { user_id: c.provider_id, title: "争议已和解/裁决结案", content: `合同争议已结算：您实得 ¥${providerNetYuan.toFixed(2)} 已入钱包。${opts.resolutionNote}`, type: "dispute_resolved" },
+  ];
+  await svc.from("notifications").insert(notes).then(() => {}, () => {});
+
+  return {
+    refundYuan: refundCents / 100,
+    providerNetYuan,
+    platformFeeYuan: platformCents / 100,
+  };
+}
