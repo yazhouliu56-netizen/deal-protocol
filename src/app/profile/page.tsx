@@ -10,13 +10,11 @@ import { Input } from '@/components/ui/input';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card';
 import { motion } from 'framer-motion';
 import DuoPill from '@/components/ui/DuoPill';
-import DuoEmpty from '@/components/shared/DuoEmpty';
 import { buildVerificationItems, isVerificationApproved } from '@/components/profile/verification-items';
-import { EscrowStats } from '@/components/profile/escrow-stats';
-import { InventoryGrid } from '@/components/profile/inventory-grid';
+import { AVATAR_PRESETS } from '@/lib/avatar-presets';
+import AvatarPreset from '@/components/shared/AvatarPreset';
 import {
   Crown, Shield,
-  User,
 } from 'lucide-react';
 
 interface UserProfile {
@@ -32,8 +30,10 @@ interface UserProfile {
   bio?: string;
   skills?: string | string[];
   service_areas?: string;
-  avatar_url?: string;
+  avatar_preset?: string;
+  skills_gate?: string | null;
   verification_status?: string | null;
+  verification_rejected_reason?: string | null;
 }
 
 /* Batch⑤-3 诚实化：旧 BILLING_HISTORY 系写死 mock 账单（资金流水造假零容忍），整段删除走 DuoEmpty；
@@ -57,6 +57,15 @@ export default function ProfilePage() {
   // P5a 师傅定制总开关（默认开；关闭只接基础单）。
   const [acceptsCustom, setAcceptsCustom] = useState(true);
 
+  const [avatarPreset, setAvatarPreset] = useState('mint');
+  const [saveMsg, setSaveMsg] = useState('');
+  const [creditEvents, setCreditEvents] = useState<Array<{ id?: string; delta: number | null; reason: string | null; created_at: string | null }>>([]);
+  const [isSmsDefault, setIsSmsDefault] = useState(false);
+  const [passwordSet, setPasswordSet] = useState(false);
+  const [firstPw, setFirstPw] = useState('');
+  const [firstPwConfirm, setFirstPwConfirm] = useState('');
+  const [firstSetBusy, setFirstSetBusy] = useState(false);
+
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -78,6 +87,9 @@ export default function ProfilePage() {
       setBio(data.user.bio ?? '');
       setServiceAreas(data.user.service_areas ?? '');
       setAcceptsCustom(data.user.accepts_custom !== false);
+      setAvatarPreset(typeof data.user.avatar_preset === 'string' && data.user.avatar_preset ? data.user.avatar_preset : 'mint');
+      setIsSmsDefault(!!data.isSmsDefaultAccount);
+      setPasswordSet(!!data.passwordSet);
     } catch {
       toast('加载个人信息失败', "error");
     } finally {
@@ -93,28 +105,73 @@ export default function ProfilePage() {
     init();
   }, [session, fetchProfile]);
 
-  const [svcSaving, setSvcSaving] = useState(false);
-  const [svcMsg, setSvcMsg] = useState("");
-
-  const handleSaveProfile = async () => {
+  // 模块1 统一保存：基本信息 + 服务商资料（简介/区域/接受定制）+ 预设头像一次提交，即时反馈成败。
+  const handleSaveAll = async () => {
     setSaving(true);
+    setSaveMsg('');
     try {
       const res = await fetch('/api/profile', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         // 8A：手机号只读脱敏展示，保存时绝不回传（防掩码覆写真号的双保险：服务端同拒掩码值）。
-        body: JSON.stringify({ name }),
+        body: JSON.stringify({ name, bio, service_areas: serviceAreas, accepts_custom: acceptsCustom, avatar_preset: avatarPreset }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || '保存失败');
       setProfile(data.user);
-      toast('个人信息已更新', "success");
+      setSaveMsg('资料已保存');
+      toast('资料已保存', "success");
     } catch (err) {
+      setSaveMsg(err instanceof Error ? err.message : '保存失败');
       toast(err instanceof Error ? err.message : '保存失败', "error");
     } finally {
       setSaving(false);
     }
   };
+
+  // 模块1 短信号首次设密（服务端核验 @sms.local 默认账号后免原密码；成功后即转正常改密）。
+  const handleFirstSetPassword = async () => {
+    if (firstPw.length < 6) {
+      toast('新密码长度至少为6位', "error");
+      return;
+    }
+    if (firstPw !== firstPwConfirm) {
+      toast('两次输入的新密码不一致', "error");
+      return;
+    }
+    setFirstSetBusy(true);
+    try {
+      const res = await fetch('/api/profile', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ newPassword: firstPw, firstSetPassword: true }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || '设置失败');
+      setPasswordSet(true);
+      setFirstPw('');
+      setFirstPwConfirm('');
+      toast('登录密码已设置，今后可用邮箱密码登录', "success");
+    } catch (err) {
+      toast(err instanceof Error ? err.message : '设置失败', "error");
+    } finally {
+      setFirstSetBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!session) return;
+    let cancelled = false;
+    void fetch('/api/credit/events')
+      .then((r) => (r.ok ? r.json() : { events: [] }))
+      .then((j) => {
+        if (!cancelled) setCreditEvents(Array.isArray(j.events) ? j.events : []);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [session]);
 
   const handleChangePassword = async () => {
     if (!currentPassword || !newPassword || !confirmPassword) {
@@ -163,15 +220,43 @@ export default function ProfilePage() {
 
   if (!profile) return null;
 
-  const userRoles: string[] = profile.roles
-    ? JSON.parse(profile.roles)
-    : [profile.role || 'CUSTOMER'];
+  // 模块1：角色判定大小写不敏感 + 多形态兼容（roles JSON 数组 / pg 数组字面 / 裸字符串 / 单 role 列回落）
+  const userRoles: string[] = (() => {
+    const raw = (profile.roles ?? '') as unknown;
+    let arr: string[] = [];
+    if (Array.isArray(raw)) arr = raw.map(String);
+    else if (typeof raw === 'string' && raw.trim()) {
+      const s = raw.trim();
+      if (s.startsWith('[')) {
+        try { const v = JSON.parse(s); if (Array.isArray(v)) arr = v.map(String); } catch { /* 走下方切分 */ }
+      }
+      if (arr.length === 0) arr = s.replace(/[{}]/g, '').split(',').map((x) => x.trim().replace(/^"|"$/g, '')).filter(Boolean);
+    }
+    const norm = arr.map((r) => r.toUpperCase());
+    const roleUpper = (profile.role || '').toUpperCase();
+    if (roleUpper === 'PROVIDER' || roleUpper === 'BOTH') norm.push('PROVIDER');
+    if (roleUpper === 'DEMANDER' || roleUpper === 'CUSTOMER' || roleUpper === 'BOTH') norm.push('CUSTOMER');
+    return norm.length > 0 ? norm : ['CUSTOMER'];
+  })();
   const isProvider = userRoles.includes('PROVIDER');
   const isCustomer = userRoles.includes('CUSTOMER');
   const roleLabels = [
     isProvider && '服务商',
     isCustomer && '客户',
   ].filter(Boolean) as string[];
+
+  const skillList: string[] = Array.isArray(profile.skills)
+    ? (profile.skills as string[])
+    : typeof profile.skills === 'string' && profile.skills
+      ? (() => {
+          try {
+            const v = JSON.parse(profile.skills as string);
+            return Array.isArray(v) ? v.map(String) : [profile.skills as string];
+          } catch {
+            return (profile.skills as string).split(/[,，]/).map((s) => s.trim()).filter(Boolean);
+          }
+        })()
+      : [];
 
 
   return (
@@ -188,11 +273,7 @@ export default function ProfilePage() {
         <div className="rounded-3xl border-2 border-[var(--color-duo-swan)] bg-white p-6 flex flex-col md:flex-row items-center justify-between gap-6">
           <div className="flex items-center gap-4">
             <div className="relative">
-              <div className="w-16 h-16 rounded-2xl bg-[var(--color-duo-blue)] p-0.5">
-                <div className="w-full h-full bg-white rounded-2xl flex items-center justify-center text-[var(--color-duo-blue-ink)]">
-                  <User className="w-8 h-8" />
-                </div>
-              </div>
+              <AvatarPreset preset={avatarPreset} label={profile.name} size={64} />
             </div>
             <div className="space-y-1">
               <div className="flex items-center gap-2">
@@ -226,8 +307,22 @@ export default function ProfilePage() {
           </div>
         </div>
 
-        {/* Escrow Battle Report（只留真数：托管余额＋信誉积分） */}
-        <EscrowStats balance={walletBalance} creditScore={profile.credit_score} />
+        {/* 模块1 真钱包入口卡：余额以钱包为准，直达钱包页看流水（替代旧假空态/重复托管卡） */}
+        <Card className="border-2 border-[var(--color-duo-swan)] bg-white" data-testid="profile-wallet-card">
+          <CardContent className="flex flex-wrap items-center justify-between gap-3 py-5">
+            <div>
+              <p className="text-xs text-[var(--color-duo-wolf)]">可提现余额（钱包实数）</p>
+              <p className="mt-0.5 text-xl font-black text-[var(--color-duo-eel)]">¥{walletBalance.toFixed(2)}</p>
+            </div>
+            <Link
+              href="/workspace/wallet"
+              data-testid="profile-wallet-link"
+              className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-green)] px-4 py-2 text-sm font-bold text-neutral-900 shadow-sm hover:brightness-105"
+            >
+              查看钱包与流水 →
+            </Link>
+          </CardContent>
+        </Card>
 
         {/* Verification Status（4A 诚实化：只认真实 verification_status，禁止写死徽章） */}
         <Card className="border-2 border-[var(--color-duo-swan)] bg-white">
@@ -258,7 +353,7 @@ export default function ProfilePage() {
                 </div>
                 {!item.done && (
                   <Link
-                    href="/verification"
+                    href="/verification?next=%2Fprofile"
                     className="inline-flex shrink-0 items-center rounded-lg bg-[var(--color-duo-green)] border-b-2 border-[var(--color-duo-green-dark)] px-3 py-1.5 text-sm font-medium text-neutral-900 hover:brightness-105"
                   >
                     去实名认证
@@ -266,28 +361,11 @@ export default function ProfilePage() {
                 )}
               </div>
             ))}
-          </CardContent>
-        </Card>
-
-        {/* Inventory (权益资产) */}
-        <InventoryGrid />
-
-        {/* Billing History（mock 账单已删，空态占位等后端 API） */}
-        <Card className="border-2 border-[var(--color-duo-swan)] bg-white">
-          <CardHeader>
-            <CardTitle className="text-base text-[var(--color-duo-eel)]">资金流水</CardTitle>
-            <CardDescription className="text-[var(--color-duo-wolf)]">结算后交易记录将显示在这里</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <DuoEmpty
-              mascot="beast-empty"
-              title="暂无资金流水"
-              desc="完成首单结算后，交易记录将显示在这里"
-              action="去首页看看"
-              onAction={() => router.push('/')}
-              testId="profile-billing-empty"
-              launchTestId="profile-billing-launch"
-            />
+            {profile.verification_status === 'rejected' && profile.verification_rejected_reason && (
+              <p className="rounded-xl bg-[var(--color-duo-red-mist)] px-4 py-3 text-xs leading-5 text-[var(--color-duo-red-dark)]" role="alert">
+                驳回原因：{profile.verification_rejected_reason}
+              </p>
+            )}
           </CardContent>
         </Card>
 
@@ -298,6 +376,27 @@ export default function ProfilePage() {
             <CardDescription className="text-[var(--color-duo-wolf)]">修改您的姓名和联系方式</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
+            <div className="space-y-2">
+              <label className="text-sm font-medium text-[var(--color-duo-eel)]">系统头像（预设配色，展示在公开名片上）</label>
+              <div className="flex flex-wrap items-center gap-2">
+                {AVATAR_PRESETS.map((p) => (
+                  <button
+                    key={p.key}
+                    type="button"
+                    title={p.label}
+                    aria-pressed={avatarPreset === p.key}
+                    data-testid={`avatar-preset-${p.key}`}
+                    onClick={() => setAvatarPreset(p.key)}
+                    className={`flex min-h-[48px] min-w-[48px] items-center justify-center rounded-full ${
+                      avatarPreset === p.key ? "ring-2 ring-[var(--color-duo-blue)] ring-offset-2" : "hover:ring-2 hover:ring-[var(--color-duo-swan)]"
+                    }`}
+                  >
+                    <AvatarPreset preset={p.key} label={profile.name} size={40} />
+                  </button>
+                ))}
+                <span className="text-xs text-[var(--color-duo-wolf)]">已选：{AVATAR_PRESETS.find((p) => p.key === avatarPreset)?.label ?? "薄荷绿"}</span>
+              </div>
+            </div>
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-2">
                 <label className="text-sm font-medium text-[var(--color-duo-eel)]">姓名</label>
@@ -305,7 +404,7 @@ export default function ProfilePage() {
               </div>
               <div className="space-y-2">
                 <label className="text-sm font-medium text-[var(--color-duo-eel)]">邮箱（登录账号，不可更改）</label>
-                <Input value={profile.email} disabled className="border-[var(--color-duo-swan)] bg-[var(--color-duo-polar)] text-[var(--color-duo-wolf)]" />
+                <Input value={profile.email ?? ''} disabled className="border-[var(--color-duo-swan)] bg-[var(--color-duo-polar)] text-[var(--color-duo-wolf)]" />
               </div>
               <div className="space-y-2">
                 <label className="text-sm font-medium text-[var(--color-duo-eel)]">手机号（脱敏展示）</label>
@@ -313,11 +412,17 @@ export default function ProfilePage() {
                 <p className="text-xs text-[var(--color-duo-wolf)]">出于账号安全只展示脱敏号码，保存资料不会覆盖它；如需换绑请联系客服。</p>
               </div>
             </div>
-            <div className="flex justify-end">
-              <Button onClick={handleSaveProfile} disabled={saving} className="bg-[var(--color-duo-green)] border-b-2 border-[var(--color-duo-green-dark)] text-neutral-900 hover:brightness-105">
-                {saving ? '保存中...' : '保存'}
+            <div className="flex items-center justify-end gap-3">
+              {saveMsg && (
+                <span className={`text-xs ${saveMsg === '资料已保存' ? 'text-[var(--color-duo-green-ink)]' : 'text-red-600'}`} role="status">
+                  {saveMsg}
+                </span>
+              )}
+              <Button onClick={() => void handleSaveAll()} disabled={saving} data-testid="profile-save-all" className="min-h-[44px] bg-[var(--color-duo-green)] border-b-2 border-[var(--color-duo-green-dark)] px-4 font-bold text-neutral-900 hover:brightness-105">
+                {saving ? '保存中...' : '保存资料'}
               </Button>
             </div>
+            <p className="text-xs text-[var(--color-duo-wolf)]">下方「服务商信息」的简介、区域与接单开关也一并在这里保存。</p>
           </CardContent>
         </Card>
 
@@ -341,10 +446,28 @@ export default function ProfilePage() {
               <div className="grid gap-4 sm:grid-cols-2">
                 <div className="space-y-2">
                   <label className="text-sm font-medium text-[var(--color-duo-eel)]">技能与资质</label>
-                  <div className="flex min-h-[42px] items-center gap-2 px-1 py-2">
-                    <span className="text-sm text-[var(--color-duo-wolf)]">技能标签与资质由 AI 预审中心统一管理：</span>
-                    <Link href="/workspace/skills" className="shrink-0 text-sm font-medium text-[var(--color-duo-blue-ink)] hover:underline">
-                      去预审中心 →
+                  <div className="space-y-2 px-1 py-1" data-testid="profile-skills">
+                    {skillList.length > 0 ? (
+                      <div className="flex flex-wrap gap-1.5">
+                        {skillList.map((s) => (
+                          <span key={s} className="rounded-full bg-[var(--color-duo-blue-mist)] px-2.5 py-1 text-xs font-bold text-[var(--color-duo-blue-ink)]">
+                            {s}
+                          </span>
+                        ))}
+                      </div>
+                    ) : (
+                      <span className="text-sm text-[var(--color-duo-wolf)]">尚未登记技能标签</span>
+                    )}
+                    <p className="text-xs text-[var(--color-duo-wolf)]">
+                      高敏资质状态：
+                      {profile.skills_gate === 'OPEN'
+                        ? '已通过审核（可接高敏单）'
+                        : profile.skills_gate === 'CERT_REQUIRED'
+                          ? '待审核'
+                          : '未申请'}
+                    </p>
+                    <Link href="/workspace/skills" className="text-sm font-medium text-[var(--color-duo-blue-ink)] hover:underline">
+                      去预审中心管理技能与资质 →
                     </Link>
                   </div>
                 </div>
@@ -363,44 +486,81 @@ export default function ProfilePage() {
                 />
                 <div>
                   <p className="text-sm font-medium text-[var(--color-duo-eel)]">接受定制单</p>
-                  <p className="text-xs text-[var(--color-duo-wolf)]">接受定制条件可以增加收入，但要满足额外需求；关闭后只接基础需求单。修改后请点下方「保存服务商信息」才会生效。</p>
+                  <p className="text-xs text-[var(--color-duo-wolf)]">接受定制条件可以增加收入，但要满足额外需求；关闭后只接基础需求单。修改后点上方「保存资料」统一生效。</p>
                 </div>
               </div>
-              <div className="flex items-center justify-end gap-3">
-                {svcMsg && (
-                  <span className={`text-xs ${svcMsg.startsWith("服务商信息已更新") ? "text-[var(--color-duo-green-ink)]" : "text-red-600"}`} role="status">
-                    {svcMsg}
-                  </span>
-                )}
+              <p className="text-xs text-[var(--color-duo-wolf)]">本卡修改与个人信息共用上方「保存资料」按钮统一保存。</p>
+            </CardContent>
+          </Card>
+        )}
+
+        {/* 模块1 信用分明细（本人记录） */}
+        <Card className="border-2 border-[var(--color-duo-swan)] bg-white">
+          <CardHeader>
+            <CardTitle className="text-base text-[var(--color-duo-eel)]">信用分明细</CardTitle>
+            <CardDescription className="text-[var(--color-duo-wolf)]">最近的信用增减记录（仅本人可见）</CardDescription>
+          </CardHeader>
+          <CardContent>
+            {creditEvents.length === 0 ? (
+              <p className="text-sm text-[var(--color-duo-wolf)]" data-testid="credit-events-empty">
+                暂无信用变动记录，完成订单后这里会显示明细。
+              </p>
+            ) : (
+              <ul className="space-y-2" data-testid="credit-events-list">
+                {creditEvents.map((e, i) => (
+                  <li key={e.id ?? i} className="flex items-center gap-2 rounded-xl bg-[var(--color-duo-polar)] px-3 py-2 text-sm">
+                    <span className={`font-black ${(e.delta ?? 0) >= 0 ? 'text-[var(--color-duo-green-ink)]' : 'text-[var(--color-duo-red-dark)]'}`}>
+                      {(e.delta ?? 0) >= 0 ? `+${e.delta ?? 0}` : e.delta}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate text-[var(--color-duo-eel)]">{e.reason ?? '信用变动'}</span>
+                    <span className="shrink-0 text-xs text-[var(--color-duo-hare)]">
+                      {e.created_at ? new Date(e.created_at).toLocaleDateString() : ''}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </CardContent>
+        </Card>
+
+        {/* 模块1 短信号首次设密（系统随机密码账号专属，免原密码一次） */}
+        {isSmsDefault && !passwordSet && (
+          <Card className="border-2 border-[var(--color-duo-blue)]/40 bg-white" data-testid="first-set-password-card">
+            <CardHeader>
+              <CardTitle className="text-base text-[var(--color-duo-eel)]">设置登录密码</CardTitle>
+              <CardDescription className="text-[var(--color-duo-wolf)]">
+                您当前是短信登录账号，尚未设置邮箱密码。设置后即可用手机号邮箱 + 密码登录，今后更改密码需提供当前密码。
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Input
+                  type="password"
+                  value={firstPw}
+                  onChange={(e) => setFirstPw(e.target.value)}
+                  placeholder="新密码（至少6位）"
+                  aria-label="首次设置新密码"
+                  data-testid="first-set-new-password"
+                  className="border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-eel)]"
+                />
+                <Input
+                  type="password"
+                  value={firstPwConfirm}
+                  onChange={(e) => setFirstPwConfirm(e.target.value)}
+                  placeholder="再次输入新密码"
+                  aria-label="确认首次设置新密码"
+                  data-testid="first-set-confirm-password"
+                  className="border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-eel)]"
+                />
+              </div>
+              <div className="flex justify-end">
                 <Button
-                  disabled={svcSaving}
-                  onClick={async () => {
-                    setSvcSaving(true);
-                    setSvcMsg("");
-                    try {
-                      const res = await fetch('/api/profile', {
-                        method: 'PATCH',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ bio, service_areas: serviceAreas, accepts_custom: acceptsCustom }),
-                      });
-                      if (res.ok) {
-                        toast('服务商信息已更新', "success");
-                        setSvcMsg("服务商信息已更新");
-                      } else {
-                        const err = await res.json().catch(() => ({}));
-                        toast(err.error || '保存失败', "error");
-                        setSvcMsg(err.error || '保存失败，请重试');
-                      }
-                    } catch {
-                      toast('保存请求失败，请检查网络后重试', "error");
-                      setSvcMsg('保存请求失败，请检查网络后重试');
-                    } finally {
-                      setSvcSaving(false);
-                    }
-                  }}
-                  className="bg-white border-2 border-[var(--color-duo-swan)] text-[var(--color-duo-eel)] hover:border-[var(--color-duo-green)]/40"
+                  onClick={() => void handleFirstSetPassword()}
+                  disabled={firstSetBusy}
+                  data-testid="first-set-password-btn"
+                  className="min-h-[44px] bg-[var(--color-duo-green)] border-b-2 border-[var(--color-duo-green-dark)] px-4 font-bold text-neutral-900 hover:brightness-105"
                 >
-                  {svcSaving ? '保存中...' : '保存服务商信息'}
+                  {firstSetBusy ? '设置中…' : '设置登录密码'}
                 </Button>
               </div>
             </CardContent>

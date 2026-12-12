@@ -1,7 +1,8 @@
 /**
  * 实名门禁纯核（P2-b 只做实名）：FULL＝手机戳＋三要素件＋人脸件＋系统 approved，
- * 四者缺一不可。存量宽限：GRACE_END 之前注册的老号放行（引导横幅另行），
- * 之后一律全门禁。Pure + unit-testable（nowMs 入参，零 DB/UI 依赖）。
+ * 四者缺一不可。存量宽限期（至 2026-10-26）已结束，现行口径一律全门禁
+ * （宽限判定保留仅作历史口径复算，不再实际放行新请求）。
+ * Pure + unit-testable（nowMs 入参，零 DB/UI 依赖）。
  */
 
 export interface VerificationProfile {
@@ -13,7 +14,7 @@ export interface VerificationProfile {
   created_at?: string | null;
 }
 
-/** 存量宽限截止（上线 2026-09-26＋30 天；过期全量全门禁）。 */
+/** 存量宽限期（2026-09-26 上线＋30 天，2026-10-26 已结束；过期后全量全门禁）。 */
 export const VERIFICATION_GRACE_START_MS = Date.parse("2026-09-26T00:00:00+08:00");
 export const VERIFICATION_GRACE_END_MS = Date.parse("2026-10-26T00:00:00+08:00");
 
@@ -45,8 +46,8 @@ export function isVerificationFull(p: VerificationProfile): boolean {
 }
 
 /**
- * 门禁判定（含存量宽限）：宽限内老号 → { allowed: true, graced: true }（调用方挂引导）；
- * 其余 → FULL 才放行。accountCreatedAt 缺席按新号处理（fail-closed）。
+ * 门禁判定：FULL 才放行；accountCreatedAt 缺席按新号处理（fail-closed）。
+ * 存量宽限窗口（2026-10-26 前）已结束，graced 恒以时间窗判定，当前恒 false。
  */
 export function checkVerificationGate(
   p: VerificationProfile,
@@ -69,4 +70,20 @@ export function checkVerificationGate(
     return { allowed: true, graced: true, missing };
   }
   return { allowed: false, graced: false, missing };
+}
+
+// ---------- 身份证即时校验（前端内联红字 + 后端双保险共用纯函数） ----------
+
+const ID_WEIGHTS = [7, 9, 10, 5, 8, 4, 2, 1, 6, 3, 7, 9, 10, 5, 8, 4, 2];
+const ID_CHECK_CODES = "10X98765432";
+
+/** 18 位身份证：格式 ^\d{17}[\dXx]$ + 校验码（GB 11643）。纯函数，不查库不调厂商。 */
+export function validateIdCardNumber(raw: string | null | undefined): { valid: boolean; reason?: string } {
+  const id = String(raw ?? "").trim().toUpperCase();
+  if (!id) return { valid: false, reason: "请填写身份证号" };
+  if (!/^\d{17}[\dX]$/.test(id)) return { valid: false, reason: "身份证号应为 18 位（末位可为 X）" };
+  let sum = 0;
+  for (let i = 0; i < 17; i++) sum += Number(id[i]) * ID_WEIGHTS[i];
+  if (ID_CHECK_CODES[sum % 11] !== id[17]) return { valid: false, reason: "身份证校验码不正确，请核对后重试" };
+  return { valid: true };
 }

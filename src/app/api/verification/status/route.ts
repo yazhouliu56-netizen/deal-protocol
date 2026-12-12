@@ -11,7 +11,7 @@ export const GET = withAuth(async (_req, user) => {
   const { data, error } = await svc
     .from("profiles")
     .select(
-      "verification_status, verification_rejected_reason, phone_verified_at, verification_id_number, verification_real_name, verification_submitted_at, face_verified_at",
+      "verification_status, verification_rejected_reason, phone_verified_at, verification_id_number, verification_id_masked, verification_real_name, verification_submitted_at, face_verified_at",
     )
     .eq("id", user.id)
     .single();
@@ -27,17 +27,16 @@ export const GET = withAuth(async (_req, user) => {
     verification_rejected_reason?: string | null;
     phone_verified_at?: string | null;
     verification_id_number?: string | null;
+    verification_id_masked?: string | null;
     verification_real_name?: string | null;
     verification_submitted_at?: string | null;
     face_verified_at?: string | null;
   };
-  // 8A 脱敏回显：只回「姓+掩码」与证件尾号，绝不回明文。
+  // 8A 脱敏回显：只回「姓+掩码」与提交时落库的脱敏证件串，绝不回明文、绝不截取密文末尾。
   const maskedName = p.verification_real_name
     ? `${p.verification_real_name.slice(0, 1)}**`
     : null;
-  const maskedIdNumber = p.verification_id_number
-    ? `****${p.verification_id_number.slice(-4)}`
-    : null;
+  const maskedIdNumber = p.verification_id_masked ?? null;
   return NextResponse.json({
     status: p.verification_status ?? "unverified",
     rejectedReason: p.verification_rejected_reason ?? null,

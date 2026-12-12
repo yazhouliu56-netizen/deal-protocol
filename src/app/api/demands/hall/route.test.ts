@@ -5,6 +5,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const state = vi.hoisted(() => ({
   demands: [] as Array<Record<string, unknown>>,
   protos: [] as Array<Record<string, unknown>>,
+  profiles: [] as Array<Record<string, unknown>>,
 }));
 
 vi.mock("@/lib/api-auth", () => ({
@@ -37,6 +38,11 @@ const svcFrom = vi.fn((table: string) => {
       select: () => ({ in: async () => ({ data: state.protos, error: null }) }),
     };
   }
+  if (table === "profiles") {
+    return {
+      select: () => ({ in: async () => ({ data: state.profiles, error: null }) }),
+    };
+  }
   throw new Error(`unexpected table ${table}`);
 });
 vi.mock("@/lib/supabase-client", () => ({ getServiceClient: () => ({ from: svcFrom }) }));
@@ -56,6 +62,13 @@ beforeEach(() => {
       id: "d1", title: "8B验收单-多期履约", description: "漏水维修", status: "OPEN",
       price: 200, budget: null, demander_id: "a1", protocol_id: "p1",
       timeslot_start: null, created_at: "2026-12-12T10:00:00Z",
+    },
+  ];
+  state.profiles = [
+    {
+      id: "a1", name: "需求方甲", credit_score: 88, verification_status: "approved",
+      avatar_preset: "lemon", verification_real_name: "需求方甲",
+      phone: "13800138000", email: "a1@secret.test", balance: 777,
     },
   ];
   state.protos = [
@@ -79,6 +92,17 @@ describe("GET /api/demands/hall", () => {
     expect(j.demands).toHaveLength(1);
     expect(j.demands[0].area).toBe("幸福家园");
     expect(j.demands[0].focus?.scene).toBe("家电维修");
+    // 模块1 需求方名片摘要：昵称==真名已掩码，且绝无 PII 键/值泄漏
+    const demander = (j.demands[0] as { demander?: Record<string, unknown> | null }).demander;
+    expect(demander?.displayName).toBe("需**");
+    expect(demander?.creditScore).toBe(88);
+    expect(demander?.verified).toBe(true);
+    const raw = JSON.stringify(demander ?? {});
+    expect(raw).not.toContain("13800138000");
+    expect(raw).not.toContain("a1@secret.test");
+    expect(raw).not.toContain("需求方甲");
+    expect(Object.keys(demander ?? {})).not.toContain("phone");
+    expect(Object.keys(demander ?? {})).not.toContain("balance");
   });
 
   it("未登录 401", async () => {

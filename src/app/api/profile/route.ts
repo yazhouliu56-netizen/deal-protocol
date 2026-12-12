@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/api-auth";
 import { getRouteClient } from "@/lib/supabase-route-client";
 import { maskPhone } from "@/lib/privacy-guard";
+import { isAvatarPreset } from "@/lib/avatar-presets";
 
 /**
  * profiles 列白名单（2026-12-11 3A 扩列后）：基础列 + 技能档案扩展列。
@@ -12,7 +13,12 @@ import { maskPhone } from "@/lib/privacy-guard";
 const BASIC_PROFILE_COLUMNS =
   'id, name, phone, role, credit_score, balance, created_at, verification_status, verification_rejected_reason, verification_submitted_at, verification_reviewed_at, verification_reviewed_by, accepts_custom' as const;
 const PROFILE_LIVE_COLUMNS =
-  `${BASIC_PROFILE_COLUMNS}, bio, skills, service_areas, skills_risk_tier, skills_gate, skills_audited_at` as const;
+  `${BASIC_PROFILE_COLUMNS}, bio, skills, service_areas, skills_risk_tier, skills_gate, skills_audited_at, avatar_preset, password_set_at, roles` as const;
+
+/** 短信默认账号判定：合成邮箱 @sms.local（随机密码建号、从未自主设密）。 */
+export function isSmsDefaultEmail(email: string | null | undefined): boolean {
+  return typeof email === "string" && email.toLowerCase().endsWith("@sms.local");
+}
 
 export const GET = withAuth(async (req, user) => {
   const svc = await getRouteClient()
@@ -55,10 +61,16 @@ export const GET = withAuth(async (req, user) => {
       return NextResponse.json({ user: null, error: 'Profile creation failed' }, { status: 200 })
     }
     if (newUser.phone) newUser.phone = maskPhone(newUser.phone)
-    return NextResponse.json({ user: newUser })
+    return NextResponse.json({
+      user: newUser,
+      isSmsDefaultAccount: isSmsDefaultEmail(user.email),
+      passwordSet: false,
+    })
   }
 
   if (profile.phone) profile.phone = maskPhone(profile.phone)
+  // 邮箱取 auth 会话（profiles 无 email 列），供个人中心登录账号只读展示
+  if (!(profile as { email?: string | null }).email) (profile as { email?: string | null }).email = user.email ?? null;
   // R11 双账本统一：展示用余额以 provider_wallets 为准（profiles.balance 停写）。
   // 响应加字段（加法，旧客户端忽略零破坏）。
   const { data: wallet } = await svc
@@ -67,13 +79,19 @@ export const GET = withAuth(async (req, user) => {
     .eq('provider_id', user.id)
     .single();
   const walletBalance = Number((wallet as { balance?: number } | null)?.balance ?? 0);
-  return NextResponse.json({ user: profile, walletBalance });
+  return NextResponse.json({
+    user: profile,
+    walletBalance,
+    // 模块1 首次设密引导信号：仅短信合成账号 + 从未自主设密时为 true（不回邮箱明文）。
+    isSmsDefaultAccount: isSmsDefaultEmail(user.email),
+    passwordSet: (profile as { password_set_at?: string | null }).password_set_at != null,
+  });
 });
 
 export const PATCH = withAuth(async (req, user) => {
   const svc = await getRouteClient()
   const body = await req.json();
-  const { name, phone, currentPassword, newPassword, bio, skills, service_areas, accepts_custom, vehicle, certificateNote } = body;
+  const { name, phone, currentPassword, newPassword, bio, skills, service_areas, accepts_custom, vehicle, certificateNote, avatar_preset, firstSetPassword } = body;
 
   const updateData: Record<string, unknown> = {};
 
@@ -84,6 +102,13 @@ export const PATCH = withAuth(async (req, user) => {
   if (accepts_custom !== undefined) updateData.accepts_custom = !!accepts_custom;
   // P6 交通工具（twoWheel/fourWheel；取消补偿基准用）。
   if (vehicle === "twoWheel" || vehicle === "fourWheel") updateData.vehicle = vehicle;
+  // 模块1 系统预设头像：白名单外一律拒绝（防任意值透传）。
+  if (avatar_preset !== undefined) {
+    if (!isAvatarPreset(avatar_preset)) {
+      return NextResponse.json({ error: "头像标识不合法" }, { status: 400 });
+    }
+    updateData.avatar_preset = avatar_preset;
+  }
 
   // 3A Task1：个人技能档案放开——简介/技能标签/服务区域直接持久化（列见
   // 20261211 迁移）；未迁移环境在下方 42703 分支显式拒绝，不静默丢弃。
@@ -118,6 +143,27 @@ export const PATCH = withAuth(async (req, user) => {
     updateData.verification_certificates = list;
   }
 
+  // 模块1 短信号首次设密：严格核验为系统生成的 @sms.local 默认账号且从未自主设密，
+  // 才允许免原密码设密；设密成功落 password_set_at，后续一律走正常改密校验。
+  if (firstSetPassword === true && newPassword) {
+    if (!isSmsDefaultEmail(user.email)) {
+      return NextResponse.json({ error: "当前账号不支持免原密码设密，请使用修改密码" }, { status: 403 });
+    }
+    const { data: cur } = await svc
+      .from('profiles')
+      .select('password_set_at')
+      .eq('id', user.id)
+      .maybeSingle();
+    if ((cur as { password_set_at?: string | null } | null)?.password_set_at != null) {
+      return NextResponse.json({ error: "您已设置过登录密码，请使用修改密码" }, { status: 400 });
+    }
+    const { error: setErr } = await svc.auth.updateUser({ password: String(newPassword) });
+    if (setErr) {
+      return NextResponse.json({ error: "密码设置失败" }, { status: 400 });
+    }
+    updateData.password_set_at = new Date().toISOString();
+  }
+
   if (currentPassword && newPassword) {
     // profiles 无 email 列：改密凭证取 auth 用户自身邮箱。
     if (!user.email) {
@@ -140,6 +186,7 @@ export const PATCH = withAuth(async (req, user) => {
     if (updateError) {
       return NextResponse.json({ error: "密码修改失败" }, { status: 400 });
     }
+    updateData.password_set_at = new Date().toISOString();
   }
 
   const { data: updated, error: updateError } = await svc

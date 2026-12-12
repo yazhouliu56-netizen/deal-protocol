@@ -6,6 +6,8 @@ import { toast, updateToast } from "@/base/platform/toast";
 import { Button } from "@/components/ui/button"
 import { uploadPhotoWithRetry } from "@/lib/upload"
 import type { VerificationStatus } from "@/lib/types"
+import { validateIdCardNumber } from "@/base/safe/verification"
+import { sanitizeAuthNext } from "@/lib/auth-next"
 import { Shield, ShieldCheck, ShieldX, Clock, Upload, X, ChevronRight, Loader2, ArrowRight } from "lucide-react"
 import StagedVerification from "./_components/StagedVerification"
 
@@ -44,9 +46,16 @@ function VerificationForm({
     setPreviews((prev) => prev.filter((_, i) => i !== idx))
   }
 
+  const idCheck = idNumber.trim() ? validateIdCardNumber(idNumber) : null
+
   const handleSubmit = async () => {
     if (!realName.trim() || !idNumber.trim()) {
       toast("请填写真实姓名和身份证号", "error")
+      return
+    }
+    const chk = validateIdCardNumber(idNumber)
+    if (!chk.valid) {
+      toast(chk.reason ?? "身份证号不正确", "error")
       return
     }
     if (files.length === 0) {
@@ -112,12 +121,12 @@ function VerificationForm({
   return (
     <div className="space-y-6">
       {status === "rejected" && rejectedReason && (
-        <div className="rounded-xl border border-red-500/20 bg-red-500/10 px-5 py-4">
+        <div className="rounded-xl border border-[var(--color-duo-red)]/30 bg-[var(--color-duo-red-mist)] px-5 py-4">
           <div className="flex items-start gap-3">
             <ShieldX className="mt-0.5 size-5 shrink-0 text-red-400" />
             <div>
-              <p className="text-sm font-semibold text-red-400">审核未通过</p>
-              <p className="mt-0.5 text-sm text-red-300/80">{rejectedReason}</p>
+              <p className="text-sm font-semibold text-[var(--color-duo-red-dark)]">审核未通过</p>
+              <p className="mt-0.5 text-sm text-[var(--color-duo-red-dark)]/80">{rejectedReason}</p>
             </div>
           </div>
         </div>
@@ -148,8 +157,18 @@ function VerificationForm({
           onChange={(e) => setIdNumber(e.target.value)}
           placeholder="请输入18位公民身份证号码"
           maxLength={18}
-          className="w-full rounded-xl border border-[var(--color-duo-swan)] bg-white px-4 py-2.5 text-base text-[var(--color-duo-eel)] placeholder:text-[var(--color-duo-hare)] focus:border-[var(--color-duo-blue)] focus:outline-none focus:ring-1 focus:ring-[var(--color-duo-blue)]"
+          aria-invalid={!!idCheck && !idCheck.valid}
+          className={`w-full rounded-xl border bg-white px-4 py-2.5 text-base text-[var(--color-duo-eel)] placeholder:text-[var(--color-duo-hare)] focus:outline-none focus:ring-1 ${
+            idCheck && !idCheck.valid
+              ? "border-[var(--color-duo-red)] focus:border-[var(--color-duo-red)] focus:ring-[var(--color-duo-red)]"
+              : "border-[var(--color-duo-swan)] focus:border-[var(--color-duo-blue)] focus:ring-[var(--color-duo-blue)]"
+          }`}
         />
+        {idCheck && !idCheck.valid && (
+          <p className="mt-1.5 text-xs font-bold text-[var(--color-duo-red-dark)]" role="alert">
+            {idCheck.reason}
+          </p>
+        )}
       </div>
 
       <div>
@@ -201,7 +220,7 @@ function VerificationForm({
       <Button
         onClick={handleSubmit}
         disabled={uploading}
-        className="w-full rounded-xl py-6 text-sm font-bold"
+        className="min-h-[48px] w-full rounded-2xl bg-[var(--color-duo-green)] text-sm font-bold text-neutral-900 shadow-sm hover:brightness-105 disabled:opacity-50"
       >
         {uploading ? (
           <>
@@ -228,6 +247,17 @@ export default function VerificationPage() {
   const [maskedName, setMaskedName] = useState<string | null>(null)
   const [maskedIdNumber, setMaskedIdNumber] = useState<string | null>(null)
   const [submittedAt, setSubmittedAt] = useState<string | null>(null)
+  // 模块1 全链路回跳：读取并消毒 next（复用 sanitizeAuthNext 防开放重定向）。
+  const [nextPath, setNextPath] = useState<string | null>(null)
+  useEffect(() => {
+    queueMicrotask(() => {
+      try {
+        setNextPath(sanitizeAuthNext(new URLSearchParams(window.location.search).get("next")));
+      } catch {
+        setNextPath(null);
+      }
+    });
+  }, []);
 
   const fetchStatus = useCallback(async () => {
     setLoading(true)
@@ -300,16 +330,17 @@ export default function VerificationPage() {
               您的账户已获得完整信用授信，现在可以正常接单了
             </p>
             <Button
-              onClick={() => router.push("/")}
-              className="mt-8 rounded-xl"
+              onClick={() => router.push(nextPath ?? "/profile")}
+              data-testid="verify-back-next"
+              className="mt-8 min-h-[48px] rounded-2xl bg-[var(--color-duo-green)] px-5 font-bold text-neutral-900 shadow-sm hover:brightness-105"
             >
-              返回工作台 <ArrowRight className="ml-1 size-4" />
+              {nextPath ? "实名已通过 · 返回继续刚才的操作" : "返回个人中心"} <ArrowRight className="ml-1 size-4" />
             </Button>
           </div>
-        ) : status === "pending" ? (
+        ) : status === "pending" && !(stage && !(stage.phoneDone && stage.idDone && stage.faceDone)) ? (
           <div className="text-center">
-            <div className="mx-auto mb-4 flex size-20 items-center justify-center rounded-full bg-amber-50">
-              <Clock className="size-10 text-amber-500" />
+            <div className="mx-auto mb-4 flex size-20 items-center justify-center rounded-full bg-[var(--color-duo-yellow)]/20">
+              <Clock className="size-10 text-[var(--color-duo-yellow-dark)]" />
             </div>
             <h1 className="text-2xl font-bold text-[var(--color-duo-eel)]">
               资料核验中
@@ -318,10 +349,10 @@ export default function VerificationPage() {
               剩余步骤完成后系统自动通过，无需等待人工
             </p>
             <div className="mt-8 flex items-center justify-center gap-1">
-              <span className="flex size-2 rounded-full bg-amber-400" />
-              <span className="flex size-2 animate-pulse rounded-full bg-amber-400" />
-              <span className="flex size-2 animate-pulse rounded-full bg-amber-400" style={{ animationDelay: "0.3s" }} />
-              <span className="flex size-2 animate-pulse rounded-full bg-amber-400" style={{ animationDelay: "0.6s" }} />
+              <span className="flex size-2 rounded-full bg-[var(--color-duo-yellow)]" />
+              <span className="flex size-2 animate-pulse rounded-full bg-[var(--color-duo-yellow)]" />
+              <span className="flex size-2 animate-pulse rounded-full bg-[var(--color-duo-yellow)]" style={{ animationDelay: "0.3s" }} />
+              <span className="flex size-2 animate-pulse rounded-full bg-[var(--color-duo-yellow)]" style={{ animationDelay: "0.6s" }} />
             </div>
 
             <div className="mt-6 rounded-xl border border-[var(--color-duo-swan)] bg-white p-6 text-left">
@@ -329,7 +360,7 @@ export default function VerificationPage() {
               <div className="mt-3 space-y-2 text-sm text-[var(--color-duo-wolf)]">
                 <div className="flex justify-between">
                   <span>审核状态</span>
-                  <span className="font-medium text-amber-500">审核中</span>
+                  <span className="font-medium text-[var(--color-duo-yellow-ink)]">审核中</span>
                 </div>
                 <div className="flex justify-between">
                   <span>提交时间</span>
@@ -348,10 +379,11 @@ export default function VerificationPage() {
 
             <Button
               variant="outline"
-              onClick={() => router.push("/")}
-              className="mt-6 rounded-xl"
+              onClick={() => router.push(nextPath ?? "/")}
+              data-testid="verify-pending-back"
+              className="mt-6 min-h-[44px] rounded-2xl px-4"
             >
-              返回工作台
+              {nextPath ? "返回继续刚才的操作" : "返回工作台"}
             </Button>
           </div>
         ) : (
@@ -364,7 +396,9 @@ export default function VerificationPage() {
               <p className="mt-1 text-sm text-[var(--color-duo-wolf)]">
                 {status === "rejected"
                   ? "请根据审核意见修改后重新提交"
-                  : "完成认证后即可接单并获得平台担保交易服务"}
+                  : status === "pending"
+                    ? "资料核验中，还差最后步骤即可自动通过"
+                    : "完成认证后即可接单并获得平台担保交易服务"}
               </p>
             </div>
 
@@ -372,12 +406,13 @@ export default function VerificationPage() {
               {stage ? (
                 <>
                   {status === "rejected" && rejectedReason && (
-                    <div className="mb-4 rounded-xl border border-red-500/20 bg-red-500/10 px-5 py-4">
-                      <p className="text-sm font-semibold text-red-400">核验未通过</p>
-                      <p className="mt-0.5 text-sm text-red-300/80">{rejectedReason}</p>
+                    <div className="mb-4 rounded-xl border border-[var(--color-duo-red)]/30 bg-[var(--color-duo-red-mist)] px-5 py-4">
+                      <p className="text-sm font-semibold text-[var(--color-duo-red-dark)]">核验未通过</p>
+                      <p className="mt-0.5 text-sm text-[var(--color-duo-red-dark)]/80">{rejectedReason}</p>
                     </div>
                   )}
                   <StagedVerification
+                    nextPath={nextPath}
                     stage={{
                       phoneDone: stage.phoneDone,
                       idDone: stage.idDone,

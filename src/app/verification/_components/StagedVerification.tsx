@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { toast } from "@/base/platform/toast";
 import { Button } from "@/components/ui/button";
 import { uploadPhotoWithRetry } from "@/lib/upload";
+import { validateIdCardNumber } from "@/base/safe/verification";
 import { Check, ChevronRight, Loader2, ShieldCheck, Upload, X } from "lucide-react";
 
 export interface StageState {
@@ -25,9 +26,12 @@ export interface StageState {
 export default function StagedVerification({
   stage,
   onChanged,
+  nextPath,
 }: {
   stage: StageState;
   onChanged: () => void;
+  /** 模块1 全链路回跳：实名通过后页面据此返回原操作页（已消毒的站内路径）。 */
+  nextPath?: string | null;
 }) {
   const router = useRouter();
   const [realName, setRealName] = useState("");
@@ -60,9 +64,16 @@ export default function StagedVerification({
     }
   };
 
+  const idCheck = idNumber.trim() ? validateIdCardNumber(idNumber) : null;
+
   const submitId = async () => {
     if (!realName.trim() || !idNumber.trim()) {
       toast("请填写真实姓名和身份证号", "error");
+      return;
+    }
+    const chk = validateIdCardNumber(idNumber);
+    if (!chk.valid) {
+      toast(chk.reason ?? "身份证号不正确", "error");
       return;
     }
     setBusy("id");
@@ -126,7 +137,7 @@ export default function StagedVerification({
               data-testid={`verify-step-${s.key}`}
               data-done={s.done}
               className={`flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-black ${
-                s.done ? "bg-[var(--color-duo-polar)]0 text-white" : "bg-[var(--color-duo-swan)] text-[var(--color-duo-wolf)]"
+                s.done ? "bg-[var(--color-duo-green)] text-white" : "bg-[var(--color-duo-swan)] text-[var(--color-duo-wolf)]"
               }`}
             >
               {s.done ? <Check className="size-3.5" /> : i + 1}
@@ -146,7 +157,17 @@ export default function StagedVerification({
           {stage.phoneDone ? "手机号已验证通过" : "用短信验证码登录一次即完成验证"}
         </p>
         {!stage.phoneDone && (
-          <Button onClick={() => router.push("/login")} className="mt-3 rounded-xl" data-testid="verify-phone-go">
+          <Button
+            onClick={() =>
+              router.push(
+                nextPath
+                  ? `/login?next=${encodeURIComponent(`/verification?next=${encodeURIComponent(nextPath)}`)}`
+                  : "/login",
+              )
+            }
+            className="mt-3 min-h-[44px] rounded-2xl bg-[var(--color-duo-green)] px-4 font-bold text-neutral-900 hover:brightness-105"
+            data-testid="verify-phone-go"
+          >
             去验证手机 <ChevronRight className="ml-1 size-4" />
           </Button>
         )}
@@ -179,9 +200,24 @@ export default function StagedVerification({
             placeholder="18位公民身份证号码"
             maxLength={18}
             aria-label="身份证号"
-            className="w-full rounded-xl border border-[var(--color-duo-swan)] bg-white px-4 py-2.5 text-base focus:border-[var(--color-duo-blue)] focus:outline-none"
+            aria-invalid={!!idCheck && !idCheck.valid}
+            className={`w-full rounded-xl border bg-white px-4 py-2.5 text-base focus:outline-none ${
+              idCheck && !idCheck.valid
+                ? "border-[var(--color-duo-red)] focus:border-[var(--color-duo-red)]"
+                : "border-[var(--color-duo-swan)] focus:border-[var(--color-duo-blue)]"
+            }`}
           />
-          <Button onClick={submitId} disabled={busy !== null} className="w-full rounded-xl" data-testid="verify-id-submit">
+          {idCheck && !idCheck.valid && (
+            <p className="text-xs font-bold text-[var(--color-duo-red-dark)]" role="alert" data-testid="verify-id-error">
+              {idCheck.reason}
+            </p>
+          )}
+          <Button
+            onClick={submitId}
+            disabled={busy !== null}
+            data-testid="verify-id-submit"
+            className="min-h-[48px] w-full rounded-2xl bg-[var(--color-duo-green)] font-bold text-neutral-900 shadow-sm hover:brightness-105 disabled:opacity-50"
+          >
             {busy === "id" ? (<><Loader2 className="mr-2 size-4 animate-spin" />核验中...</>) : stage.idDone ? "重新核验身份证件" : "提交身份证件核验"}
           </Button>
         </div>
@@ -194,7 +230,7 @@ export default function StagedVerification({
         </h3>
         <p className="mt-1 text-xs text-[var(--color-duo-wolf)]">正对镜头光线充足处拍摄（活体厂商接入前为照片采集＋自动核验）</p>
         <div className="mt-3 flex items-center gap-3">
-          <Button variant="outline" onClick={() => faceInputRef.current?.click()} className="rounded-xl" data-testid="verify-face-pick">
+          <Button variant="outline" onClick={() => faceInputRef.current?.click()} className="min-h-[44px] rounded-2xl" data-testid="verify-face-pick">
             <Upload className="mr-1 size-4" /> {faceFile ? faceFile.name : "选择正脸照片"}
           </Button>
           <input
@@ -211,16 +247,27 @@ export default function StagedVerification({
             </button>
           )}
         </div>
-        <Button onClick={submitFace} disabled={busy !== null} className="mt-3 w-full rounded-xl" data-testid="verify-face-submit">
+        <Button
+          onClick={submitFace}
+          disabled={busy !== null}
+          data-testid="verify-face-submit"
+          className="mt-3 min-h-[48px] w-full rounded-2xl bg-[var(--color-duo-green)] font-bold text-neutral-900 shadow-sm hover:brightness-105 disabled:opacity-50"
+        >
           {busy === "face" ? (<><Loader2 className="mr-2 size-4 animate-spin" />核验中...</>) : stage.faceDone ? "重新核验人脸" : "提交人脸核验"}
         </Button>
       </section>
 
-      {/* 加分项：技能证书（可选，旧单表能力保留） */}
-      <section className="rounded-2xl border border-[var(--color-duo-swan)] bg-white p-5" data-testid="verify-card-cert">
-        <h3 className="text-sm font-bold text-[var(--color-duo-eel)]">加分项 · 技能证书（可选）</h3>
+      {/* 选填加分卡：与主三步视觉剥离，明确不影响实名认证通过 */}
+      <section className="rounded-2xl border-2 border-dashed border-[var(--color-duo-swan)] bg-[var(--color-duo-polar)] p-5" data-testid="verify-card-cert">
+        <h3 className="text-sm font-bold text-[var(--color-duo-eel)]">
+          选填加分 · 专业资质证书{" "}
+          <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-bold text-[var(--color-duo-blue-ink)]">选填</span>
+        </h3>
+        <p className="mt-1 text-xs leading-5 text-[var(--color-duo-wolf)]">
+          仅接高敏持证需求时补充，不影响实名认证通过；完成上面三步即可通过实名。
+        </p>
         <div className="mt-3 flex items-center gap-3">
-          <Button variant="outline" onClick={() => certInputRef.current?.click()} className="rounded-xl" data-testid="verify-cert-pick">
+          <Button variant="outline" onClick={() => certInputRef.current?.click()} className="min-h-[44px] rounded-2xl" data-testid="verify-cert-pick">
             <Upload className="mr-1 size-4" /> 已选 {certFiles.length} 张
           </Button>
           <input
@@ -233,7 +280,12 @@ export default function StagedVerification({
             className="hidden"
           />
         </div>
-        <Button onClick={submitCerts} disabled={busy !== null} className="mt-3 w-full rounded-xl" data-testid="verify-cert-submit">
+        <Button
+          onClick={submitCerts}
+          disabled={busy !== null}
+          data-testid="verify-cert-submit"
+          className="mt-3 min-h-[48px] w-full rounded-2xl border border-[var(--color-duo-blue)] bg-white font-bold text-[var(--color-duo-blue-ink)] hover:bg-[var(--color-duo-blue-mist)] disabled:opacity-50"
+        >
           {busy === "cert" ? (<><Loader2 className="mr-2 size-4 animate-spin" />上传中...</>) : "提交技能证书"}
         </Button>
       </section>

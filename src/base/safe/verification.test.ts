@@ -7,6 +7,7 @@ import {
   checkVerificationGate,
   isVerificationFull,
   verificationStageOf,
+  validateIdCardNumber,
   VERIFICATION_GRACE_END_MS,
 } from "./verification.ts";
 
@@ -45,6 +46,16 @@ test("门禁：存量老号宽限内放行＋graced（缺件照报）", () => {
   assert.equal(r.allowed, true);
   assert.equal(r.graced, true);
   assert.deepEqual(r.missing, ["手机号验证", "身份证信息", "人脸核验", "实名审核通过"]);
+});
+
+test("身份证即时校验：合法 18 位（含 X 校验码）放行，格式/校验码错拦截", () => {
+  assert.equal(validateIdCardNumber("11010519491231002X").valid, true);
+  assert.equal(validateIdCardNumber("11010519491231002x").valid, true);
+  assert.equal(validateIdCardNumber("110105194912310021").valid, false); // 校验码错
+  assert.equal(validateIdCardNumber("11010519491231002").valid, false); // 17 位
+  assert.equal(validateIdCardNumber("11010519491231").valid, false); // 过短
+  assert.equal(validateIdCardNumber("").valid, false);
+  assert.match(validateIdCardNumber("123").reason ?? "", /18 位/);
 });
 
 test("门禁：宽限过期老号照拦；新号无宽限；created 缺席 fail-closed", () => {

@@ -85,7 +85,7 @@ export const POST = withAuth(async (req, user) => {
     if (!v.ok) {
       await svc.from("profiles").update({
         verification_status: "rejected",
-        verification_rejected_reason: `身份核验未通过：${v.reason ?? "信息不匹配"}（${v.provider}）`,
+        verification_rejected_reason: `身份核验未通过：${v.reason ?? "信息不匹配"}`,
         verification_submitted_at: updates.verification_submitted_at,
       }).eq("id", user.id)
       return NextResponse.json({ error: `身份核验未通过：${v.reason ?? "信息不匹配"}，可核对后重提` }, { status: 400 })
@@ -103,6 +103,9 @@ export const POST = withAuth(async (req, user) => {
     }
     updates.verification_real_name = String(realName);
     updates.verification_id_number = encryptPII(String(idNumber));
+    // 模块1：提交时同步生成安全脱敏串（明文头尾掩码），状态读口只回显此列，绝不截取密文。
+    const idPlain = String(idNumber).trim().toUpperCase();
+    updates.verification_id_masked = `${idPlain.slice(0, 4)}********${idPlain.slice(-4)}`;
     updates.id_number_hash = idHash;
   }
   if (wantFace) {
@@ -110,7 +113,7 @@ export const POST = withAuth(async (req, user) => {
     if (!v.ok) {
       await svc.from("profiles").update({
         verification_status: "rejected",
-        verification_rejected_reason: `人脸核验未通过：${v.reason ?? "请正对重拍"}（${v.provider}）`,
+        verification_rejected_reason: `人脸核验未通过：${v.reason ?? "请正对重拍"}`,
         verification_submitted_at: updates.verification_submitted_at,
       }).eq("id", user.id)
       return NextResponse.json({ error: `人脸核验未通过：${v.reason ?? "请正对重拍"}，可重拍重提` }, { status: 400 })
@@ -128,7 +131,8 @@ export const POST = withAuth(async (req, user) => {
   const faceOk = (updates.face_verified_at ?? p.face_verified_at) != null;
   updates.verification_status = phoneOk && idOk && faceOk ? "approved" : "pending";
   if (updates.verification_status === "approved") {
-    updates.verification_reviewed_by = "system";
+    // verification_reviewed_by 为 uuid 外键列：系统直批无审核人，记 NULL（写 "system" 会被 22P02 整单拒绝）
+    updates.verification_reviewed_by = null;
     updates.verification_reviewed_at = new Date().toISOString();
   }
 
@@ -145,6 +149,7 @@ export const POST = withAuth(async (req, user) => {
         { status: 503 },
       )
     }
+    console.error("[verification/submit] update failed:", updateError.code, updateError.message);
     return NextResponse.json({ error: "提交失败，请稍后重试" }, { status: 500 })
   }
 

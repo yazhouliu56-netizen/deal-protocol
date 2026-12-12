@@ -25,6 +25,14 @@ export interface HallDemandOut {
   area: string | null;
   focus: ReturnType<typeof extractDomainFocus>;
   allowProviderQuote: boolean;
+  /** 模块1 需求方公开名片摘要（白名单：脱敏昵称/预设头像/信用分/实名徽章，无任何 PII）。 */
+  demander: {
+    id: string;
+    displayName: string;
+    avatarPreset: string;
+    creditScore: number;
+    verified: boolean;
+  } | null;
 }
 
 function areaOf(categoryFields: unknown): string | null {
@@ -61,6 +69,32 @@ export const GET = withAuth(async () => {
       quoteById[p.id] = bp.allowProviderQuote === true;
     }
   }
+  // 模块1：需求方公开摘要（service 只读白名单列；真名仅服务端比对掩码，绝不下发）。
+  const demanderIds = [...new Set(demands.map((d) => d.demander_id).filter(Boolean))] as string[];
+  const demanderById = new Map<string, HallDemandOut["demander"]>();
+  if (demanderIds.length > 0) {
+    const { data: profs } = await svc
+      .from("profiles")
+      .select("id, name, credit_score, verification_status, avatar_preset, verification_real_name")
+      .in("id", demanderIds);
+    for (const pf of (profs ?? []) as Array<Record<string, unknown>>) {
+      const pid = String(pf.id);
+      const nm = typeof pf.name === "string" ? pf.name.trim() : "";
+      const approved = pf.verification_status === "approved";
+      const displayName =
+        approved && typeof pf.verification_real_name === "string" && nm && nm === String(pf.verification_real_name).trim()
+          ? `${nm.slice(0, 1)}**`
+          : nm || "OTO 用户";
+      demanderById.set(pid, {
+        id: pid,
+        displayName,
+        avatarPreset: typeof pf.avatar_preset === "string" ? pf.avatar_preset : "mint",
+        creditScore: typeof pf.credit_score === "number" ? pf.credit_score : 0,
+        verified: approved,
+      });
+    }
+  }
+
   const out: HallDemandOut[] = demands.map((d) => ({
     id: String(d.id),
     title: String(d.title ?? ""),
@@ -75,6 +109,7 @@ export const GET = withAuth(async () => {
     area: d.protocol_id ? (areaById[String(d.protocol_id)] ?? null) : null,
     focus: d.protocol_id ? (focusById[String(d.protocol_id)] ?? null) : null,
     allowProviderQuote: d.protocol_id ? (quoteById[String(d.protocol_id)] ?? false) : false,
+    demander: d.demander_id ? (demanderById.get(String(d.demander_id)) ?? null) : null,
   }));
   return NextResponse.json({ demands: out });
 });

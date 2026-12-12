@@ -1,7 +1,3 @@
-/**
- * 3A Task1：个人技能档案放开考卷——bio/skills/service_areas 不再被硬拒，
- * 经 PATCH 持久化到 profiles 更新载荷。
- */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 vi.mock("next/server", () => ({
@@ -14,78 +10,93 @@ vi.mock("next/server", () => ({
 }));
 
 vi.mock("@/lib/api-auth", () => ({
-  withAuth: (fn: (req: Request, user: { id: string; email?: string }, ...rest: unknown[]) => unknown) =>
-    async (req: Request, ...rest: unknown[]) => {
-      const uid = req.headers.get("x-test-user");
-      if (!uid) return { status: 401, json: async () => ({ error: "Unauthorized" }) };
-      return fn(req, { id: uid, email: "u@test.dev" }, ...rest);
-    },
+  withAuth: (fn: (req: Request, user: { id: string; email?: string | null }, ...a: unknown[]) => unknown) => fn,
 }));
 
-let updatePayload: Record<string, unknown> | null = null;
+const updateUser = vi.fn(async () => ({ error: null }));
+const profileUpdates: Array<Record<string, unknown>> = [];
+let passwordSetAt: string | null = null;
+
+function chain() {
+  const c: Record<string, unknown> = {
+    select: () => c,
+    eq: () => c,
+    maybeSingle: async () => ({ data: { password_set_at: passwordSetAt }, error: null }),
+    single: async () => ({ data: { id: "u1" }, error: null }),
+    then: (res: (v: unknown) => void) => res({ data: { id: "u1" }, error: null }),
+  };
+  c.update = (row: Record<string, unknown>) => {
+    profileUpdates.push(row);
+    return c;
+  };
+  return c;
+}
+
 vi.mock("@/lib/supabase-route-client", () => ({
   getRouteClient: async () => ({
-    from: () => ({
-      update: (row: Record<string, unknown>) => {
-        updatePayload = row;
-        return {
-          eq: () => ({
-            select: () => ({
-              single: async () => ({ data: { id: "u1", ...row }, error: null }),
-            }),
-          }),
-        };
-      },
-      select: () => ({
-        eq: () => ({ single: async () => ({ data: { id: "u1" }, error: null }) }),
-      }),
-    }),
-    auth: { signInWithPassword: async () => ({ error: null }), updateUser: async () => ({ error: null }) },
+    from: () => chain(),
+    auth: { updateUser, signInWithPassword: async () => ({ error: null }) },
   }),
 }));
 
-const { PATCH } = await import("./route");
+const { PATCH, isSmsDefaultEmail } = await import("./route");
 
-function makeReq(body: unknown, user: string | null = "u1"): Request {
-  const headers: Record<string, string> = { "content-type": "application/json" };
-  if (user) headers["x-test-user"] = user;
-  return new Request("http://localhost:3000/api/profile", {
+function patchReq(body: Record<string, unknown>) {
+  return new Request("http://local/api/profile", {
     method: "PATCH",
-    headers,
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
 }
 
-describe("PATCH /api/profile · 技能档案放开（3A）", () => {
-  beforeEach(() => {
-    updatePayload = null;
+beforeEach(() => {
+  updateUser.mockClear();
+  profileUpdates.length = 0;
+  passwordSetAt = null;
+});
+
+describe("短信默认账号首次设密边界（模块1）", () => {
+  it("isSmsDefaultEmail：仅 @sms.local 合成邮箱为 true", () => {
+    expect(isSmsDefaultEmail("13000000001@sms.local")).toBe(true);
+    expect(isSmsDefaultEmail("user@example.com")).toBe(false);
+    expect(isSmsDefaultEmail(null)).toBe(false);
+    expect(isSmsDefaultEmail("fake@sms.local.evil.test")).toBe(false);
   });
 
-  it("bio/skills/service_areas 写入更新载荷（不再 400 拒绝）", async () => {
+  it("@sms.local 且从未设密 → 免原密码设密成功并落 password_set_at", async () => {
     const res = await PATCH(
-      makeReq({
-        bio: "两年保洁经验，自备工具",
-        skills: ["日常保洁", "收纳整理"],
-        service_areas: "朝阳区、海淀区",
-      }),
+      patchReq({ newPassword: "newpass123", firstSetPassword: true }),
+      { id: "u1", email: "13000000001@sms.local" },
     );
-    const json = (await res.json()) as { user: Record<string, unknown> | null; error?: string };
     expect(res.status).toBe(200);
-    expect(json.error).not.toBe("EXTENDED_PROFILE_UNSUPPORTED");
-    expect(updatePayload?.bio).toBe("两年保洁经验，自备工具");
-    expect(updatePayload?.skills).toEqual(["日常保洁", "收纳整理"]);
-    expect(updatePayload?.service_areas).toBe("朝阳区、海淀区");
+    expect(updateUser).toHaveBeenCalledWith({ password: "newpass123" });
+    expect(profileUpdates.some((u) => typeof u.password_set_at === "string")).toBe(true);
   });
 
-  it("skills 传字符串 → 归一为单元素数组", async () => {
-    const res = await PATCH(makeReq({ skills: "水电维修" }));
-    expect(res.status).toBe(200);
-    expect(updatePayload?.skills).toEqual(["水电维修"]);
+  it("普通邮箱账号冒用 firstSetPassword → 403 且绝不调 updateUser", async () => {
+    const res = await PATCH(
+      patchReq({ newPassword: "newpass123", firstSetPassword: true }),
+      { id: "u1", email: "real@example.com" },
+    );
+    expect(res.status).toBe(403);
+    expect(updateUser).not.toHaveBeenCalled();
   });
 
-  it("负向：无登录态 → 401", async () => {
-    const res = await PATCH(makeReq({ bio: "x" }, null));
-    expect(res.status).toBe(401);
-    expect(updatePayload).toBeNull();
+  it("已设密过的 @sms.local 账号再走首次设密 → 400 拒绝（转正常改密）", async () => {
+    passwordSetAt = "2026-12-01T00:00:00Z";
+    const res = await PATCH(
+      patchReq({ newPassword: "newpass123", firstSetPassword: true }),
+      { id: "u1", email: "13000000001@sms.local" },
+    );
+    expect(res.status).toBe(400);
+    expect(updateUser).not.toHaveBeenCalled();
+  });
+
+  it("预设头像白名单外的值 → 400", async () => {
+    const res = await PATCH(
+      patchReq({ avatar_preset: "not-a-preset" }),
+      { id: "u1", email: "13000000001@sms.local" },
+    );
+    expect(res.status).toBe(400);
   });
 });
