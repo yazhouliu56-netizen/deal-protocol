@@ -12,6 +12,9 @@ export interface StageState {
   idDone: boolean;
   faceDone: boolean;
   approved: boolean;
+  /** 8A 脱敏回显（已通过步的摘要，绝不回明文）。 */
+  maskedName?: string | null;
+  maskedIdNumber?: string | null;
 }
 
 /**
@@ -154,6 +157,12 @@ export default function StagedVerification({
         <h3 className="text-sm font-bold text-[var(--color-duo-eel)]">
           第二步 · 身份证件 {stage.idDone && <span className="text-[var(--color-duo-green-ink)]">✓</span>}
         </h3>
+        {stage.idDone && (stage.maskedName || stage.maskedIdNumber) && (
+          <p className="mt-2 rounded-xl bg-[var(--color-duo-polar)] px-3 py-2 text-xs text-[var(--color-duo-wolf)]" data-testid="verify-id-summary">
+            已提交：{stage.maskedName ?? "—"} · 身份证 {stage.maskedIdNumber ?? "****"}
+            （重新填写并提交可更新）
+          </p>
+        )}
         <div className="mt-3 space-y-3">
           <input
             type="text"

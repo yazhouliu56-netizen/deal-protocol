@@ -1,11 +1,11 @@
 "use client";
 
 /**
- * 声明式 GenUI 微件渲染器（6 批）：只映射预注册白名单组件，绝不注入未校验 HTML。
+ * 声明式 GenUI 微件渲染器（6 批白名单 + 8A 真控件化）：只映射预注册组件，绝不注入未校验 HTML。
  * - chips / time_slot：快捷选项芯片（点击即以「关于『问题』：选项」回送 interpret）
- * - toggle：双态开关（两选项分段切换，如包工包料/是否需要对比图）
- * - number_step / stage_ratio：步进数字（stage_ratio 带 % 后缀，分期合计仍由预览卡 100% 校验）
- * - text / 非法类型：回落为「打字或语音回答」提示（resolveGuidedWidget 已收口）
+ * - toggle：双态开关（真实选中态 + aria-pressed）
+ * - number_step / stage_ratio：步进数字（busy 时整组禁用，含输入框）
+ * - text / 非法类型回落：卡内真实输入框（回车提交），可选语音小钮——不再有假提示
  */
 import { useState } from "react";
 import {
@@ -17,6 +17,8 @@ export interface GuidedWidgetProps {
   field: GuidedField;
   disabled?: boolean;
   onAnswer: (text: string) => void;
+  /** 可选：语音回答入口（父级接 useVoiceConversation 后把转写文本当本项答案回送）。 */
+  onVoiceAnswer?: (field: GuidedField) => void;
 }
 
 const chipBtn =
@@ -26,9 +28,11 @@ function answerText(field: GuidedField, value: string): string {
   return `关于「${field.question}」：${value}`;
 }
 
-export default function GuidedWidget({ field, disabled, onAnswer }: GuidedWidgetProps) {
+export default function GuidedWidget({ field, disabled, onAnswer, onVoiceAnswer }: GuidedWidgetProps) {
   const kind = resolveGuidedWidget(field);
   const [num, setNum] = useState<number>(0);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [draftText, setDraftText] = useState("");
 
   if (field.value) {
     return <p className="mt-1 text-sm text-[var(--color-duo-blue-ink)]">已确认：{field.value}</p>;
@@ -61,9 +65,12 @@ export default function GuidedWidget({ field, disabled, onAnswer }: GuidedWidget
             key={o}
             type="button"
             disabled={disabled}
-            aria-pressed={false}
-            onClick={() => onAnswer(answerText(field, o))}
-            className={`${chipBtn} aria-pressed:bg-[var(--color-duo-blue-mist)]`}
+            aria-pressed={selected === o}
+            onClick={() => {
+              setSelected(o);
+              onAnswer(answerText(field, o));
+            }}
+            className={`${chipBtn} ${selected === o ? "bg-[var(--color-duo-blue-mist)] font-bold" : ""}`}
           >
             {o}
           </button>
@@ -90,7 +97,8 @@ export default function GuidedWidget({ field, disabled, onAnswer }: GuidedWidget
         <input
           type="number"
           aria-label={field.question}
-          className="w-20 rounded-xl border border-[var(--color-duo-swan)] px-2 py-2 text-center text-base"
+          disabled={disabled}
+          className="w-20 rounded-xl border border-[var(--color-duo-swan)] px-2 py-2 text-center text-base disabled:opacity-50"
           value={num}
           min={0}
           max={max}
@@ -109,6 +117,7 @@ export default function GuidedWidget({ field, disabled, onAnswer }: GuidedWidget
         <button
           type="button"
           disabled={disabled || num <= 0}
+          title={num <= 0 ? "先填一个大于 0 的数字" : undefined}
           onClick={() => onAnswer(answerText(field, kind === "stage_ratio" ? `${num}%` : String(num)))}
           className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-blue)] px-4 py-1.5 text-sm font-medium text-white shadow-sm transition hover:brightness-105 disabled:opacity-50"
         >
@@ -117,10 +126,53 @@ export default function GuidedWidget({ field, disabled, onAnswer }: GuidedWidget
         {kind === "stage_ratio" && (
           <span className="text-xs text-[var(--color-duo-hare)]">分期合计以右侧草案为准（须 100%）</span>
         )}
+        {num <= 0 && !disabled && (
+          <span className="w-full text-xs text-red-600">先填一个大于 0 的数字，再点确认</span>
+        )}
       </div>
     );
   }
 
-  // text 与一切回落形态：不渲染可注入内容，只给回答引导。
-  return <p className="mt-1 text-xs text-[var(--color-duo-hare)]">在下方直接打字或语音回答这题</p>;
+  // text 与一切回落形态：卡内真实输入框（回车提交），不再渲染假提示文字。
+  const submitText = () => {
+    const t = draftText.trim();
+    if (!t || disabled) return;
+    onAnswer(answerText(field, t));
+    setDraftText("");
+  };
+  return (
+    <div className="mt-2 flex items-center gap-1.5" data-widget="text">
+      <input
+        value={draftText}
+        disabled={disabled}
+        onChange={(e) => setDraftText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.nativeEvent.isComposing) submitText();
+        }}
+        placeholder="在这里直接回答这题，回车发送"
+        aria-label={field.question}
+        className="min-h-[44px] min-w-0 flex-1 rounded-full border border-[var(--color-duo-swan)] bg-white px-3.5 text-base text-[var(--color-duo-eel)] outline-none focus:border-[var(--color-duo-blue)] disabled:opacity-50"
+      />
+      {onVoiceAnswer && (
+        <button
+          type="button"
+          disabled={disabled}
+          aria-label="语音回答这题"
+          title="按住说话回答这题"
+          onClick={() => onVoiceAnswer(field)}
+          className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full bg-[var(--color-duo-blue-mist)] text-lg text-[var(--color-duo-blue-ink)] disabled:opacity-50"
+        >
+          🎙️
+        </button>
+      )}
+      <button
+        type="button"
+        disabled={disabled || !draftText.trim()}
+        onClick={submitText}
+        className="inline-flex min-h-[44px] shrink-0 items-center rounded-full bg-[var(--color-duo-green)] px-3.5 text-sm font-bold text-neutral-900 shadow-sm disabled:opacity-40"
+      >
+        回答
+      </button>
+    </div>
+  );
 }

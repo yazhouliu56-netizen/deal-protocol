@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useSession } from "@/components/SessionProvider";
@@ -38,12 +38,31 @@ interface ContractRow {
   created_at: string;
 }
 
+/** 友好时间：今天/明天/后天 HH:mm，其余 M月d日 HH:mm（数据渲染于客户端刷新后，无水合风险）。 */
+function friendlyTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const now = new Date();
+  const startOf = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const dayDiff = Math.round((startOf(d) - startOf(now)) / 86_400_000);
+  const hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  if (dayDiff === 0) return `今天 ${hm}`;
+  if (dayDiff === 1) return `明天 ${hm}`;
+  if (dayDiff === 2) return `后天 ${hm}`;
+  return `${d.getMonth() + 1}月${d.getDate()}日 ${hm}`;
+}
+
 export default function ProviderView() {
   const router = useRouter();
   const { user } = useSession();
   const { setView } = useWorkspaceView();
   const [hall, setHall] = useState<DemandRow[]>([]);
   const [focusByProtocol, setFocusByProtocol] = useState<Record<string, DomainFocusSummary | null>>({});
+  // 8A 大厅筛选/搜索/排序 + 服务地点（协议 bizParams.area）
+  const [areaByProtocol, setAreaByProtocol] = useState<Record<string, string>>({});
+  const [hallQuery, setHallQuery] = useState("");
+  const [hallCat, setHallCat] = useState("all");
+  const [hallSort, setHallSort] = useState<"new" | "budget" | "time">("new");
   const [hallLoading, setHallLoading] = useState(true);
   const [contracts, setContracts] = useState<ContractRow[]>([]);
   const [matchNotes, setMatchNotes] = useState<Array<{ id: string; title: string; content: string }>>([]);
@@ -79,6 +98,10 @@ export default function ProviderView() {
         .from("demands")
         .select("id, title, description, status, price, budget, demander_id, protocol_id, timeslot_start, created_at")
         .in("status", ["OPEN", "BOOKED"])
+        // 8A 数据卫生：测试/调试残留单不进大厅（标题特征过滤，正常单不受影响）
+        .not("title", "ilike", "%调试%")
+        .not("title", "ilike", "%E2E%")
+        .not("title", "ilike", "%冒烟%")
         .order("created_at", { ascending: false })
         .limit(50),
       sb
@@ -103,10 +126,15 @@ export default function ProviderView() {
       if (pids.length > 0) {
         const { data: protos } = await sb.from("protocols").select("id, category_fields").in("id", pids);
         const map: Record<string, DomainFocusSummary | null> = {};
+        const areaMap: Record<string, string> = {};
         for (const p of (protos ?? []) as Array<{ id: string; category_fields: unknown }>) {
           map[p.id] = extractDomainFocus(p.category_fields);
+          const cf = (p.category_fields ?? {}) as Record<string, unknown>;
+          const bp = (cf.bizParams ?? {}) as Record<string, unknown>;
+          if (typeof bp.area === "string" && bp.area.trim()) areaMap[p.id] = bp.area.trim();
         }
         setFocusByProtocol(map);
+        setAreaByProtocol(areaMap);
       }
     }
     if (contractData) setContracts(contractData as ContractRow[]);
@@ -165,12 +193,46 @@ export default function ProviderView() {
     if (c.fund_status === "SETTLED") return "已结算（可互评）";
     if (c.fund_status === "CANCELLED") return "已作废";
     if (c.negotiation_status === "PENDING_COUNTERPARTY_CONFIRM") {
-      return c.modified_by === user?.id ? "已微调，等对方确认" : "等我确认微调";
+      return c.modified_by === user?.id ? "已发起修改，等对方确认" : "等我确认修改约定";
     }
     if (c.fund_status === "HELD") return "履约进行中";
-    if (c.negotiation_status === "DRAFT") return "待确认并付款托管";
+    if (c.negotiation_status === "DRAFT") {
+      // 8A 角色分词：付款动作只有需求方能执行，服务方胶囊只说「待需求方付款」。
+      return c.customer_id === user?.id ? "去付款托管" : "待需求方付款";
+    }
     return FUND_STATUS_LABELS[c.fund_status ?? ""] ?? UNKNOWN_STATUS_LABEL;
   };
+
+  const hallCats = useMemo(() => {
+    const scenes = new Set<string>();
+    for (const d of hall) {
+      const scene = d.protocol_id ? focusByProtocol[d.protocol_id]?.scene : null;
+      if (scene) scenes.add(scene);
+    }
+    return [...scenes];
+  }, [hall, focusByProtocol]);
+
+  const filteredHall = useMemo(() => {
+    const q = hallQuery.trim().toLowerCase();
+    const rows = hall.filter((d) => {
+      const focus = d.protocol_id ? focusByProtocol[d.protocol_id] : null;
+      if (hallCat !== "all" && focus?.scene !== hallCat) return false;
+      if (!q) return true;
+      const area = d.protocol_id ? (areaByProtocol[d.protocol_id] ?? "") : "";
+      const hay = `${d.title} ${d.description ?? ""} ${area} ${focus?.scene ?? ""} ${(focus?.tags ?? []).join(" ")}`.toLowerCase();
+      return hay.includes(q);
+    });
+    if (hallSort === "budget") {
+      rows.sort((a, b) => Number(b.price ?? b.budget ?? 0) - Number(a.price ?? a.budget ?? 0));
+    } else if (hallSort === "time") {
+      rows.sort((a, b) => {
+        const ta = a.timeslot_start ? Date.parse(a.timeslot_start) : Number.POSITIVE_INFINITY;
+        const tb = b.timeslot_start ? Date.parse(b.timeslot_start) : Number.POSITIVE_INFINITY;
+        return ta - tb;
+      });
+    }
+    return rows;
+  }, [hall, hallCat, hallQuery, hallSort, focusByProtocol, areaByProtocol]);
 
   return (
     <div className="space-y-8">
@@ -209,7 +271,39 @@ export default function ProviderView() {
 
       <section>
         <h2 className="text-lg font-bold text-[var(--color-duo-eel)]">需求大厅（可接单）</h2>
-        <p className="mt-1 text-sm text-[var(--color-duo-wolf)]">点击接单后，系统会立即用 AI 生成《智能协议》并建正式合同，跳到协议详情页。</p>
+        <p className="mt-1 text-sm text-[var(--color-duo-wolf)]">点【立即接单】即确认接下这单；接单要点源自需求方要约，AI 只是辅助整理成协议，跳到协议页与需求方确认后担保付款。</p>
+        {hall.length > 0 && (
+          <div className="mt-3 flex flex-wrap gap-2" data-testid="hall-filters">
+            <input
+              value={hallQuery}
+              onChange={(e) => setHallQuery(e.target.value)}
+              placeholder="搜标题 / 地点 / 关键词"
+              aria-label="搜索大厅需求"
+              className="min-h-[44px] min-w-0 flex-1 rounded-full border border-[var(--color-duo-swan)] bg-white px-3.5 text-base text-[var(--color-duo-eel)] shadow-sm focus:border-[var(--color-duo-blue)] focus:outline-none sm:max-w-56"
+            />
+            <select
+              value={hallCat}
+              onChange={(e) => setHallCat(e.target.value)}
+              aria-label="按类目筛选"
+              className="min-h-[44px] rounded-full border border-[var(--color-duo-swan)] bg-white px-3 text-sm text-[var(--color-duo-eel)] shadow-sm"
+            >
+              <option value="all">全部类目</option>
+              {hallCats.map((c) => (
+                <option key={c} value={c}>{c}</option>
+              ))}
+            </select>
+            <select
+              value={hallSort}
+              onChange={(e) => setHallSort(e.target.value as "new" | "budget" | "time")}
+              aria-label="排序方式"
+              className="min-h-[44px] rounded-full border border-[var(--color-duo-swan)] bg-white px-3 text-sm text-[var(--color-duo-eel)] shadow-sm"
+            >
+              <option value="new">最新发布</option>
+              <option value="budget">预算从高到低</option>
+              <option value="time">约定时间最近</option>
+            </select>
+          </div>
+        )}
         {grabbingId && (
           <div className="mt-3">
             <AiProgressCard steps={["读取需求动态条款", "匹配行业保障规范", "正在撰写专属《智能协议》…"]} />
@@ -227,8 +321,16 @@ export default function ProviderView() {
             </Link>
           </div>
         ) : null}
+        {hall.length > 0 && filteredHall.length === 0 && (
+          <p className="mt-3 text-sm text-[var(--color-duo-wolf)]">
+            没有符合筛选条件的需求，换个关键词或类目试试。
+            <button type="button" onClick={() => { setHallQuery(""); setHallCat("all"); }} className="ml-1 font-medium text-[var(--color-duo-blue-ink)] underline">
+              清除筛选
+            </button>
+          </p>
+        )}
         <div className="mt-3 space-y-3">
-          {hall.map((d) => {
+          {filteredHall.map((d) => {
             const mine = d.demander_id === user?.id;
             const focus = d.protocol_id ? focusByProtocol[d.protocol_id] : null;
             return (
@@ -251,9 +353,9 @@ export default function ProviderView() {
                   )}
                   <div className="mt-1 text-xs text-[var(--color-duo-wolf)]">
                     {DEMAND_STATUS_LABELS[d.status] ?? UNKNOWN_STATUS_LABEL}
-                    {d.price != null && <> · 预算 ¥{d.price}</>}
-                    {d.budget != null && <> · 报价 ¥{d.budget}</>}
-                    {d.timeslot_start && <> · 约定开始 {new Date(d.timeslot_start).toLocaleString()}</>}
+                    {(d.price ?? d.budget) != null && <> · 需求方预算 ¥{d.price ?? d.budget}</>}
+                    {d.timeslot_start && <> · 约定 {friendlyTime(d.timeslot_start)}</>}
+                    <> · 地点：{d.protocol_id ? (areaByProtocol[d.protocol_id] ?? "见详情") : "见详情"}</>
                   </div>
                   {/* 6 批供给方经纪人：10 秒读单要点 + 听一听（忙碌师傅免细看） */}
                   <div className="mt-2 flex flex-wrap gap-2">

@@ -156,12 +156,12 @@ export const InventoryGrid: React.FC = () => {
                   暂不使用
                 </button>
                 <motion.button
-                  whileHover={{ scale: 1.03 }}
-                  whileTap={{ scale: 0.97 }}
+                  disabled
+                  title="装备位功能尚未开放"
                   onClick={() => handleUseItem(selectedItem)}
-                  className="flex-1 py-2.5 rounded-xl text-xs font-extrabold bg-[var(--color-duo-green)] border-b-2 border-[var(--color-duo-green-dark)] text-neutral-900"
+                  className="flex-1 cursor-not-allowed rounded-xl bg-[var(--color-duo-polar)] py-2.5 text-xs font-bold text-[var(--color-duo-hare)]"
                 >
-                  装备并生效
+                  装备位暂未开放
                 </motion.button>
               </div>
             </motion.div>

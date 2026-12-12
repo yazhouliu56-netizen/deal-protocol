@@ -46,7 +46,7 @@ export default function SkillsPanel() {
         setExperience((prev) => (prev.trim() ? `${prev.trim()} ${t}` : t));
       },
       onInterim: (t) => setExpInterim(t),
-      onError: (m) => setMsg(m),
+      onError: (m) => setAuditMsg(m),
     });
   };
   const [archive, setArchive] = useState<ProfileArchive | null>(null);
@@ -57,7 +57,8 @@ export default function SkillsPanel() {
   const [certNote, setCertNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [certBusy, setCertBusy] = useState(false);
-  const [msg, setMsg] = useState("");
+  const [auditMsg, setAuditMsg] = useState("");
+  const [certMsg, setCertMsg] = useState("");
   const [result, setResult] = useState<{
     tags: string[];
     riskTier: string;
@@ -80,10 +81,11 @@ export default function SkillsPanel() {
       setArchive(a);
       setBio(a.bio ?? "");
       setServiceAreas(a.service_areas ?? "");
-      if (Array.isArray(a.skills)) setExperience((prev) => prev || a.skills!.join("、"));
+      // 8A：经验框不再回填标签串（标签另行成组展示）；原文自述不落库回填，避免拿标签重复审核。
     }
     setArchiveLoaded(true);
-  }, [user]);
+    // setter 为 useState 稳定引用，列全以满足手工记忆校验（值不变）。
+  }, [user, setArchive, setBio, setServiceAreas, setArchiveLoaded]);
 
   useEffect(() => {
     void (async () => {
@@ -98,10 +100,10 @@ export default function SkillsPanel() {
       : 0;
 
   const runAudit = async () => {
-    setMsg("");
+    setAuditMsg("");
     setResult(null);
     if (!experience.trim()) {
-      setMsg("请先用大白话写写你会做什么、做过什么。");
+      setAuditMsg("请先用大白话写写你会做什么、做过什么。");
       return;
     }
     setBusy(true);
@@ -124,7 +126,7 @@ export default function SkillsPanel() {
         error?: string;
       };
       if (!res.ok || !j.riskTier) {
-        setMsg(`预审失败：${j.error || "请稍后再试"}`);
+        setAuditMsg(`预审失败：${j.error || "请稍后再试"}`);
         return;
       }
       const out = {
@@ -136,20 +138,22 @@ export default function SkillsPanel() {
         persisted: !!j.persisted,
       };
       setResult(out);
-      // 同步落简介/服务区域（技能标签已由预审接口落库）
-      await fetch("/api/profile", {
+      // 同步落简介/服务区域（技能标签已由预审接口落库）；同步失败要透出，不再吞错假报成功。
+      const syncRes = await fetch("/api/profile", {
         method: "PATCH",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ bio: bio || undefined, service_areas: serviceAreas || undefined }),
-      }).catch(() => {});
-      setMsg(
-        out.riskTier === "high"
+      }).catch(() => null);
+      const syncFailed = !syncRes || !syncRes.ok;
+      setAuditMsg(
+        (out.riskTier === "high"
           ? "预审结论：高风险，必须先在下方登记证照资质才能接对应单。"
-          : "预审通过，标签已保存到你的档案，现在就能去大厅接单。",
+          : "预审通过，标签已保存到你的档案，现在就能去大厅接单。") +
+          (syncFailed ? "（注意：简介/区域同步未成功，请到个人中心检查后保存。）" : ""),
       );
       await load();
     } catch {
-      setMsg("预审请求失败，请检查网络后重试。");
+      setAuditMsg("预审请求失败，请检查网络后重试。");
     } finally {
       setBusy(false);
     }
@@ -157,11 +161,11 @@ export default function SkillsPanel() {
 
   const registerCertificate = async () => {
     if (!certNote.trim()) {
-      setMsg("请先填写要登记的资质说明（例如：高压电工证，编号 1234，已通过年审）。");
+      setCertMsg("请先填写要登记的资质说明（例如：高压电工证，编号 1234，已通过年审）。");
       return;
     }
     setCertBusy(true);
-    setMsg("");
+    setCertMsg("");
     try {
       const res = await fetch("/api/profile", {
         method: "PATCH",
@@ -170,14 +174,14 @@ export default function SkillsPanel() {
       });
       const j = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
       if (!res.ok) {
-        setMsg(`登记失败：${j.message || j.error || "请稍后重试"}`);
+        setCertMsg(`登记失败：${j.message || j.error || "请稍后重试"}`);
         return;
       }
-      setMsg("证照资质已登记到档案。高敏门禁在接单时会自动复核——现在可以再去大厅试接刚才被拦的单。");
+      setCertMsg("证照资质已登记到档案。高敏门禁在接单时会自动复核——现在可以再去大厅试接刚才被拦的单。");
       setCertNote("");
       await load();
     } catch {
-      setMsg("登记请求失败，请稍后重试。");
+      setCertMsg("登记请求失败，请稍后重试。");
     } finally {
       setCertBusy(false);
     }
@@ -270,6 +274,11 @@ export default function SkillsPanel() {
           >
             {busy ? "AI 预审中…" : "提交并由 AI 预审能力"}
           </button>
+          {auditMsg && (
+            <p className="rounded-lg bg-white px-4 py-3 text-sm text-[var(--color-duo-eel)] shadow-sm" role="status">
+              {auditMsg}
+            </p>
+          )}
           {busy && (
             <AiProgressCard
               steps={["提炼技能标签", "评估风险等级", "生成准入结论"]}
@@ -283,7 +292,7 @@ export default function SkillsPanel() {
                 {" · "}
                 {skillGateLabel(result.gate, result.riskTier)}
                 {" · "}
-                来源：{result.source === "llm" ? "AI 大模型" : "规则兜底"}
+                来源：{result.source === "llm" ? "AI 大模型" : "平台规则"}
                 {result.persisted ? " · 已存入档案" : " · 未落库（环境未迁移）"}
               </p>
               <p className="mt-2 flex flex-wrap gap-1.5">
@@ -297,27 +306,34 @@ export default function SkillsPanel() {
       </section>
 
       <section className="rounded-3xl border border-amber-200 bg-amber-50 p-5">
-        <h2 className="text-lg font-bold text-amber-900">补充 / 模拟资质证明材料</h2>
-        <p className="mt-1 text-sm text-amber-800">
-          高敏技能（高压电工、医疗、驾驶等）默认被接单门禁拦截。在这里登记一条资质说明即可模拟补证：
-          登记后系统会在接单时自动核验资质，通过即可接高敏单。
+        <h2 className="text-lg font-bold text-amber-900">资质证明（高敏技能必备）</h2>
+        <p className="mt-1 text-sm leading-6 text-amber-800">
+          高压电工、医疗、驾驶等高敏技能会被接单门禁拦截。请准备真实资质证书（照片即可），
+          通过<Link href="/verification" className="font-medium underline">实名页「技能证书」</Link>提交核验，通过后即可接对应高敏单。
         </p>
-        <div className="mt-3 flex flex-wrap gap-2">
-          <input
-            className={`${inputCls} max-w-xl`}
-            placeholder="例如：高压电工证（模拟登记），编号 TEST-001"
-            value={certNote}
-            onChange={(e) => setCertNote(e.target.value)}
-          />
-          <button
-            onClick={() => void registerCertificate()}
-            disabled={certBusy}
-            className="inline-flex min-h-[44px] items-center rounded-full bg-amber-600 px-4 py-2 text-sm font-medium text-white hover:bg-amber-700 disabled:opacity-50"
-          >
-            {certBusy ? "登记中…" : "登记资质"}
-          </button>
-        </div>
-        {msg && <p className="mt-3 rounded-lg bg-white px-4 py-3 text-sm text-[var(--color-duo-eel)]">{msg}</p>}
+        {process.env.NODE_ENV !== "production" && (
+          <details className="mt-3 rounded-2xl border border-dashed border-amber-300 bg-white/60 p-3">
+            <summary className="cursor-pointer text-xs font-medium text-amber-800">
+              开发调试：文字模拟登记（仅本地环境，正式环境不显示）
+            </summary>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <input
+                className={`${inputCls} max-w-xl`}
+                placeholder="例如：高压电工证（模拟登记），编号 TEST-001"
+                value={certNote}
+                onChange={(e) => setCertNote(e.target.value)}
+              />
+              <button
+                onClick={() => void registerCertificate()}
+                disabled={certBusy}
+                className="inline-flex min-h-[44px] items-center rounded-full bg-amber-600 px-4 py-2 text-sm font-medium text-white hover:bg-amber-700 disabled:opacity-50"
+              >
+                {certBusy ? "登记中…" : "登记资质"}
+              </button>
+            </div>
+          </details>
+        )}
+        {certMsg && <p className="mt-3 rounded-lg bg-white px-4 py-3 text-sm text-[var(--color-duo-eel)]" role="status">{certMsg}</p>}
         <p className="mt-3 text-sm">
           <Link href="/workspace?view=provider" className="font-medium text-[var(--color-duo-blue-ink)] underline">去服务方大厅验证门禁 →</Link>
         </p>

@@ -9,6 +9,11 @@ import type {
   TalkDraft,
 } from "@/base/order/publish-draft";
 
+export interface MissingItem {
+  key: string;
+  label: string;
+}
+
 export interface ProtocolPreviewCardProps {
   draft: TalkDraft;
   domainProfile: DomainProfile | null;
@@ -19,9 +24,18 @@ export interface ProtocolPreviewCardProps {
   photoFacts?: string[];
   /** 缺失的主字段中文标签（如 ["期望时间","预算"]），空 = 已完备。 */
   missingLabels: string[];
+  /** 8A 统一缺项清单（主字段 + 必填引导），可点击定位补齐。 */
+  missingItems?: MissingItem[];
+  onLocateMissing?: (key: string) => void;
   publishing: boolean;
   onStagesChange: (stages: SuggestedStage[]) => void;
   onConfirm: () => void;
+  /** 8A 手改第一公民：主字段内联编辑回调（无则只读回落，兼容旧挂载）。 */
+  onDraftChange?: (patch: Partial<TalkDraft>) => void;
+  onGuidedChange?: (key: string, value: string) => void;
+  onPreviewChange?: (next: LiveProtocolPreview) => void;
+  needsComparisonPhoto?: boolean;
+  onToggleComparisonPhoto?: (v: boolean) => void;
 }
 
 const chipCls =
@@ -38,6 +52,73 @@ function FieldRow({ label, value, done }: { label: string; value: string; done: 
   );
 }
 
+/** 8A 内联可编辑行：值区是真按钮，点击变输入框，回车/失焦即提交，Esc 取消。 */
+function EditableRow({
+  label,
+  value,
+  done,
+  numeric,
+  onCommit,
+}: {
+  label: string;
+  value: string;
+  done: boolean;
+  numeric?: boolean;
+  onCommit?: (v: string) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState(value);
+  // 值变化时不在 effect 里回同步：编辑入口点击时以当前 prop 为准重置（见下方 onClick）。
+
+  if (!onCommit) return <FieldRow label={label} value={value} done={done} />;
+
+  const commit = () => {
+    setEditing(false);
+    const v = text.trim();
+    if (v !== value) onCommit(v);
+  };
+
+  return (
+    <div className="flex items-center justify-between gap-3 py-1 text-sm">
+      <span className="shrink-0 text-[var(--color-duo-wolf)]">{label}</span>
+      {editing ? (
+        <input
+          autoFocus
+          type={numeric ? "number" : "text"}
+          min={numeric ? 1 : undefined}
+          aria-label={`修改${label}`}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.nativeEvent.isComposing) commit();
+            if (e.key === "Escape") {
+              setText(value);
+              setEditing(false);
+            }
+          }}
+          className="min-h-[44px] w-44 rounded-xl border border-[var(--color-duo-blue)] bg-white px-3 py-2 text-base text-[var(--color-duo-eel)] focus:outline-none"
+        />
+      ) : (
+        <button
+          type="button"
+          onClick={() => {
+            setText(value);
+            setEditing(true);
+          }}
+          aria-label={`修改${label}`}
+          title="点击直接改"
+          className={`min-h-[44px] max-w-[65%] rounded-xl px-2 text-right transition hover:bg-[var(--color-duo-polar)] ${
+            done ? "font-medium text-[var(--color-duo-eel)]" : "text-[var(--color-duo-blue-ink)]"
+          }`}
+        >
+          {done ? value : "待补充 ✎"}
+        </button>
+      )}
+    </div>
+  );
+}
+
 function BlockTitle({ children }: { children: string }) {
   return <h4 className="text-sm font-bold text-[var(--color-duo-eel)]">{children}</h4>;
 }
@@ -45,10 +126,9 @@ function BlockTitle({ children }: { children: string }) {
 type DeltaBlock = "deliverables" | "schedule" | "money" | "guarantee";
 
 /**
- * 实时生长的《智能协议草案》卡（6 批 80/20）：人话执行卡片占主视觉
- * ①交付清单与核心要求 ②时间与地点 ③金额/担保/分期里程碑 ④行业保障与违约摘要；
- * 完整草案全文收进底部折叠面板（默认折叠）。变动模块局部脉冲（STATE_DELTA 体感）。
- * 分期权重可微调（合计须 100），金额为确定性折算（预算×占比），完备后主按钮亮起。
+ * 《需求与协议草案》卡（8A 点改优先）：人话执行卡片占主视觉
+ * ①交付清单 ②时间地点 ③金额分期 ④保障违约，全字段内联可改（手改值受保护不被 AI 覆盖）；
+ * 完整全文折叠收纳；变动模块局部脉冲。发布门禁 = 主字段 + 必填引导全齐 + 分期合计 100。
  */
 export default function ProtocolPreviewCard({
   draft,
@@ -58,20 +138,54 @@ export default function ProtocolPreviewCard({
   liveProtocolPreview,
   photoFacts,
   missingLabels,
+  missingItems,
+  onLocateMissing,
   publishing,
   onStagesChange,
   onConfirm,
+  onDraftChange,
+  onGuidedChange,
+  onPreviewChange,
+  needsComparisonPhoto,
+  onToggleComparisonPhoto,
 }: ProtocolPreviewCardProps) {
   const [showFull, setShowFull] = useState(false);
   const [pulse, setPulse] = useState<DeltaBlock | null>(null);
+  const [editingBudget, setEditingBudget] = useState(false);
+  const [budgetText, setBudgetText] = useState("");
   const ready = missingLabels.length === 0;
   const stageSum = stages.reduce((s, x) => s + (Number(x.weightPct) || 0), 0);
   const stagesValid = stages.length > 0 && stageSum === 100;
   const gathered = guidedFields.filter((g) => g.value);
   const facts = (photoFacts ?? []).filter(Boolean);
+  const needPhoto =
+    needsComparisonPhoto ?? (facts.length > 0 || stages.some((s) => s.acceptance.includes("对比照片")));
 
-  const setWeight = (idx: number, v: number) =>
-    onStagesChange(stages.map((s, i) => (i === idx ? { ...s, weightPct: v } : s)));
+  const setStage = (idx: number, patch: Partial<SuggestedStage>) =>
+    onStagesChange(stages.map((s, i) => (i === idx ? { ...s, ...patch } : s)));
+  const setWeight = (idx: number, v: number) => setStage(idx, { weightPct: v });
+  const removeStage = (idx: number) => onStagesChange(stages.filter((_, i) => i !== idx));
+  const addStage = () =>
+    onStagesChange([...stages, { title: `新阶段${stages.length + 1}`, weightPct: 0, acceptance: "验收确认" }]);
+
+  const editPreviewList = (field: "responsibilities" | "breachNotes", idx: number, v: string) => {
+    if (!liveProtocolPreview || !onPreviewChange) return;
+    onPreviewChange({
+      ...liveProtocolPreview,
+      [field]: liveProtocolPreview[field].map((x, i) => (i === idx ? v : x)),
+    });
+  };
+  const removePreviewItem = (field: "responsibilities" | "breachNotes", idx: number) => {
+    if (!liveProtocolPreview || !onPreviewChange) return;
+    onPreviewChange({
+      ...liveProtocolPreview,
+      [field]: liveProtocolPreview[field].filter((_, i) => i !== idx),
+    });
+  };
+  const addPreviewItem = (field: "responsibilities" | "breachNotes") => {
+    if (!liveProtocolPreview || !onPreviewChange) return;
+    onPreviewChange({ ...liveProtocolPreview, [field]: [...liveProtocolPreview[field], ""] });
+  };
 
   // STATE_DELTA 体感：各模块数据指纹变化时仅脉冲对应模块（首帧仅记录不脉冲）。
   const fpRef = useRef<Record<DeltaBlock, string> | null>(null);
@@ -99,10 +213,16 @@ export default function ProtocolPreviewCard({
   const amountOf = (pct: number) =>
     draft.budgetYuan > 0 ? `¥${Math.round((draft.budgetYuan * pct) / 100)}` : "¥—";
 
+  const commitBudget = () => {
+    setEditingBudget(false);
+    const v = Number(budgetText);
+    if (Number.isFinite(v) && v > 0 && v !== draft.budgetYuan) onDraftChange?.({ budgetYuan: Math.round(v) });
+  };
+
   return (
     <div className="duo-card duo-rise flex h-full flex-col p-5" data-testid="protocol-preview">
       <div className="flex items-center gap-2">
-        <h3 className="text-base font-bold text-[var(--color-duo-eel)]">智能协议草案</h3>
+        <h3 className="text-base font-bold text-[var(--color-duo-eel)]">需求与协议草案</h3>
         {domainProfile?.scene && (
           <span className="rounded-full bg-[var(--color-duo-green)] px-2.5 py-0.5 text-xs font-bold text-neutral-900">
             {domainProfile.scene}
@@ -112,7 +232,7 @@ export default function ProtocolPreviewCard({
 
       {!draft.category && !domainProfile ? (
         <p className="mt-4 text-sm leading-6 text-[var(--color-duo-wolf)]">
-          在左侧说一句话或拍张现场照，AI 会边聊边把这张草案长出来：行业侧重点、验收分期与权责要点都会实时同步到这里。
+          在左侧说一句话或拍张现场照，AI 会边聊边把这张草案长出来，所有字段都可以直接在卡上点改。
         </p>
       ) : (
         <div className="mt-3 space-y-3">
@@ -128,25 +248,78 @@ export default function ProtocolPreviewCard({
           <section className={blockCls("deliverables")} data-block="deliverables">
             <BlockTitle>交付清单与核心要求</BlockTitle>
             <div className="mt-1 divide-y divide-[var(--color-duo-polar)]">
-              <FieldRow label="服务类目" value={draft.category} done={!!draft.category} />
+              <EditableRow
+                label="服务类目"
+                value={draft.category}
+                done={!!draft.category}
+                onCommit={onDraftChange ? (v) => onDraftChange({ category: v }) : undefined}
+              />
               {gathered.map((g) => (
-                <FieldRow key={g.key} label={g.question.replace(/[？?]+$/, "")} value={g.value} done />
+                <EditableRow
+                  key={g.key}
+                  label={g.question.replace(/[？?]+$/, "")}
+                  value={g.value}
+                  done
+                  onCommit={onGuidedChange ? (v) => onGuidedChange(g.key, v) : undefined}
+                />
               ))}
             </div>
             {liveProtocolPreview && liveProtocolPreview.responsibilities.length > 0 && (
-              <ul className="mt-1 space-y-1 text-sm leading-6 text-[var(--color-duo-wolf)]">
-                {liveProtocolPreview.responsibilities.map((r) => (
-                  <li key={r} className="flex gap-1.5">
+              <ul className="mt-1 space-y-1.5 text-sm leading-6 text-[var(--color-duo-wolf)]">
+                {liveProtocolPreview.responsibilities.map((r, i) => (
+                  <li key={i} className="flex items-center gap-1.5">
                     <span aria-hidden className="text-[var(--color-duo-green-ink)]">✓</span>
-                    <span>{r}</span>
+                    {onPreviewChange ? (
+                      <>
+                        <input
+                          aria-label={`交付要求${i + 1}`}
+                          value={r}
+                          onChange={(e) => editPreviewList("responsibilities", i, e.target.value)}
+                          className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-transparent bg-transparent px-2 py-1.5 text-base text-[var(--color-duo-eel)] focus:border-[var(--color-duo-blue)] focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          aria-label={`删除交付要求${i + 1}`}
+                          onClick={() => removePreviewItem("responsibilities", i)}
+                          className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full text-[var(--color-duo-hare)] hover:bg-[var(--color-duo-polar)]"
+                        >
+                          ×
+                        </button>
+                      </>
+                    ) : (
+                      <span>{r}</span>
+                    )}
                   </li>
                 ))}
               </ul>
+            )}
+            {onPreviewChange && (
+              <button
+                type="button"
+                onClick={() => addPreviewItem("responsibilities")}
+                className="mt-1 inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-swan)] bg-white px-3 text-xs font-medium text-[var(--color-duo-blue-ink)] shadow-sm hover:bg-[var(--color-duo-blue-mist)]"
+              >
+                ＋ 加一条交付要求
+              </button>
             )}
             {facts.length > 0 && (
               <p className="mt-2 rounded-2xl bg-[var(--color-duo-blue-mist)] px-3 py-2 text-xs leading-5 text-[var(--color-duo-blue-ink)]">
                 📷 已识别现场：{facts.join("；")}。验收时须提供完工现场对比照片。
               </p>
+            )}
+            {onToggleComparisonPhoto && (
+              <button
+                type="button"
+                role="switch"
+                aria-checked={needPhoto}
+                onClick={() => onToggleComparisonPhoto(!needPhoto)}
+                className="mt-2 flex min-h-[44px] w-full items-center justify-between rounded-2xl border border-[var(--color-duo-swan)] bg-white px-3 text-sm text-[var(--color-duo-eel)] shadow-sm"
+              >
+                <span>完工对比照片</span>
+                <span className={`font-bold ${needPhoto ? "text-[var(--color-duo-green-ink)]" : "text-[var(--color-duo-hare)]"}`}>
+                  {needPhoto ? "需要 ●" : "不需要 ○"}
+                </span>
+              </button>
             )}
           </section>
 
@@ -154,8 +327,18 @@ export default function ProtocolPreviewCard({
           <section className={blockCls("schedule")} data-block="schedule">
             <BlockTitle>时间与地点约定</BlockTitle>
             <div className="mt-1 divide-y divide-[var(--color-duo-polar)]">
-              <FieldRow label="期望时间" value={draft.time} done={!!draft.time} />
-              <FieldRow label="服务地点" value={draft.area} done={!!draft.area} />
+              <EditableRow
+                label="期望时间"
+                value={draft.time}
+                done={!!draft.time}
+                onCommit={onDraftChange ? (v) => onDraftChange({ time: v }) : undefined}
+              />
+              <EditableRow
+                label="服务地点"
+                value={draft.area}
+                done={!!draft.area}
+                onCommit={onDraftChange ? (v) => onDraftChange({ area: v }) : undefined}
+              />
             </div>
           </section>
 
@@ -163,9 +346,39 @@ export default function ProtocolPreviewCard({
           <section className={blockCls("money")} data-block="money">
             <div className="flex items-center justify-between gap-2">
               <BlockTitle>金额与分期验收</BlockTitle>
-              <span className="text-base font-bold text-[var(--color-duo-eel)]">
-                {draft.budgetYuan > 0 ? `¥${draft.budgetYuan}` : "待补充"}
-              </span>
+              {onDraftChange && !editingBudget ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBudgetText(draft.budgetYuan > 0 ? String(draft.budgetYuan) : "");
+                    setEditingBudget(true);
+                  }}
+                  aria-label="修改预算"
+                  title="点击直接改预算"
+                  className="min-h-[44px] rounded-xl px-2 text-base font-bold text-[var(--color-duo-eel)] hover:bg-[var(--color-duo-polar)]"
+                >
+                  {draft.budgetYuan > 0 ? `¥${draft.budgetYuan}` : "预算待补充 ✎"}
+                </button>
+              ) : editingBudget ? (
+                <input
+                  autoFocus
+                  type="number"
+                  min={1}
+                  aria-label="预算金额"
+                  value={budgetText}
+                  onChange={(e) => setBudgetText(e.target.value)}
+                  onBlur={commitBudget}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing) commitBudget();
+                    if (e.key === "Escape") setEditingBudget(false);
+                  }}
+                  className="min-h-[44px] w-32 rounded-xl border border-[var(--color-duo-blue)] bg-white px-3 py-2 text-base focus:outline-none"
+                />
+              ) : (
+                <span className="text-base font-bold text-[var(--color-duo-eel)]">
+                  {draft.budgetYuan > 0 ? `¥${draft.budgetYuan}` : "待补充"}
+                </span>
+              )}
             </div>
             <p className="mt-0.5 text-xs text-[var(--color-duo-wolf)]">
               平台全款担保 · 验收后逐期放款（金额按占比自动折算）
@@ -173,39 +386,75 @@ export default function ProtocolPreviewCard({
             {stages.length > 0 ? (
               <div className="mt-2 space-y-2">
                 {stages.map((s, i) => (
-                  <div key={i} className="flex items-center gap-2 text-sm">
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[var(--color-duo-wolf)]" title={s.acceptance}>
-                        {s.title} · {amountOf(Number(s.weightPct) || 0)}
-                      </span>
-                      <span className="block truncate text-xs text-[var(--color-duo-hare)]" title={s.acceptance}>
-                        凭证：{s.acceptance}
-                      </span>
-                    </span>
-                    <div className="h-2 w-16 shrink-0 overflow-hidden rounded-full bg-[var(--color-duo-polar)] sm:w-24">
-                      <div
-                        className="h-full rounded-full bg-[var(--color-duo-green)] transition-all"
-                        style={{ width: `${Math.min(100, Math.max(0, Number(s.weightPct) || 0))}%` }}
+                  <div key={i} className="rounded-2xl border border-[var(--color-duo-polar)] p-2" data-testid="stage-row">
+                    <div className="flex items-center gap-2 text-sm">
+                      <input
+                        aria-label={`阶段${i + 1}名称`}
+                        value={s.title}
+                        onChange={(e) => setStage(i, { title: e.target.value })}
+                        className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-transparent bg-transparent px-2 py-1.5 text-base font-medium text-[var(--color-duo-eel)] focus:border-[var(--color-duo-blue)] focus:outline-none"
                       />
+                      <span className="shrink-0 text-xs text-[var(--color-duo-wolf)]">{amountOf(Number(s.weightPct) || 0)}</span>
+                      <div className="hidden h-2 w-16 shrink-0 overflow-hidden rounded-full bg-[var(--color-duo-polar)] sm:block sm:w-20">
+                        <div
+                          className="h-full rounded-full bg-[var(--color-duo-green)] transition-all"
+                          style={{ width: `${Math.min(100, Math.max(0, Number(s.weightPct) || 0))}%` }}
+                        />
+                      </div>
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        aria-label={`${s.title}权重`}
+                        className="w-14 shrink-0 rounded-lg border border-[var(--color-duo-swan)] px-2 py-1 text-base sm:w-16"
+                        value={s.weightPct}
+                        onChange={(e) => setWeight(i, Number(e.target.value))}
+                      />
+                      <span className="shrink-0 text-xs text-[var(--color-duo-hare)]">%</span>
+                      {stages.length > 1 && (
+                        <button
+                          type="button"
+                          aria-label={`删除阶段${s.title}`}
+                          onClick={() => removeStage(i)}
+                          className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full text-[var(--color-duo-hare)] hover:bg-[var(--color-duo-polar)]"
+                        >
+                          ×
+                        </button>
+                      )}
                     </div>
                     <input
-                      type="number"
-                      min={0}
-                      max={100}
-                      aria-label={`${s.title}权重`}
-                      className="w-14 shrink-0 rounded-lg border border-[var(--color-duo-swan)] px-2 py-1 text-base sm:w-16"
-                      value={s.weightPct}
-                      onChange={(e) => setWeight(i, Number(e.target.value))}
+                      aria-label={`阶段${i + 1}验收凭证`}
+                      value={s.acceptance}
+                      onChange={(e) => setStage(i, { acceptance: e.target.value })}
+                      placeholder="验收凭证，如：完工对比照片"
+                      className="mt-1 min-h-[44px] w-full rounded-xl border border-transparent bg-transparent px-2 py-1.5 text-sm text-[var(--color-duo-wolf)] focus:border-[var(--color-duo-blue)] focus:outline-none"
                     />
-                    <span className="shrink-0 text-xs text-[var(--color-duo-hare)]">%</span>
                   </div>
                 ))}
+                {stages.length < 5 && (
+                  <button
+                    type="button"
+                    onClick={addStage}
+                    className="inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-swan)] bg-white px-3 text-xs font-medium text-[var(--color-duo-blue-ink)] shadow-sm hover:bg-[var(--color-duo-blue-mist)]"
+                  >
+                    ＋ 加一期
+                  </button>
+                )}
                 <p className={`text-xs ${stagesValid ? "text-[var(--color-duo-green-ink)]" : "text-red-600"}`}>
                   分期合计 {stageSum}%{stagesValid ? "" : "（须调整为 100% 才能发布）"}
                 </p>
               </div>
             ) : (
-              <p className="mt-1 text-sm text-[var(--color-duo-hare)]">分期建议随对话生成中</p>
+              <p className="mt-1 text-sm text-[var(--color-duo-hare)]">分期建议随对话生成中，也可点下方「加一期」自建。</p>
+            )}
+            {stages.length === 0 && (
+              <button
+                type="button"
+                onClick={addStage}
+                className="mt-2 inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-swan)] bg-white px-3 text-xs font-medium text-[var(--color-duo-blue-ink)] shadow-sm hover:bg-[var(--color-duo-blue-mist)]"
+              >
+                ＋ 加一期（100%）
+              </button>
             )}
           </section>
 
@@ -213,13 +462,44 @@ export default function ProtocolPreviewCard({
           <section className={blockCls("guarantee")} data-block="guarantee">
             <BlockTitle>行业保障与违约赔付</BlockTitle>
             {liveProtocolPreview && liveProtocolPreview.breachNotes.length > 0 ? (
-              <ul className="mt-1 list-disc space-y-0.5 pl-5 text-sm leading-6 text-[var(--color-duo-wolf)]">
-                {liveProtocolPreview.breachNotes.map((b) => (
-                  <li key={b}>{b}</li>
+              <ul className="mt-1 space-y-1.5 text-sm leading-6 text-[var(--color-duo-wolf)]">
+                {liveProtocolPreview.breachNotes.map((b, i) => (
+                  <li key={i} className="flex items-center gap-1.5">
+                    {onPreviewChange ? (
+                      <>
+                        <span aria-hidden>•</span>
+                        <input
+                          aria-label={`违约说明${i + 1}`}
+                          value={b}
+                          onChange={(e) => editPreviewList("breachNotes", i, e.target.value)}
+                          className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-transparent bg-transparent px-2 py-1.5 text-base text-[var(--color-duo-eel)] focus:border-[var(--color-duo-blue)] focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          aria-label={`删除违约说明${i + 1}`}
+                          onClick={() => removePreviewItem("breachNotes", i)}
+                          className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full text-[var(--color-duo-hare)] hover:bg-[var(--color-duo-polar)]"
+                        >
+                          ×
+                        </button>
+                      </>
+                    ) : (
+                      <span>{b}</span>
+                    )}
+                  </li>
                 ))}
               </ul>
             ) : (
               <p className="mt-1 text-sm text-[var(--color-duo-wolf)]">按平台统一规则处理</p>
+            )}
+            {onPreviewChange && (
+              <button
+                type="button"
+                onClick={() => addPreviewItem("breachNotes")}
+                className="mt-1 inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-swan)] bg-white px-3 text-xs font-medium text-[var(--color-duo-blue-ink)] shadow-sm hover:bg-[var(--color-duo-blue-mist)]"
+              >
+                ＋ 加一条违约说明
+              </button>
             )}
             <p className="mt-1 text-xs text-[var(--color-duo-hare)]">
               退款金额由合同规则核计算（仲裁裁决额除外），争议以协议与证据为准。
@@ -270,10 +550,33 @@ export default function ProtocolPreviewCard({
       )}
 
       <div className="mt-auto pt-5">
-        {!ready && (
-          <p className="pb-2 text-xs text-[var(--color-duo-wolf)]">
-            还差：{missingLabels.join("、")}（在左侧继续回答即可）
-          </p>
+        {missingItems && missingItems.length > 0 ? (
+          <div className="pb-2" data-testid="missing-checklist">
+            <p className="text-xs font-medium text-red-600">还差以下项，点任意一项去补齐：</p>
+            <div className="mt-1 flex flex-wrap gap-1.5">
+              {missingItems.map((it) => (
+                <button
+                  key={it.key}
+                  type="button"
+                  onClick={() => onLocateMissing?.(it.key)}
+                  className="inline-flex min-h-[44px] items-center rounded-full border border-red-300 bg-red-50 px-3 text-xs font-medium text-red-700"
+                >
+                  · {it.label}
+                </button>
+              ))}
+              {!stagesValid && stages.length > 0 && (
+                <span className="inline-flex min-h-[44px] items-center rounded-full bg-red-50 px-3 text-xs font-medium text-red-700">
+                  分期合计须 100%（当前 {stageSum}%）
+                </span>
+              )}
+            </div>
+          </div>
+        ) : (
+          !ready && (
+            <p className="pb-2 text-xs text-[var(--color-duo-wolf)]">
+              还差：{missingLabels.join("、")}（点卡片上带 ✎ 的值可直接改）
+            </p>
+          )
         )}
         <button
           onClick={onConfirm}

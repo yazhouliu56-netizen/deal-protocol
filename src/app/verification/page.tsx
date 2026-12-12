@@ -225,6 +225,9 @@ export default function VerificationPage() {
   const [loading, setLoading] = useState(true)
   // P2-b wizard 进度（读口可用时启用；503 回落旧单表）。
   const [stage, setStage] = useState<{ phoneDone: boolean; idDone: boolean; faceDone: boolean } | null>(null)
+  const [maskedName, setMaskedName] = useState<string | null>(null)
+  const [maskedIdNumber, setMaskedIdNumber] = useState<string | null>(null)
+  const [submittedAt, setSubmittedAt] = useState<string | null>(null)
 
   const fetchStatus = useCallback(async () => {
     setLoading(true)
@@ -237,10 +240,16 @@ export default function VerificationPage() {
           phoneDone?: boolean;
           idDone?: boolean;
           faceDone?: boolean;
+          maskedName?: string | null;
+          maskedIdNumber?: string | null;
+          submittedAt?: string | null;
         }
         setStatus(d.status || "unverified")
         setRejectedReason(d.rejectedReason || null)
         setStage({ phoneDone: !!d.phoneDone, idDone: !!d.idDone, faceDone: !!d.faceDone })
+        setMaskedName(d.maskedName ?? null)
+        setMaskedIdNumber(d.maskedIdNumber ?? null)
+        setSubmittedAt(d.submittedAt ?? null)
         setLoading(false)
         return
       }
@@ -291,10 +300,10 @@ export default function VerificationPage() {
               您的账户已获得完整信用授信，现在可以正常接单了
             </p>
             <Button
-              onClick={() => router.push("/dp/provider/incoming")}
+              onClick={() => router.push("/")}
               className="mt-8 rounded-xl"
             >
-              返回服务商控制台 <ArrowRight className="ml-1 size-4" />
+              返回工作台 <ArrowRight className="ml-1 size-4" />
             </Button>
           </div>
         ) : status === "pending" ? (
@@ -324,17 +333,25 @@ export default function VerificationPage() {
                 </div>
                 <div className="flex justify-between">
                   <span>提交时间</span>
-                  <span className="font-medium text-[var(--color-duo-wolf)]">待确认</span>
+                  <span className="font-medium text-[var(--color-duo-wolf)]">
+                    {submittedAt ? new Date(submittedAt).toLocaleString() : "—"}
+                  </span>
                 </div>
+                {maskedName && (
+                  <div className="flex justify-between">
+                    <span>已提交姓名</span>
+                    <span className="font-medium text-[var(--color-duo-wolf)]">{maskedName}</span>
+                  </div>
+                )}
               </div>
             </div>
 
             <Button
               variant="outline"
-              onClick={() => router.push("/dp/provider/incoming")}
+              onClick={() => router.push("/")}
               className="mt-6 rounded-xl"
             >
-              返回服务商控制台
+              返回工作台
             </Button>
           </div>
         ) : (
@@ -367,6 +384,8 @@ export default function VerificationPage() {
                       faceDone: stage.faceDone,
                       // approved 分支走专属视图，此处恒 false（类型收窄实证）。
                       approved: false,
+                      maskedName,
+                      maskedIdNumber,
                     }}
                     onChanged={fetchStatus}
                   />

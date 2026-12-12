@@ -93,13 +93,17 @@ export default function ProfilePage() {
     init();
   }, [session, fetchProfile]);
 
+  const [svcSaving, setSvcSaving] = useState(false);
+  const [svcMsg, setSvcMsg] = useState("");
+
   const handleSaveProfile = async () => {
     setSaving(true);
     try {
       const res = await fetch('/api/profile', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, phone: phone || null }),
+        // 8A：手机号只读脱敏展示，保存时绝不回传（防掩码覆写真号的双保险：服务端同拒掩码值）。
+        body: JSON.stringify({ name }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || '保存失败');
@@ -300,12 +304,13 @@ export default function ProfilePage() {
                 <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="请输入姓名" className="border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-eel)]" />
               </div>
               <div className="space-y-2">
-                <label className="text-sm font-medium text-[var(--color-duo-eel)]">邮箱</label>
+                <label className="text-sm font-medium text-[var(--color-duo-eel)]">邮箱（登录账号，不可更改）</label>
                 <Input value={profile.email} disabled className="border-[var(--color-duo-swan)] bg-[var(--color-duo-polar)] text-[var(--color-duo-wolf)]" />
               </div>
               <div className="space-y-2">
-                <label className="text-sm font-medium text-[var(--color-duo-eel)]">手机号</label>
-                <Input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="请输入手机号" className="border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-eel)]" />
+                <label className="text-sm font-medium text-[var(--color-duo-eel)]">手机号（脱敏展示）</label>
+                <Input value={phone} disabled placeholder="未绑定手机号" className="border-[var(--color-duo-swan)] bg-[var(--color-duo-polar)] text-[var(--color-duo-wolf)]" />
+                <p className="text-xs text-[var(--color-duo-wolf)]">出于账号安全只展示脱敏号码，保存资料不会覆盖它；如需换绑请联系客服。</p>
               </div>
             </div>
             <div className="flex justify-end">
@@ -336,8 +341,8 @@ export default function ProfilePage() {
               <div className="grid gap-4 sm:grid-cols-2">
                 <div className="space-y-2">
                   <label className="text-sm font-medium text-[var(--color-duo-eel)]">技能与资质</label>
-                  <div className="flex min-h-[42px] items-center justify-between gap-2 rounded-md border-2 border-[var(--color-duo-swan)] bg-white px-3 py-2">
-                    <span className="text-sm text-[var(--color-duo-wolf)]">由 AI 预审中心统一管理</span>
+                  <div className="flex min-h-[42px] items-center gap-2 px-1 py-2">
+                    <span className="text-sm text-[var(--color-duo-wolf)]">技能标签与资质由 AI 预审中心统一管理：</span>
                     <Link href="/workspace/skills" className="shrink-0 text-sm font-medium text-[var(--color-duo-blue-ink)] hover:underline">
                       去预审中心 →
                     </Link>
@@ -358,23 +363,44 @@ export default function ProfilePage() {
                 />
                 <div>
                   <p className="text-sm font-medium text-[var(--color-duo-eel)]">接受定制单</p>
-                  <p className="text-xs text-[var(--color-duo-wolf)]">接受定制条件可以增加收入，但要满足额外需求；关闭后只接基础需求单。</p>
+                  <p className="text-xs text-[var(--color-duo-wolf)]">接受定制条件可以增加收入，但要满足额外需求；关闭后只接基础需求单。修改后请点下方「保存服务商信息」才会生效。</p>
                 </div>
               </div>
-              <div className="flex justify-end">
-                <Button onClick={async () => {
-                  const res = await fetch('/api/profile', {
-                    method: 'PATCH',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ bio, service_areas: serviceAreas, accepts_custom: acceptsCustom }),
-                  });
-                  if (res.ok) toast('服务商信息已更新', "success");
-                  else {
-                    const err = await res.json();
-                    toast(err.error || '保存失败', "error");
-                  }
-                }} className="bg-white border-2 border-[var(--color-duo-swan)] text-[var(--color-duo-eel)] hover:border-[var(--color-duo-green)]/40">
-                  保存服务商信息
+              <div className="flex items-center justify-end gap-3">
+                {svcMsg && (
+                  <span className={`text-xs ${svcMsg.startsWith("服务商信息已更新") ? "text-[var(--color-duo-green-ink)]" : "text-red-600"}`} role="status">
+                    {svcMsg}
+                  </span>
+                )}
+                <Button
+                  disabled={svcSaving}
+                  onClick={async () => {
+                    setSvcSaving(true);
+                    setSvcMsg("");
+                    try {
+                      const res = await fetch('/api/profile', {
+                        method: 'PATCH',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ bio, service_areas: serviceAreas, accepts_custom: acceptsCustom }),
+                      });
+                      if (res.ok) {
+                        toast('服务商信息已更新', "success");
+                        setSvcMsg("服务商信息已更新");
+                      } else {
+                        const err = await res.json().catch(() => ({}));
+                        toast(err.error || '保存失败', "error");
+                        setSvcMsg(err.error || '保存失败，请重试');
+                      }
+                    } catch {
+                      toast('保存请求失败，请检查网络后重试', "error");
+                      setSvcMsg('保存请求失败，请检查网络后重试');
+                    } finally {
+                      setSvcSaving(false);
+                    }
+                  }}
+                  className="bg-white border-2 border-[var(--color-duo-swan)] text-[var(--color-duo-eel)] hover:border-[var(--color-duo-green)]/40"
+                >
+                  {svcSaving ? '保存中...' : '保存服务商信息'}
                 </Button>
               </div>
             </CardContent>

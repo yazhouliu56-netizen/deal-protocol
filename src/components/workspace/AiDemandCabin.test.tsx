@@ -74,6 +74,11 @@ function mount(el: React.ReactElement) {
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 beforeEach(() => {
+  try {
+    window.sessionStorage.clear();
+  } catch {
+    /* ignore */
+  }
   liveMockState.state = "idle";
   liveMockState.options = null;
   liveMockState.connect.mockClear();
@@ -171,7 +176,8 @@ describe("AiDemandCabin 对话舱", () => {
       await wait(30);
     });
     expect(c.textContent).toContain("已确认：易碎品");
-    expect(c.textContent).toContain("取送交接");
+    // 8A：阶段标题是可编辑输入框（值在 input.value 而非 textContent）
+    expect((c.querySelector("input[aria-label='阶段1名称']") as HTMLInputElement | null)?.value).toBe("取送交接");
 
     // 确认发布 → 桥组装 + onPublish 收到真实体
     const confirm = [...c.querySelectorAll("button")].find((b) => b.textContent?.includes("确认协议草案并发布匹配"))!;

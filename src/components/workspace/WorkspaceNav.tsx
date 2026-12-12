@@ -274,9 +274,9 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
               aria-pressed={voiceOn}
               className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[var(--color-duo-swan)] bg-white px-3 py-1 text-sm text-[var(--color-duo-wolf)] hover:bg-[var(--color-duo-polar)]"
             >
-              {voiceOn ? "🔊" : "🔇"}
+              <span aria-hidden>{voiceOn ? "🔊" : "🔇"}</span>
               <span className="hidden sm:inline">语音播报</span>
-              {voiceOn ? "开" : "关"}
+              <span>{voiceOn ? "：开" : "：关"}</span>
             </button>
 
             <div className="relative" ref={bellRef}>

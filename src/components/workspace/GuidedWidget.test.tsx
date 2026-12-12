@@ -60,14 +60,38 @@ describe("GuidedWidget", () => {
     expect(onAnswer).toHaveBeenCalledWith("关于「耗材谁准备？」：自己准备");
   });
 
-  it("非法微件类型回落文本提示（不渲染注入内容）", () => {
+  it("8A 非法微件类型回落为卡内真输入框（不渲染注入内容；回车即答）", () => {
     const onAnswer = vi.fn();
     const evil = { ...base, options: [], widget: "<img src=x onerror=alert(1)>" as never };
     const c = mount(<GuidedWidget field={evil} onAnswer={onAnswer} />);
-    expect(c.textContent).toContain("在下方直接打字或语音回答这题");
     expect(c.querySelector("img")).toBeNull();
-    expect(c.querySelectorAll("button").length).toBe(0);
-    expect(onAnswer).not.toHaveBeenCalled();
+    expect(c.textContent).not.toContain("在下方直接打字或语音回答这题");
+    const input = c.querySelector("input") as HTMLInputElement;
+    expect(input).toBeTruthy();
+    act(() => {
+      // React 受控输入：用原生 setter + input 事件触发 onChange
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      if (!setter) throw new Error("value setter unavailable");
+      setter.call(input, "手工填写的地址");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    expect(onAnswer).toHaveBeenCalledWith("关于「是什么物品？」：手工填写的地址");
+  });
+
+  it("8A toggle 真选中态（aria-pressed）", () => {
+    const onAnswer = vi.fn();
+    const c = mount(
+      <GuidedWidget
+        field={{ ...base, question: "耗材谁准备？", options: ["技师自带耗材", "自己准备"], widget: "toggle" }}
+        onAnswer={onAnswer}
+      />,
+    );
+    clickBtn(c, "技师自带耗材");
+    const btn = [...c.querySelectorAll("button")].find((b) => b.textContent?.trim() === "技师自带耗材")!;
+    expect(btn.getAttribute("aria-pressed")).toBe("true");
   });
 
   it("number_step：步进后确认回送数字", () => {

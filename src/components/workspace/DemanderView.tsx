@@ -61,6 +61,8 @@ export default function DemanderView() {
   const [planBusy, setPlanBusy] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState("");
+  // 8A 字段级就地错误（一次全量校验，不再逐条弹窗式报错）
+  const [fieldErrs, setFieldErrs] = useState<{ title?: string; budget?: string; stages?: string }>({});
   const [needVerif, setNeedVerif] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState<DemandRow | null>(null);
   const [demands, setDemands] = useState<DemandRow[]>([]);
@@ -171,7 +173,7 @@ export default function DemanderView() {
       }
       setStages(j.plan.map((s) => ({ title: s.title, weightPct: s.weightPct, acceptance: s.acceptance })));
       setStageMode("multi");
-      setFeedback(`AI 已按描述拆好 ${j.plan.length} 期（来源：${j.source === "llm" ? "AI 拆分" : "规则兜底"}），可增减调整，权重合计须等于 100。`);
+      setFeedback(`AI 已按描述拆好 ${j.plan.length} 期，可增减调整，权重合计须等于 100。`);
     } catch {
       setFeedback("阶段拆分请求失败，已为你备好可手改的两期模板。");
       setStageMode("multi");
@@ -185,10 +187,15 @@ export default function DemanderView() {
   const submitDemand = async () => {
     setFeedback("");
     setNeedVerif(false);
-    if (!title.trim()) { setFeedback("请填写需求标题。"); return; }
-    if (!budget || !(Number(budget) > 0)) { setFeedback("请填写正确的预算金额（元）。"); return; }
+    const errs: { title?: string; budget?: string; stages?: string } = {};
+    if (!title.trim()) errs.title = "请填写需求标题。";
+    if (!budget || !(Number(budget) > 0)) errs.budget = "请填写正确的预算金额（元）。";
     if (stageMode === "multi" && weightSum !== 100) {
-      setFeedback(`分期权重合计是 ${weightSum}，必须等于 100 才能发布。`);
+      errs.stages = `分期权重合计是 ${weightSum}，必须等于 100 才能发布。`;
+    }
+    setFieldErrs(errs);
+    if (Object.keys(errs).length > 0) {
+      document.getElementById(errs.title ? "ws-title" : "ws-budget")?.focus();
       return;
     }
     setSubmitting(true);
@@ -321,11 +328,35 @@ export default function DemanderView() {
           </div>
           <div>
             <label className={labelCls} htmlFor="ws-budget">预算金额（元，必填）</label>
-            <input id="ws-budget" type="number" min="1" className={inputCls} placeholder="200" value={budget} onChange={(e) => setBudget(e.target.value)} />
+            <input
+              id="ws-budget"
+              type="number"
+              min="1"
+              aria-invalid={!!fieldErrs.budget}
+              className={`${inputCls} ${fieldErrs.budget ? "border-red-400" : ""}`}
+              placeholder="200"
+              value={budget}
+              onChange={(e) => {
+                setBudget(e.target.value);
+                if (fieldErrs.budget) setFieldErrs((p) => ({ ...p, budget: undefined }));
+              }}
+            />
+            {fieldErrs.budget && <p className="mt-1 text-xs text-red-600" role="alert">{fieldErrs.budget}</p>}
           </div>
           <div>
             <label className={labelCls} htmlFor="ws-title">需求标题（必填）</label>
-            <input id="ws-title" className={inputCls} placeholder="厨房深度保洁" value={title} onChange={(e) => setTitle(e.target.value)} />
+            <input
+              id="ws-title"
+              aria-invalid={!!fieldErrs.title}
+              className={`${inputCls} ${fieldErrs.title ? "border-red-400" : ""}`}
+              placeholder="厨房深度保洁"
+              value={title}
+              onChange={(e) => {
+                setTitle(e.target.value);
+                if (fieldErrs.title) setFieldErrs((p) => ({ ...p, title: undefined }));
+              }}
+            />
+            {fieldErrs.title && <p className="mt-1 text-xs text-red-600" role="alert">{fieldErrs.title}</p>}
           </div>
           <div>
             <label className={labelCls} htmlFor="ws-startsat">约定开始时间（可填，预约单）</label>
@@ -367,13 +398,20 @@ export default function DemanderView() {
               <div className="flex items-center gap-3">
                 <button className="rounded-lg border border-[var(--color-duo-swan)] px-3 py-1.5 text-base min-h-[44px]" onClick={() => setStages((prev) => [...prev, { title: "", weightPct: 0, acceptance: "" }])}>+ 加一期</button>
                 <span className={`text-sm ${weightSum === 100 ? "text-[var(--color-duo-green-ink)]" : "text-red-600"}`}>权重合计 {weightSum}%（须等于 100）</span>
+                {fieldErrs.stages && <span className="text-xs text-red-600" role="alert">{fieldErrs.stages}</span>}
               </div>
             </div>
           )}
         </div>
 
         {feedback && (
-          <p className="mt-4 rounded-lg bg-[var(--color-duo-blue-mist)] px-4 py-3 text-sm text-blue-900">
+          <p
+            className={`mt-4 rounded-lg px-4 py-3 text-sm ${
+              feedback.startsWith("发布失败") || feedback.startsWith("发布请求失败") || feedback.startsWith("取消失败") || feedback.includes("失败")
+                ? "bg-red-50 text-red-800"
+                : "bg-[var(--color-duo-blue-mist)] text-blue-900"
+            }`}
+          >
             {feedback}
             {needVerif && (
               <>
@@ -417,7 +455,7 @@ export default function DemanderView() {
                     {DEMAND_STATUS_LABELS[d.status] ?? UNKNOWN_STATUS_LABEL}
                     {d.price != null && <> · 预算 ¥{d.price}</>}
                     {d.timeslot_start && <> · 预约 {new Date(d.timeslot_start).toLocaleString()}</>}
-                    {d.matched_provider_id && <> · 服务方：{providerNames[d.matched_provider_id] ?? "已接单师傅"}</>}
+                    {d.matched_provider_id && <> · 服务方：{providerNames[d.matched_provider_id] ?? "服务方已接单"}</>}
                     {contract && <> · 合同：{FUND_STATUS_LABELS[contract.fund_status] ?? UNKNOWN_STATUS_LABEL}</>}
                   </div>
                 </div>

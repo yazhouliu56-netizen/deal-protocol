@@ -75,6 +75,34 @@ export function applyLivePatchToCabinState(
   return { draft, domainProfile, guidedFields: state.guidedFields, stages, photoFacts: state.photoFacts, liveProtocolPreview: preview };
 }
 
+/**
+ * 8A 手改优先合并：服务端新结果到达时，用户手改过的字段不被覆盖。
+ * dirty 集合键：draft 主字段名（category/time/area/budgetYuan/note）、`guided:<key>`、`stages`。
+ */
+export function mergeManualProtectedResult(input: {
+  localDraft: TalkDraft;
+  localGuided: GuidedField[];
+  localStages: SuggestedStage[];
+  server: InterpretResult;
+  dirty: ReadonlySet<string>;
+}): InterpretResult {
+  const { localDraft, localGuided, localStages, server, dirty } = input;
+  const draft: TalkDraft = { ...server.draft };
+  if (dirty.has("category")) draft.category = localDraft.category;
+  if (dirty.has("time")) draft.time = localDraft.time;
+  if (dirty.has("area")) draft.area = localDraft.area;
+  if (dirty.has("budgetYuan")) draft.budgetYuan = localDraft.budgetYuan;
+  if (dirty.has("note")) draft.note = localDraft.note;
+  const localByKey = new Map(localGuided.map((g) => [g.key, g] as const));
+  const guidedFields = (server.guidedFields ?? []).map((g) => {
+    const local = localByKey.get(g.key);
+    if (local?.value && (dirty.has(`guided:${g.key}`) || !g.value)) return { ...g, value: local.value };
+    return g;
+  });
+  const stages = dirty.has("stages") ? localStages : (server.suggestedStages ?? localStages);
+  return { ...server, draft, guidedFields, suggestedStages: stages };
+}
+
 /** 由 Live 状态组装 InterpretResult 形态（与 interpret 返回同构，供预览卡既有渲染路径）。 */
 export function toInterpretResult(s: CabinLiveState): InterpretResult {
   const missing = missingOf(s.draft);

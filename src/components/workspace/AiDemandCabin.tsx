@@ -15,7 +15,7 @@ import { readVoiceBroadcastPref } from "@/lib/voice-pref";
 import { stopSpeaking } from "@/lib/speak";
 import { useVoiceConversation } from "@/adapters/ai/voice/useVoiceConversation";
 import { useGeminiLiveSession } from "@/lib/live/useGeminiLiveSession";
-import { applyLivePatchToCabinState, toInterpretResult } from "@/lib/live/apply-patch";
+import { applyLivePatchToCabinState, mergeManualProtectedResult, toInterpretResult } from "@/lib/live/apply-patch";
 import type { GuidedField } from "@/base/order/publish-draft";
 import ProtocolPreviewCard from "./ProtocolPreviewCard";
 import GuidedWidget from "./GuidedWidget";
@@ -104,6 +104,65 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
   const [liveError, setLiveError] = useState<string | null>(null);
   const [liveLastLine, setLiveLastLine] = useState<string | null>(null);
   const outputBufferRef = useRef("");
+  // 8A 手改保护：用户在卡上改过的字段键集合，服务端新结果不得覆盖。
+  const manualDirtyRef = useRef<Set<string>>(new Set());
+  const messagesRef = useRef(messages);
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
+  const inputRef = useRef(input);
+  useEffect(() => {
+    inputRef.current = input;
+  }, [input]);
+  const liveWidgetsRef = useRef<GuidedField[]>([]);
+  useEffect(() => {
+    liveWidgetsRef.current = liveWidgets;
+  }, [liveWidgets]);
+  const [needsPhotoState, setNeedsPhotoState] = useState(false);
+  const chatInputRef = useRef<HTMLInputElement>(null);
+
+  // 8A 会话暂存：切换视角/刷新不清空未发布对话与草案（mounted 后恢复，水合安全）。
+  const restoredRef = useRef(false);
+  useEffect(() => {
+    // 回调内应用恢复状态（不在 effect 体内同步 setState）。
+    queueMicrotask(() => {
+      try {
+        const raw = window.sessionStorage.getItem("oto:cabin:v1");
+        if (raw) {
+          const saved = JSON.parse(raw) as {
+            messages?: ChatMsg[];
+            draft?: TalkDraft;
+            result?: InterpretResult | null;
+            stages?: SuggestedStage[];
+            liveWidgets?: GuidedField[];
+            photoFacts?: string[];
+            needsPhotoState?: boolean;
+          };
+          if (Array.isArray(saved.messages) && saved.messages.length > 0) setMessages(saved.messages.slice(-12));
+          if (saved.draft) setDraft(saved.draft);
+          if (saved.result) setResult(saved.result);
+          if (Array.isArray(saved.stages)) setStages(saved.stages);
+          if (Array.isArray(saved.liveWidgets)) setLiveWidgets(saved.liveWidgets);
+          if (Array.isArray(saved.photoFacts)) setPhotoFacts(saved.photoFacts);
+          if (typeof saved.needsPhotoState === "boolean") setNeedsPhotoState(saved.needsPhotoState);
+        }
+      } catch {
+        /* 暂存不可用则从零开始 */
+      }
+      restoredRef.current = true;
+    });
+  }, []);
+  useEffect(() => {
+    if (!restoredRef.current) return;
+    try {
+      window.sessionStorage.setItem(
+        "oto:cabin:v1",
+        JSON.stringify({ messages: messages.slice(-12), draft, result, stages, liveWidgets, photoFacts, needsPhotoState }),
+      );
+    } catch {
+      /* 配额超限静默降级不持久化 */
+    }
+  }, [messages, draft, result, stages, liveWidgets, photoFacts, needsPhotoState]);
   const draftRef = useRef(draft);
   const resultRef = useRef(result);
   const stagesRef = useRef<SuggestedStage[]>([]);
@@ -178,8 +237,11 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
       if (final) {
         appendMsg("user", text);
         setInput("");
-      } else {
+      } else if (inputRef.current.trim() === "") {
+        // 8A：用户正在手打半句时，实时转写绝不覆盖输入框，改走通话行展示。
         setInput(text);
+      } else {
+        setLiveLastLine(`听到你说：${text}`);
       }
     },
     onOutputTranscript: (text) => {
@@ -239,6 +301,8 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
             history: messages.slice(-6).map((m) => `${m.role === "user" ? "我" : "AI"}：${m.text}`),
             draft,
             photos: pics,
+            // 8A 单一数据源：已确认引导值随请求上行，服务端按 key 保留不覆盖。
+            guidedFields: [...(resultRef.current?.guidedFields ?? []), ...liveWidgetsRef.current],
           }),
         });
         const j = (await res.json().catch(() => null)) as InterpretResult | null;
@@ -246,11 +310,19 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
           appendMsg("assistant", "刚才连接有点不稳，我没听清——请再说一遍或直接打字补充。");
           return;
         }
-        setDraft(j.draft);
-        setResult(j);
+        // 8A 手改优先：用户改过的字段不被本轮服务端结果覆盖。
+        const merged = mergeManualProtectedResult({
+          localDraft: draftRef.current,
+          localGuided: [...(resultRef.current?.guidedFields ?? []), ...liveWidgetsRef.current],
+          localStages: stagesRef.current,
+          server: j,
+          dirty: manualDirtyRef.current,
+        });
+        setDraft(merged.draft);
+        setResult(merged);
         const facts = (j.photoFacts ?? []).filter(Boolean);
         if (facts.length > 0) setPhotoFacts(facts);
-        if (j.suggestedStages && j.suggestedStages.length > 0) setStages(j.suggestedStages);
+        if (merged.suggestedStages && merged.suggestedStages.length > 0) setStages(merged.suggestedStages);
         setPreviewVersion((v) => v + 1);
         if (pics.length > 0) setPhotos([]);
         if (pics.length > 0 && facts.length > 0) {
@@ -259,15 +331,19 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
             `📷 已看清现场：${facts.join("；")}。完工时须提供现场对比照片，这条已写进验收条款。`,
           );
         }
-        const preview = j.liveProtocolPreview;
+        const preview = merged.liveProtocolPreview;
         const assistantText =
-          j.question ??
-          (j.missing.length > 0
-            ? `还差一点信息：${j.missing.map((f) => FIELD_LABELS[f]).join("、")}，右侧草案已同步更新。`
+          merged.question ??
+          (merged.missing.length > 0
+            ? `还差一点信息：${merged.missing.map((f) => FIELD_LABELS[f]).join("、")}，右侧草案已同步更新。`
             : `草案已成型${preview ? `：《${preview.title}》` : ""}，你看右侧确认后即可发布匹配。`);
-        appendMsg("assistant", assistantText);
-        if (readVoiceBroadcastPref()) {
-          void voice.speakText(assistantText);
+        // 8A 防复读：与上一条 AI 气泡完全相同则不再追加、不再朗读。
+        const lastAssistant = [...messagesRef.current].reverse().find((m) => m.role === "assistant");
+        if (lastAssistant?.text !== assistantText) {
+          appendMsg("assistant", assistantText);
+          if (readVoiceBroadcastPref()) {
+            void voice.speakText(assistantText);
+          }
         }
       } catch {
         appendMsg("assistant", "网络好像断了一下，请再试一次。");
@@ -277,6 +353,35 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
       }
     },
     [appendMsg, draft, messages, photos, voice],
+  );
+
+  // 8A 引导乐观确认：点选/作答立即本地确认并回写草案 note，再走 interpret（服务端按 key 保留）。
+  const answerGuided = useCallback(
+    (field: GuidedField, text: string) => {
+      const value = text.includes("：") ? text.slice(text.indexOf("：") + 1) : text;
+      manualDirtyRef.current.add(`guided:${field.key}`);
+      manualDirtyRef.current.add("note");
+      setResult((prev) =>
+        prev
+          ? { ...prev, guidedFields: (prev.guidedFields ?? []).map((g) => (g.key === field.key ? { ...g, value } : g)) }
+          : prev,
+      );
+      setLiveWidgets((prev) => prev.map((g) => (g.key === field.key ? { ...g, value } : g)));
+      setDraft((prev) => ({ ...prev, note: [prev.note, text].filter(Boolean).join("；").slice(0, 300) }));
+      void send(text);
+    },
+    [send],
+  );
+
+  const voiceAnswerGuided = useCallback(
+    (field: GuidedField) => {
+      voice.stopSpeaking();
+      void voice.startListening({
+        onText: (t) => answerGuided(field, `关于「${field.question}」：${t}`),
+        onError: (m) => appendMsg("assistant", m),
+      });
+    },
+    [answerGuided, appendMsg, voice],
   );
 
   const onMicToggle = useCallback(() => {
@@ -306,12 +411,95 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
     if (picked.length > 0) setPhotos((prev) => [...prev, ...picked].slice(0, 3));
   }, []);
 
-  const missingLabels = missingOf(draft).map((f) => FIELD_LABELS[f]);
   // 解读引导 + Live 推送微件合并展示/发单（微件点选值同步进草案）。
   const displayGuided = useMemo(
     () => [...(result?.guidedFields ?? []), ...liveWidgets],
     [result, liveWidgets],
   );
+
+  // 8A 统一缺项清单：主字段 + 必填引导未答，点击定位补齐（发布门禁与清单同源）。
+  const missingItems = useMemo(
+    () => [
+      ...missingOf(draft).map((f) => ({ key: `main:${f}`, label: FIELD_LABELS[f] })),
+      ...displayGuided
+        .filter((g) => g.required && !g.value)
+        .map((g) => ({ key: `guided:${g.key}`, label: g.question.replace(/[？?]+$/, "") })),
+    ],
+    [draft, displayGuided],
+  );
+  const missingLabelsAll = useMemo(() => missingItems.map((i) => i.label), [missingItems]);
+
+  const locateMissing = useCallback(() => {
+    document
+      .querySelector("[data-testid='guided-fields'], [data-testid='live-widgets']")
+      ?.scrollIntoView({ behavior: "smooth", block: "center" });
+    chatInputRef.current?.focus({ preventScroll: true });
+  }, []);
+
+  const handleDraftChange = useCallback((patch: Partial<TalkDraft>) => {
+    Object.keys(patch).forEach((k) => manualDirtyRef.current.add(k));
+    setDraft((prev) => ({ ...prev, ...patch }));
+  }, []);
+
+  const handleGuidedChange = useCallback((key: string, value: string) => {
+    manualDirtyRef.current.add(`guided:${key}`);
+    setResult((prev) =>
+      prev ? { ...prev, guidedFields: (prev.guidedFields ?? []).map((g) => (g.key === key ? { ...g, value } : g)) } : prev,
+    );
+    setLiveWidgets((prev) => prev.map((g) => (g.key === key ? { ...g, value } : g)));
+  }, []);
+
+  const handlePreviewChange = useCallback(
+    (next: import("@/base/order/publish-draft").LiveProtocolPreview) => {
+      manualDirtyRef.current.add("preview");
+      setResult((prev) => {
+        if (prev) return { ...prev, liveProtocolPreview: next };
+        return toInterpretResult({
+          draft: draftRef.current,
+          domainProfile: resultRef.current?.domainProfile ?? null,
+          guidedFields: displayGuided,
+          stages: stagesRef.current,
+          photoFacts: photoFactsRef.current,
+          liveProtocolPreview: next,
+        });
+      });
+    },
+    [displayGuided],
+  );
+
+  const handleStagesChange = useCallback((s: SuggestedStage[]) => {
+    manualDirtyRef.current.add("stages");
+    setStages(s);
+  }, []);
+
+  const needPhotoDerived =
+    needsPhotoState || photoFacts.length > 0 || stages.some((s) => s.acceptance.includes("对比照片"));
+
+  const toggleComparisonPhoto = useCallback((v: boolean) => {
+    setNeedsPhotoState(v);
+    manualDirtyRef.current.add("stages");
+    const suffix = "完工须提供现场对比照片（与发单时现场图对照）";
+    setStages((prev) =>
+      prev.map((s) =>
+        v
+          ? s.acceptance.includes("对比照片")
+            ? s
+            : { ...s, acceptance: `${s.acceptance}；${suffix}` }
+          : { ...s, acceptance: s.acceptance.replace(`；${suffix}`, "").replace(suffix, "").trim() },
+      ),
+    );
+    setResult((prev) => {
+      if (!prev?.liveProtocolPreview) return prev;
+      const rules = prev.liveProtocolPreview.acceptanceRules.filter((r) => !r.includes("对比照片"));
+      return {
+        ...prev,
+        liveProtocolPreview: {
+          ...prev.liveProtocolPreview,
+          acceptanceRules: v ? [`验收凭证：${suffix}`, ...rules] : rules,
+        },
+      };
+    });
+  }, []);
 
   const answerLiveWidget = useCallback(
     (field: GuidedField, text: string) => {
@@ -426,7 +614,33 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
                     {f.question}
                     {f.required && !f.value ? <span className="ml-1 text-red-500">*</span> : null}
                   </p>
-                  <GuidedWidget field={f} disabled={busy} onAnswer={(t) => void send(t)} />
+                  <GuidedWidget
+                    field={f}
+                    disabled={busy}
+                    onAnswer={(t) => answerGuided(f, t)}
+                    onVoiceAnswer={voiceAnswerGuided}
+                  />
+                  {f.value && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        manualDirtyRef.current.delete(`guided:${f.key}`);
+                        setResult((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                guidedFields: (prev.guidedFields ?? []).map((g) =>
+                                  g.key === f.key ? { ...g, value: "" } : g,
+                                ),
+                              }
+                            : prev,
+                        );
+                      }}
+                      className="mt-1 inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-swan)] bg-white px-3 text-xs font-medium text-[var(--color-duo-blue-ink)] shadow-sm"
+                    >
+                      修改这项
+                    </button>
+                  )}
                 </div>
               ))}
             </div>
@@ -487,6 +701,11 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
             error={liveError}
           />
         )}
+        {liveActive && (
+          <p className="-mt-1 mb-2 text-xs text-[var(--color-duo-wolf)]">
+            通话中也可以打字发送，草案以你最后改动的内容为准（手改不会被 AI 覆盖）。
+          </p>
+        )}
 
         {/* ChatGPT 式底部输入胶囊 */}
         <div className="flex items-center gap-1.5 rounded-full border border-[var(--color-duo-swan)] bg-white p-1.5 shadow-[0_6px_24px_-8px_rgba(15,23,42,0.18)]">
@@ -522,6 +741,7 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
             📷
           </button>
           <input
+            ref={chatInputRef}
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
@@ -565,10 +785,17 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
           stages={stages}
           liveProtocolPreview={result?.liveProtocolPreview ?? null}
           photoFacts={photoFacts}
-          missingLabels={missingLabels}
+          missingLabels={missingLabelsAll}
+          missingItems={missingItems}
+          onLocateMissing={locateMissing}
           publishing={publishing}
-          onStagesChange={setStages}
+          onStagesChange={handleStagesChange}
           onConfirm={() => void handleConfirmPublish()}
+          onDraftChange={handleDraftChange}
+          onGuidedChange={handleGuidedChange}
+          onPreviewChange={handlePreviewChange}
+          needsComparisonPhoto={needPhotoDerived}
+          onToggleComparisonPhoto={toggleComparisonPhoto}
         />
       </div>
 

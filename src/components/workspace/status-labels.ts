@@ -16,7 +16,8 @@ export const DEMAND_STATUS_LABELS: Record<string, string> = {
 };
 
 export const FUND_STATUS_LABELS: Record<string, string> = {
-  PENDING: "待付款托管",
+  // 8A：PENDING 与 PENDING_HELD 不再同译（原同为"待付款托管"造成状态误读）。
+  PENDING: "待接单",
   PENDING_HELD: "待付款托管",
   HELD: "已托管（履约中）",
   COMPLETED: "已完成（待结算）",
@@ -28,8 +29,8 @@ export const FUND_STATUS_LABELS: Record<string, string> = {
 
 export const NEGOTIATION_LABELS: Record<string, string> = {
   NONE: "未进入协商",
-  DRAFT: "草稿（尚未微调）",
-  PENDING_COUNTERPARTY_CONFIRM: "微调待对方确认",
+  DRAFT: "草稿（尚未修改约定）",
+  PENDING_COUNTERPARTY_CONFIRM: "修改约定待对方确认",
   LOCKED: "已锁定",
   VOIDED: "已作废",
 };
