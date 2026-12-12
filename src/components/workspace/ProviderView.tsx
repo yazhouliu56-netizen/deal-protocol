@@ -13,6 +13,8 @@ import { useWorkspaceView } from "./WorkspaceNav";
 import type { DomainFocusSummary } from "@/lib/demand/domain-focus";
 import { buildDemandReadingText } from "@/lib/demand/reading-text";
 import { speak, stopSpeaking } from "@/lib/speak";
+import TrustProfileModal from "./TrustProfileModal";
+import AvatarPreset from "@/components/shared/AvatarPreset";
 
 interface DemandRow {
   id: string;
@@ -25,6 +27,14 @@ interface DemandRow {
   protocol_id: string | null;
   timeslot_start: string | null;
   created_at: string;
+  /** 模块1 需求方公开名片摘要（白名单 DTO，无 PII）。 */
+  demander?: {
+    id: string;
+    displayName: string;
+    avatarPreset: string;
+    creditScore: number;
+    verified: boolean;
+  } | null;
 }
 interface ContractRow {
   id: string;
@@ -58,6 +68,7 @@ export default function ProviderView() {
   const { user } = useSession();
   const { setView } = useWorkspaceView();
   const [hall, setHall] = useState<DemandRow[]>([]);
+  const [trustUserId, setTrustUserId] = useState<string | null>(null);
   const [focusByProtocol, setFocusByProtocol] = useState<Record<string, DomainFocusSummary | null>>({});
   // 8A 大厅筛选/搜索/排序 + 服务地点（协议 bizParams.area）
   const [areaByProtocol, setAreaByProtocol] = useState<Record<string, string>>({});
@@ -269,7 +280,12 @@ export default function ProviderView() {
           {needsVerif && (
             <>
               {" "}
-              <Link href="/verification" className="font-medium underline">
+              <Link
+                href={`/verification?next=${encodeURIComponent(
+                  typeof window !== "undefined" ? `${window.location.pathname}${window.location.search}` : "/",
+                )}`}
+                className="font-medium underline"
+              >
                 去完成实名认证 →
               </Link>
             </>
@@ -370,6 +386,19 @@ export default function ProviderView() {
                       </span>
                     )}
                   </div>
+                  {d.demander && (
+                    <button
+                      type="button"
+                      data-testid="hall-demander-trust"
+                      onClick={() => setTrustUserId(d.demander!.id)}
+                      className="mt-1.5 inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-[var(--color-duo-swan)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--color-duo-eel)] shadow-sm hover:border-[var(--color-duo-blue)]"
+                    >
+                      <AvatarPreset preset={d.demander.avatarPreset} label={d.demander.displayName} size={22} />
+                      需求方：{d.demander.displayName}
+                      {d.demander.verified && <span className="text-[var(--color-duo-green-ink)]">🛡️实名</span>}
+                      <span className="text-[var(--color-duo-wolf)]">信用 {d.demander.creditScore}</span>
+                    </button>
+                  )}
                   {/* 6 批供给方经纪人：10 秒读单要点 + 听一听（忙碌师傅免细看） */}
                   <div className="mt-2 flex flex-wrap gap-2">
                     <button
@@ -455,6 +484,8 @@ export default function ProviderView() {
           ))}
         </div>
       </section>
+
+      <TrustProfileModal userId={trustUserId} onClose={() => setTrustUserId(null)} />
     </div>
   );
 }

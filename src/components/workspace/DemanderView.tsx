@@ -2,12 +2,12 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useSession } from "@/components/SessionProvider";
 import { useRealtimeSync } from "@/lib/realtime/useRealtimeSync";
 import { getBrowserSupabase } from "@/lib/supabase-browser";
 import { DEMAND_STATUS_LABELS, FUND_STATUS_LABELS, UNKNOWN_STATUS_LABEL } from "./status-labels";
 import ConfirmDialog from "./ConfirmDialog";
+import TrustProfileModal from "./TrustProfileModal";
 import { ListSkeleton } from "./Skeletons";
 import AiDemandCabin, { type CabinPublishResult } from "./AiDemandCabin";
 
@@ -41,7 +41,6 @@ const primaryBtn =
 
 export default function DemanderView() {
   const { user } = useSession();
-  const router = useRouter();
   const [templates, setTemplates] = useState<TemplateRow[]>([]);
   // 5B：AI 对话舱为默认主角；传统填表下沉折叠。
   const [showLegacyForm, setShowLegacyForm] = useState(false);
@@ -70,6 +69,7 @@ export default function DemanderView() {
   const [demandsLoading, setDemandsLoading] = useState(true);
   const [contractByDemand, setContractByDemand] = useState<Record<string, { id: string; fund_status: string }>>({});
   const [providerNames, setProviderNames] = useState<Record<string, string>>({});
+  const [trustUserId, setTrustUserId] = useState<string | null>(null);
 
   const loadTemplates = useCallback(async () => {
     const sb = getBrowserSupabase();
@@ -107,9 +107,21 @@ export default function DemanderView() {
       setContractByDemand(map);
       const pids = [...new Set(rows.map((r) => r.matched_provider_id).filter(Boolean))] as string[];
       if (pids.length > 0) {
-        const { data: profs } = await sb.from("profiles").select("id, name").in("id", pids);
+        // 模块1：不再浏览器直查他人 profiles（RLS 仅本人可读，恒空）；改走公开信任名片白名单 DTO。
+        const entries = await Promise.all(
+          pids.map(async (pid) => {
+            try {
+              const r = await fetch(`/api/users/${pid}/trust-profile`);
+              if (!r.ok) return null;
+              const j = (await r.json().catch(() => null)) as { trustProfile?: { displayName?: string } } | null;
+              return j?.trustProfile?.displayName ? ([pid, j.trustProfile.displayName] as const) : null;
+            } catch {
+              return null;
+            }
+          }),
+        );
         const names: Record<string, string> = {};
-        for (const p of (profs ?? []) as Array<{ id: string; name: string }>) names[p.id] = p.name;
+        for (const e of entries) if (e) names[e[0]] = e[1];
         setProviderNames(names);
       }
     }
@@ -317,7 +329,10 @@ export default function DemanderView() {
           onPublish={publishFromCabin}
           knownAmmoIdFor={(category) => templates.find((t) => t.category === category)?.ammo_id ?? null}
           isAuthed={!!user}
-          onRequestLogin={() => router.push("/login?next=%2F")}
+          onRequestLogin={() => {
+            // 整页跳转：/login 服务端重定向到 /?auth=open，软导航不落地会丢抽屉唤起。
+            window.location.href = `/login?next=${encodeURIComponent(`${window.location.pathname}${window.location.search}`)}`;
+          }}
         />
       </section>
 
@@ -445,7 +460,12 @@ export default function DemanderView() {
             {needVerif && (
               <>
                 {" "}
-                <Link href="/verification" className="font-medium underline">
+                <Link
+                  href={`/verification?next=${encodeURIComponent(
+                    typeof window !== "undefined" ? `${window.location.pathname}${window.location.search}` : "/",
+                  )}`}
+                  className="font-medium underline"
+                >
                   去完成实名认证 →
                 </Link>
               </>
@@ -484,7 +504,19 @@ export default function DemanderView() {
                     {DEMAND_STATUS_LABELS[d.status] ?? UNKNOWN_STATUS_LABEL}
                     {d.price != null && <> · 预算 ¥{d.price}</>}
                     {d.timeslot_start && <> · 预约 {new Date(d.timeslot_start).toLocaleString()}</>}
-                    {d.matched_provider_id && <> · 服务方：{providerNames[d.matched_provider_id] ?? "服务方已接单"}</>}
+                    {d.matched_provider_id && (
+                      <>
+                        {" · 服务方："}
+                        <button
+                          type="button"
+                          data-testid="provider-trust-entry"
+                          onClick={() => setTrustUserId(d.matched_provider_id)}
+                          className="font-bold text-[var(--color-duo-blue-ink)] underline"
+                        >
+                          {providerNames[d.matched_provider_id] ?? "服务方已接单"}
+                        </button>
+                      </>
+                    )}
                     {contract && <> · 合同：{FUND_STATUS_LABELS[contract.fund_status] ?? UNKNOWN_STATUS_LABEL}</>}
                   </div>
                 </div>
@@ -521,6 +553,8 @@ export default function DemanderView() {
         }}
         onCancel={() => setConfirmCancel(null)}
       />
+
+      <TrustProfileModal userId={trustUserId} onClose={() => setTrustUserId(null)} />
     </div>
   );
 }

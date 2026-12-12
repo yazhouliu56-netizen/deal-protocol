@@ -25,6 +25,7 @@ import type { NegotiatePatchDelta } from "@/base/live/tools";
 import LiveCallDock from "./LiveCallDock";
 import DisputeCenter from "./DisputeCenter";
 import ContractChatPanel from "./ContractChatPanel";
+import TrustProfileModal from "./TrustProfileModal";
 import { useRealtimeSync } from "@/lib/realtime/useRealtimeSync";
 import { ContractSkeleton } from "./Skeletons";
 
@@ -180,6 +181,7 @@ export default function ContractWorkspace() {
   const [reviews, setReviews] = useState<ReviewRow[]>([]);
   const [splits, setSplits] = useState<SplitRow[]>([]);
   const [names, setNames] = useState<Record<string, string>>({});
+  const [trustUserId, setTrustUserId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState("");
@@ -322,9 +324,22 @@ export default function ContractWorkspace() {
     const pids = [crow.customer_id, crow.provider_id, crow.modified_by, ...(rev ?? []).map((r) => (r as ReviewRow).reviewer_id)]
       .filter(Boolean) as string[];
     if (pids.length > 0) {
-      const { data: profs } = await sb.from("profiles").select("id, name").in("id", [...new Set(pids)]);
+      // 模块1：对方名字改走公开信任名片 DTO（浏览器直查他人 profiles 受 RLS 锁死恒空）。
+      const uniq = [...new Set(pids)];
+      const entries = await Promise.all(
+        uniq.map(async (pid) => {
+          try {
+            const r = await fetch(`/api/users/${pid}/trust-profile`);
+            if (!r.ok) return null;
+            const j = (await r.json().catch(() => null)) as { trustProfile?: { displayName?: string } } | null;
+            return j?.trustProfile?.displayName ? ([pid, j.trustProfile.displayName] as const) : null;
+          } catch {
+            return null;
+          }
+        }),
+      );
       const map: Record<string, string> = {};
-      for (const p of (profs ?? []) as Array<{ id: string; name: string }>) map[p.id] = p.name;
+      for (const e of entries) if (e) map[e[0]] = e[1];
       setNames(map);
     }
     setLoading(false);
@@ -910,7 +925,24 @@ export default function ContractWorkspace() {
               {demandStatus && <> · 需求状态：{DEMAND_STATUS_LABELS[demandStatus] ?? UNKNOWN_STATUS_LABEL}</>}
             </p>
             <p className="mt-1 text-xs text-[var(--color-duo-wolf)]">
-              需求方：{names[contract.customer_id ?? ""] ?? "—"} · 服务方：{names[contract.provider_id ?? ""] ?? "—"}
+              需求方：
+              <button
+                type="button"
+                data-testid="trust-entry-customer"
+                onClick={() => contract.customer_id && setTrustUserId(contract.customer_id)}
+                className="font-bold text-[var(--color-duo-blue-ink)] underline"
+              >
+                {names[contract.customer_id ?? ""] ?? "—"}
+              </button>
+              {" · 服务方："}
+              <button
+                type="button"
+                data-testid="trust-entry-provider"
+                onClick={() => contract.provider_id && setTrustUserId(contract.provider_id)}
+                className="font-bold text-[var(--color-duo-blue-ink)] underline"
+              >
+                {names[contract.provider_id ?? ""] ?? "—"}
+              </button>
             </p>
             {isProvider && (
               <p className="mt-1 text-xs font-medium text-[var(--color-duo-blue-ink)]">
@@ -1473,6 +1505,7 @@ export default function ContractWorkspace() {
             onChanged={() => void loadAll()}
           />
           <ContractChatPanel contractId={contractId} />
+          <TrustProfileModal userId={trustUserId} onClose={() => setTrustUserId(null)} />
         </>
       )}
 
