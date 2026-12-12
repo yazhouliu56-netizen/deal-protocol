@@ -175,7 +175,7 @@ describe("AiDemandCabin 对话舱", () => {
       opt.click();
       await wait(30);
     });
-    expect(c.textContent).toContain("已确认：易碎品");
+    expect(c.querySelector("[data-testid='confirmed-bar']")?.textContent).toContain("易碎品");
     // 9 批：分期默认关闭时只显示整单摘要；拨开【分期验收付款】才展开阶段编辑器（标题为输入框值）
     expect(c.textContent).toContain("整单完工一次验收放款");
     const stagedToggle = [...c.querySelectorAll("button")].find((b) => b.getAttribute("data-testid") === "staged-toggle")!;
@@ -243,14 +243,15 @@ describe("AiDemandCabin 对话舱", () => {
     expect(c.textContent).toContain("同城跑腿");
     expect(c.textContent).toContain("对比照片");
 
-    const chip = [...c.querySelectorAll("[data-testid='live-widgets'] button")].find(
+    const chip = [...c.querySelectorAll("[data-testid='guided-fields'] button")].find(
       (b) => b.textContent?.trim() === "贵重",
     )! as HTMLButtonElement;
     expect(chip).toBeTruthy();
     await act(async () => {
       chip.click();
     });
-    expect(c.textContent).toContain("已确认：贵重");
+    // 10 批：已确认项收拢顶部标签栏（✓ 问题：值），不再以「已确认：」文案常驻
+    expect(c.querySelector("[data-testid='confirmed-bar']")?.textContent).toContain("贵重");
     liveMockState.state = "idle";
   });
 

@@ -8,6 +8,12 @@ import type {
   SuggestedStage,
   TalkDraft,
 } from "@/base/order/publish-draft";
+import { classifyBudget, type PriceSuggestion } from "@/base/pricing/suggest-price";
+
+export interface FocusSignal {
+  fieldLabel: string;
+  n: number;
+}
 
 export interface MissingItem {
   key: string;
@@ -41,6 +47,12 @@ export interface ProtocolPreviewCardProps {
   onToggleStaged?: (v: boolean) => void;
   /** AI 基于品类/复杂度推荐分期（开关旁徽章）。 */
   aiRecommendedStaged?: boolean;
+  /** 10 批条件参考价（金额区联动展示与低预算守护）。 */
+  priceSuggestion?: PriceSuggestion | null;
+  allowProviderQuote?: boolean;
+  onToggleAllowProviderQuote?: (v: boolean) => void;
+  /** 缺失芯片点击定位信号（卡片据此打开对应内联编辑并高亮 2 秒）。 */
+  focusSignal?: FocusSignal | null;
 }
 
 const chipCls =
@@ -64,16 +76,33 @@ function EditableRow({
   done,
   numeric,
   onCommit,
+  autoEditSignal,
 }: {
   label: string;
   value: string;
   done: boolean;
   numeric?: boolean;
   onCommit?: (v: string) => void;
+  autoEditSignal?: number;
 }) {
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(value);
-  // 值变化时不在 effect 里回同步：编辑入口点击时以当前 prop 为准重置（见下方 onClick）。
+  const [highlight, setHighlight] = useState(false);
+  const lastSignalRef = useRef(0);
+  // 缺失芯片定位信号：打开编辑 + 蓝色高亮 2 秒（回调内 setState，lint 安全）。
+  // 仅字段当前为空（缺失芯片的真实场景）才自动打开——防止卡片重挂载时旧信号把已填字段重新打开成编辑态。
+  useEffect(() => {
+    if (!autoEditSignal || autoEditSignal === lastSignalRef.current) return;
+    lastSignalRef.current = autoEditSignal;
+    if (!onCommit || value) return;
+    queueMicrotask(() => {
+      setText(value);
+      setEditing(true);
+      setHighlight(true);
+      setTimeout(() => setHighlight(false), 2000);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 仅信号变化驱动，value 取点击时刻 prop
+  }, [autoEditSignal]);
 
   if (!onCommit) return <FieldRow label={label} value={value} done={done} />;
 
@@ -102,7 +131,7 @@ function EditableRow({
               setEditing(false);
             }
           }}
-          className="min-h-[44px] w-44 rounded-xl border border-[var(--color-duo-blue)] bg-white px-3 py-2 text-base text-[var(--color-duo-eel)] focus:outline-none"
+          className={`min-h-[44px] w-44 rounded-xl border bg-white px-3 py-2 text-base text-[var(--color-duo-eel)] focus:outline-none ${highlight ? "border-[var(--color-duo-blue)] ring-4 ring-[var(--color-duo-blue)]/50" : "border-[var(--color-duo-blue)]"}`}
         />
       ) : (
         <button
@@ -156,8 +185,14 @@ export default function ProtocolPreviewCard({
   stagedEnabled,
   onToggleStaged,
   aiRecommendedStaged,
+  priceSuggestion,
+  allowProviderQuote,
+  onToggleAllowProviderQuote,
+  focusSignal,
 }: ProtocolPreviewCardProps) {
   const [showFull, setShowFull] = useState(false);
+  const [showBasis, setShowBasis] = useState(false);
+  const [budgetHighlight, setBudgetHighlight] = useState(false);
   const [pulse, setPulse] = useState<DeltaBlock | null>(null);
   const [editingBudget, setEditingBudget] = useState(false);
   const [budgetText, setBudgetText] = useState("");
@@ -222,6 +257,23 @@ export default function ProtocolPreviewCard({
   const amountOf = (pct: number) =>
     draft.budgetYuan > 0 ? `¥${Math.round((draft.budgetYuan * pct) / 100)}` : "¥—";
 
+  // 缺失芯片点「预算」：打开预算编辑并蓝框高亮 2 秒。
+  const lastBudgetSignalRef = useRef(0);
+  useEffect(() => {
+    if (!focusSignal || focusSignal.fieldLabel !== "预算金额" || focusSignal.n === lastBudgetSignalRef.current) return;
+    lastBudgetSignalRef.current = focusSignal.n;
+    if (draft.budgetYuan > 0) return;
+    queueMicrotask(() => {
+      setBudgetText(draft.budgetYuan > 0 ? String(draft.budgetYuan) : "");
+      setEditingBudget(true);
+      setBudgetHighlight(true);
+      setTimeout(() => setBudgetHighlight(false), 2000);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 仅信号驱动
+  }, [focusSignal]);
+
+  const budgetGap = priceSuggestion ? classifyBudget(draft.budgetYuan, priceSuggestion) : null;
+
   const commitBudget = () => {
     setEditingBudget(false);
     const v = Number(budgetText);
@@ -262,6 +314,7 @@ export default function ProtocolPreviewCard({
                 value={draft.category}
                 done={!!draft.category}
                 onCommit={onDraftChange ? (v) => onDraftChange({ category: v }) : undefined}
+                autoEditSignal={focusSignal?.fieldLabel === "服务类目" ? focusSignal.n : 0}
               />
               {gathered.map((g) => (
                 <EditableRow
@@ -341,12 +394,14 @@ export default function ProtocolPreviewCard({
                 value={draft.time}
                 done={!!draft.time}
                 onCommit={onDraftChange ? (v) => onDraftChange({ time: v }) : undefined}
+                autoEditSignal={focusSignal?.fieldLabel === "期望时间" ? focusSignal.n : 0}
               />
               <EditableRow
                 label="服务地点"
                 value={draft.area}
                 done={!!draft.area}
                 onCommit={onDraftChange ? (v) => onDraftChange({ area: v }) : undefined}
+                autoEditSignal={focusSignal?.fieldLabel === "服务地点" ? focusSignal.n : 0}
               />
             </div>
           </section>
@@ -381,7 +436,7 @@ export default function ProtocolPreviewCard({
                     if (e.key === "Enter" && !e.nativeEvent.isComposing) commitBudget();
                     if (e.key === "Escape") setEditingBudget(false);
                   }}
-                  className="min-h-[44px] w-32 rounded-xl border border-[var(--color-duo-blue)] bg-white px-3 py-2 text-base focus:outline-none"
+                  className={`min-h-[44px] w-32 rounded-xl border bg-white px-3 py-2 text-base focus:outline-none ${budgetHighlight ? "border-[var(--color-duo-blue)] ring-4 ring-[var(--color-duo-blue)]/50" : "border-[var(--color-duo-blue)]"}`}
                 />
               ) : (
                 <span className="text-base font-bold text-[var(--color-duo-eel)]">
@@ -392,6 +447,63 @@ export default function ProtocolPreviewCard({
             <p className="mt-0.5 text-xs text-[var(--color-duo-wolf)]">
               平台全款担保 · 验收后逐期放款（金额按占比自动折算）
             </p>
+            {priceSuggestion && (
+              <div className="mt-2" data-testid="price-suggestion">
+                <button
+                  type="button"
+                  onClick={() => setShowBasis((v) => !v)}
+                  aria-expanded={showBasis}
+                  className="inline-flex min-h-[44px] items-center gap-1 rounded-full bg-[var(--color-duo-blue-mist)] px-3 text-xs font-medium text-[var(--color-duo-blue-ink)]"
+                >
+                  ✨ AI 参考价：¥{priceSuggestion.minYuan} ~ ¥{priceSuggestion.maxYuan}
+                  <span aria-hidden>{showBasis ? "▴" : "▾"}</span>
+                </button>
+                {showBasis && (
+                  <ul className="duo-rise mt-1.5 space-y-0.5 rounded-2xl bg-[var(--color-duo-polar)] px-3 py-2 text-xs leading-5 text-[var(--color-duo-wolf)]" data-testid="price-basis">
+                    {priceSuggestion.basis.map((b, i) => (
+                      <li key={i}>· {b}</li>
+                    ))}
+                    <li>建议价 ¥{priceSuggestion.recommendedYuan}（平台底线 ¥{priceSuggestion.floorYuan}）</li>
+                  </ul>
+                )}
+                {budgetGap?.kind === "belowRange" && (
+                  <div className="mt-2 rounded-2xl bg-amber-50 px-3 py-2.5 text-xs leading-5 text-amber-800" role="status">
+                    <p>
+                      当前预算 ¥{draft.budgetYuan} 低于同类需求常见参考价（¥{priceSuggestion.minYuan}–¥{priceSuggestion.maxYuan}），接单率可能较低。
+                    </p>
+                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => onDraftChange?.({ budgetYuan: priceSuggestion.recommendedYuan })}
+                        className="inline-flex min-h-[44px] items-center rounded-full bg-amber-600 px-3 text-xs font-bold text-white"
+                      >
+                        一键调整为参考价 ¥{priceSuggestion.recommendedYuan}
+                      </button>
+                      {onToggleAllowProviderQuote && (
+                        <button
+                          type="button"
+                          aria-pressed={!!allowProviderQuote}
+                          onClick={() => onToggleAllowProviderQuote(!allowProviderQuote)}
+                          className="inline-flex min-h-[44px] items-center rounded-full border border-amber-500 bg-white px-3 text-xs font-medium text-amber-800"
+                        >
+                          {allowProviderQuote ? "已开启：允许服务方报价协商 ✓" : "开启“允许服务方报价协商”"}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+                {budgetGap?.kind === "belowFloor" && (
+                  <p className="mt-2 rounded-2xl bg-red-50 px-3 py-2 text-xs leading-5 text-red-700" role="alert">
+                    预算低于平台最低保障价 ¥{priceSuggestion.floorYuan}，暂无法发布——请至少填到 ¥{priceSuggestion.floorYuan}。
+                  </p>
+                )}
+                {budgetGap?.kind === "aboveRange" && (
+                  <p className="mt-2 text-xs text-[var(--color-duo-wolf)]" role="status">
+                    您的预算较充裕，建议在备注里注明更高交付标准或急迫程度，以匹配更资深的服务方。
+                  </p>
+                )}
+              </div>
+            )}
             {onToggleStaged && (
               <button
                 type="button"
@@ -619,7 +731,8 @@ export default function ProtocolPreviewCard({
         )}
         <button
           onClick={onConfirm}
-          disabled={!ready || !stagesValid || publishing}
+          disabled={!ready || !stagesValid || publishing || budgetGap?.kind === "belowFloor"}
+          title={budgetGap?.kind === "belowFloor" ? `预算低于平台最低保障价 ¥${priceSuggestion?.floorYuan}` : undefined}
           className="inline-flex min-h-[48px] w-full items-center justify-center rounded-full bg-[var(--color-duo-green)] px-5 py-2.5 text-sm font-bold text-neutral-900 shadow-sm transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-40"
         >
           {publishing ? "发布中…" : "确认协议草案并发布匹配 →"}

@@ -4,12 +4,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   emptyDraft,
+  guidedStepOf,
   missingOf,
   type DraftField,
   type InterpretResult,
   type SuggestedStage,
   type TalkDraft,
 } from "@/base/order/publish-draft";
+import { suggestPrice } from "@/base/pricing/suggest-price";
 import { buildDemandBodyFromDraft } from "@/lib/demand/draft-to-demand";
 import { readVoiceBroadcastPref } from "@/lib/voice-pref";
 import { stopSpeaking } from "@/lib/speak";
@@ -497,6 +499,33 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
     [result, liveWidgets],
   );
 
+  // 10 批秩序重构：已确认收拢标签栏 + 未答按步序聚焦前 2 道。
+  const confirmedGuided = useMemo(() => displayGuided.filter((g) => g.value), [displayGuided]);
+  const focusGuided = useMemo(
+    () =>
+      displayGuided
+        .map((g, i) => ({ g, i }))
+        .filter((x) => !x.g.value)
+        .sort((a, b) => guidedStepOf(a.g) - guidedStepOf(b.g) || a.i - b.i)
+        .slice(0, 2)
+        .map((x) => x.g),
+    [displayGuided],
+  );
+  const [editingConfirmedKey, setEditingConfirmedKey] = useState<string | null>(null);
+  const [editConfirmedText, setEditConfirmedText] = useState("");
+  const [focusSignal, setFocusSignal] = useState<{ fieldLabel: string; n: number } | null>(null);
+  const [allowProviderQuote, setAllowProviderQuote] = useState(false);
+
+  const priceSuggestion = useMemo(
+    () =>
+      suggestPrice({
+        category: draft.category,
+        guidedValues: Object.fromEntries(displayGuided.filter((g) => g.value).map((g) => [g.key, g.value])),
+        note: draft.note,
+      }),
+    [draft.category, draft.note, displayGuided],
+  );
+
   // 8A 统一缺项清单：主字段 + 必填引导未答，点击定位补齐（发布门禁与清单同源）。
   const missingItems = useMemo(
     () => [
@@ -509,15 +538,42 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
   );
   const missingLabelsAll = useMemo(() => missingItems.map((i) => i.label), [missingItems]);
 
-  const locateMissing = useCallback(() => {
+  const locateMissing = useCallback((key: string) => {
+    if (key.startsWith("main:")) {
+      const field = key.slice(5);
+      const labelByField: Record<string, string> = {
+        category: "服务类目",
+        time: "期望时间",
+        area: "服务地点",
+        budget: "预算金额",
+      };
+      document
+        .querySelector("[data-testid='protocol-preview']")
+        ?.scrollIntoView({ behavior: "smooth", block: "center" });
+      const label = labelByField[field];
+      if (label) {
+        const n = Date.now();
+        setFocusSignal({ fieldLabel: label, n });
+        // 瞬时信号：高亮 2 秒后清除，避免卡片日后重挂载时旧信号复活重开已填字段。
+        setTimeout(() => {
+          setFocusSignal((prev) => (prev && prev.n === n ? null : prev));
+        }, 3000);
+      }
+      return;
+    }
     document
-      .querySelector("[data-testid='guided-fields'], [data-testid='live-widgets']")
+      .querySelector("[data-testid='guided-focus']")
       ?.scrollIntoView({ behavior: "smooth", block: "center" });
-    chatInputRef.current?.focus({ preventScroll: true });
+    const target = document.querySelector<HTMLElement>(
+      "[data-testid='guided-fields'] input, [data-testid='guided-fields'] button",
+    );
+    target?.focus?.({ preventScroll: true });
   }, []);
 
   const handleDraftChange = useCallback((patch: Partial<TalkDraft>) => {
     Object.keys(patch).forEach((k) => manualDirtyRef.current.add(k));
+    // 同步双写 ref：手改后同 tick 点芯片发请求时，乐观合并读到的必须是最新草案（与 answerGuided 同口径）。
+    draftRef.current = { ...draftRef.current, ...patch };
     setDraft((prev) => ({ ...prev, ...patch }));
   }, []);
 
@@ -581,16 +637,7 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
     });
   }, []);
 
-  const answerLiveWidget = useCallback(
-    (field: GuidedField, text: string) => {
-      const value = text.includes("：") ? text.slice(text.indexOf("：") + 1) : text;
-      setLiveWidgets((prev) => prev.map((w) => (w.key === field.key ? { ...w, value } : w)));
-      appendMsg("user", text);
-      setDraft((prev) => ({ ...prev, note: [prev.note, text].filter(Boolean).join("；").slice(0, 300) }));
-      setPreviewVersion((v) => v + 1);
-    },
-    [appendMsg],
-  );
+  // 10 批：Live 微件已并入统一引导展示（displayGuided 按步序聚焦），作答统一走 answerGuided（同步回写 liveWidgets）。
 
   // 9 批分期开关：关=整单一次交付（发布时合成单期）；开=展开多期编辑（关时暂存原多期备恢复）。
   const stagedEnabled = stagedState ?? stages.length > 1;
@@ -660,6 +707,7 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
           },
           ammoId: knownAmmoIdFor?.(draft.category) ?? null,
           clientRequestId: publishReqIdRef.current,
+          allowProviderQuote: allowProviderQuote || undefined,
         },
         {
           findByCategory: async (category) => knownAmmoIdFor?.(category) ?? null,
@@ -678,6 +726,7 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
         setPhotoFacts([]);
         setNeedsPhotoState(false);
         setStagedState(null);
+        setAllowProviderQuote(false);
         prevStagesRef.current = [];
         setMessages([{ role: "assistant", text: "✅ 已成功发布！可去下方订单列表查看，或点此【发新需求】。" }]);
         setShowPublishedCard(true);
@@ -693,7 +742,7 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
       publishingRef.current = false;
       setPublishing(false);
     }
-  }, [displayGuided, draft, knownAmmoIdFor, onPublish, photoFacts, result, stagedEnabled, stages]);
+  }, [allowProviderQuote, displayGuided, draft, knownAmmoIdFor, onPublish, photoFacts, result, stagedEnabled, stages]);
 
   return (
     <div className="grid items-start gap-4 lg:grid-cols-[3fr_2fr]">
@@ -768,69 +817,81 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
             </div>
           )}
 
-          {/* 动态引导问题卡（GenUI）：已确认打勾，未确认给快捷芯片 */}
-          {result && result.guidedFields && result.guidedFields.length > 0 && (
-            <div className="space-y-2 pt-1" data-testid="guided-fields">
-              {result.guidedFields.map((f) => (
-                <div key={f.key} className="duo-rise rounded-3xl border border-[var(--color-duo-swan)]/70 bg-white px-4 py-3 shadow-sm">
-                  <p className="text-sm font-medium text-[var(--color-duo-eel)]">
-                    {f.value ? "✓ " : ""}
-                    {f.question}
-                    {f.required && !f.value ? <span className="ml-1 text-red-500">*</span> : null}
-                  </p>
-                  <GuidedWidget
-                    field={f}
-                    disabled={busy}
-                    onAnswer={(t) => answerGuided(f, t)}
-                    onVoiceAnswer={voiceAnswerGuided}
-                  />
-                  {!f.value && (
+          {/* 10 批秩序重构：已确认收拢顶部标签栏（点改），下方一次只聚焦当前最重要 1-2 道未答题 */}
+          {confirmedGuided.length > 0 && (
+            <div className="pt-1" data-testid="confirmed-bar">
+              <p className="text-[11px] font-medium text-[var(--color-duo-hare)]">已确认要素（点任意一项可改）</p>
+              <div className="mt-1 flex flex-wrap gap-1.5">
+                {confirmedGuided.map((f) =>
+                  editingConfirmedKey === f.key ? (
+                    <span key={f.key} className="flex items-center gap-1">
+                      <input
+                        autoFocus
+                        aria-label={`修改${f.question}`}
+                        value={editConfirmedText}
+                        onChange={(e) => setEditConfirmedText(e.target.value)}
+                        onBlur={() => {
+                          handleGuidedChange(f.key, editConfirmedText.trim() || f.value);
+                          setEditingConfirmedKey(null);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                            handleGuidedChange(f.key, editConfirmedText.trim() || f.value);
+                            setEditingConfirmedKey(null);
+                          }
+                          if (e.key === "Escape") setEditingConfirmedKey(null);
+                        }}
+                        className="min-h-[44px] w-44 rounded-full border border-[var(--color-duo-blue)] bg-white px-3 text-base text-[var(--color-duo-eel)] focus:outline-none"
+                      />
+                    </span>
+                  ) : (
                     <button
+                      key={f.key}
                       type="button"
-                      onClick={() => skipGuided(f)}
-                      className="mt-1 inline-flex min-h-[44px] items-center rounded-full px-3 text-xs text-[var(--color-duo-hare)] underline hover:text-[var(--color-duo-blue-ink)]"
-                    >
-                      跳过此项（不需要）
-                    </button>
-                  )}
-                  {f.value && (
-                    <button
-                      type="button"
+                      aria-label={`修改已确认项：${f.question}`}
                       onClick={() => {
-                        manualDirtyRef.current.delete(`guided:${f.key}`);
-                        setResult((prev) =>
-                          prev
-                            ? {
-                                ...prev,
-                                guidedFields: (prev.guidedFields ?? []).map((g) =>
-                                  g.key === f.key ? { ...g, value: "" } : g,
-                                ),
-                              }
-                            : prev,
-                        );
+                        setEditingConfirmedKey(f.key);
+                        setEditConfirmedText(f.value);
                       }}
-                      className="mt-1 inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-swan)] bg-white px-3 text-xs font-medium text-[var(--color-duo-blue-ink)] shadow-sm"
+                      className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-green)] px-3 text-xs font-medium text-neutral-900 shadow-sm"
                     >
-                      修改这项
+                      ✓ {f.question.replace(/[？?]+$/, "")}：{f.value}
                     </button>
-                  )}
-                </div>
-              ))}
+                  ),
+                )}
+              </div>
             </div>
           )}
-
-          {/* 7B Live 推送微件：点选即同步进草案状态 */}
-          {liveWidgets.length > 0 && (
-            <div className="space-y-2 pt-1" data-testid="live-widgets">
-              {liveWidgets.map((f) => (
-                <div key={f.key} className="duo-rise rounded-3xl border border-[var(--color-duo-blue)]/40 bg-white px-4 py-3 shadow-sm">
-                  <p className="text-sm font-medium text-[var(--color-duo-eel)]">
-                    {f.value ? "✓ " : ""}
-                    {f.question}
-                  </p>
-                  <GuidedWidget field={f} disabled={busy} onAnswer={(t) => answerLiveWidget(f, t)} />
-                </div>
-              ))}
+          {focusGuided.length > 0 && (
+            <div data-testid="guided-focus">
+              <p className="pt-2 text-[11px] font-medium text-[var(--color-duo-hare)]" data-testid="guided-progress">
+                第 {guidedStepOf(focusGuided[0])}/5 步 · 当前：{focusGuided[0].question}
+              </p>
+              <div className="space-y-2 pt-1" data-testid="guided-fields">
+                {focusGuided.map((f) => (
+                  <div key={f.key} className="duo-rise rounded-3xl border border-[var(--color-duo-swan)]/70 bg-white px-4 py-3 shadow-sm">
+                    <p className="text-sm font-medium text-[var(--color-duo-eel)]">
+                      {f.question}
+                      {f.required ? <span className="ml-1 text-red-500">*</span> : null}
+                    </p>
+                    <GuidedWidget
+                      field={f}
+                      disabled={busy}
+                      onAnswer={(t) => answerGuided(f, t)}
+                      onVoiceAnswer={voiceAnswerGuided}
+                    />
+                    {!f.value && (
+                      <button
+                        type="button"
+                        onClick={() => skipGuided(f)}
+                        className="mt-1 inline-flex min-h-[44px] items-center rounded-full px-3 text-xs text-[var(--color-duo-hare)] underline hover:text-[var(--color-duo-blue-ink)]"
+                      >
+                        跳过此项（不需要）
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
             </div>
           )}
         </div>
@@ -972,6 +1033,10 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
           stagedEnabled={stagedEnabled}
           onToggleStaged={toggleStaged}
           aiRecommendedStaged={stages.length > 1}
+          priceSuggestion={priceSuggestion}
+          allowProviderQuote={allowProviderQuote}
+          onToggleAllowProviderQuote={setAllowProviderQuote}
+          focusSignal={focusSignal}
         />
       </div>
 

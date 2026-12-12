@@ -345,6 +345,11 @@ export default function ProviderView() {
                     {(d.price ?? d.budget) != null && <> · 需求方预算 ¥{d.price ?? d.budget}</>}
                     {d.timeslot_start && <> · 约定 {friendlyTime(d.timeslot_start)}</>}
                     <> · 地点：{d.protocol_id ? (areaByProtocol[d.protocol_id] ?? "见详情") : "见详情"}</>
+                    {(d as { allowProviderQuote?: boolean }).allowProviderQuote && (
+                      <span className="ml-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800">
+                        支持师傅报价
+                      </span>
+                    )}
                   </div>
                   {/* 6 批供给方经纪人：10 秒读单要点 + 听一听（忙碌师傅免细看） */}
                   <div className="mt-2 flex flex-wrap gap-2">

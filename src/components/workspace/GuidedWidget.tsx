@@ -33,25 +33,80 @@ export default function GuidedWidget({ field, disabled, onAnswer, onVoiceAnswer 
   const [num, setNum] = useState<number>(0);
   const [selected, setSelected] = useState<string | null>(null);
   const [draftText, setDraftText] = useState("");
+  const [showCustom, setShowCustom] = useState(false);
 
   if (field.value) {
     return <p className="mt-1 text-sm text-[var(--color-duo-blue-ink)]">已确认：{field.value}</p>;
   }
 
   if (kind === "chips" || kind === "time_slot") {
+    const submitCustom = () => {
+      const t = draftText.trim();
+      if (!t || disabled) return;
+      onAnswer(answerText(field, t));
+      setDraftText("");
+      setShowCustom(false);
+    };
     return (
-      <div className="mt-2 flex flex-wrap gap-1.5" data-widget={kind}>
-        {field.options.map((o) => (
+      <div data-widget={kind}>
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          {field.options.map((o) => (
+            <button
+              key={o}
+              type="button"
+              disabled={disabled}
+              onClick={() => onAnswer(answerText(field, o))}
+              className={chipBtn}
+            >
+              {o}
+            </button>
+          ))}
+          {/* 10 批：所有选择题末尾标配自定义入口，绝不让用户被固定选项框死 */}
           <button
-            key={o}
             type="button"
             disabled={disabled}
-            onClick={() => onAnswer(answerText(field, o))}
-            className={chipBtn}
+            aria-expanded={showCustom}
+            onClick={() => setShowCustom((v) => !v)}
+            className="inline-flex min-h-[44px] items-center rounded-full border border-dashed border-[var(--color-duo-blue)] bg-white px-3.5 py-1.5 text-sm text-[var(--color-duo-blue-ink)] shadow-sm disabled:opacity-50"
           >
-            {o}
+            ✎ 其他 / 自定义填写
           </button>
-        ))}
+        </div>
+        {showCustom && (
+          <div className="mt-2 flex items-center gap-1.5">
+            <input
+              autoFocus
+              value={draftText}
+              disabled={disabled}
+              onChange={(e) => setDraftText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) submitCustom();
+              }}
+              placeholder="输入你的自定义答案，回车确认"
+              aria-label={`自定义回答：${field.question}`}
+              className="min-h-[44px] min-w-0 flex-1 rounded-full border border-[var(--color-duo-swan)] bg-white px-3.5 text-base text-[var(--color-duo-eel)] outline-none focus:border-[var(--color-duo-blue)] disabled:opacity-50"
+            />
+            {onVoiceAnswer && (
+              <button
+                type="button"
+                disabled={disabled}
+                aria-label="语音回答这题"
+                onClick={() => onVoiceAnswer(field)}
+                className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full bg-[var(--color-duo-blue-mist)] text-lg text-[var(--color-duo-blue-ink)] disabled:opacity-50"
+              >
+                🎙️
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={disabled || !draftText.trim()}
+              onClick={submitCustom}
+              className="inline-flex min-h-[44px] shrink-0 items-center rounded-full bg-[var(--color-duo-green)] px-3.5 text-sm font-bold text-neutral-900 shadow-sm disabled:opacity-40"
+            >
+              确认
+            </button>
+          </div>
+        )}
       </div>
     );
   }
