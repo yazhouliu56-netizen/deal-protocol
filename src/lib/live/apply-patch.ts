@@ -5,9 +5,13 @@
  */
 import {
   buildLiveProtocolPreview,
+  dedupeGuidedFields,
   missingOf,
   nextQuestion,
+  parseDurationMinutes,
   resolveIndustryGuide,
+  scrubStaleDurationFromNote,
+  semanticSlotOf,
   type DomainProfile,
   type GuidedField,
   type InterpretResult,
@@ -103,7 +107,13 @@ export function mergeManualProtectedResult(input: {
   const retainedLocal = localGuided.filter(
     (g) => (g.value || g.required) && !mapped.some((x) => x.key === g.key || x.question === g.question),
   );
-  const guidedFields = [...mapped, ...retainedLocal];
+  // 11 批语义槽位归一：同槽位永远一条（新值更新旧值），duration 值规范单位并清理备注旧时长。
+  const guidedFields = dedupeGuidedFields([...mapped, ...retainedLocal]);
+  {
+    const durField = guidedFields.find((g) => semanticSlotOf(g) === "duration" && g.value);
+    const mins = durField ? parseDurationMinutes(durField.value) : null;
+    if (mins !== null) draft.note = scrubStaleDurationFromNote(draft.note, mins);
+  }
   const stages = dirty.has("stages") ? localStages : (server.suggestedStages ?? localStages);
   return { ...server, draft, guidedFields, suggestedStages: stages };
 }

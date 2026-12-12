@@ -40,7 +40,7 @@ test("5A 行业分化：四行业引导/阶段/预览侧重点互不相同（规
     { cat: "同城跑腿取文件", scene: "同城跑腿", guidedKey: "pickupAddress", stageTitle: "取送交接" },
     { cat: "陪诊看护老人", scene: "看护陪诊", guidedKey: "patientInfo", stageTitle: "到院打卡陪诊" },
     { cat: "装修刷墙施工", scene: "装修维修", guidedKey: "workArea", stageTitle: "质保尾款" },
-    { cat: "上门按摩推拿", scene: "上门按摩", guidedKey: "serviceType", stageTitle: "服务完成" },
+    { cat: "上门按摩推拿", scene: "上门按摩", guidedKey: "serviceItem", stageTitle: "服务完成" },
   ];
   const seenGuided = new Set<string>();
   for (const c of cases) {

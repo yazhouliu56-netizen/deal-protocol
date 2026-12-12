@@ -209,6 +209,118 @@ export function guidedStepOf(g: GuidedField): number {
   return typeof g.step === "number" && g.step >= 1 && g.step <= 5 ? g.step : inferGuidedStep(g);
 }
 
+/* ============ 11 批语义槽位归一 + 时长规范化（同槽位永只一条，杜绝三行重复） ============ */
+
+/** 把不同问法的同类引导项归一到标准语义槽位（key/问法/选项三路判定）。 */
+export function semanticSlotOf(field: Pick<GuidedField, "key" | "question" | "options">): string {
+  const k = field.key.toLowerCase();
+  const q = field.question;
+  const opts = (field.options ?? []).join("、");
+  if (/gender|sex|性别/.test(k) || /性别|男技师|女技师|男女师傅/.test(q) || /(男|女)性[^、]{0,6}优先/.test(opts)) return "gender_pref";
+  if (/pickup/.test(k)) return "address_pickup";
+  if (/delivery/.test(k)) return "address_delivery";
+  if (/^(duration|serviceduration|length|时长)$/.test(k) || /duration|时长|需要多久|做多久|服务时长|预计时长/.test(k) || /服务时长|预计时长/.test(q)) return "duration";
+  if (/schedule|companiontime|deadline|appointment|visittime/.test(k) || /什么时候|上门时间|开始时间|预约时间|服务时间|哪天开始|陪护几天|需要陪同的时段/.test(q)) return "schedule_time";
+  if (/address|hospital|location|^area$/.test(k) || /详细地址|服务地点|去哪家医院|哪个小区|地址在哪里|施工地址|服务地址/.test(q)) return "address";
+  if (/service(item|type|project)?|project|servicename|^type$|scope|caretype/.test(k) || /想做哪个项目|具体.{0,4}项目|服务项目|保洁范围|哪类服务|日常照护.*病人陪护/.test(q)) return "service_item";
+  return `key:${k.replace(/[^a-z0-9]/g, "")}`;
+}
+
+/** 时长解析：'360'（纯数字≥20 记分钟、<20 记小时）/'360分钟'/'6小时'/'90 min'/'半天'/'一天' → 分钟数。 */
+export function parseDurationMinutes(text: string | null | undefined): number | null {
+  const t = String(text ?? "").trim();
+  if (!t) return null;
+  if (/^半天$/.test(t)) return 240;
+  if (/^(一天|全天)$/.test(t)) return 480;
+  const bare = t.match(/^(\d+(?:\.\d+)?)$/);
+  if (bare) {
+    const n = Number(bare[1]);
+    return n >= 20 ? Math.round(n) : Math.round(n * 60);
+  }
+  const hour = t.match(/(\d+(?:\.\d+)?)\s*(小时|hours?|h)(?![a-zA-Z])/i);
+  if (hour) return Math.round(Number(hour[1]) * 60);
+  const min = t.match(/(\d+(?:\.\d+)?)\s*(分钟|minutes?|mins?|min)(?![a-zA-Z])/i);
+  if (min) return Math.round(Number(min[1]));
+  if (/半天/.test(t)) return 240;
+  if (/(一天|全天)/.test(t)) return 480;
+  return null;
+}
+
+/** 从一组文本里取时长（取最大值：自定义新时长优先于残留旧文本如 60 分钟）。 */
+export function extractDurationMinutes(texts: Array<string | null | undefined>): number | null {
+  let best: number | null = null;
+  for (const t of texts) {
+    const s = String(t ?? "");
+    const hour = s.match(/(\d+(?:\.\d+)?)\s*(小时|hours?|h)(?![a-zA-Z])/i);
+    const min = s.match(/(\d+(?:\.\d+)?)\s*(分钟|minutes?|mins?|min)(?![a-zA-Z])/i);
+    const cands: number[] = [];
+    if (hour) cands.push(Math.round(Number(hour[1]) * 60));
+    if (min) cands.push(Math.round(Number(min[1])));
+    for (const c of cands) if (best === null || c > best) best = c;
+  }
+  return best;
+}
+
+/** 时长规范展示：360 → '360 分钟（6 小时）'。 */
+export function formatDurationMinutes(totalMinutes: number): string {
+  const m = Math.round(totalMinutes);
+  if (m >= 120 && m % 60 === 0) return `${m} 分钟（${m / 60} 小时）`;
+  if (m >= 60) {
+    const h = Math.round((m / 60) * 10) / 10;
+    return `${m} 分钟（${Number.isInteger(h) ? h : h.toFixed(1)} 小时）`;
+  }
+  return `${m} 分钟`;
+}
+
+/** 清理备注里与现行时长冲突的旧时长文本（统一替换为规范时长）。 */
+export function scrubStaleDurationFromNote(note: string, minutes: number | null): string {
+  if (minutes === null || !note) return note;
+  const canon = formatDurationMinutes(minutes);
+  return note
+    .replace(/\d+(?:\.\d+)?\s*(小时|分钟|minutes?|mins?|min|hours?|h)(?![a-zA-Z])/gi, canon)
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
+/**
+ * 引导项语义去重：同槽位永远只保留一条（新值更新旧值、选项取并集、必填取或、步序取最小）。
+ * 代表项取组内首项（保指南/本地口径），值取组内最后一个非空；duration 槽位值自动规范单位。
+ * 问法完全相同的项也视为同组（防 LLM 换 key 复读）。
+ */
+export function dedupeGuidedFields(fields: GuidedField[]): GuidedField[] {
+  const groups: Array<{ slot: string; questionNorm: string; rep: GuidedField }> = [];
+  const normQ = (s: string) => s.replace(/\s/g, "").replace(/[？?。]+$/, "");
+  for (const f of fields) {
+    const slot = semanticSlotOf(f);
+    const qn = normQ(f.question);
+    let g = groups.find((x) => x.slot === slot || x.questionNorm === qn);
+    if (!g) {
+      g = { slot, questionNorm: qn, rep: { ...f, options: [...(f.options ?? [])] } };
+      groups.push(g);
+      continue;
+    }
+    const rep = g.rep;
+    if (f.value) rep.value = f.value;
+    rep.required = rep.required || f.required;
+    const opts = new Set(rep.options);
+    for (const o of f.options ?? []) opts.add(o);
+    rep.options = [...opts].slice(0, 8);
+    if (!rep.widget && f.widget) rep.widget = f.widget;
+    const rs = typeof rep.step === "number" ? rep.step : null;
+    const fs = typeof f.step === "number" ? f.step : null;
+    if (rs === null || (fs !== null && fs < rs)) {
+      if (fs !== null) rep.step = fs;
+    }
+  }
+  return groups.map((g) => {
+    if (g.slot === "duration" && g.rep.value) {
+      const mins = parseDurationMinutes(g.rep.value) ?? extractDurationMinutes([g.rep.value]);
+      if (mins !== null) g.rep = { ...g.rep, value: formatDurationMinutes(mins) };
+    }
+    return g.rep;
+  });
+}
+
 /**
  * 待办队列构建（10 批五步节奏）：类目(step1) → 定性引导(1) → 核心约束(2) → 时间地点(3) → 预算(4) → 附加收尾(5)。
  * step3 先行业引导项（取送双址/医院等具体问法）、再主字段时间/地点（指南语境化问法）；
@@ -284,6 +396,8 @@ export interface IndustryGuide {
   stages: SuggestedStage[];
   responsibilities: string[];
   breachNotes: string[];
+  /** 11 批隐私敏感品类（身体隐私服务）：强制禁用完工对比照片，改时间打卡/完成确认核销。 */
+  privacySensitive?: boolean;
 }
 
 const INDUSTRY_GUIDES: IndustryGuide[] = [
@@ -346,8 +460,10 @@ const INDUSTRY_GUIDES: IndustryGuide[] = [
     scene: "上门按摩",
     patterns: [/按摩/, /推拿/, /理疗/, /肩颈/],
     focusTags: ["服务时长与项目", "身体禁忌声明", "资质与性别偏好", "隐私合规与SOS保障"],
+    privacySensitive: true,
     guided: [
-      { key: "serviceType", question: "想做哪个项目和时长？", options: ["肩颈调理45分钟", "全身推拿60分钟", "运动放松90分钟"], required: true, widget: "chips", step: 1 },
+      { key: "serviceItem", question: "想做哪个项目？", options: ["肩颈调理", "全身推拿", "运动放松", "全身SPA"], required: true, widget: "chips", step: 1 },
+      { key: "duration", question: "服务时长多久？", options: ["45分钟", "60分钟", "90分钟", "120分钟"], required: true, widget: "chips", step: 1 },
       { key: "contraindication", question: "有伤病或禁忌部位吗？", options: ["没有", "腰部不适", "颈部不适"], required: false, step: 2 },
       { key: "therapistPref", question: "对技师有什么偏好？", options: ["不限", "女性技师优先", "男性技师优先"], required: false, widget: "chips", step: 2 },
       { key: "supplies", question: "耗材谁准备？", options: ["技师自带耗材", "自己准备"], required: false, widget: "toggle", step: 5 },

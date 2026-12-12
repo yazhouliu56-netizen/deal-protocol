@@ -6,6 +6,7 @@
 import type {
   DomainProfile,
   GuidedField,
+  LiveProtocolPreview,
   SuggestedStage,
   TalkDraft,
 } from "@/base/order/publish-draft";
@@ -16,6 +17,8 @@ export interface DraftDemandExtras {
   suggestedStages?: SuggestedStage[];
   /** 6 批：拍照识物事实（interpret 返回 photoFacts），落 bizParams.domainFocus 供履约初检对照。 */
   photoFacts?: string[];
+  /** 11 批：草案卡可编辑预览（交付要求/违约条款）落 bizParams.protocolPreview 持久化并纳入落库合规扫描。 */
+  liveProtocolPreview?: LiveProtocolPreview | null;
 }
 
 export interface DraftToDemandOptions {
@@ -70,6 +73,15 @@ export function draftToDemandBody(
   if (notes.length > 0) bizParams.notes = notes;
   if (Object.keys(domainFocus).length > 0) bizParams.domainFocus = domainFocus;
   if (opts.allowProviderQuote) bizParams.allowProviderQuote = true;
+  const preview = opts.extras?.liveProtocolPreview;
+  if (preview && (preview.responsibilities.length > 0 || preview.breachNotes.length > 0)) {
+    bizParams.protocolPreview = {
+      title: preview.title,
+      responsibilities: preview.responsibilities.filter(Boolean).slice(0, 6),
+      acceptanceRules: preview.acceptanceRules.filter(Boolean).slice(0, 6),
+      breachNotes: preview.breachNotes.filter(Boolean).slice(0, 6),
+    };
+  }
 
   const stages = validStages(opts.extras?.suggestedStages);
 
