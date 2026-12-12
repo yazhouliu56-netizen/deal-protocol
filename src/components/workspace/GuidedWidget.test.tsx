@@ -81,6 +81,19 @@ describe("GuidedWidget", () => {
     expect(onAnswer).toHaveBeenCalledWith("关于「是什么物品？」：手工填写的地址");
   });
 
+  it("8C chips 声明但选项为空 → 强制真输入框（绝不空白卡）", () => {
+    const onAnswer = vi.fn();
+    const c = mount(
+      <GuidedWidget
+        field={{ ...base, question: "请提供详细地址（小区/门牌号）", options: [], required: true, value: "", widget: "chips" }}
+        onAnswer={onAnswer}
+      />,
+    );
+    const input = c.querySelector("[data-widget='text'] input") as HTMLInputElement | null;
+    expect(input).toBeTruthy();
+    expect(input?.getAttribute("aria-label")).toBe("请提供详细地址（小区/门牌号）");
+  });
+
   it("8A toggle 真选中态（aria-pressed）", () => {
     const onAnswer = vi.fn();
     const c = mount(

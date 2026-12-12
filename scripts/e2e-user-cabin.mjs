@@ -81,6 +81,28 @@ function mockBody(text) {
       guidedFields: guided({ itemInfo: "其他", weight: "5kg以内", fragile: "易碎品", pickup: "公司前台" }),
     };
   }
+  if (text.includes("上门按摩做全身推拿")) {
+    // 8C Problem2 锁：address 题声明 chips 但 options 为空 —— 必须强制渲染真输入框（绝不空白卡）。
+    return {
+      draft: { category: "上门按摩", time: "今天", area: "", budgetYuan: 150, note: "全身推拿90分钟，女性技师优先" },
+      missing: ["area"],
+      question: "请提供详细地址（小区/门牌号）",
+      photoFacts: [],
+      source: "llm",
+      domainProfile: { scene: "上门按摩", focusTags: ["技师资质", "服务安全"] },
+      guidedFields: [
+        { key: "address", question: "请提供详细地址（小区/门牌号）", options: [], required: true, value: "", widget: "chips" },
+        { key: "duration", question: "需要多长时间？", options: ["45分钟", "90分钟"], required: true, value: "90分钟", widget: "chips" },
+      ],
+      suggestedStages: [{ title: "技师上门与服务", weightPct: 100, acceptance: "完成推拿服务" }],
+      liveProtocolPreview: {
+        title: "上门按摩服务协议",
+        responsibilities: ["技师持证上门按约服务"],
+        acceptanceRules: ["技师上门与服务（100%）：完成推拿服务"],
+        breachNotes: ["爽约按规则赔付"],
+      },
+    };
+  }
   return { ...common, draft: base, missing: ["time", "area"], question: TIME_Q, guidedFields: guided() };
 }
 
@@ -116,15 +138,59 @@ try {
   await page.getByText(/一键登录.*A/).first().click();
   await page.waitForTimeout(3500);
 
-  // 安装确定性 mock（只拦 interpret，发布走真实接口）
+  // 安装确定性 mock（只拦 interpret，发布走真实接口）；纯品类词「同城跑腿」放行真实服务端验证切换清洗。
   await page.route("**/api/publish/interpret", async (route) => {
     const body = route.request().postDataJSON();
+    const txt = String(body?.text ?? "").trim();
+    if (txt === "同城跑腿") {
+      await route.continue();
+      return;
+    }
     await route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify(mockBody(String(body?.text ?? ""))),
+      body: JSON.stringify(mockBody(txt)),
     });
   });
+
+  // ── 8C 中途切换品类（老板截图原样复现 → 真实服务端 switch_demand 清洗）──
+  await page.getByText("90分钟上门按摩").first().click();
+  const sw1 = await waitFor(async () => (await bodyText()).includes("上门按摩") && (await bodyText()).includes("请提供详细地址"), "按摩草案");
+  step("切换前：按摩草案生成", sw1);
+  const addrInputCount = await page.locator("[data-testid='guided-fields'] input").count().catch(() => 0);
+  step("8C 空白卡封杀：详细地址题渲染真输入框", addrInputCount > 0, `inputs=${addrInputCount}`);
+  const stageLayout = await page.evaluate(() => {
+    const row = document.querySelector("[data-testid='stage-row']");
+    if (!row) return null;
+    const title = row.querySelector("input[aria-label='阶段1名称']");
+    const weight = row.querySelector("input[aria-label*='权重']");
+    if (!title || !weight) return null;
+    const tr = title.getBoundingClientRect();
+    const wr = weight.getBoundingClientRect();
+    return { titleBottom: tr.bottom, weightTop: wr.top, titleWidth: tr.width };
+  }).catch(() => null);
+  step("8C 分期标题独立首行不被挤压截断", !!stageLayout && stageLayout.titleBottom <= stageLayout.weightTop + 2 && stageLayout.titleWidth >= 200, JSON.stringify(stageLayout));
+  const chatInput = page.locator("input[aria-label='需求输入']");
+  await chatInput.fill("同城跑腿");
+  await page.getByRole("button", { name: "发送" }).click();
+  const sw2 = await waitFor(async () => (await bodyText()).includes("切换为「同城跑腿」"), "switch_demand 承接气泡", 60000);
+  step("切换承接气泡", sw2);
+  let tSw = await bodyText();
+  step("切换后类目=同城跑腿且服务地点非品类名", tSw.includes("同城跑腿") && !tSw.includes("服务地点\n同城跑腿") && !tSw.includes("服务地点: 同城跑腿"));
+  const stageTitles = await page.evaluate(() =>
+    [...document.querySelectorAll("input[aria-label^='阶段'][aria-label$='名称']")].map((i) => i.value),
+  ).catch(() => []);
+  step("旧分期「技师上门」已清除", !stageTitles.some((t) => t.includes("技师")));
+  const guidedAfterSwitch = await page.evaluate(() => {
+    const box = document.querySelector("[data-testid='guided-fields']");
+    return box ? box.textContent || "" : "";
+  }).catch(() => "");
+  step("旧引导「请提供详细地址」已清除（切换后为跑腿引导）", !guidedAfterSwitch.includes("请提供详细地址（小区/门牌号）") && guidedAfterSwitch.includes("取件"));
+  // 一键新建重置
+  await page.getByRole("button", { name: /新建需求/ }).first().click();
+  await page.waitForTimeout(1500);
+  tSw = await bodyText();
+  step("↺新建需求清空草案", tSw.includes("在左侧说一句话或拍张现场照"));
 
   // 1) 示例胶囊 → 微件渲染（chips + toggle + 真文本输入框）
   await page.getByText("同城急件跑腿").first().click();

@@ -137,6 +137,7 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
             liveWidgets?: GuidedField[];
             photoFacts?: string[];
             needsPhotoState?: boolean;
+            manualDirty?: string[];
           };
           if (Array.isArray(saved.messages) && saved.messages.length > 0) setMessages(saved.messages.slice(-12));
           if (saved.draft) setDraft(saved.draft);
@@ -145,6 +146,9 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
           if (Array.isArray(saved.liveWidgets)) setLiveWidgets(saved.liveWidgets);
           if (Array.isArray(saved.photoFacts)) setPhotoFacts(saved.photoFacts);
           if (typeof saved.needsPhotoState === "boolean") setNeedsPhotoState(saved.needsPhotoState);
+          if (Array.isArray(saved.manualDirty)) {
+            manualDirtyRef.current = new Set(saved.manualDirty.filter((x): x is string => typeof x === "string"));
+          }
         }
       } catch {
         /* 暂存不可用则从零开始 */
@@ -157,7 +161,16 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
     try {
       window.sessionStorage.setItem(
         "oto:cabin:v1",
-        JSON.stringify({ messages: messages.slice(-12), draft, result, stages, liveWidgets, photoFacts, needsPhotoState }),
+        JSON.stringify({
+          messages: messages.slice(-12),
+          draft,
+          result,
+          stages,
+          liveWidgets,
+          photoFacts,
+          needsPhotoState,
+          manualDirty: [...manualDirtyRef.current],
+        }),
       );
     } catch {
       /* 配额超限静默降级不持久化 */
@@ -275,6 +288,32 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
     void live.connect().catch(() => {});
   }, [isAuthed, live, onRequestLogin, voice]);
 
+  // 8C 一键新建：清空对话/草案/手改锁/暂存，开启全新需求（通话中先挂断）。
+  const resetCabin = useCallback(() => {
+    live.disconnect();
+    manualDirtyRef.current.clear();
+    outputBufferRef.current = "";
+    setMessages([{ role: "assistant", text: WELCOME }]);
+    setDraft(emptyDraft());
+    setResult(null);
+    setStages([]);
+    setLiveWidgets([]);
+    setPhotos([]);
+    setPhotoFacts([]);
+    setNeedsPhotoState(false);
+    setCameraSuggest(null);
+    setLiveError(null);
+    setLiveLastLine(null);
+    setPublishMsg(null);
+    setInput("");
+    setPreviewVersion(0);
+    try {
+      window.sessionStorage.removeItem("oto:cabin:v1");
+    } catch {
+      /* ignore */
+    }
+  }, [live]);
+
   const hangupLive = useCallback(() => {
     live.disconnect();
     setCameraSuggest(null);
@@ -282,7 +321,7 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
   }, [appendMsg, live]);
 
   const send = useCallback(
-    async (rawText: string, withPhotos?: string[]) => {
+    async (rawText: string, withPhotos?: string[], opts?: { forceSwitch?: boolean }) => {
       const text = rawText.trim();
       const pics = withPhotos ?? photos;
       if ((!text && pics.length === 0) || busyRef.current) return;
@@ -304,6 +343,8 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
             photos: pics,
             // 8A 单一数据源：已确认引导值随请求上行，服务端按 key 保留不覆盖。
             guidedFields: [...(resultRef.current?.guidedFields ?? []), ...liveWidgetsRef.current],
+            // 8C：场景胶囊点击且已有草案时强制切换品类（服务端整单重置）。
+            ...(opts?.forceSwitch ? { intentAction: "switch_demand" } : {}),
           }),
         });
         const j = (await res.json().catch(() => null)) as InterpretResult | null;
@@ -312,13 +353,23 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
           return;
         }
         // 8A 手改优先：用户改过的字段不被本轮服务端结果覆盖。
-        const merged = mergeManualProtectedResult({
-          localDraft: draftRef.current,
-          localGuided: [...(resultRef.current?.guidedFields ?? []), ...liveWidgetsRef.current],
-          localStages: stagesRef.current,
-          server: j,
-          dirty: manualDirtyRef.current,
-        });
+        // 8C switch_demand 例外：服务端已整单重置，手改保护必须让位并清空旧锁。
+        const isSwitchResp = j.intentAction === "switch_demand";
+        const merged = isSwitchResp
+          ? j
+          : mergeManualProtectedResult({
+              localDraft: draftRef.current,
+              localGuided: [...(resultRef.current?.guidedFields ?? []), ...liveWidgetsRef.current],
+              localStages: stagesRef.current,
+              server: j,
+              dirty: manualDirtyRef.current,
+            });
+        if (isSwitchResp) {
+          manualDirtyRef.current.clear();
+          setLiveWidgets([]);
+          setNeedsPhotoState(false);
+          setCameraSuggest(null);
+        }
         setDraft(merged.draft);
         setResult(merged);
         const facts = (j.photoFacts ?? []).filter(Boolean);
@@ -333,11 +384,12 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
           );
         }
         const preview = merged.liveProtocolPreview;
-        const assistantText =
-          merged.question ??
-          (merged.missing.length > 0
-            ? `还差一点信息：${merged.missing.map((f) => FIELD_LABELS[f]).join("、")}，右侧草案已同步更新。`
-            : `草案已成型${preview ? `：《${preview.title}》` : ""}，你看右侧确认后即可发布匹配。`);
+        const assistantText = isSwitchResp
+          ? `好的，已为您从「${j.previousCategory ?? "上一单"}」切换为「${merged.draft.category || "新需求"}」。${merged.question ? `\n${merged.question}` : ""}`
+          : (merged.question ??
+            (merged.missing.length > 0
+              ? `还差一点信息：${merged.missing.map((f) => FIELD_LABELS[f]).join("、")}，右侧草案已同步更新。`
+              : `草案已成型${preview ? `：《${preview.title}》` : ""}，你看右侧确认后即可发布匹配。`));
         // 8A 防复读：与上一条 AI 气泡完全相同则不再追加、不再朗读。
         const lastAssistant = [...messagesRef.current].reverse().find((m) => m.role === "assistant");
         if (lastAssistant?.text !== assistantText) {
@@ -561,6 +613,15 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
     <div className="grid items-start gap-4 lg:grid-cols-[3fr_2fr]">
       {/* 左：对话舱 */}
       <div className="duo-card flex min-h-[480px] min-w-0 flex-col p-4 sm:p-5">
+        <div className="mb-2 flex items-center justify-end">
+          <button
+            type="button"
+            onClick={resetCabin}
+            className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[var(--color-duo-swan)] bg-white px-3.5 text-xs font-medium text-[var(--color-duo-blue-ink)] shadow-sm hover:bg-[var(--color-duo-blue-mist)]"
+          >
+            ↺ 新建需求 / 清空重来
+          </button>
+        </div>
         {/* 6 批 C 位：拍照识物发单（差异化入口，点击直达相册/相机） */}
         <button
           type="button"
@@ -583,7 +644,9 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
               key={ex.label}
               type="button"
               disabled={busy}
-              onClick={() => void send(ex.sentence)}
+              onClick={() =>
+                void send(ex.sentence, undefined, { forceSwitch: !!draftRef.current.category })
+              }
               className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[var(--color-duo-swan)] bg-white px-3.5 py-1.5 text-sm text-[var(--color-duo-eel)] shadow-sm transition hover:border-[var(--color-duo-blue)] hover:bg-[var(--color-duo-blue-mist)] disabled:opacity-50"
             >
               <span aria-hidden>{ex.icon}</span>

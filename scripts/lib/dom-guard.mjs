@@ -63,6 +63,13 @@ export async function scanPage(page, label) {
         out.push(`假输入框嫌疑: ${t.slice(0, 50)}`);
       }
     }
+    // 1b) 空白引导卡封杀（8C）：任何未确认引导卡内部必须至少有 1 个真实可交互控件
+    for (const card of document.querySelectorAll("[data-testid='guided-fields'] > div, [data-testid='live-widgets'] > div")) {
+      const hasControl = card.querySelector("input, textarea, select, button");
+      if (!hasControl) {
+        out.push(`空白引导卡: ${(card.textContent || "").trim().slice(0, 50)}`);
+      }
+    }
     // 2) 禁用按钮必有因：同组（form/section/最近卡片容器）内可读原因或关联输入 placeholder
     const reasonRe = /还差|须|必须|请先|请填|请输入|至少|不可|已发出|等待|补齐|先填|仅剩|已用完|已锁定|必填/;
     for (const btn of document.querySelectorAll("button[disabled]")) {

@@ -387,15 +387,16 @@ export default function ProtocolPreviewCard({
               <div className="mt-2 space-y-2">
                 {stages.map((s, i) => (
                   <div key={i} className="rounded-2xl border border-[var(--color-duo-polar)] p-2" data-testid="stage-row">
+                    {/* 8C：标题独立首行完整显示，不再与金额/占比挤压截断 */}
+                    <input
+                      aria-label={`阶段${i + 1}名称`}
+                      value={s.title}
+                      onChange={(e) => setStage(i, { title: e.target.value })}
+                      className="min-h-[44px] w-full rounded-xl border border-transparent bg-transparent px-2 py-1.5 text-base font-medium text-[var(--color-duo-eel)] focus:border-[var(--color-duo-blue)] focus:outline-none"
+                    />
                     <div className="flex items-center gap-2 text-sm">
-                      <input
-                        aria-label={`阶段${i + 1}名称`}
-                        value={s.title}
-                        onChange={(e) => setStage(i, { title: e.target.value })}
-                        className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-transparent bg-transparent px-2 py-1.5 text-base font-medium text-[var(--color-duo-eel)] focus:border-[var(--color-duo-blue)] focus:outline-none"
-                      />
-                      <span className="shrink-0 text-xs text-[var(--color-duo-wolf)]">{amountOf(Number(s.weightPct) || 0)}</span>
-                      <div className="hidden h-2 w-16 shrink-0 overflow-hidden rounded-full bg-[var(--color-duo-polar)] sm:block sm:w-20">
+                      <span className="shrink-0 text-xs font-medium text-[var(--color-duo-wolf)]">{amountOf(Number(s.weightPct) || 0)}</span>
+                      <div className="h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-[var(--color-duo-polar)]">
                         <div
                           className="h-full rounded-full bg-[var(--color-duo-green)] transition-all"
                           style={{ width: `${Math.min(100, Math.max(0, Number(s.weightPct) || 0))}%` }}
