@@ -18,7 +18,7 @@ export const GET = withAuth(async (req, user) => {
 
   const { data: withdrawals, error } = await svc
     .from("withdrawal_requests")
-    .select("*, profiles:provider_id(full_name, email)")
+    .select("*, profiles:provider_id(name, email)")
     .eq("status", "pending")
     .order("created_at", { ascending: true })
 

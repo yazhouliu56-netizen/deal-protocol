@@ -23,12 +23,14 @@ import { Textarea } from "@/components/ui/textarea"
 import { isAdminRoleValue } from "@/lib/role";
 interface ReviewItem {
   id: string
-  type: "protocol" | "provider_qualification"
+  type: "protocol" | "provider_qualification" | "skill_cert"
   status: string
   category: string
   risk_tier?: string
   final_price?: number
   qualification_type?: string
+  skills?: string[]
+  hasCertificates?: boolean
   created_at: string
   user: { name: string; phone: string } | null
 }
@@ -89,13 +91,15 @@ export default function AdminReviewPage() {
   }
 
   const getTypeLabel = (type: string) => {
-    return type === "protocol" ? "协议" : "资质认证"
+    return type === "protocol" ? "协议" : type === "skill_cert" ? "技能证照" : "资质认证"
   }
 
   const getTypeBadge = (type: string) => {
     return type === "protocol"
       ? <Badge variant="outline" className="border-blue-200 text-blue-700 bg-blue-50">协议</Badge>
-      : <Badge variant="outline" className="border-green-200 text-green-700 bg-green-50">资质</Badge>
+      : type === "skill_cert"
+        ? <Badge variant="outline" className="border-rose-200 text-rose-700 bg-rose-50">技能证照</Badge>
+        : <Badge variant="outline" className="border-green-200 text-green-700 bg-green-50">资质</Badge>
   }
 
   const getRiskBadge = (tier?: string) => {
@@ -114,8 +118,8 @@ export default function AdminReviewPage() {
       <div className="mx-auto max-w-5xl">
         <div className="mb-8 flex items-center justify-between">
           <div>
-            <h1 className="text-2xl font-bold text-slate-900">审核队列</h1>
-            <p className="mt-1 text-sm text-slate-500">审核待确认的协议和服务者资质</p>
+            <h1 className="text-2xl font-bold text-slate-900">技能证照与协议审核台</h1>
+            <p className="mt-1 text-sm text-slate-500">高敏技能预审（CERT_REQUIRED）开通/驳回、待确认协议与资质认证</p>
           </div>
           <Button variant="outline" onClick={() => { setLoading(true); fetchItems() }} disabled={loading} className="rounded-xl">
             刷新
@@ -144,7 +148,7 @@ export default function AdminReviewPage() {
                   <div className="flex-1 space-y-3">
                     <div className="flex items-center gap-2">
                       {getTypeBadge(item.type)}
-                      {item.type === "protocol" && getRiskBadge(item.risk_tier)}
+                      {(item.type === "protocol" || item.type === "skill_cert") && getRiskBadge(item.risk_tier)}
                     </div>
 
                     <div className="grid gap-3 text-sm sm:grid-cols-3">
@@ -156,6 +160,17 @@ export default function AdminReviewPage() {
                         <div>
                           <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">资质类型</span>
                           <p className="mt-0.5 font-medium text-slate-900">{item.qualification_type}</p>
+                        </div>
+                      )}
+                      {item.type === "skill_cert" && (
+                        <div>
+                          <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">预审技能标签</span>
+                          <p className="mt-0.5 font-medium text-slate-900">
+                            {(item.skills ?? []).join("、") || "—"}
+                            <span className="ml-2 text-xs text-slate-500">
+                              {item.hasCertificates ? "已提交证照材料" : "尚未提交证照材料"}
+                            </span>
+                          </p>
                         </div>
                       )}
                       {item.final_price != null && (

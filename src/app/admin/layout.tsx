@@ -4,19 +4,17 @@ import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { useState } from "react"
 import {
-  LayoutDashboard, FileText, ShieldAlert, Scale, Settings, Gavel, Award, Wallet, Menu, X, Factory,
+  LayoutDashboard, Scale, Settings, Gavel, Wallet, Menu, X, ShieldCheck,
 } from "lucide-react"
 
+// 13A 导航收敛（六项主干）；投诉/信誉/工厂等页仍可路由直达，入口在根概览快捷区。
 const NAV_ITEMS = [
-  { href: "/admin/dashboard", label: "仪表盘", icon: LayoutDashboard },
-  { href: "/admin/complaints", label: "投诉管理", icon: ShieldAlert },
-  { href: "/admin/disputes", label: "纠纷处理", icon: Scale },
-  { href: "/admin/protocols", label: "协议配置", icon: FileText },
-  { href: "/admin/config", label: "系统配置", icon: Settings },
-  { href: "/admin/review", label: "审核评价", icon: Gavel },
-  { href: "/admin/reputation", label: "信誉体系", icon: Award },
+  { href: "/admin/dashboard", label: "概览", icon: LayoutDashboard },
+  { href: "/admin/review", label: "技能证照审核", icon: Gavel },
   { href: "/admin/withdrawals", label: "提现审核", icon: Wallet },
-  { href: "/admin/factory", label: "工厂开品类", icon: Factory },
+  { href: "/admin/disputes", label: "争议终裁", icon: Scale },
+  { href: "/admin/compliance", label: "合规审计", icon: ShieldCheck },
+  { href: "/admin/config", label: "协议与风控配置", icon: Settings },
 ]
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {

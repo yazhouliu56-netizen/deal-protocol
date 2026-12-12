@@ -13,7 +13,8 @@ interface WithdrawalItem {
   status: "pending" | "approved" | "rejected"
   created_at: string
   profiles?: {
-    full_name: string
+    full_name?: string
+    name?: string
     email: string
   }
 }
@@ -153,7 +154,7 @@ export default function AdminWithdrawalsWorkspace() {
                     </span>
                   </div>
                   <div className="text-sm font-medium text-[var(--color-duo-eel)]">
-                    {item.profiles?.full_name || "未知服务商"}
+                    {(item.profiles?.name || item.profiles?.full_name) || "未知服务商"}
                     <span className="text-xs text-[var(--color-duo-wolf)] ml-2">({item.profiles?.email})</span>
                   </div>
                   <div className="mt-3 pt-3 border-t border-[var(--color-duo-swan)] flex items-center justify-between text-xs text-[var(--color-duo-wolf)]">
@@ -187,7 +188,7 @@ export default function AdminWithdrawalsWorkspace() {
               <div className="bg-[var(--color-duo-polar)] rounded-xl p-4 border border-[var(--color-duo-swan)] mb-5 space-y-3 text-xs">
                 <div>
                   <span className="text-[var(--color-duo-wolf)] block mb-0.5">服务商主体：</span>
-                  <p className="text-[var(--color-duo-eel)] font-medium">{selectedItem.profiles?.full_name}</p>
+                  <p className="text-[var(--color-duo-eel)] font-medium">{(selectedItem.profiles?.name || selectedItem.profiles?.full_name)}</p>
                 </div>
                 <div>
                   <span className="text-[var(--color-duo-wolf)] block mb-0.5">收款渠道：</span>

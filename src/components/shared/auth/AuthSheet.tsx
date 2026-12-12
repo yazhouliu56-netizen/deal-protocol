@@ -505,6 +505,19 @@ export default function AuthSheet() {
                         <span className="auth-demo-role block">本地开发快捷登录 · 服务方账号</span>
                       </span>
                     </button>
+                    <button
+                      type="button"
+                      className="auth-demo-item"
+                      data-action="quick-login-admin"
+                      disabled={emailBusy}
+                      onClick={() => void handleEmailLogin("admin.local@oto.test", "LocalAdmin123!")}
+                    >
+                      <span className="auth-demo-emoji">🛡️</span>
+                      <span>
+                        <span className="auth-demo-label">一键登录：测试管理员（13000000003）</span>
+                        <span className="auth-demo-role block">本地开发快捷登录 · 管理员账号</span>
+                      </span>
+                    </button>
                   </div>
                 )}
               </div>

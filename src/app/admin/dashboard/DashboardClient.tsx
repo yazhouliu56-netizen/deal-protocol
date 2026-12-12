@@ -1,68 +1,101 @@
-"use client"
+"use client";
 
-import React, { useEffect, useState, useCallback } from "react"
-import { getBrowserSupabase } from "@/lib/supabase-browser"
+import React, { useEffect, useState, useCallback } from "react";
+import { getBrowserSupabase } from "@/lib/supabase-browser";
+import Link from "next/link";
 
 interface AdminStats {
-  active_count: number
-  completed_count: number
-  anomaly_count: number
+  active_count: number;
+  completed_count: number;
+  anomaly_count: number;
+  todayNewDemands?: number;
+  activeContracts?: number;
+  escrowAmount?: number;
+  pendingCertReviews?: number;
+  pendingWithdrawals?: number;
+  pendingDisputes?: number;
+  complianceHits24h?: number;
 }
 
 export default function DashboardClient() {
-  const [stats, setStats] = useState<AdminStats>({ active_count: 0, completed_count: 0, anomaly_count: 0 })
-  const [anomalies, setAnomalies] = useState<Record<string, unknown>[]>([])
+  const [stats, setStats] = useState<AdminStats>({ active_count: 0, completed_count: 0, anomaly_count: 0 });
+  const [loadErr, setLoadErr] = useState("");
+  const [anomalies, setAnomalies] = useState<Record<string, unknown>[]>([]);
 
   const fetchDashboardData = useCallback(async () => {
-    // R9：view_admin_stats 不存在，数字改走服务端聚合路由（ADMIN 门禁）。
+    // 13A：统计口径与 /admin 根概览共用 /api/admin/stats；失败显式报错，不再吞错伪装成 0。
     try {
       const res = await fetch("/api/admin/stats");
-      if (res.ok) {
-        const stats = (await res.json()) as AdminStats;
+      const j = (await res.json().catch(() => null)) as (AdminStats & { error?: string }) | null;
+      if (!res.ok || !j) {
+        setLoadErr(j?.error ?? `统计加载失败（${res.status}）`);
+      } else {
+        setLoadErr("");
         setStats({
-          active_count: stats.active_count ?? 0,
-          completed_count: stats.completed_count ?? 0,
-          anomaly_count: stats.anomaly_count ?? 0,
+          active_count: j.active_count ?? 0,
+          completed_count: j.completed_count ?? 0,
+          anomaly_count: j.anomaly_count ?? 0,
+          todayNewDemands: j.todayNewDemands ?? 0,
+          activeContracts: j.activeContracts ?? 0,
+          escrowAmount: j.escrowAmount ?? 0,
+          pendingCertReviews: j.pendingCertReviews ?? 0,
+          pendingWithdrawals: j.pendingWithdrawals ?? 0,
+          pendingDisputes: j.pendingDisputes ?? 0,
+          complianceHits24h: j.complianceHits24h ?? 0,
         });
       }
     } catch {
-      /* 数字缺席不拦异常列表 */
+      setLoadErr("统计加载失败（网络异常）");
     }
 
-    const supabase = getBrowserSupabase()
-    if (!supabase) return
+    const supabase = getBrowserSupabase();
+    if (!supabase) return;
 
     const { data: anomalyList } = await supabase
       .from("demands")
       .select("*")
       .eq("status", "STARTED")
-      .lt("updated_at", new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString())
+      .lt("updated_at", new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString());
 
-    setAnomalies(anomalyList ?? [])
-  }, [])
+    setAnomalies(anomalyList ?? []);
+  }, []);
 
   useEffect(() => {
     const init = async () => { await fetchDashboardData(); };
-    init()
-
-    const supabase = getBrowserSupabase()
-    if (!supabase) return
+    void init();
+    const supabase = getBrowserSupabase();
+    if (!supabase) return;
     const channel = supabase
       .channel("admin_stats")
       .on("postgres_changes", { event: "*", schema: "public", table: "demands" }, fetchDashboardData)
-      .subscribe()
-
-    return () => { supabase.removeChannel(channel) }
-  }, [fetchDashboardData])
+      .subscribe();
+    return () => { void supabase.removeChannel(channel); };
+  }, [fetchDashboardData]);
 
   return (
     <div>
-      <h1 className="text-3xl font-black mb-8">🚀 运营驾驶舱</h1>
+      <h1 className="text-3xl font-black mb-2 text-[var(--color-duo-eel)]">运营驾驶舱</h1>
+      <p className="mb-6 text-sm text-[var(--color-duo-wolf)]">
+        今日新增需求 {stats.todayNewDemands ?? 0} · 进行中合同 {stats.activeContracts ?? 0}（担保 ¥{(stats.escrowAmount ?? 0).toFixed(2)}）
+      </p>
 
-      <div className="grid grid-cols-3 gap-6 mb-8">
-        <StatCard color="text-blue-600" label="施工中" value={stats.active_count} />
-        <StatCard color="text-emerald-600" label="已完工" value={stats.completed_count} />
+      {loadErr && (
+        <p className="mb-6 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700" role="alert">
+          {loadErr}
+        </p>
+      )}
+
+      <div className="grid grid-cols-2 gap-6 mb-6 lg:grid-cols-4">
+        <StatCard color="text-[var(--color-duo-blue-ink)]" label="在途需求" value={stats.active_count} />
+        <StatCard color="text-[var(--color-duo-green-ink)]" label="已结算合同" value={stats.completed_count} />
         <StatCard color="text-red-600" label="异常滞留" value={stats.anomaly_count} />
+        <StatCard color="text-amber-600" label="待审证照" value={stats.pendingCertReviews ?? 0} />
+        <StatCard color="text-amber-600" label="待审提现" value={stats.pendingWithdrawals ?? 0} />
+        <StatCard color="text-rose-600" label="待裁争议" value={stats.pendingDisputes ?? 0} />
+        <StatCard color="text-purple-600" label="24h 合规命中" value={stats.complianceHits24h ?? 0} />
+        <Link href="/admin/compliance" className="flex items-center justify-center rounded-2xl border border-dashed border-[var(--color-duo-blue)] bg-white p-6 text-sm font-bold text-[var(--color-duo-blue-ink)] shadow-sm">
+          查看合规审计 →
+        </Link>
       </div>
 
       {anomalies.length > 0 && (
@@ -79,14 +112,14 @@ export default function DashboardClient() {
         </div>
       )}
     </div>
-  )
+  );
 }
 
 function StatCard({ label, value, color }: { label: string; value: number; color: string }) {
   return (
-    <div className="bg-white p-6 rounded-2xl shadow-sm border border-zinc-100">
-      <p className="text-zinc-400 text-sm font-medium">{label}</p>
+    <div className="bg-white p-6 rounded-2xl shadow-sm border border-[var(--color-duo-swan)]">
+      <p className="text-[var(--color-duo-wolf)] text-sm font-medium">{label}</p>
       <p className={`text-5xl font-black ${color} mt-2`}>{value}</p>
     </div>
-  )
+  );
 }

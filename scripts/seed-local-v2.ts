@@ -49,8 +49,8 @@ interface TestAccount {
   password: string;
   name: string;
   phone: string;
-  /** 3A 双身份：两账号均为 both（profiles.role CHECK 已放宽，解析层展开双身份） */
-  role: "both";
+  /** 3A 双身份：普通账号 both（解析层展开双身份）；管理员账号 role=admin（显式管理员，isAdminProfile 识别） */
+  role: string;
   rolesJson: string;
   creditScore: number;
   idNumber: string;
@@ -85,6 +85,20 @@ const ACCOUNTS: TestAccount[] = [
     presetSkills: ["家电维修", "水电安装"],
     presetRiskTier: "medium",
     bio: "本地测试师傅（双身份），家电水电维修",
+  },
+  {
+    // 13A 本地测试管理员：role=admin 显式管理员（isAdminProfile 经 role/roles 双路识别）
+    email: "admin.local@oto.test",
+    password: "LocalAdmin123!",
+    name: "测试管理员",
+    phone: "13000000003",
+    role: "admin",
+    rolesJson: JSON.stringify(["ADMIN", "CUSTOMER", "PROVIDER"]),
+    creditScore: 100,
+    idNumber: "110101199001011236",
+    presetSkills: [],
+    presetRiskTier: "low",
+    bio: "本地测试管理员（13A 预置）",
   },
 ];
 
