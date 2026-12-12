@@ -9,12 +9,31 @@ import { getRouteClient } from "@/lib/supabase-route-client";
 // 必须走 getRouteClient（用户 JWT）：函数内 auth.uid() 落 provider_id，service
 // 上下文 uid 为空必回 Unauthorized。
 export const POST = withAuth(async (request: Request, user) => {
-  void user;
   try {
-    const { amount, payoutMethod, accountInfo } = await request.json();
+    const body = await request.json();
+    const { amount } = body as { amount?: number };
+    let { payoutMethod, accountInfo } = body as { payoutMethod?: string; accountInfo?: string };
+    const payoutAccountId = (body as { payoutAccountId?: unknown }).payoutAccountId;
 
     if (!amount || amount <= 0) {
       return NextResponse.json({ error: "提现金额必须大于 0" }, { status: 400 });
+    }
+
+    // 13A：优先按已绑账号解析（完整账号仅服务端可见）；无绑定时回落旧式自填 accountInfo。
+    if (typeof payoutAccountId === "string" && payoutAccountId) {
+      const { getServiceClient } = await import("@/lib/supabase-client");
+      const svc = getServiceClient();
+      const { data: acc } = await svc
+        .from("provider_payout_accounts")
+        .select("channel, account_no")
+        .eq("id", payoutAccountId)
+        .eq("provider_id", user.id)
+        .maybeSingle();
+      if (!acc) {
+        return NextResponse.json({ error: "所选收款账号不存在或不属于你" }, { status: 400 });
+      }
+      payoutMethod = (acc as { channel: string }).channel;
+      accountInfo = (acc as { account_no: string }).account_no;
     }
 
     if (!payoutMethod || !accountInfo) {

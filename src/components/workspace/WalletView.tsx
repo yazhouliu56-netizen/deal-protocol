@@ -1,0 +1,413 @@
+"use client";
+
+/**
+ * 13A 服务方钱包页（/workspace/wallet）：资金三卡 + 收款账号绑定 + 提现试算/提交 + 收支流水。
+ * 数据全部来自 /api/finance/overview 与 payout-accounts 接口；完整收款账号永不下发前端。
+ */
+import { useCallback, useEffect, useMemo, useState } from "react";
+import ConfirmDialog from "./ConfirmDialog";
+
+interface FlowItem {
+  id: string;
+  amount: number;
+  type: string;
+  description: string | null;
+  created_at: string;
+  contractId: string | null;
+  contractTitle: string | null;
+}
+interface WithdrawalItem {
+  id: string;
+  amount: number;
+  channel: string;
+  account: string;
+  status: string;
+  created_at: string;
+}
+interface OverviewData {
+  availableBalance: number;
+  inEscrowAmount: number;
+  totalEarned: number;
+  pendingWithdrawAmount: number;
+  flows: FlowItem[];
+  withdrawals: WithdrawalItem[];
+}
+interface PayoutAccount {
+  id: string;
+  channel: string;
+  holderName: string;
+  maskedAccount: string;
+  bankName: string | null;
+  isDefault: boolean;
+}
+interface FeePreview {
+  fee: number;
+  net: number;
+  desc: string;
+}
+
+const CHANNEL_LABEL: Record<string, string> = { ALIPAY: "支付宝", WECHAT: "微信支付", BANK: "银行卡" };
+
+export default function WalletView() {
+  const [overview, setOverview] = useState<OverviewData | null>(null);
+  const [accounts, setAccounts] = useState<PayoutAccount[]>([]);
+  const [loadErr, setLoadErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const [selectedAccountId, setSelectedAccountId] = useState("");
+  const [amountText, setAmountText] = useState("");
+  const [feeState, setFeeState] = useState<{ key: string; fee: FeePreview } | null>(null);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+
+  const [bindChannel, setBindChannel] = useState("ALIPAY");
+  const [bindHolder, setBindHolder] = useState("");
+  const [bindAccount, setBindAccount] = useState("");
+  const [bindBank, setBindBank] = useState("");
+
+  const amount = useMemo(() => Number(amountText), [amountText]);
+  const selectedAccount = accounts.find((a) => a.id === selectedAccountId) ?? accounts.find((a) => a.isDefault) ?? accounts[0];
+
+  const loadAll = useCallback(async () => {
+    setLoadErr("");
+    try {
+      const [ovRes, accRes] = await Promise.all([
+        fetch("/api/finance/overview"),
+        fetch("/api/finance/payout-accounts"),
+      ]);
+      if (!ovRes.ok) {
+        const j = (await ovRes.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(j?.error ?? `资金概览加载失败（${ovRes.status}）`);
+      }
+      const ov = (await ovRes.json()) as { data: OverviewData };
+      setOverview(ov.data);
+      if (accRes.ok) {
+        const acc = (await accRes.json()) as { accounts: PayoutAccount[] };
+        setAccounts(acc.accounts ?? []);
+        const def = (acc.accounts ?? []).find((a) => a.isDefault) ?? (acc.accounts ?? [])[0];
+        if (def) setSelectedAccountId(def.id);
+      }
+    } catch (e) {
+      setLoadErr(e instanceof Error ? e.message : "加载失败，请重试");
+    }
+  }, []);
+
+  useEffect(() => {
+    // 微任务延后首拉：避开 set-state-in-effect 同步级联（与卡片定位信号同口径）。
+    queueMicrotask(() => {
+      void loadAll();
+    });
+  }, [loadAll]);
+
+  // 手续费实时试算（防抖 400ms；金额/渠道变化即刷新；展示值按当前键匹配，过期结果不显示）。
+  const feeKey = selectedAccount && amount > 0 ? `${amount}:${selectedAccount.channel}` : "";
+  const fee = feeState && feeState.key === feeKey ? feeState.fee : null;
+  useEffect(() => {
+    if (!selectedAccount || !(amount > 0)) return;
+    const key = feeKey;
+    const t = setTimeout(() => {
+      void fetch(`/api/finance/withdraw/fee?amount=${amount}&method=${selectedAccount.channel}`)
+        .then(async (r) => {
+          if (!r.ok) return;
+          const j = (await r.json()) as FeePreview;
+          setFeeState({ key, fee: { fee: j.fee, net: j.net, desc: j.desc } });
+        })
+        .catch(() => {});
+    }, 400);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- feeKey 已含 amount+channel，effect 以键为源
+  }, [feeKey]);
+
+  const submitBind = async () => {
+    setMsg(null);
+    setBusy(true);
+    try {
+      const res = await fetch("/api/finance/payout-accounts", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          channel: bindChannel,
+          holderName: bindHolder,
+          accountNo: bindAccount,
+          bankName: bindChannel === "BANK" ? bindBank : undefined,
+          isDefault: accounts.length === 0,
+        }),
+      });
+      const j = (await res.json().catch(() => null)) as { error?: string; account?: PayoutAccount } | null;
+      if (!res.ok || !j?.account) {
+        setMsg({ ok: false, text: j?.error ?? "绑定失败，请检查输入后重试" });
+        return;
+      }
+      setMsg({ ok: true, text: `收款账号已绑定：${CHANNEL_LABEL[j.account.channel] ?? j.account.channel} ${j.account.maskedAccount}` });
+      setBindHolder("");
+      setBindAccount("");
+      setBindBank("");
+      void loadAll();
+    } catch {
+      setMsg({ ok: false, text: "网络异常，绑定失败，请重试" });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const setDefault = async (id: string) => {
+    const res = await fetch("/api/finance/payout-accounts", {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id, isDefault: true }),
+    });
+    if (res.ok) void loadAll();
+  };
+
+  const removeAccount = async (id: string) => {
+    const res = await fetch(`/api/finance/payout-accounts?id=${id}`, { method: "DELETE" });
+    if (res.ok) {
+      setMsg({ ok: true, text: "收款账号已删除" });
+      void loadAll();
+    }
+  };
+
+  const submitWithdraw = async () => {
+    setConfirmOpen(false);
+    if (!selectedAccount || !(amount > 0)) return;
+    setBusy(true);
+    setMsg(null);
+    try {
+      const res = await fetch("/api/finance/withdraw", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ amount, payoutAccountId: selectedAccount.id }),
+      });
+      const j = (await res.json().catch(() => null)) as { error?: string; success?: boolean } | null;
+      if (!res.ok || !j?.success) {
+        setMsg({ ok: false, text: j?.error ?? "提现提交失败" });
+        return;
+      }
+      setMsg({ ok: true, text: "提现申请已提交，等待管理员审核打款" });
+      setAmountText("");
+      void loadAll();
+    } catch {
+      setMsg({ ok: false, text: "网络异常，提现提交失败，请重试" });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const cardCls = "rounded-3xl border border-[var(--color-duo-swan)] bg-white p-4 shadow-sm";
+  const inputCls =
+    "min-h-[44px] w-full rounded-2xl border border-[var(--color-duo-swan)] bg-white px-3.5 text-base text-[var(--color-duo-eel)] outline-none focus:border-[var(--color-duo-blue)] disabled:opacity-50";
+  const btnCls =
+    "inline-flex min-h-[44px] items-center justify-center rounded-full bg-[var(--color-duo-green)] px-4 text-sm font-bold text-neutral-900 shadow-sm disabled:opacity-40";
+
+  return (
+    <div className="space-y-4" data-testid="wallet-view">
+      <header>
+        <h2 className="text-lg font-bold text-[var(--color-duo-eel)]">💰 我的钱包</h2>
+        <p className="mt-0.5 text-xs text-[var(--color-duo-wolf)]">
+          合同款由平台担保托管，验收放款后实时进入可提现余额；提现经管理员审核后打款，手续费从到账金额中扣除。
+        </p>
+      </header>
+
+      {loadErr && (
+        <p className="rounded-2xl bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">
+          {loadErr}{" "}
+          <button type="button" className="font-bold underline" onClick={() => void loadAll()}>
+            重试
+          </button>
+        </p>
+      )}
+      {msg && (
+        <p
+          className={`rounded-2xl px-4 py-3 text-sm ${msg.ok ? "bg-[var(--color-duo-blue-mist)] text-[var(--color-duo-blue-ink)]" : "bg-red-50 text-red-700"}`}
+          role="status"
+        >
+          {msg.text}
+        </p>
+      )}
+
+      <section className="grid gap-3 sm:grid-cols-3" data-testid="wallet-cards">
+        <div className={cardCls}>
+          <p className="text-xs text-[var(--color-duo-wolf)]">担保进行中</p>
+          <p className="mt-1 text-2xl font-bold text-[var(--color-duo-eel)]" data-testid="wallet-escrow">
+            ¥{overview ? overview.inEscrowAmount.toFixed(2) : "—"}
+          </p>
+          <p className="mt-0.5 text-[11px] text-[var(--color-duo-hare)]">合同托管中、待验收放款的金额合计</p>
+        </div>
+        <div className={cardCls}>
+          <p className="text-xs text-[var(--color-duo-wolf)]">可提现余额</p>
+          <p className="mt-1 text-2xl font-bold text-[var(--color-duo-green-ink)]" data-testid="wallet-available">
+            ¥{overview ? overview.availableBalance.toFixed(2) : "—"}
+          </p>
+          <p className="mt-0.5 text-[11px] text-[var(--color-duo-hare)]">
+            累计实得 ¥{overview ? overview.totalEarned.toFixed(2) : "—"}
+          </p>
+        </div>
+        <div className={cardCls}>
+          <p className="text-xs text-[var(--color-duo-wolf)]">提现处理中</p>
+          <p className="mt-1 text-2xl font-bold text-[var(--color-duo-eel)]" data-testid="wallet-pending">
+            ¥{overview ? overview.pendingWithdrawAmount.toFixed(2) : "—"}
+          </p>
+          <p className="mt-0.5 text-[11px] text-[var(--color-duo-hare)]">已提交、等待审核打款的金额</p>
+        </div>
+      </section>
+
+      <section className={cardCls} data-testid="withdraw-card">
+        <h3 className="text-base font-bold text-[var(--color-duo-eel)]">申请提现</h3>
+        {accounts.length === 0 ? (
+          <p className="mt-2 text-sm leading-6 text-[var(--color-duo-wolf)]">
+            还没有绑定收款账号——先在下方绑定支付宝/微信/银行卡，再发起提现。
+          </p>
+        ) : (
+          <div className="mt-3 space-y-3">
+            <label className="block text-xs font-medium text-[var(--color-duo-wolf)]">
+              收款账号
+              <select
+                aria-label="收款账号"
+                value={selectedAccount?.id ?? ""}
+                onChange={(e) => setSelectedAccountId(e.target.value)}
+                className={inputCls + " mt-1"}
+              >
+                {accounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {CHANNEL_LABEL[a.channel] ?? a.channel} · {a.holderName} · {a.maskedAccount}
+                    {a.isDefault ? "（默认）" : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block text-xs font-medium text-[var(--color-duo-wolf)]">
+              提现金额（元）
+              <input
+                aria-label="提现金额"
+                data-testid="withdraw-amount"
+                inputMode="decimal"
+                value={amountText}
+                onChange={(e) => setAmountText(e.target.value.replace(/[^\d.]/g, ""))}
+                placeholder={overview ? `最多可提 ¥${overview.availableBalance.toFixed(2)}` : "输入金额"}
+                className={inputCls + " mt-1"}
+              />
+            </label>
+            {fee && amount > 0 && (
+              <p className="rounded-2xl bg-[var(--color-duo-polar)] px-3 py-2 text-xs leading-5 text-[var(--color-duo-wolf)]" data-testid="fee-preview" role="status">
+                提现 ¥{amount.toFixed(2)} − 手续费 ¥{fee.fee.toFixed(2)}（{fee.desc}）= 预计到账{" "}
+                <b className="text-[var(--color-duo-green-ink)]">¥{fee.net.toFixed(2)}</b>
+                {selectedAccount?.channel === "BANK" ? "，银行卡预计 1–3 个工作日到账" : "，审核通过后预计 1–2 个工作日到账"}
+              </p>
+            )}
+            <button
+              type="button"
+              disabled={busy || !(amount > 0) || !selectedAccount}
+              onClick={() => setConfirmOpen(true)}
+              className={btnCls + " w-full sm:w-auto"}
+              data-testid="withdraw-submit"
+            >
+              提交提现申请
+            </button>
+          </div>
+        )}
+      </section>
+
+      <section className={cardCls} data-testid="payout-accounts">
+        <h3 className="text-base font-bold text-[var(--color-duo-eel)]">收款账号</h3>
+        {accounts.length > 0 && (
+          <ul className="mt-2 space-y-2">
+            {accounts.map((a) => (
+              <li key={a.id} className="flex flex-wrap items-center gap-2 rounded-2xl bg-[var(--color-duo-polar)] px-3 py-2.5 text-sm text-[var(--color-duo-eel)]">
+                <span className="font-medium">
+                  {CHANNEL_LABEL[a.channel] ?? a.channel} · {a.holderName} · {a.maskedAccount}
+                  {a.bankName ? `（${a.bankName}）` : ""}
+                </span>
+                {a.isDefault && (
+                  <span className="rounded-full bg-[var(--color-duo-green)] px-2 py-0.5 text-[11px] font-bold text-neutral-900">默认</span>
+                )}
+                {!a.isDefault && (
+                  <button type="button" onClick={() => void setDefault(a.id)} className="min-h-[44px] rounded-full px-2 text-xs text-[var(--color-duo-blue-ink)] underline">
+                    设为默认
+                  </button>
+                )}
+                <button type="button" onClick={() => void removeAccount(a.id)} className="min-h-[44px] rounded-full px-2 text-xs text-red-600 underline" aria-label={`删除账号 ${a.maskedAccount}`}>
+                  删除
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="mt-3 grid gap-2 sm:grid-cols-2" data-testid="bind-account-form">
+          <label className="block text-xs font-medium text-[var(--color-duo-wolf)]">
+            渠道
+            <select aria-label="收款渠道" value={bindChannel} onChange={(e) => setBindChannel(e.target.value)} className={inputCls + " mt-1"}>
+              <option value="ALIPAY">支付宝</option>
+              <option value="WECHAT">微信支付</option>
+              <option value="BANK">银行卡</option>
+            </select>
+          </label>
+          <label className="block text-xs font-medium text-[var(--color-duo-wolf)]">
+            收款人姓名
+            <input aria-label="收款人姓名" value={bindHolder} onChange={(e) => setBindHolder(e.target.value)} className={inputCls + " mt-1"} placeholder="与账号实名一致" />
+          </label>
+          <label className="block text-xs font-medium text-[var(--color-duo-wolf)]">
+            收款账号
+            <input aria-label="收款账号" value={bindAccount} onChange={(e) => setBindAccount(e.target.value)} className={inputCls + " mt-1"} placeholder="支付宝账号 / 微信号 / 卡号" />
+          </label>
+          {bindChannel === "BANK" && (
+            <label className="block text-xs font-medium text-[var(--color-duo-wolf)]">
+              开户行
+              <input aria-label="开户行" value={bindBank} onChange={(e) => setBindBank(e.target.value)} className={inputCls + " mt-1"} placeholder="如 招商银行" />
+            </label>
+          )}
+        </div>
+        <button
+          type="button"
+          disabled={busy || !bindHolder.trim() || !bindAccount.trim() || (bindChannel === "BANK" && !bindBank.trim())}
+          onClick={() => void submitBind()}
+          className={btnCls + " mt-3"}
+          data-testid="bind-account-submit"
+        >
+          绑定收款账号
+        </button>
+        <p className="mt-1.5 text-[11px] text-[var(--color-duo-hare)]">完整账号仅保存在服务端，页面只展示尾号。</p>
+      </section>
+
+      <section className={cardCls} data-testid="wallet-flows">
+        <h3 className="text-base font-bold text-[var(--color-duo-eel)]">收支与提现历史</h3>
+        <ul className="mt-2 space-y-1.5 text-sm leading-6 text-[var(--color-duo-wolf)]">
+          {(overview?.flows ?? []).map((f) => (
+            <li key={f.id} className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--color-duo-polar)] pb-1.5">
+              <span>
+                <b className={f.amount >= 0 ? "text-[var(--color-duo-green-ink)]" : "text-red-600"}>
+                  {f.amount >= 0 ? "+" : ""}¥{f.amount.toFixed(2)}
+                </b>{" "}
+                {f.contractTitle ? `· ${f.contractTitle}` : ""} {f.description ?? f.type}
+              </span>
+              <span className="text-[11px] text-[var(--color-duo-hare)]">{f.created_at.slice(0, 10)}</span>
+            </li>
+          ))}
+          {(overview?.withdrawals ?? []).map((w) => (
+            <li key={w.id} className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--color-duo-polar)] pb-1.5">
+              <span>
+                提现 ¥{w.amount.toFixed(2)} · {CHANNEL_LABEL[w.channel] ?? w.channel} {w.account} ·
+                <span className={w.status === "approved" ? "text-[var(--color-duo-green-ink)]" : w.status === "rejected" ? "text-red-600" : "text-amber-700"}>
+                  {w.status === "approved" ? "已打款" : w.status === "rejected" ? "已驳回" : "审核中"}
+                </span>
+              </span>
+              <span className="text-[11px] text-[var(--color-duo-hare)]">{w.created_at.slice(0, 10)}</span>
+            </li>
+          ))}
+          {overview && overview.flows.length === 0 && overview.withdrawals.length === 0 && (
+            <li className="py-3 text-center text-[var(--color-duo-hare)]">暂无收支记录，完成一单后这里会显示明细</li>
+          )}
+        </ul>
+      </section>
+
+      <ConfirmDialog
+        open={confirmOpen}
+        title="确认提交提现？"
+        body={`提现 ¥${amount > 0 ? amount.toFixed(2) : "0"} 到 ${selectedAccount ? `${CHANNEL_LABEL[selectedAccount.channel] ?? selectedAccount.channel} ${selectedAccount.maskedAccount}` : ""}${fee ? `，手续费 ¥${fee.fee.toFixed(2)}，预计到账 ¥${fee.net.toFixed(2)}` : ""}。提交后冻结对应余额，等待管理员审核打款。`}
+        confirmLabel="确认提现"
+        cancelLabel="再想想"
+        onConfirm={() => void submitWithdraw()}
+        onCancel={() => setConfirmOpen(false)}
+      />
+    </div>
+  );
+}

@@ -23,46 +23,30 @@ const { GET } = await import("./route")
 
 const user = { id: "user-1" }
 
-let ordersCall = 0
-
-function setupOrders(completedAmounts: number[], escrowAmounts: number[] = []) {
-  ordersCall = 0
-  const completedEq = vi.fn().mockResolvedValue({
-    data: completedAmounts.map((amount) => ({ amount })),
-    error: null,
-  })
-  const completedChain = vi.fn().mockReturnValue({ eq: completedEq })
-
-  const escrowIn = vi.fn().mockResolvedValue({
-    data: escrowAmounts.map((amount) => ({ amount })),
-    error: null,
-  })
-  const escrowChain = vi.fn().mockReturnValue({ in: escrowIn })
-
-  // R11：余额真相源为 provider_wallets；缺行回落估算。
-  const walletSingle = vi.fn().mockResolvedValue({ data: null, error: null })
-  const walletChain = vi.fn().mockReturnValue({ single: walletSingle })
-
-  const pendingEq2 = vi.fn().mockResolvedValue({ data: [], error: null })
-  const pendingEq1 = vi.fn().mockReturnValue({ eq: pendingEq2 })
-
+/** 通用可 await 链替身：每条 from() 调用按（表，次序）返回预置数据。 */
+function setup(data: Record<string, unknown[][]>) {
+  const counters: Record<string, number> = {}
+  const mkChain = (rows: unknown[]) => {
+    const c: Record<string, unknown> = {
+      select: () => c,
+      eq: () => c,
+      in: () => c,
+      or: () => c,
+      gte: () => c,
+      lt: () => c,
+      order: () => c,
+      limit: () => c,
+      maybeSingle: async () => ({ data: rows[0] ?? null, error: null }),
+      single: async () => ({ data: rows[0] ?? null, error: null }),
+      then: (res: (v: unknown) => void, rej?: (e: unknown) => void) =>
+        Promise.resolve({ data: rows, error: null }).then(res, rej),
+    }
+    return c
+  }
   mockSupabase.from.mockImplementation((table: string) => {
-    if (table === "orders") {
-      ordersCall += 1
-      if (ordersCall === 1) {
-        return {
-          select: vi.fn().mockReturnValue({ eq: completedChain }),
-        }
-      }
-      return { select: vi.fn().mockReturnValue({ or: escrowChain }) }
-    }
-    if (table === "provider_wallets") {
-      return { select: vi.fn().mockReturnValue({ eq: walletChain }) }
-    }
-    if (table === "withdrawal_requests") {
-      return { select: vi.fn().mockReturnValue({ eq: pendingEq1 }) }
-    }
-    return { select: vi.fn() }
+    const idx = counters[table] ?? 0
+    counters[table] = idx + 1
+    return mkChain(data[table]?.[idx] ?? [])
   })
 }
 
@@ -70,51 +54,41 @@ beforeEach(() => {
   mockSupabase.from.mockClear()
 })
 
-describe("finance/overview 资金概览（R11 钱包口径，P2 免费政策）", () => {
-  it("钱包缺行时，可用余额=完工总额（零佣金，不再按 10% 估算）", async () => {
-    setupOrders([100, 200])
+describe("finance/overview 13A 新口径（脱离 orders 老表）", () => {
+  it("钱包缺行时可用余额为 0（不再回落老表估算）", async () => {
+    setup({
+      provider_wallets: [[]],
+      contracts: [[], []],
+      wallet_logs: [[], []],
+      withdrawal_requests: [[], []],
+      split_records: [[]],
+    })
     const res = await GET(new Request("http://local"), user)
     const body = await res.json()
-
     expect(res.status).toBe(200)
-    expect(body.data?.totalEarned).toBe(300)
-    expect(body.data?.availableBalance).toBe(300)
-    expect(body.data?.pendingWithdrawal).toBe(0)
+    expect(body.data?.availableBalance).toBe(0)
+    expect(body.data?.totalEarned).toBe(0)
   })
 
-  it("钱包有真实余额时直接用余额，不经估算", async () => {
-    ordersCall = 0
-    const walletSingle = vi.fn().mockResolvedValue({
-      data: { balance: 42 },
-      error: null,
+  it("可提现=钱包余额；累计实得=入账流水合计；担保中=HELD 合同额合计", async () => {
+    setup({
+      provider_wallets: [[{ balance: 42 }]],
+      contracts: [
+        [{ id: "c1", amount: 100 }, { id: "c2", amount: 50 }],
+        [{ id: "s1" }, { id: "s2" }, { id: "s3" }],
+      ],
+      wallet_logs: [[{ amount: 30 }, { amount: 12 }], []],
+      withdrawal_requests: [[{ amount: 5 }], []],
+      split_records: [[]],
     })
-    const walletChain = vi.fn().mockReturnValue({ single: walletSingle })
-    // select→eq→eq→resolve：两层 eq，第二层直接 resolve。
-    const pendingEq2 = vi.fn().mockResolvedValue({ data: [{ amount: 5 }], error: null })
-    const pendingEq1 = vi.fn().mockReturnValue({ eq: pendingEq2 })
-
-    mockSupabase.from.mockImplementation((table: string) => {
-      if (table === "orders") {
-        ordersCall += 1
-        if (ordersCall === 1) {
-          return { select: vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ eq: vi.fn().mockResolvedValue({ data: [{ amount: 100 }], error: null }) }) }) }
-        }
-        return { select: vi.fn().mockReturnValue({ or: vi.fn().mockReturnValue({ in: vi.fn().mockResolvedValue({ data: [], error: null }) }) }) }
-      }
-      if (table === "provider_wallets") {
-        return { select: vi.fn().mockReturnValue({ eq: walletChain }) }
-      }
-      if (table === "withdrawal_requests") {
-        return { select: vi.fn().mockReturnValue({ eq: pendingEq1 }) }
-      }
-      return { select: vi.fn() }
-    })
-
     const res = await GET(new Request("http://local"), user)
     const body = await res.json()
-
     expect(res.status).toBe(200)
     expect(body.data?.availableBalance).toBe(42)
+    expect(body.data?.totalEarned).toBe(42)
+    expect(body.data?.inEscrowAmount).toBe(150)
+    expect(body.data?.pendingWithdrawAmount).toBe(5)
     expect(body.data?.pendingWithdrawal).toBe(5)
+    expect(body.data?.completedContractCount).toBe(3)
   })
 })

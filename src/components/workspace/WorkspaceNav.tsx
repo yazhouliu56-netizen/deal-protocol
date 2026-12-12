@@ -12,6 +12,7 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useSession } from "@/components/SessionProvider";
+import { isAdminProfile } from "@/lib/role";
 import { getBrowserSupabase } from "@/lib/supabase-browser";
 import { Scroll } from "lucide-react";
 import { stopSpeaking } from "@/lib/speak";
@@ -236,6 +237,13 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
             >
               一键登录：测试用户 B（13000000002）
             </button>
+            <button
+              data-action="quick-login-admin"
+              onClick={() => void quickLogin("admin.local@oto.test", "LocalAdmin123!")}
+              className="inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-blue)] bg-white px-4 py-1.5 text-sm text-[var(--color-duo-blue-ink)] hover:bg-[var(--color-duo-blue-mist)]"
+            >
+              🛡️ 一键登录：测试管理员（13000000003）
+            </button>
             {quickError && <p className="text-sm text-red-600">{quickError}</p>}
           </div>
         )}
@@ -350,6 +358,13 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
       <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-2 px-4 py-2">
         <Link href="/" className={quickBtn}>工作台大厅</Link>
         <Link href="/workspace/skills" className={quickBtn}>我的技能档案（AI 预审）</Link>
+        <Link href="/workspace/wallet" className={quickBtn} data-testid="nav-wallet">💰 我的钱包</Link>
+        <Link href="/workspace/disputes" className={quickBtn} data-testid="nav-disputes">⚖️ 我的争议</Link>
+        {isAdminProfile(user) && (
+          <Link href="/admin/dashboard" className={`${quickBtn} border-[var(--color-duo-blue)] text-[var(--color-duo-blue-ink)]`} data-testid="nav-admin">
+            🛡️ 管理后台
+          </Link>
+        )}
         <button onClick={() => void logout()} className={`${quickBtn} ml-auto`}>退出登录</button>
       </div>
       <main className="mx-auto max-w-6xl px-4 py-6">{children}</main>
