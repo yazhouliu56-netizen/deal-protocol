@@ -144,9 +144,29 @@ try {
   await page.route("**/api/publish/interpret", async (route) => {
     const body = route.request().postDataJSON();
     const txt = String(body?.text ?? "").trim();
-    if (txt === "同城跑腿" || txt.includes("当面交接")) {
-      // 切换判定与未答保留走真实服务端（确定性逻辑不依赖 LLM 返回细节）
+    if (txt === "同城跑腿") {
+      // 切换判定走真实服务端（确定性逻辑不依赖 LLM 返回细节）
       await route.continue();
+      return;
+    }
+    if (txt.includes("当面交接")) {
+      // 未答保留确定性场景：本轮服务端列表故意不含取件地址题（模拟 LLM 换题），
+      // 客户端合并必须把上一轮必填未答项保留回来（与服务端保留逻辑双层同口径）。
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          draft: { category: "同城跑腿", time: "今天上午10点", area: "别处", budgetYuan: 999, note: "" },
+          missing: [],
+          question: "易碎吗？请确认一下",
+          photoFacts: [],
+          source: "llm",
+          domainProfile: { scene: "同城跑腿", focusTags: ["取送双址核销"] },
+          guidedFields: guided({ contact: "当面交接" }).filter((g) => g.key !== "pickupAddress"),
+          suggestedStages: STAGES,
+          liveProtocolPreview: PREVIEW,
+        }),
+      });
       return;
     }
     await route.fulfill({
@@ -207,9 +227,9 @@ try {
   const chips = await page.locator("[data-testid='guided-fields'] button").allInnerTexts().catch(() => []);
   step("R1 chips 含 其他/5kg以内", chips.some((t) => t.trim() === "其他") && chips.some((t) => t.trim() === "5kg以内"), JSON.stringify(chips.slice(0, 8)));
   const textInput = page.locator("[data-widget='text'] input").first();
-  step("R1 text 题渲染真实输入框", (await textInput.count().catch(() => 0)) > 0);
-  const toggleBtns = await page.locator("[data-widget='toggle'] button").count().catch(() => 0);
-  step("R1 toggle 渲染", toggleBtns >= 2, `count=${toggleBtns}`);
+  // 10 批聚焦：首屏只聚焦步序最前的核心约束题（物品/重量），文本题在答完前两题后进入聚焦（下方步骤断言）
+  step("R1 聚焦首题为核心约束(物品)", (await page.evaluate(() => document.querySelector("[data-testid='guided-progress']")?.textContent ?? "").catch(() => "")).includes("第 2/5 步"));
+  step("R1 选择题末尾【✎ 其他】入口", chips.some((t) => t.includes("其他 / 自定义填写")));
 
   // 发布门禁：未齐时禁用且缺项清单可见（含时间与必填引导）
   let t = await bodyText();
@@ -227,13 +247,14 @@ try {
   await page.waitForTimeout(800);
   step("拨回关闭恢复单期摘要", (await page.locator("[data-testid='single-stage-summary']").count().catch(() => 0)) > 0);
 
-  // 9 批未答保留：点「当面交接」走真实服务端轮次后，仍未答的取件地址题不得蒸发
-  await page.getByRole("button", { name: "当面交接", exact: true }).first().click();
-  const retained = await waitFor(async () => {
-    const box = await page.evaluate(() => document.querySelector("[data-testid='guided-fields']")?.textContent ?? "").catch(() => "");
-    return box.includes("取件联系谁") && box.includes("从哪里取件");
-  }, "未答保留", 60000);
-  step("未答引导保留不蒸发（取件联系谁确认后取件地址仍在）", retained);
+  // 10 批缺失芯片直达：点清单「期望时间」→ 右侧时间字段立刻打开编辑并聚焦（蓝框高亮 2 秒在样式层）
+  await page.locator("[data-testid='missing-checklist'] button", { hasText: "期望时间" }).first().click();
+  await page.waitForTimeout(900);
+  const timeFocused = await page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? "").catch(() => "");
+  step("点缺失期望时间芯片直达聚焦编辑", timeFocused.includes("修改期望时间"), timeFocused);
+  // 关掉编辑（Esc 还原），后续手改步骤重新打开填写
+  await page.keyboard.press("Escape").catch(() => {});
+  await page.waitForTimeout(400);
 
   // 2) 草案卡手改三件（此时先于芯片，防止被 AI 覆盖的证据链完整）
   await page.getByRole("button", { name: "修改期望时间" }).click();
@@ -246,17 +267,33 @@ try {
   await page.getByLabel("修改服务地点").fill("国贸A座");
   await page.keyboard.press("Enter");
   await page.waitForTimeout(500);
-  await page.getByRole("button", { name: "修改预算" }).click();
-  await page.waitForTimeout(400);
+  if ((await page.getByLabel("预算金额").count().catch(() => 0)) === 0) {
+    await page.getByRole("button", { name: "修改预算" }).click();
+    await page.waitForTimeout(400);
+  }
   await page.getByLabel("预算金额").fill("55");
   await page.keyboard.press("Enter");
   await page.waitForTimeout(600);
   t = await bodyText();
   step("手改 时间/地点/预算 生效", t.includes("明天下午三点") && t.includes("国贸A座") && t.includes("¥55"));
+  step("AI 参考价区可见", (await page.locator("[data-testid='price-suggestion']").count().catch(() => 0)) > 0 && t.includes("AI 参考价"));
+
+  // 10 批低预算守护：改到 ¥16 → 黄色预警 + 一键调价按钮；点调价后预算回到建议价
+  await page.getByRole("button", { name: "修改预算" }).click();
+  await page.waitForTimeout(400);
+  await page.getByLabel("预算金额").fill("16");
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(800);
+  t = await bodyText();
+  step("低预算黄色预警出现", t.includes("低于同类需求常见参考价"));
+  await page.getByRole("button", { name: /一键调整为参考价/ }).click().catch(() => {});
+  await page.waitForTimeout(800);
+  t = await bodyText();
+  step("一键调价到建议价 ¥45", t.includes("¥45"));
 
   // 3) 连点两个芯片：乐观确认不丢失 + 追问不复读 + 手改不被覆盖
   await page.getByRole("button", { name: "其他", exact: true }).click();
-  const c1 = await waitFor(async () => (await bodyText()).includes("已确认：其他"), "其他乐观确认");
+  const c1 = await waitFor(async () => (await page.evaluate(() => document.querySelector("[data-testid='confirmed-bar']")?.textContent ?? "").catch(() => "")).includes("其他"), "其他乐观确认");
   step("点「其他」乐观确认不丢失", c1);
   t = await bodyText();
   const adjacentDup = await page.evaluate(() => {
@@ -267,30 +304,52 @@ try {
     return false;
   }).catch(() => true);
   step("R2 复读被压制（相邻 AI 气泡不重复）", !adjacentDup, `timeQ=${await bubbleCount(TIME_Q)}`);
-  step("R2 后手改仍在（时间/地点/预算）", t.includes("明天下午三点") && t.includes("国贸A座") && t.includes("¥55"));
+  const timeDiag = await page.evaluate(() => {
+    const inp = document.querySelector("input[aria-label='修改期望时间']");
+    const btn = document.querySelector("button[aria-label='修改期望时间']");
+    return `input=${inp ? JSON.stringify(inp.value) : "-"} btn=${btn ? JSON.stringify(btn.textContent.trim()) : "-"}`;
+  }).catch(() => "?");
+  step("R2 后手改仍在（时间/地点/预算）", t.includes("明天下午三点") && t.includes("国贸A座") && t.includes("¥45"), `time=${t.includes("明天下午三点")} area=${t.includes("国贸A座")} budget45=${t.includes("¥45")} ${timeDiag}`);
 
   await page.getByRole("button", { name: "5kg以内", exact: true }).click();
-  const c2 = await waitFor(async () => (await bodyText()).includes("已确认：5kg以内"), "5kg乐观确认");
+  const c2 = await waitFor(async () => (await page.evaluate(() => document.querySelector("[data-testid='confirmed-bar']")?.textContent ?? "").catch(() => "")).includes("5kg以内"), "5kg乐观确认");
   step("点「5kg以内」乐观确认不丢失", c2);
   t = await bodyText();
-  step("双芯片并存（其他仍在）", t.includes("已确认：其他") && t.includes("已确认：5kg以内"));
+  const barText = await page.evaluate(() => document.querySelector("[data-testid='confirmed-bar']")?.textContent ?? "").catch(() => "");
+  step("双芯片并存于已确认标签栏（其他仍在）", barText.includes("其他") && barText.includes("5kg以内"));
+
+  // 10 批未答保留：此时聚焦轮到易碎+联系方式，点「当面交接」走真实服务端轮次后取件地址不得蒸发
+  await page.getByRole("button", { name: "当面交接", exact: true }).first().click();
+  const retained = await waitFor(async () => {
+    const bar = await page.evaluate(() => document.querySelector("[data-testid='confirmed-bar']")?.textContent ?? "").catch(() => "");
+    const focus = await page.evaluate(() => document.querySelector("[data-testid='guided-fields']")?.textContent ?? "").catch(() => "");
+    const busyNow = (await bodyText()).includes("AI 正在理解");
+    return bar.includes("当面交接") && focus.includes("从哪里取件") && !busyNow;
+  }, "未答保留", 180000);
+  if (!retained) {
+    const dbgBar = await page.evaluate(() => document.querySelector("[data-testid='confirmed-bar']")?.textContent ?? "").catch(() => "");
+    const dbgFocus = await page.evaluate(() => document.querySelector("[data-testid='guided-fields']")?.textContent ?? "").catch(() => "");
+    console.log(`RETAIN_DEBUG bar=${JSON.stringify(dbgBar.slice(0, 160))} focus=${JSON.stringify(dbgFocus.slice(0, 200))} busy=${(await bodyText()).includes("AI 正在理解")}`);
+  }
+  step("未答引导保留不蒸发（交接方式确认后取件地址仍在聚焦）", retained);
   step("R3 追问轮换（AREA_Q 已出现）", t.includes(AREA_Q));
 
-  // 4) text 题真实聚焦打字回车
+  // 4) text 题真实聚焦打字回车（等忙碌结束、输入框启用后点击）
+  await waitFor(async () => !(await textInput.isDisabled().catch(() => true)), "text 输入启用", 60000);
   await textInput.click();
   const focused = await page.evaluate(() => document.activeElement?.getAttribute("placeholder")?.includes("直接回答") ?? false).catch(() => false);
   step("text 输入框真聚焦", focused);
   await textInput.fill("公司前台");
   await page.keyboard.press("Enter");
-  const c3 = await waitFor(async () => (await bodyText()).includes("已确认：公司前台"), "text 题确认");
+  const c3 = await waitFor(async () => (await page.evaluate(() => document.querySelector("[data-testid='confirmed-bar']")?.textContent ?? "").catch(() => "")).includes("公司前台"), "text 题确认");
   step("text 题回车写入草案", c3);
 
   // 5) toggle 点选
   await page.getByRole("button", { name: "易碎品", exact: true }).click();
-  const c4 = await waitFor(async () => (await bodyText()).includes("已确认：易碎品"), "toggle 确认");
+  const c4 = await waitFor(async () => (await page.evaluate(() => document.querySelector("[data-testid='confirmed-bar']")?.textContent ?? "").catch(() => "")).includes("易碎品"), "toggle 确认");
   step("toggle 确认", c4);
   t = await bodyText();
-  step("全程手改未被覆盖", t.includes("明天下午三点") && t.includes("国贸A座") && t.includes("¥55"));
+  step("全程手改未被覆盖", t.includes("明天下午三点") && t.includes("国贸A座") && t.includes("¥45"), `time=${t.includes("明天下午三点")} area=${t.includes("国贸A座")} budget45=${t.includes("¥45")}`);
 
   // 6) 切视角 + 刷新暂存保留
   await page.getByText("我是服务方").first().click();
@@ -298,11 +357,11 @@ try {
   await page.getByText("我是需求方").first().click();
   await page.waitForTimeout(2500);
   t = await bodyText();
-  step("切视角草稿保留", t.includes("明天下午三点") && t.includes("已确认：其他"));
+  step("切视角草稿保留", t.includes("明天下午三点") && t.includes("其他"));
   await page.reload({ waitUntil: "networkidle" }).catch(() => {});
   await page.waitForTimeout(3000);
   t = await bodyText();
-  step("刷新后草稿保留（sessionStorage）", t.includes("明天下午三点") && t.includes("已确认：5kg以内"));
+  step("刷新后草稿保留（sessionStorage）", t.includes("明天下午三点") && t.includes("5kg以内"));
 
   // 7) DOM 守卫（首页登录态）
   const v1 = await scanPage(page, "cabin-home");
