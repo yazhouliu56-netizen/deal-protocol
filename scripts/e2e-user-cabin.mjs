@@ -123,6 +123,7 @@ const page = await (await browser.newContext()).newPage();
 const bag = [];
 attachErrorCollectors(page, bag);
 let publishedDemandId = null;
+let module1RegEmail = null;
 
 async function bodyText() { return page.evaluate(() => document.body.innerText).catch(() => ""); }
 async function waitFor(fn, label, timeout = 30000) {
@@ -143,6 +144,76 @@ async function bubbleCount(exact) {
 }
 
 try {
+  // ── 模块1 游客：拆墙后可见完整对话舱，胶囊本地预设零成本冷启动，登录保留草案 ──
+  {
+    const guestCtx = await browser.newContext();
+    const gp = await guestCtx.newPage();
+    attachErrorCollectors(gp, bag);
+    const gWait = async (fn, label, timeout = 45000) => {
+      const t0 = Date.now();
+      while (Date.now() - t0 < timeout) {
+        try { if (await fn()) return true; } catch { /* 跳转中 */ }
+        await gp.waitForTimeout(500);
+      }
+      console.log(`GUEST_WAIT_TIMEOUT ${label}`);
+      return false;
+    };
+    const gText = async () => gp.evaluate(() => document.body.innerText).catch(() => "");
+    await gp.goto(BASE + "/", { waitUntil: "networkidle", timeout: 90000 });
+    await gp.waitForTimeout(2000);
+    const guestBtn = await gp.getByTestId("guest-login-btn").isVisible().catch(() => false);
+    const cabinVisible = await gp.getByLabel("需求输入").isVisible().catch(() => false);
+    step("模块1 游客首页见登录钮且对话舱不再被登录墙吞掉", guestBtn && cabinVisible, `btn=${guestBtn} cabin=${cabinVisible}`);
+    await gp.getByRole("button", { name: /同城急件跑腿/ }).first().click().catch(() => {});
+    const presetOk = await gWait(async () => (await gText()).includes("跑腿"), "guest-preset-draft", 30000);
+    step("模块1 游客点情境胶囊本地预设出草案（0 Token 冷启动）", presetOk);
+    await gp.getByLabel("需求输入").fill("文件很贵重请小心").catch(() => {});
+    await gp.keyboard.press("Enter").catch(() => {});
+    const typedOk = await gWait(async () => (await gText()).includes("文件很贵重请小心"), "guest-typed-echo", 45000);
+    step("模块1 游客可打字对话 1 句（配额内真实解读）", typedOk);
+    await gp.getByLabel("实时通话").click().catch(() => {});
+    const sheetOk = await gWait(async () => gp.getByTestId("auth-tab-login").isVisible().catch(() => false), "guest-live-login-sheet", 30000);
+    step("模块1 游客点实时通话温柔弹出登录抽屉", sheetOk);
+    await gp.locator('[data-action="quick-login-a"]').first().click().catch(() => {});
+    await gp.waitForTimeout(2500);
+    const restored = await gWait(async () => {
+      const t = await gText();
+      const stillGuest = await gp.getByTestId("guest-login-btn").count().catch(() => 0);
+      return t.includes("国贸") && stillGuest === 0;
+    }, "guest-draft-restored", 45000);
+    step("模块1 登录后草案完整保留（sessionStorage 续接）", restored);
+    await guestCtx.close().catch(() => {});
+  }
+
+  // ── 模块1 注册 Tab：协议勾选门禁 + 邮箱注册全链 ──
+  {
+    const regCtx = await browser.newContext();
+    const rp = await regCtx.newPage();
+    attachErrorCollectors(rp, bag);
+    module1RegEmail = `module1reg${Date.now()}@oto.test`;
+    await rp.goto(BASE + "/", { waitUntil: "networkidle", timeout: 90000 });
+    await rp.waitForTimeout(1800);
+    await rp.getByTestId("guest-login-btn").click().catch(() => {});
+    await rp.getByTestId("auth-tab-register").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    await rp.getByTestId("auth-tab-register").click().catch(() => {});
+    await rp.getByTestId("register-name-input").fill("模块1测试用户").catch(() => {});
+    await rp.getByTestId("register-email-input").fill(module1RegEmail).catch(() => {});
+    await rp.getByTestId("register-password-input").fill("Check123!").catch(() => {});
+    const disabledBefore = await rp.getByTestId("register-submit").isDisabled().catch(() => false);
+    step("模块1 未勾选协议时注册按钮禁用", disabledBefore === true);
+    await rp.getByTestId("auth-agree").click().catch(() => {});
+    await rp.waitForTimeout(600);
+    const enabledAfter = await rp.getByTestId("register-submit").isEnabled().catch(() => false);
+    step("模块1 勾选协议后注册按钮可用", enabledAfter === true);
+    await rp.getByTestId("register-submit").click().catch(() => {});
+    const regOk = await rp.waitForFunction(() => {
+      const t = document.body.innerText;
+      return !document.querySelector('[data-testid="guest-login-btn"]') && t.includes("语音播报");
+    }, null, { timeout: 45000 }).then(() => true).catch(() => false);
+    step("模块1 邮箱注册全链落地登录态", regOk);
+    await regCtx.close().catch(() => {});
+  }
+
   // 登录 A（开发快捷登录）
   await page.goto(BASE + "/", { waitUntil: "networkidle", timeout: 90000 });
   await page.waitForTimeout(1500);
@@ -545,6 +616,18 @@ try {
           const delP = await svc.from("protocols").delete().eq("id", d.protocol_id);
           if (delP.error) console.log("CLEANUP_ERR protocols: " + delP.error.message);
         }
+      }
+      // 模块1：注册段创建的测试账号一并删除（auth 用户 + 资料行），不留残留号
+      if (module1RegEmail) {
+        try {
+          const listed = await svc.auth.admin.listUsers({ perPage: 200 }).catch(() => null);
+          const found = listed?.data?.users?.find((x) => x.email === module1RegEmail);
+          if (found) {
+            await svc.from("profiles").delete().eq("id", found.id).then(() => {}, () => {});
+            await svc.from("users").delete().eq("id", found.id).then(() => {}, () => {});
+            await svc.auth.admin.deleteUser(found.id).then(() => {}, () => {});
+          }
+        } catch { /* 清理失败仅告警 */ }
       }
       const { data: left } = await svc.from("demands").select("id").eq("title", "同城跑腿").gte("created_at", startedAt);
       console.log(`CLEANUP left=${(left ?? []).length}`);

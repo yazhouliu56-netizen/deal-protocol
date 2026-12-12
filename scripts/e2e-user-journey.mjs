@@ -100,7 +100,7 @@ try {
   userBId = B.prof?.id ?? null;
   step("双账号登录取档", !!(userAId && userBId));
   if (userBId) {
-    const { data } = await svc.from("profiles").select("name, phone, bio, skills, service_areas, accepts_custom, credit_score, skills_risk_tier, skills_gate, skills_audited_at, verification_certificates").eq("id", userBId).maybeSingle();
+    const { data } = await svc.from("profiles").select("name, phone, bio, skills, service_areas, accepts_custom, credit_score, skills_risk_tier, skills_gate, skills_audited_at, verification_certificates, avatar_preset, verification_status, verification_id_number, face_verified_at, phone_verified_at, verification_real_name, verification_id_masked").eq("id", userBId).maybeSingle();
     profSnapshot = data ?? null;
     const { data: walletSnap } = await svc.from("provider_wallets").select("balance").eq("provider_id", userBId).maybeSingle();
     walletBalanceBefore = Number(walletSnap?.balance ?? 0);
@@ -533,6 +533,115 @@ try {
   step("13A 合规审计台可见命中记录", auditRows > 0, `rows=${auditRows}`);
   for (const v of errorViolations(errorsC, "C端")) { fail++; console.log("FAIL " + v); }
 
+  // ── 模块1 信任名片 / 实名回跳 / 个人中心统一保存 ──
+  try {
+    const m1res = await publishViaApi(A.page, {
+      title: "8B验收单-模块1名片单",
+      budget: 150,
+      category: "日常保洁",
+      ammoId: "housekeeping-v1",
+      bizParams: { area: "望京" },
+      stages: [{ title: "整单一次交付", weightPct: 100, acceptance: "整体完工确认" }],
+    });
+    step("模块1 新鲜需求单发布（大厅名片载体）", m1res.status === 201, `status=${m1res.status}`);
+
+    await B.page.goto(BASE + "/?view=provider", { waitUntil: "networkidle", timeout: 90000 });
+    await B.page.getByTestId("hall-demander-trust").first().waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    await B.page.getByTestId("hall-demander-trust").first().click().catch(() => {});
+    await B.page.getByTestId("trust-profile-modal").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    await B.page.waitForFunction(() => (document.querySelector('[data-testid="trust-profile-modal"]')?.textContent ?? "").includes("信用分"), null, { timeout: 45000 }).catch(() => {});
+    const hallCardText = await B.page.getByTestId("trust-profile-modal").textContent().catch(() => "");
+    step(
+      "模块1 大厅需求方信任名片渲染且零 PII",
+      hallCardText.includes("信用分") && hallCardText.includes("加入平台") && !/@oto\.test|@sms\.local|1300000000\d/.test(hallCardText),
+      hallCardText.replace(/\s+/g, " ").slice(0, 120),
+    );
+    await B.page.getByTestId("trust-close").click().catch(() => {});
+    await B.page.waitForTimeout(800);
+
+    // 合同页互点对方名片（375 宽度下抽屉不溢出在后续 375 段一并看）
+    await B.page.goto(BASE + "/workspace/contracts/" + contract1Id, { waitUntil: "networkidle", timeout: 90000 });
+    await B.page.getByTestId("trust-entry-customer").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    await B.page.getByTestId("trust-entry-customer").click().catch(() => {});
+    await B.page.getByTestId("trust-profile-modal").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    await B.page.waitForFunction(() => (document.querySelector('[data-testid="trust-profile-modal"]')?.textContent ?? "").includes("信用分"), null, { timeout: 45000 }).catch(() => {});
+    const contractCardText = await B.page.getByTestId("trust-profile-modal").textContent().catch(() => "");
+    step(
+      "模块1 合同页互点需求方信任名片且零 PII",
+      contractCardText.includes("信用分") && !/@oto\.test|@sms\.local|1300000000\d/.test(contractCardText),
+      contractCardText.replace(/\s+/g, " ").slice(0, 120),
+    );
+    await B.page.getByTestId("trust-close").click().catch(() => {});
+    await B.page.waitForTimeout(600);
+
+    // 个人中心：无权益背包空壳、钱包卡真入口、预设头像 + 简介统一保存、信用明细区
+    await B.page.goto(BASE + "/profile", { waitUntil: "networkidle", timeout: 90000 });
+    await B.page.getByTestId("profile-save-all").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    const profileText1 = await text(B.page);
+    step("模块1 个人中心无权益背包空壳且有真钱包入口卡", !profileText1.includes("我的权益") && profileText1.includes("可提现余额"));
+    await B.page.getByTestId("avatar-preset-sky").click().catch(() => {});
+    const bioMarker = `模块1统一保存${Date.now()}`;
+    await B.page.locator('textarea[placeholder*="服务经验"]').evaluate((el, val) => {
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set;
+      if (setter) setter.call(el, val);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    }, bioMarker).catch(() => {});
+    await B.page.waitForTimeout(600);
+    await B.page.getByTestId("profile-save-all").click().catch(() => {});
+    const savedOk = await waitText(B.page, "资料已保存", 20000);
+    const creditShown = (await B.page.getByTestId("credit-events-list").count().catch(() => 0)) + (await B.page.getByTestId("credit-events-empty").count().catch(() => 0)) > 0;
+    step("模块1 个人中心简介+头像统一保存成功且信用明细区可见", savedOk && creditShown, `saved=${savedOk} credit=${creditShown}`);
+    await B.page.reload({ waitUntil: "networkidle" }).catch(() => {});
+    await B.page.getByTestId("profile-save-all").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    const bioAfter = await B.page.locator('textarea[placeholder*="服务经验"]').inputValue().catch(() => "");
+    const skyPressed = await B.page.evaluate(() => document.querySelector('[data-testid="avatar-preset-sky"]')?.getAttribute("aria-pressed")).catch(() => null);
+    step("模块1 统一保存后简介与头像选择真实落库", bioAfter.includes(bioMarker) && skyPressed === "true", `bio=${bioAfter.slice(0, 30)} sky=${skyPressed}`);
+
+    // 实名回跳：降级 B 验证态 → 大厅接单被拦 → 带 next 进实名 → 三步完成 → 精准回大厅
+    const { data: verifSnap } = await svc.from("profiles").select("verification_status, verification_id_number, face_verified_at, phone_verified_at, verification_real_name, verification_id_masked").eq("id", userBId).maybeSingle();
+    // 降级前置：手机步骤保持完成态（phone_verified_at 必填），仅清证件/人脸/终态
+    const bErrMark = errorsB.length;
+    await svc.from("profiles").update({ verification_status: "unverified", verification_id_number: null, face_verified_at: null, phone_verified_at: verifSnap?.phone_verified_at ?? new Date().toISOString() }).eq("id", userBId);
+    await B.page.goto(BASE + "/?view=provider", { waitUntil: "networkidle", timeout: 90000 });
+    await B.page.getByTestId("hall-demander-trust").first().waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    await B.page.getByRole("button", { name: /立即接单/ }).first().click().catch(() => {});
+    await B.page.getByRole("link", { name: /去完成实名认证/ }).first().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    const verifHref = await B.page.getByRole("link", { name: /去完成实名认证/ }).first().getAttribute("href").catch(() => "");
+    const nextCarried = decodeURIComponent(verifHref ?? "").includes("view=provider");
+    step("模块1 接单拦截实名链接携带 next 回跳参数", nextCarried, verifHref);
+    await B.page.getByRole("link", { name: /去完成实名认证/ }).first().click().catch(() => {});
+    await B.page.waitForTimeout(2500);
+    const onVerifPage = B.page.url().includes("/verification?next=");
+    step("模块1 跳转落到实名页且 URL 带 next", onVerifPage, B.page.url().slice(0, 120));
+    await B.page.getByLabel("真实姓名").fill("测试服务方").catch(() => {});
+    await B.page.getByLabel("身份证号").fill("11010519491231002X").catch(() => {});
+    await B.page.getByTestId("verify-id-submit").click().catch(() => {});
+    await B.page.waitForTimeout(3000);
+    await B.page.locator('input[aria-label="选择人脸照片文件"]').setInputFiles({ name: "face.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
+    await B.page.getByTestId("verify-face-submit").click().catch(() => {});
+    await B.page.getByTestId("verify-back-next").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    const backLabel = await B.page.getByTestId("verify-back-next").textContent().catch(() => "");
+    await B.page.getByTestId("verify-back-next").click().catch(() => {});
+    await B.page.waitForTimeout(3000);
+    const backOnHall = B.page.url().includes("view=provider");
+    step("模块1 实名通过后精准跳回原接单大厅", backOnHall && (backLabel ?? "").includes("返回继续"), `url=${B.page.url()} label=${backLabel}`);
+    // 门禁 403 为本段预期行为：回滚该段窗口内的控制台错误计数，避免污染页面错误断言
+    errorsB.length = bErrMark;
+    if (verifSnap) {
+      await svc.from("profiles").update({
+        verification_status: verifSnap.verification_status ?? null,
+        verification_id_number: verifSnap.verification_id_number ?? null,
+        face_verified_at: verifSnap.face_verified_at ?? null,
+        phone_verified_at: verifSnap.phone_verified_at ?? null,
+        verification_real_name: verifSnap.verification_real_name ?? null,
+        verification_id_masked: verifSnap.verification_id_masked ?? null,
+      }).eq("id", userBId).then(() => {}, () => {});
+    }
+  } catch (e) {
+    step("模块1 段执行异常", false, String(e?.stack ?? e).slice(0, 240));
+  }
+
   // 375px 合同页
   await B.page.setViewportSize({ width: 375, height: 812 });
   await B.page.goto(BASE + "/workspace/contracts/" + contract1Id, { waitUntil: "networkidle", timeout: 90000 }).catch(() => {});
@@ -575,6 +684,13 @@ try {
         skills_gate: profSnapshot.skills_gate ?? null,
         skills_audited_at: profSnapshot.skills_audited_at ?? null,
         verification_certificates: profSnapshot.verification_certificates ?? null,
+        avatar_preset: profSnapshot.avatar_preset ?? "mint",
+        verification_status: profSnapshot.verification_status ?? null,
+        verification_id_number: profSnapshot.verification_id_number ?? null,
+        face_verified_at: profSnapshot.face_verified_at ?? null,
+        phone_verified_at: profSnapshot.phone_verified_at ?? null,
+        verification_real_name: profSnapshot.verification_real_name ?? null,
+        verification_id_masked: profSnapshot.verification_id_masked ?? null,
       }).eq("id", userBId).then(() => {}, () => {});
       // 13A：钱包测试痕迹回滚（提现单/收款账号/争议审计 + 余额还原，重复跑不累积）
       await svc.from("withdrawal_requests").delete().eq("provider_id", userBId).then(() => {}, () => {});
