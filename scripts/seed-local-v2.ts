@@ -7,6 +7,10 @@
  *   - 服务者 provider.local@oto.test / LocalTest456!
  * 前提：本地 Supabase 已启动（npx supabase start），.env.local 指向本地实例。
  * 用法：npm run db:seed:local
+ *
+ * 数据隔离纪律（8A）：本脚本只写账号/类目/模板，从不写 demands 测试单；
+ * 调试单如需造数必须走临时脚本并在测后按 id 清理，标题含「调试/E2E/冒烟」者
+ * 会被服务方大厅查询过滤，不得污染真实用户列表。
  */
 import { readFileSync } from "node:fs";
 import { createClient } from "@supabase/supabase-js";
