@@ -9,6 +9,11 @@ import type {
   TalkDraft,
 } from "@/base/order/publish-draft";
 import { classifyBudget, type PriceSuggestion } from "@/base/pricing/suggest-price";
+import {
+  checkTextsCompliance,
+  COMPLIANCE_MESSAGE,
+  isPrivacySensitiveText,
+} from "@/base/safe/content-compliance";
 
 export interface FocusSignal {
   fieldLabel: string;
@@ -201,9 +206,18 @@ export default function ProtocolPreviewCard({
   const stagesValid = stages.length > 0 && stageSum === 100;
   const gathered = guidedFields.filter((g) => g.value);
   const facts = (photoFacts ?? []).filter(Boolean);
+  // 11 批隐私红线：上门按摩等身体隐私品类强制禁用完工对比照片（开关隐藏，改时间打卡/完成确认核销）。
+  const privacySensitive = isPrivacySensitiveText(`${draft.category} ${domainProfile?.scene ?? ""}`);
   const needPhoto =
-    needsComparisonPhoto ?? (facts.length > 0 || stages.some((s) => s.acceptance.includes("对比照片")));
+    !privacySensitive &&
+    (needsComparisonPhoto ?? (facts.length > 0 || stages.some((s) => s.acceptance.includes("对比照片"))));
   const staged = stagedEnabled ?? stages.length > 1;
+  // 11 批合规横幅：交付要求/违约条款/已确认值命中违规时当场拦截并禁用发布（服务端落库再验一层）。
+  const compliance = checkTextsCompliance([
+    ...(liveProtocolPreview?.responsibilities ?? []),
+    ...(liveProtocolPreview?.breachNotes ?? []),
+    ...gathered.map((g) => g.value),
+  ]);
 
   const setStage = (idx: number, patch: Partial<SuggestedStage>) =>
     onStagesChange(stages.map((s, i) => (i === idx ? { ...s, ...patch } : s)));
@@ -329,15 +343,16 @@ export default function ProtocolPreviewCard({
             {liveProtocolPreview && liveProtocolPreview.responsibilities.length > 0 && (
               <ul className="mt-1 space-y-1.5 text-sm leading-6 text-[var(--color-duo-wolf)]">
                 {liveProtocolPreview.responsibilities.map((r, i) => (
-                  <li key={i} className="flex items-center gap-1.5">
-                    <span aria-hidden className="text-[var(--color-duo-green-ink)]">✓</span>
+                  <li key={i} className="flex items-start gap-1.5">
+                    <span aria-hidden className="pt-2 text-[var(--color-duo-green-ink)]">✓</span>
                     {onPreviewChange ? (
                       <>
-                        <input
+                        <textarea
+                          rows={2}
                           aria-label={`交付要求${i + 1}`}
                           value={r}
                           onChange={(e) => editPreviewList("responsibilities", i, e.target.value)}
-                          className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-transparent bg-transparent px-2 py-1.5 text-base text-[var(--color-duo-eel)] focus:border-[var(--color-duo-blue)] focus:outline-none"
+                          className="min-h-[44px] min-w-0 flex-1 resize-y whitespace-normal break-words rounded-xl border border-transparent bg-transparent px-2 py-1.5 text-base leading-6 text-[var(--color-duo-eel)] focus:border-[var(--color-duo-blue)] focus:outline-none"
                         />
                         <button
                           type="button"
@@ -366,10 +381,17 @@ export default function ProtocolPreviewCard({
             )}
             {facts.length > 0 && (
               <p className="mt-2 rounded-2xl bg-[var(--color-duo-blue-mist)] px-3 py-2 text-xs leading-5 text-[var(--color-duo-blue-ink)]">
-                📷 已识别现场：{facts.join("；")}。验收时须提供完工现场对比照片。
+                📷 已识别现场：{facts.join("；")}
+                {privacySensitive
+                  ? "（隐私服务以时间打卡/完成确认核销，不拍对比照）。"
+                  : "。验收时须提供完工现场对比照片。"}
               </p>
             )}
-            {onToggleComparisonPhoto && (
+            {privacySensitive ? (
+              <p className="mt-2 rounded-2xl bg-[var(--color-duo-polar)] px-3 py-2.5 text-sm leading-6 text-[var(--color-duo-wolf)]" data-testid="privacy-no-photo">
+                完工凭证：时间打卡 / 完成确认核销（隐私服务不拍对比照片）
+              </p>
+            ) : onToggleComparisonPhoto && (
               <button
                 type="button"
                 role="switch"
@@ -615,15 +637,16 @@ export default function ProtocolPreviewCard({
             {liveProtocolPreview && liveProtocolPreview.breachNotes.length > 0 ? (
               <ul className="mt-1 space-y-1.5 text-sm leading-6 text-[var(--color-duo-wolf)]">
                 {liveProtocolPreview.breachNotes.map((b, i) => (
-                  <li key={i} className="flex items-center gap-1.5">
+                  <li key={i} className="flex items-start gap-1.5">
                     {onPreviewChange ? (
                       <>
-                        <span aria-hidden>•</span>
-                        <input
+                        <span aria-hidden className="pt-2">•</span>
+                        <textarea
+                          rows={2}
                           aria-label={`违约说明${i + 1}`}
                           value={b}
                           onChange={(e) => editPreviewList("breachNotes", i, e.target.value)}
-                          className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-transparent bg-transparent px-2 py-1.5 text-base text-[var(--color-duo-eel)] focus:border-[var(--color-duo-blue)] focus:outline-none"
+                          className="min-h-[44px] min-w-0 flex-1 resize-y whitespace-normal break-words rounded-xl border border-transparent bg-transparent px-2 py-1.5 text-base leading-6 text-[var(--color-duo-eel)] focus:border-[var(--color-duo-blue)] focus:outline-none"
                         />
                         <button
                           type="button"
@@ -729,10 +752,25 @@ export default function ProtocolPreviewCard({
             </p>
           )
         )}
+        {!compliance.ok && (
+          <p
+            className="mb-2 rounded-2xl bg-red-50 px-3 py-2.5 text-sm leading-6 text-red-700"
+            role="alert"
+            data-testid="compliance-warning"
+          >
+            {COMPLIANCE_MESSAGE}
+          </p>
+        )}
         <button
           onClick={onConfirm}
-          disabled={!ready || !stagesValid || publishing || budgetGap?.kind === "belowFloor"}
-          title={budgetGap?.kind === "belowFloor" ? `预算低于平台最低保障价 ¥${priceSuggestion?.floorYuan}` : undefined}
+          disabled={!ready || !stagesValid || publishing || budgetGap?.kind === "belowFloor" || !compliance.ok}
+          title={
+            !compliance.ok
+              ? COMPLIANCE_MESSAGE
+              : budgetGap?.kind === "belowFloor"
+                ? `预算低于平台最低保障价 ¥${priceSuggestion?.floorYuan}`
+                : undefined
+          }
           className="inline-flex min-h-[48px] w-full items-center justify-center rounded-full bg-[var(--color-duo-green)] px-5 py-2.5 text-sm font-bold text-neutral-900 shadow-sm transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-40"
         >
           {publishing ? "发布中…" : "确认协议草案并发布匹配 →"}

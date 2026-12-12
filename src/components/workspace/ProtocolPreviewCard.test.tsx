@@ -79,6 +79,57 @@ describe("ProtocolPreviewCard 80/20", () => {
     expect(c.querySelector('[data-testid="preview-full-text"]')).toBeNull();
   });
 
+  it("11 批隐私红线：上门按摩隐藏对比照片开关，改时间打卡核销", () => {
+    const c = mount(
+      <ProtocolPreviewCard
+        {...props}
+        draft={{ category: "上门按摩", time: "今晚8点", area: "小区", budgetYuan: 160, note: "" }}
+        domainProfile={{ scene: "上门按摩", focusTags: ["隐私合规"] }}
+        onToggleComparisonPhoto={vi.fn()}
+      />,
+    );
+    const t = c.textContent ?? "";
+    expect(t).toContain("隐私服务不拍对比照片");
+    const photoSwitch = [...c.querySelectorAll("button")].find((b) => b.textContent?.includes("完工对比照片"));
+    expect(photoSwitch).toBeUndefined();
+  });
+
+  it("11 批条款全文不截断：交付要求/违约说明渲染为多行文本域", () => {
+    const c = mount(
+      <ProtocolPreviewCard
+        {...props}
+        onPreviewChange={vi.fn()}
+        liveProtocolPreview={{
+          title: "草案",
+          responsibilities: ["一条很长的交付要求：完工后须将全屋玻璃擦拭干净并拖地两遍，垃圾袋装下楼"],
+          acceptanceRules: [],
+          breachNotes: ["一条很长的违约说明：迟到超过三十分钟按约定比例赔付并计入信用记录"],
+        }}
+      />,
+    );
+    const resp = c.querySelector('textarea[aria-label="交付要求1"]') as HTMLTextAreaElement | null;
+    const breach = c.querySelector('textarea[aria-label="违约说明1"]') as HTMLTextAreaElement | null;
+    expect(resp?.value).toContain("垃圾袋装下楼");
+    expect(breach?.value).toContain("计入信用记录");
+  });
+
+  it("11 批合规横幅：违规交付要求当场拦截并禁用发布", () => {
+    const c = mount(
+      <ProtocolPreviewCard
+        {...props}
+        liveProtocolPreview={{
+          title: "草案",
+          responsibilities: ["要求穿特殊丝袜服务"],
+          acceptanceRules: [],
+          breachNotes: [],
+        }}
+      />,
+    );
+    expect(c.querySelector('[data-testid="compliance-warning"]')?.textContent).toContain("平台合规");
+    const confirm = [...c.querySelectorAll("button")].find((b) => b.textContent?.includes("确认协议草案并发布匹配"))!;
+    expect((confirm as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it("缺项时确认按钮禁用并提示还差什么", () => {
     const c = mount(<ProtocolPreviewCard {...props} missingLabels={["预算"]} />);
     const confirm = [...c.querySelectorAll("button")].find((b) => b.textContent?.includes("确认协议草案并发布匹配"))!;

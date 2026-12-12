@@ -20,6 +20,7 @@ import { useVoiceConversation } from "@/adapters/ai/voice/useVoiceConversation";
 import { useGeminiLiveSession } from "@/lib/live/useGeminiLiveSession";
 import { downscalePhotoToDataUrl } from "@/lib/photo";
 import { buildRefundGroups } from "@/lib/contract/refund-display";
+import { checkTextsCompliance, COMPLIANCE_MESSAGE } from "@/base/safe/content-compliance";
 import type { NegotiatePatchDelta } from "@/base/live/tools";
 import LiveCallDock from "./LiveCallDock";
 import { ContractSkeleton } from "./Skeletons";
@@ -386,6 +387,11 @@ export default function ContractWorkspace() {
     const sum = negStages.reduce((s, x) => s + (Number(x.weightPct) || 0), 0);
     if (negStages.length > 0 && sum !== 100) {
       setNegErr(`分期权重合计是 ${sum}，须等于 100，请调整后再提交。`);
+      return Promise.resolve();
+    }
+    // 11 批合规红线：协商补充约定/理由/阶段验收命中违规前端先拦（服务端落库再验一层）。
+    if (!checkTextsCompliance([negNotes, negReason, ...negStages.flatMap((s) => [s.title, s.acceptance])]).ok) {
+      setNegErr(COMPLIANCE_MESSAGE);
       return Promise.resolve();
     }
     setNegErr("");

@@ -11,7 +11,13 @@ import {
   type SuggestedStage,
   type TalkDraft,
 } from "@/base/order/publish-draft";
-import { suggestPrice } from "@/base/pricing/suggest-price";
+import { suggestPrice, type PriceSuggestion } from "@/base/pricing/suggest-price";
+import {
+  checkContentCompliance,
+  checkTextsCompliance,
+  COMPLIANCE_MESSAGE,
+  isPrivacySensitiveText,
+} from "@/base/safe/content-compliance";
 import { buildDemandBodyFromDraft } from "@/lib/demand/draft-to-demand";
 import { readVoiceBroadcastPref } from "@/lib/voice-pref";
 import { stopSpeaking } from "@/lib/speak";
@@ -127,6 +133,8 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
   const publishingRef = useRef(false);
   const publishReqIdRef = useRef<string | null>(null);
   const prevStagesRef = useRef<SuggestedStage[]>([]);
+  // 11 批：职责基线（指南/LLM 样板条目，用 state 存以触发计价重算）——只有用户新增/改写的交付要求进附加计价。
+  const [respBaseline, setRespBaseline] = useState<string[] | null>(null);
   const chatInputRef = useRef<HTMLInputElement>(null);
 
   // 8A 会话暂存：切换视角/刷新不清空未发布对话与草案（mounted 后恢复，水合安全）。
@@ -316,6 +324,7 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
     setShowPublishedCard(false);
     publishReqIdRef.current = null;
     prevStagesRef.current = [];
+    setRespBaseline(null);
     setCameraSuggest(null);
     setLiveError(null);
     setLiveLastLine(null);
@@ -340,6 +349,11 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
       const text = rawText.trim();
       const pics = withPhotos ?? photos;
       if ((!text && pics.length === 0) || busyRef.current) return;
+      // 11 批合规红线（对话输入前端先拦）：命中违规不发请求、不生成草案，当场温和提示。
+      if (text && !checkContentCompliance(text).ok) {
+        appendMsg("assistant", COMPLIANCE_MESSAGE);
+        return;
+      }
       busyRef.current = true;
       setBusy(true);
       setPublishMsg(null);
@@ -364,7 +378,12 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
         });
         const j = (await res.json().catch(() => null)) as InterpretResult | null;
         if (!res.ok || !j?.draft) {
-          appendMsg("assistant", "刚才连接有点不稳，我没听清——请再说一遍或直接打字补充。");
+          // 11 批：服务端合规拦截（COMPLIANCE_BLOCKED）原样提示，不当作网络抖动吞掉。
+          const code = (j as unknown as { code?: string } | null)?.code;
+          appendMsg(
+            "assistant",
+            code === "COMPLIANCE_BLOCKED" ? COMPLIANCE_MESSAGE : "刚才连接有点不稳，我没听清——请再说一遍或直接打字补充。",
+          );
           return;
         }
         // 8A 手改优先：用户改过的字段不被本轮服务端结果覆盖。
@@ -381,6 +400,7 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
             });
         if (isSwitchResp) {
           manualDirtyRef.current.clear();
+          setRespBaseline(null);
           setLiveWidgets([]);
           setNeedsPhotoState(false);
           setCameraSuggest(null);
@@ -427,6 +447,11 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
   const answerGuided = useCallback(
     (field: GuidedField, text: string) => {
       const value = text.includes("：") ? text.slice(text.indexOf("：") + 1) : text;
+      // 11 批合规：自定义作答命中违规直接拦截（不乐观确认、草案不落脏值）。
+      if (!checkContentCompliance(value).ok) {
+        appendMsg("assistant", COMPLIANCE_MESSAGE);
+        return;
+      }
       manualDirtyRef.current.add(`guided:${field.key}`);
       manualDirtyRef.current.add("note");
       // 8A 同步双写 ref：setState 未提交前 send() 立即发请求时，refs 必须已是乐观最新值，
@@ -452,7 +477,7 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
       setDraft((prev) => ({ ...prev, note: [prev.note, text].filter(Boolean).join("；").slice(0, 300) }));
       void send(text);
     },
-    [send],
+    [appendMsg, send],
   );
 
   const voiceAnswerGuided = useCallback(
@@ -511,20 +536,68 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
         .map((x) => x.g),
     [displayGuided],
   );
+  // 11 批：其余待选收拢条（聚焦之外的未答项，如技师性别偏好）永远找得回，不凭空失踪。
+  const remainingGuided = useMemo(() => {
+    const focusKeys = new Set(focusGuided.map((g) => g.key));
+    return displayGuided.filter((g) => !g.value && !focusKeys.has(g.key));
+  }, [displayGuided, focusGuided]);
+  const [remainingOpen, setRemainingOpen] = useState(false);
   const [editingConfirmedKey, setEditingConfirmedKey] = useState<string | null>(null);
   const [editConfirmedText, setEditConfirmedText] = useState("");
   const [focusSignal, setFocusSignal] = useState<{ fieldLabel: string; n: number } | null>(null);
   const [allowProviderQuote, setAllowProviderQuote] = useState(false);
 
-  const priceSuggestion = useMemo(
-    () =>
-      suggestPrice({
-        category: draft.category,
-        guidedValues: Object.fromEntries(displayGuided.filter((g) => g.value).map((g) => [g.key, g.value])),
-        note: draft.note,
-      }),
-    [draft.category, draft.note, displayGuided],
+  // 11 批：合法附加交付要求（草案卡新增/改写的 responsibilities）实时进定价；指南样板条目不计价；防抖调服务端重估协同。
+  useEffect(() => {
+    const r = result?.liveProtocolPreview?.responsibilities;
+    // 微任务回调内 setState（与卡片定位信号同口径，避同步级联渲染）。
+    if (r) queueMicrotask(() => setRespBaseline((prev) => prev ?? [...r]));
+  }, [result]);
+  const pricingExtras = useMemo(() => {
+    const all = (result?.liveProtocolPreview?.responsibilities ?? []).filter(Boolean);
+    const base = respBaseline ?? [];
+    return all.filter((x) => !base.includes(x));
+  }, [result, respBaseline]);
+  const pricingCtx = useMemo(
+    () => ({
+      category: draft.category,
+      guidedValues: Object.fromEntries(displayGuided.filter((g) => g.value).map((g) => [g.key, g.value])),
+      note: draft.note,
+      extras: pricingExtras,
+    }),
+    [draft.category, draft.note, displayGuided, pricingExtras],
   );
+  const localPriceSuggestion = useMemo(() => suggestPrice(pricingCtx), [pricingCtx]);
+  const [serverPrice, setServerPrice] = useState<{ key: string; suggestion: PriceSuggestion } | null>(null);
+  const pricingCtxKey = JSON.stringify(pricingCtx);
+  useEffect(() => {
+    if (!pricingCtx.category) return;
+    // 违规上下文不发估价请求（本地纯引擎已排除违规条目计价，且避免无谓 400 噪声）。
+    if (
+      !checkTextsCompliance([
+        pricingCtx.note,
+        ...Object.values(pricingCtx.guidedValues),
+        ...(pricingCtx.extras ?? []),
+      ]).ok
+    ) {
+      return;
+    }
+    const t = setTimeout(() => {
+      void fetch("/api/pricing/estimate", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: pricingCtxKey,
+      })
+        .then(async (r) => {
+          if (!r.ok) return;
+          const j = (await r.json().catch(() => null)) as { suggestion?: PriceSuggestion } | null;
+          if (j?.suggestion) setServerPrice({ key: pricingCtxKey, suggestion: j.suggestion });
+        })
+        .catch(() => {});
+    }, 900);
+    return () => clearTimeout(t);
+  }, [pricingCtx, pricingCtxKey]);
+  const priceSuggestion = serverPrice && serverPrice.key === pricingCtxKey ? serverPrice.suggestion : localPriceSuggestion;
 
   // 8A 统一缺项清单：主字段 + 必填引导未答，点击定位补齐（发布门禁与清单同源）。
   const missingItems = useMemo(
@@ -571,6 +644,12 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
   }, []);
 
   const handleDraftChange = useCallback((patch: Partial<TalkDraft>) => {
+    // 11 批合规：右侧手改字段命中违规不应用，明确提示（与服务端落库拦截同口径）。
+    const patchTexts = Object.values(patch).filter((v): v is string => typeof v === "string");
+    if (!checkTextsCompliance(patchTexts).ok) {
+      setPublishMsg({ ok: false, message: COMPLIANCE_MESSAGE });
+      return;
+    }
     Object.keys(patch).forEach((k) => manualDirtyRef.current.add(k));
     // 同步双写 ref：手改后同 tick 点芯片发请求时，乐观合并读到的必须是最新草案（与 answerGuided 同口径）。
     draftRef.current = { ...draftRef.current, ...patch };
@@ -578,6 +657,10 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
   }, []);
 
   const handleGuidedChange = useCallback((key: string, value: string) => {
+    if (!checkContentCompliance(value).ok) {
+      setPublishMsg({ ok: false, message: COMPLIANCE_MESSAGE });
+      return;
+    }
     manualDirtyRef.current.add(`guided:${key}`);
     setResult((prev) =>
       prev ? { ...prev, guidedFields: (prev.guidedFields ?? []).map((g) => (g.key === key ? { ...g, value } : g)) } : prev,
@@ -608,10 +691,19 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
     setStages(s);
   }, []);
 
+  // 11 批隐私红线：按摩等身体隐私品类强制关对比照（口径与卡片、服务端 assemble 三处同源）。
+  const privacySensitiveCabin = isPrivacySensitiveText(
+    `${draft.category} ${result?.domainProfile?.scene ?? ""}`,
+  );
   const needPhotoDerived =
-    needsPhotoState || photoFacts.length > 0 || stages.some((s) => s.acceptance.includes("对比照片"));
+    !privacySensitiveCabin &&
+    (needsPhotoState || photoFacts.length > 0 || stages.some((s) => s.acceptance.includes("对比照片")));
 
   const toggleComparisonPhoto = useCallback((v: boolean) => {
+    if (privacySensitiveCabin) {
+      setNeedsPhotoState(false);
+      return;
+    }
     setNeedsPhotoState(v);
     manualDirtyRef.current.add("stages");
     const suffix = "完工须提供现场对比照片（与发单时现场图对照）";
@@ -635,7 +727,7 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
         },
       };
     });
-  }, []);
+  }, [privacySensitiveCabin]);
 
   // 10 批：Live 微件已并入统一引导展示（displayGuided 按步序聚焦），作答统一走 answerGuided（同步回写 liveWidgets）。
 
@@ -681,6 +773,19 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
   }, []);
 
   const handleConfirmPublish = useCallback(async () => {
+    // 11 批合规双保险：发布前再验交付要求/违约条款/已确认值，命中违规绝不发请求（服务端落库再验）。
+    {
+      const comp = checkTextsCompliance([
+        ...(result?.liveProtocolPreview?.responsibilities ?? []),
+        ...(result?.liveProtocolPreview?.breachNotes ?? []),
+        ...displayGuided.filter((g) => g.value).map((g) => g.value),
+        draft.note,
+      ]);
+      if (!comp.ok) {
+        setPublishMsg({ ok: false, message: COMPLIANCE_MESSAGE });
+        return;
+      }
+    }
     // 9 批防重同步锁：ref 同步置位（不依赖渲染时序），慢网双击零窗口。
     if (publishingRef.current) return;
     publishingRef.current = true;
@@ -704,6 +809,7 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
             guidedFields: displayGuided,
             suggestedStages: publishStages,
             photoFacts,
+            liveProtocolPreview: result?.liveProtocolPreview ?? null,
           },
           ammoId: knownAmmoIdFor?.(draft.category) ?? null,
           clientRequestId: publishReqIdRef.current,
@@ -728,6 +834,7 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
         setStagedState(null);
         setAllowProviderQuote(false);
         prevStagesRef.current = [];
+        setRespBaseline(null);
         setMessages([{ role: "assistant", text: "✅ 已成功发布！可去下方订单列表查看，或点此【发新需求】。" }]);
         setShowPublishedCard(true);
         try {
@@ -892,6 +999,42 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
                   </div>
                 ))}
               </div>
+            </div>
+          )}
+
+          {/* 11 批其余待选收拢条：聚焦之外的可选偏好（技师性别等）收成一条，点开直接选，绝不失踪 */}
+          {remainingGuided.length > 0 && (
+            <div className="pt-2" data-testid="guided-remaining">
+              <button
+                type="button"
+                aria-expanded={remainingOpen}
+                onClick={() => setRemainingOpen((v) => !v)}
+                className="inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-swan)] bg-white px-3.5 text-xs font-medium text-[var(--color-duo-blue-ink)] shadow-sm"
+              >
+                其余待选/可选偏好（{remainingGuided.length} 项）{remainingOpen ? " ▴" : " ▾"}
+              </button>
+              {remainingOpen && (
+                <div className="duo-rise mt-2 space-y-2">
+                  {remainingGuided.map((f) => (
+                    <div key={f.key} className="rounded-3xl border border-[var(--color-duo-swan)]/70 bg-white px-4 py-3 shadow-sm">
+                      <p className="text-sm font-medium text-[var(--color-duo-eel)]">{f.question}</p>
+                      <GuidedWidget
+                        field={f}
+                        disabled={busy}
+                        onAnswer={(t) => answerGuided(f, t)}
+                        onVoiceAnswer={voiceAnswerGuided}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => skipGuided(f)}
+                        className="mt-1 inline-flex min-h-[44px] items-center rounded-full px-3 text-xs text-[var(--color-duo-hare)] underline hover:text-[var(--color-duo-blue-ink)]"
+                      >
+                        跳过此项（不需要）
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </div>
