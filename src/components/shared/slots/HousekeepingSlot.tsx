@@ -3,7 +3,7 @@
 import Image from "next/image";
 import { useState } from "react";
 import type { INormalizedCustomIntent } from "@/types/ammo-schema";
-import ProofCamera, { type IProofCaptureResult } from "@/components/oto-ui/controls/ProofCamera";
+import ProofCamera, { type IProofCaptureResult } from "@/components/shared/ProofCamera";
 import DuoButton from "@/components/ui/DuoButton";
 import DuoCardShell from "@/components/ui/DuoCardShell";
 import DuoPill, { type DuoPillTone } from "@/components/ui/DuoPill";

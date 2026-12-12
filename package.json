@@ -27,18 +27,6 @@
     "test:watch": "vitest",
     "test:units": "vitest run",
     "test:oto:units": "node scripts/run-oto-units.mjs",
-    "test:e2e": "node scripts/e2e-match.mjs",
-    "test:e2e:app": "node scripts/e2e-app.mjs",
-    "test:e2e:wave": "node scripts/e2e-wave.mjs",
-    "test:e2e:openmatch": "node scripts/e2e-openmatch.mjs",
-    "test:e2e:review": "node scripts/e2e-review.mjs",
-    "test:e2e:push": "node scripts/e2e-push.mjs",
-    "test:e2e:fulfil": "node scripts/e2e-fulfil.mjs",
-    "test:e2e:governance": "node scripts/e2e-governance.mjs",
-    "test:e2e:trust": "node scripts/e2e-trust.mjs",
-    "test:e2e:trustopen": "node scripts/e2e-trust-open.mjs",
-    "test:e2e:acceptance": "node scripts/e2e-acceptance.mjs",
-    "test:e2e:offline": "node scripts/e2e-offline.mjs",
     "test:verify": "node scripts/verify-prod.mjs",
     "restart:prod": "node scripts/restart-prod.mjs",
     "export:glb": "node scripts/export-sofa-glb.mjs",
@@ -46,8 +34,7 @@
     "db:migrate": "supabase db push",
     "db:types": "supabase gen types typescript --local > src/types/database.types.ts",
     "db:seed": "tsx scripts/seed-local.ts",
-    "db:seed:local": "tsx scripts/seed-local-v2.ts",
-    "test:e2e:sos-hardware": "node scripts/e2e-sos-hardware.mjs"
+    "db:seed:local": "tsx scripts/seed-local-v2.ts"
   },
   "dependencies": {
     "@ai-sdk/google": "^4.0.9",

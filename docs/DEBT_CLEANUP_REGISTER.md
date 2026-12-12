@@ -405,6 +405,20 @@
 - [x] A25 `api/protocols/[id]`
 - [x] A26 `api/admin/disputes`（无 `/list` 版）
 
+---
+
+## 2026-12-13 Batch 12 刷新（元审视整改后剩余债）
+
+已收官：旧宇宙（/demo、waves、/dp、oto-ui 残部、orderSlice/useWaveStore 系）删除退休；现役零件抽离 src/components/shared/；16 套旧 E2E 删除、cabin/journey 扶正 CI 主线；合规三级体系 + compliance 双表（RLS 已启用）；wild-tables 补 RLS 检查、存量 6 表补锁（RLS_DEBT=0）；verifier 插件/.cursorrules 清除；僵尸脚本归档 scripts/archive/；过期文档归档 docs/archive/。
+
+剩余债务（按优先级）：
+
+1. **84 份历史迁移合并基线**：当前增量文件保留在 supabase/migrations/（含 12 批新增 20261213 两份）。合并唯一干净起点须绑定发版/云端同步窗口（pg_dump 基线 + 云端一次性大脚本对齐 + 本地重建经老板批准），本批不执行。
+2. **zod → v4**：全仓仅 3 文件在用（lib/validations/api-schemas、lib/ai/tools、base/ai/schema/directive-schema），升级面小，卫生批顺手升。
+3. **vitest → v4**：配置简单（globals + 按文件 jsdom 注解），全量跑绿为准，卫生批执行。
+4. **第 13 批前端入口**：服务方钱包提现页（后端 finance/withdraw + 管理员审核已齐）、合同内文字 IM（/api/chat 已齐）、用户侧争议详情/反证页（disputes API 已齐）——均为「后端齐、缺正式前端」。
+5. **云端 DDL 同步**：20261210–20261213 系列迁移仅本地执行，云端须在 Supabase SQL Editor 按文件名顺序手工补齐（含 compliance 双表与 6 表 RLS）。
+
 ## Batch 2：级联成对出清（触发：Batch 1 后）
 - [x] L1 成对：A2 `api/ai/inspect-quality` + `lib/vision-inspector.ts`
 - [x] L2 成对：A3 `api/ai/negotiate` + `lib/ai-negotiator.ts`

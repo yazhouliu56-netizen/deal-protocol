@@ -10,7 +10,7 @@ import { Input } from '@/components/ui/input';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card';
 import { motion } from 'framer-motion';
 import DuoPill from '@/components/ui/DuoPill';
-import DuoEmpty from '@/components/oto-ui/DuoEmpty';
+import DuoEmpty from '@/components/shared/DuoEmpty';
 import { buildVerificationItems, isVerificationApproved } from '@/components/profile/verification-items';
 import { EscrowStats } from '@/components/profile/escrow-stats';
 import { InventoryGrid } from '@/components/profile/inventory-grid';

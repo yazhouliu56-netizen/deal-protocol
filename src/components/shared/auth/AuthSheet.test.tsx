@@ -27,7 +27,7 @@ import AuthSheet, {
   maskPhoneDisplay,
   openAuthSheet,
   readAuthAccount,
-} from "@/components/oto-ui/auth/AuthSheet";
+} from "@/components/shared/auth/AuthSheet";
 
 const SESSION_DEMANDER = {
   user: {

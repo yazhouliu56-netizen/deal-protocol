@@ -2,7 +2,7 @@ name: CI & Smoke Test
 
 on:
   push:
-    branches: [ master ]
+    branches: [ master, 'feat/**' ]
     tags: [ 'v*' ]
   pull_request:
     branches: [ master ]

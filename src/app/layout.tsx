@@ -3,7 +3,7 @@ import localFont from "next/font/local";
 import SessionProvider from "@/components/SessionProvider";
 import Script from "next/script";
 import { UXProvider } from "@/components/providers/UXProvider";
-import ToastHost from "@/components/oto-ui/ToastHost";
+import ToastHost from "@/components/shared/ToastHost";
 import "./globals.css";
 import { getSiteUrl } from "@/lib/site-url";
 

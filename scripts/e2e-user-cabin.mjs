@@ -248,19 +248,19 @@ try {
   await page.waitForTimeout(900);
   step("12批 改回合规后软提醒消失", (await page.locator("[data-testid='compliance-notice']").count().catch(() => 0)) === 0);
 
-  // 公开商业场景着装放行 + 估价接口三级（页面内 fetch，鉴权同源）+ 审计入库断言
-  const estChecks = await page.evaluate(async () => {
+  // 公开商业场景着装放行 + 估价接口三级（APIRequestContext 直打，共享登录 Cookie 且不产生页面控制台噪声）+ 审计入库断言
+  const estChecks = await (async () => {
     const post = async (body) => {
-      const r = await fetch("/api/pricing/estimate", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      const r = await page.request.post(`${BASE}/api/pricing/estimate`, { data: body });
       const j = await r.json().catch(() => null);
-      return { status: r.status, j };
+      return { status: r.status(), j };
     };
     const pub = await post({ category: "摄影活动", extras: ["cosplay服装造型"], guidedValues: {} });
     const priv = await post({ category: "上门按摩", extras: ["要求穿特殊丝袜服务"], guidedValues: {} });
     const base = await post({ category: "上门按摩", extras: [], guidedValues: {} });
     const hard = await post({ category: "上门按摩", extras: ["提供性服务"], guidedValues: {} });
-    return { pub: pub.status, priv: priv.status, hard: hard.status, privRec: priv.j?.suggestion?.recommendedYuan ?? null, baseRec: base.j?.suggestion?.recommendedYuan ?? null };
-  }).catch(() => null);
+    return { pub: pub.status, priv: priv.status, hard: hard.status, hardBody: JSON.stringify(hard.j).slice(0, 160), privRec: priv.j?.suggestion?.recommendedYuan ?? null, baseRec: base.j?.suggestion?.recommendedYuan ?? null };
+  })().catch(() => null);
   step("12批 公开场景估价放行/私密偏好放行不加价/违法400", !!estChecks && estChecks.pub === 200 && estChecks.priv === 200 && estChecks.hard === 400 && estChecks.privRec === estChecks.baseRec, JSON.stringify(estChecks));
   if (svc) {
     await sleep(1200);

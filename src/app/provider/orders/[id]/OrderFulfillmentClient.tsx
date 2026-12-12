@@ -11,7 +11,7 @@ import GuardStrip from "@/components/guard/GuardStrip"
 import { uploadPhotoWithRetry } from "@/lib/upload"
 import type { GeoPoint, MapDot } from "@/base/geo/mapConfig"
 
-const MapWithNoSSR = dynamic(() => import("@/components/waves/MapView"), {
+const MapWithNoSSR = dynamic(() => import("@/components/shared/MapView"), {
   ssr: false,
   loading: () => <Skeleton className="h-64 w-full" />,
 })

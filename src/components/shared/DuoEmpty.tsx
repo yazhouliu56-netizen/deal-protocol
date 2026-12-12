@@ -1,6 +1,6 @@
 "use client";
 import DuoButton from "@/components/ui/DuoButton";
-import { CapybaraBadge, SleepyBeast } from "@/components/oto-ui/MascotStates";
+import { CapybaraBadge, SleepyBeast } from "@/components/shared/MascotStates";
 
 /**
  * 空态统一壳（P7 收敛：7 处手写空态同构 → 单组件）。

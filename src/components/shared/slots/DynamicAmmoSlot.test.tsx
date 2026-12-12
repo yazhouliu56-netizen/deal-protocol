@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import DynamicAmmoSlot, {
   describeBizParamRows,
   paramIconOf,
-} from "@/components/waves/slots/DynamicAmmoSlot";
+} from "@/components/shared/slots/DynamicAmmoSlot";
 import { DEFAULT_FUZE_POLICY } from "@/types/fuze-policy";
 import type { IAmmoDefinition } from "@/types/ammo-schema";
 

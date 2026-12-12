@@ -2,7 +2,7 @@
 
 import { useEffect } from "react";
 import { useSearchParams } from "next/navigation";
-import { openAuthSheet } from "@/components/oto-ui/auth/AuthSheet";
+import { openAuthSheet } from "@/components/shared/auth/AuthSheet";
 
 /** 4A 自旧 (oto)/page.tsx 抽离：/?auth=open|login 自动唤起登录抽屉（首页与 /demo 共用同一规则）。 */
 export function shouldAutoOpenAuth(param: string | null): boolean {

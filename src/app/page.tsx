@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import WorkspaceShell from "@/components/workspace/WorkspaceNav";
 import WorkspaceHome from "@/components/workspace/WorkspaceHome";
-import { AuthUrlGate } from "@/components/oto-ui/auth/AuthUrlGate";
+import { AuthUrlGate } from "@/components/shared/auth/AuthUrlGate";
 
 /**
  * 正式首页 `/`（4A 接管）：浅色双身份真实工作台，即原 /workspace 主体。

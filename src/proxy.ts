@@ -45,9 +45,6 @@ function isProtectedRoute(pathname: string): boolean {
     pathname === "/f20" ||
     pathname === "/lab" ||
     pathname === "/landing" ||
-    pathname === "/dp/login" ||
-    pathname === "/demo" ||
-    pathname.startsWith("/demo/") ||
     pathname === "/offline" ||
     pathname.startsWith("/m20/") ||
     pathname.startsWith("/f20/") ||

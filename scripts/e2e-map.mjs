@@ -3,19 +3,13 @@
  * 规则 = 路径子串命中，粗但全；误命中可接受（多跑一条 e2e），漏命中由
  * smoke 退化 + 每周 CI 全量兜底。校准记录见本文件底部 CHANGELOG。
  */
-export const SMOKE = ["e2e-app.mjs", "e2e-match.mjs"];
+export const SMOKE = ["e2e-milestone.mjs"];
 
 /** 生产态硬要求：dev-server 复用态下命中此集合必须先接管为自有 prod 实例。 */
-export const NEEDS_PROD = new Set(["e2e-offline.mjs"]);
+export const NEEDS_PROD = new Set([]);
 
-/** verify-prod 全量子集之外、可独立运行的手动专线。 */
-export const MANUAL_ONLY = new Set([
-  "e2e-four-ammos.mjs",
-  "e2e-sos-hardware.mjs",
-  "e2e-roam-multidevice.mjs",
-  "e2e-user-cabin.mjs",
-  "e2e-user-journey.mjs",
-]);
+/** verify-prod 全量子集之外、可独立运行的手动专线（12 批旧宇宙套件删除后暂空）。 */
+export const MANUAL_ONLY = new Set([]);
 
 /**
  * §6 特区：增长隔离区（宪法 DESIGN_CONSTITUTION.md §6.1）。
@@ -27,24 +21,15 @@ export function isGrowthZone(p) {
   return typeof p === "string" && p.startsWith(GROWTH_ZONE);
 }
 
-/** verify-prod suite 顺序（执行顺序即此序，保证与全量一致的可比性）。 */
+/**
+ * verify-prod suite 顺序（执行顺序即此序，保证与全量一致的可比性）。
+ * 12 批旧宇宙退休：16 套驱动已删 PublishSheet/demo 的套件删除；
+ * e2e-user-cabin / e2e-user-journey 由 MANUAL_ONLY 扶正为主线必跑。
+ */
 export const SUITE_ORDER = [
-  "e2e-app.mjs",
-  "e2e-acceptance.mjs",
-  "e2e-match.mjs",
-  "e2e-openmatch.mjs",
-  "e2e-push.mjs",
-  "e2e-wave.mjs",
-  "e2e-trust.mjs",
-  "e2e-trust-open.mjs",
-  "e2e-review.mjs",
-  "e2e-fulfil.mjs",
-  "e2e-governance.mjs",
-  "e2e-offline.mjs",
-  "e2e-dual-role-human.mjs",
-  "e2e-dyn-slot.mjs",
-  "e2e-ux-budget.mjs",
   "e2e-milestone.mjs",
+  "e2e-user-cabin.mjs",
+  "e2e-user-journey.mjs",
 ];
 
 /** 全部已知脚本名（含手动专线），--only 合法性校验用。 */
@@ -52,27 +37,9 @@ export const KNOWN = new Set([...SUITE_ORDER, ...MANUAL_ONLY]);
 
 /** 命中规则：keys 任一为路径子串即命中（大小写敏感，v1 从简）。 */
 export const RULES = [
-  { e2e: "e2e-acceptance.mjs", keys: ["Publish", "ChatPage", "Draft", "Cabin", "PillBar", "registry", "factory"] },
-  { e2e: "e2e-app.mjs", keys: ["src/app/page.tsx", "FloatingDock", "src/app/layout", "globals.css", "A2HS"] },
-  { e2e: "e2e-match.mjs", keys: ["match", "Match", "broadcast", "Broadcast"] },
-  { e2e: "e2e-openmatch.mjs", keys: ["penmatch", "OpenMatch", "openmatch"] },
-  { e2e: "e2e-push.mjs", keys: ["push", "Push", "web-push", "vapid", "Vapid"] },
-  { e2e: "e2e-wave.mjs", keys: ["Wave", "wave", "bidding", "Bidding"] },
-  { e2e: "e2e-trust.mjs", keys: ["trust", "Trust", "credit", "Credit", "reputation", "Reputation", "violation"] },
-  { e2e: "e2e-trust-open.mjs", keys: ["trust-open", "TrustOpen"] },
-  { e2e: "e2e-review.mjs", keys: ["review", "Review"] },
-  { e2e: "e2e-fulfil.mjs", keys: ["fulfil", "Fulfil", "arbitrat", "Arbitrat", "settlement", "Settlement", "escrow", "Escrow", "Fulfillment", "fulfillment"] },
-  { e2e: "e2e-governance.mjs", keys: ["govern", "Govern", "moderation", "Moderation", "admission", "Admission", "sentinel", "Sentinel", "crisis", "Crisis"] },
-  { e2e: "e2e-offline.mjs", keys: ["offline", "Offline", "OnlineStatus", "serwist", "Serwist", "service-worker", "ServiceWorker", "sw.ts"] },
-  { e2e: "e2e-dual-role-human.mjs", keys: ["dual-role", "p2p", "P2P"] },
-  { e2e: "e2e-dyn-slot.mjs", keys: ["DynamicAmmoSlot", "CockpitAmmoSlot", "dyn-slot"] },
-  { e2e: "e2e-ux-budget.mjs", keys: ["ux-budget", "UxBudget", "FloatingSosButton", "MorePublishWays", "duo-motion", "goHomeTab"] },
-  { e2e: "e2e-milestone.mjs", keys: ["milestone", "Milestone", "milestones", "MilestoneLadder", "milestone_schedules"] },
-  { e2e: "e2e-user-cabin.mjs", keys: ["AiDemandCabin", "GuidedWidget", "ProtocolPreviewCard", "e2e-user-cabin", "apply-patch", "useGeminiLiveSession"] },
-  { e2e: "e2e-user-journey.mjs", keys: ["ProviderView", "ContractWorkspace", "e2e-user-journey", "status-labels", "SkillsPanel", "StagedVerification", "LiveCallDock", "dom-guard", "release-single", "refund-display"] },
-  { e2e: "e2e-four-ammos.mjs", keys: ["four-ammos", "four_ammos"] },
-  { e2e: "e2e-sos-hardware.mjs", keys: ["sos-hardware", "SosHardware"] },
-  { e2e: "e2e-roam-multidevice.mjs", keys: ["roam", "Roam", "multidevice"] },
+  { e2e: "e2e-milestone.mjs", keys: ["milestone", "Milestone", "milestones", "MilestoneLadder", "milestone_schedules", "release-single", "stages/planner", "pricing/estimate"] },
+  { e2e: "e2e-user-cabin.mjs", keys: ["AiDemandCabin", "GuidedWidget", "ProtocolPreviewCard", "e2e-user-cabin", "apply-patch", "useGeminiLiveSession", "content-compliance", "suggest-price", "live/token", "publish-interpret", "publish-draft"] },
+  { e2e: "e2e-user-journey.mjs", keys: ["ProviderView", "ContractWorkspace", "e2e-user-journey", "status-labels", "SkillsPanel", "StagedVerification", "LiveCallDock", "dom-guard", "refund-display", "demands/hall", "negotiate", "contracts/[id]/review"] },
 ];
 
 export function matchE2E(files) {
@@ -88,6 +55,7 @@ export function matchE2E(files) {
 }
 
 /* CHANGELOG
+ * 2026-12-13 v3（12 批旧宇宙退休）：16 套旧套件删除；cabin/journey 扶正主线；SMOKE=milestone。
  * 2026-09-04 v2（§6 特区适配）：新增 GROWTH_ZONE + isGrowthZone；matchE2E 跳过
  * 特区文件（零命中，禁 smoke 退化由 verify-scoped --files 全 growth 短路承接）。
  * 2026-09-04 v1：初版。needsProd=true 仅 e2e-offline（SW 接管硬等待，磁盘实证）。

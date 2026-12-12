@@ -1,30 +1,36 @@
 # 项目状态档案 — deal-protocol（单一真相源 · 快照卡）
 
+<!-- STATUS-AUTO:BEGIN -->
+> 自动刷新头（sync-status-header.mjs 生成，勿手改）：日期 2026-12-12 ｜ HEAD `5b9dfa1`（test(e2e): massage long-duration pricing, slot dedupe, gender-pref retention, legal/violation extras and privacy scenes (11)）｜ 分支 feat/core-realignment ｜ 声明用例 vitest 865 条（145 文件）+ node:test 1463 条（157 文件）
+<!-- STATUS-AUTO:END -->
+
 > 管辖范围：`deal-protocol/` 单体仓库。技术债唯一事实源 → [`docs/DEBT_CLEANUP_REGISTER.md`](DEBT_CLEANUP_REGISTER.md)。
 > 本文件仅保留当前快照（<8KB）。历史流水已归档 → [`docs/archive/PROJECT_STATUS_2026_ARCHIVE.md`](archive/PROJECT_STATUS_2026_ARCHIVE.md)。
 > 纪律：日常 commit 零触碰本文件；`LAST_SYNC` 仅发版 / Tag / 阶段收官时刷新（AGENTS.md project-status-sync）。
 
 ## Current Phase
 
-分阶段放款 C 全功能收官（2026-09-26：B 诚实降级 → M1 行级提交/放款 API → M2 座舱接线＋Type1 互斥 → M3 逐期费用分摊 → M4 兜底扫描＋争议冻结＋e2e 槽位 → M5 主观三勾＋质管罚没 → M6 版本化双边改期 → M7 全量 verify-prod 16/16）。
-Microkernel 3.1 增长特区量产闭环收官（2026-09-05：P0 真题库 → P1 编译器纯核 → P2 旁路量产链+/lab → P3 双盘单页）。
-UI 视觉单轨制收官（2026-09-06：Batch 1~3 + glow 死定义补刀，全仓 Feather/Duo 3D 单一设计系统，glass/btn-primary/4 预设/主题切换全出清）。【2026-12-10 4A 裁决更新：正式门面收敛浅色工作台、3D 宇宙隔离 /demo，见 DESIGN_CONSTITUTION 修订记录；LAST_SYNC 待发版刷新】
-下一步：m20/f20 投流转化 + P8 商业化线上化（landing 漏斗已进库，线上需设 NEXT_PUBLIC_METRICS_BACKEND=api）；云端收编迁移（SQL Editor 手工应用，CI token 401，直至接管前保持手动）。
+**第 12 批收官（2026-12-13）：元审视整改 + 旧宇宙退休 + 三级合规。** `/demo`/`waves`/`oto-ui`（残部）/`/dp` 彻底删除，现役零件（MapView/槽位/ProofCamera/ToastHost/AuthUrlGate/DuoEmpty 等）抽离至 `src/components/shared/`；16 套旧宇宙 E2E 删除，cabin/journey 扶正 CI 主线（`e2e-map` SUITE_ORDER = milestone + cabin + journey），`feat/**` 纳入 CI 触发；内容合规重塑三级体系（违法硬拦/场景偏好分级/地区可配置档案 + 审计日志表同批建表并启用 RLS）；wild-tables 新增 RLS 门禁且存量 6 表补锁、零存量债；verifier 插件与 `.cursorrules` 清除；根目录与 docs/ 过期报告归档 `docs/archive/`；README/宪法/债务台账同步刷新。
+
+此前主线（批 3–11，2026-12）：3A 底座（双身份/技能预审/LLM 网关/模板落库）→ 3B 交易闭环 → 3C 工作台 UI 与登录统一 → 4A/4B 首页收敛大一统（浅色工作台唯一门面、单 Tailwind/单字体、Duo Token 收编、水合铁律）→ 5A/5B interpret 升维与对话舱首页 → 6 批契约人话化 → 7A/7B Gemini Live 实时语音引擎 → 8A 系统根治 + 8B/8C 验收网与切换根治 → 9 批纠偏（防重三件套、引导保留、复杂度门禁）→ 10 批五步引导与条件定价 → 11 批槽位去重/全因子定价/合规 v1。
+
+下一步（债务台账为准）：84 份历史迁移合并基线（发版/云端同步窗口执行）；zod→v4、vitest→v4 卫生升级；第 13 批补前端入口——服务方钱包提现页、合同内文字 IM、用户侧争议详情/反证页。
 
 ## Test Baseline
 
-**1984/1984 全绿 · 0 skipped**（`npm test` = vitest 763 + node:test 1221；2026-09-07 实证，含 THROTTLED 双考卷）。
-Lint 0/0 · tsc 0 · build 101 路由 · verify-scoped 6/6 · first-principle ALL PASS（verify-prod/four-ammos/roam 沿用 09-05 基线，本轮未重跑）。
+以当次门禁输出为准（自动头声明计数见文首 STATUS-AUTO 块）。最近实跑（12 批收官）：`npm run check` PASS、`npm run build` PASS、`npm run test:e2e:user` 双套全绿（cabin 52 + journey 34）、first-principle 与 convergence 门禁绿、清理 `left=0`（细数见收官汇报，不在此手抄以免腐烂）。
 
 ## Architecture Baseline
 
-单体微内核：`src/base/` 纯核（ESLint 八项物理门禁） + `src/ammo/` 8D 弹药表 + `src/adapters/` 六边形外联。
-Next.js 16.2.12 App Router · React 19 · TS strict · build 101 路由。
+单体：`src/base/` 纯核（ESLint 物理门禁） + `src/ammo/` 弹药表 + `src/adapters/` 六边形外联 + `src/app/api/` 账本主链（demands/protocols/contracts/milestone_schedules）+ `src/components/workspace/` 现役工作台 + `src/components/shared/` 共享零件。
+Next.js 16 App Router · React 19 · TS strict。AI 四层运行时（会话理解/实时语音/规则纯核/交易托管）见 DESIGN_CONSTITUTION §7。
 
 ## LAST_SYNC
 
 > **纪律（Step1 ③a）**：日常 commit 零触碰本文件；`LAST_SYNC` 仅发版 / Tag / 阶段收官时刷新。独立 `docs: sync` 提交已被 `scripts/hooks/commit-msg` 门禁拦截。
 
+> 日期：2026-12-13 ｜ HEAD：见文首自动头 ｜ 摘要：Batch 12 元审视整改收官——旧宇宙（/demo、waves、/dp、oto-ui 残部、orderSlice/useWaveStore 系）彻底退休删除，现役零件抽离 src/components/shared/；16 套旧 E2E 删除、cabin/journey 扶正 CI 主线、feat/** 纳入 CI 触发、第一性原理入本地 check；内容合规重塑三级体系（违法硬拦/场景偏好分级/地区可配置 compliance_profiles + compliance_audit_logs 双表建表启用 RLS 并本地执行）；wild-tables 新增 RLS 检查且存量 6 表补锁零存量债；verifier 插件/.cursorrules/open-mem 块清除；根目录与 docs/ 过期报告归档 docs/archive/；README、宪法 §7/§8、债务台账、STATUS 自动头脚本同步刷新。门禁以收官汇报实测为准（check/build/e2e/双门禁全绿、left=0、种子已恢复）。
+>
 > 日期：2026-09-26 ｜ HEAD：C 全功能收官 ｜ 摘要：B 梯子诚实降级（本地翻转＋虚假文案下线）＋M1 行级提交/放款 API（幂等＋崩溃重放不双付）＋M2 座舱接线（读行＋乐观＋真二次确认）＋Type1 双入口互斥（skippedMilestone）＋M3 逐期费用分摊（佣金/通道＋P3 守恒硬锁）＋M4 兜底扫描（auto_confirm/终局收敛）＋争议冻结（OPEN/PENDING_REVIEW 409）＋e2e-milestone 真链路（seed→交验→放款→对账→幂等→越权）＋M5 主观三勾（未释勾 QUALITY_FORFEIT，非退客户已裁决）＋M6 版本化双边改期（自批禁止＋重切）＋云端缺列收编（contracts 5 列＋status 五态 CHECK＋amendments 表，SQL Editor 手工应用）；基线 **2369/2369**（vitest 984＋node:test 1385，0 fail）｜ 门禁 tsc 0 + 全量 lint 0 + build exit 0 + verify-prod 16/16（含 milestone）+ convergence 0。
 >
 > 日期：2026-09-18 ｜ HEAD：v5.0.0（结算重构收官）｜ 摘要：P0 费率配置中心（佣金 0＋通道／发布／取消基准／护栏／份额表／sunset）＋P1 跨模型互斥锁＋P2 demands 放款路退役（净删 527 行）＋P3 Type1 五项方程（佣金先切＋份额可配）＋P4 双钟表（base 即释＋15% 批量 N=10/T=7d，评价随批量解密）＋P5a 定制模型（事实固定／情绪百分比）＋P5b 发布费应收实收＋P6 取消补偿（ETA 快照＋3 分钟冷静＋未到×1／已到×2）＋P7 阶段模板 LLM（护栏＋实测）＋P8 通道费落地（3 通道记账＋提现从到账扣）＋P9 免费口径统一（仲裁／组队／BI 归零＋冻结门禁）＋P10 广播挂载快照（e2e-trust flake 根治）；门禁每 Phase T2 FULL PASS＋verify-prod 15/15。

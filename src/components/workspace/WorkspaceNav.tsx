@@ -350,7 +350,6 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
       <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-2 px-4 py-2">
         <Link href="/" className={quickBtn}>工作台大厅</Link>
         <Link href="/workspace/skills" className={quickBtn}>我的技能档案（AI 预审）</Link>
-        <Link href="/demo" className={quickBtn}>3D 演示区</Link>
         <button onClick={() => void logout()} className={`${quickBtn} ml-auto`}>退出登录</button>
       </div>
       <main className="mx-auto max-w-6xl px-4 py-6">{children}</main>

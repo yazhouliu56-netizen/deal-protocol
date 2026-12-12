@@ -9,7 +9,7 @@ import type {
 } from "@/types/ammo-schema";
 import type { IFuzePolicy } from "@/types/fuze-policy";
 import type { ScenarioTheme } from "@/types/ui-viewport";
-import ProofCamera, { type IProofCaptureResult } from "@/components/oto-ui/controls/ProofCamera";
+import ProofCamera, { type IProofCaptureResult } from "@/components/shared/ProofCamera";
 import DuoButton from "@/components/ui/DuoButton";
 import DuoPill, { type DuoPillTone } from "@/components/ui/DuoPill";
 

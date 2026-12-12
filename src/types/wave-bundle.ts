@@ -1,8 +1,9 @@
 /**
  * 共享广播空间契约（P2P transport blob）。
  *
- * 上收自 `store/useWaveStore` —— 底座 transport（adapters/p2p）只认此
- * 契约，不依赖 UI 状态层。所有字段类型均来自 base 域，本文件仅做聚合声明。
+ * 底座 transport（adapters/p2p）只认此契约，不依赖 UI 状态层。所有字段类型
+ * 均来自 base 域，本文件仅做聚合声明。原 UI 状态层（useWaveStore）已于
+ * 12 批旧宇宙退休中删除，本契约作为 transport 与 base 域之间的类型边界保留。
  * 宪法收敛：条文 #3（单向依赖：UI / Ammo → base → types）。
  */
 import type { ResponderCapability } from "@/base/dispatch/broadcast";

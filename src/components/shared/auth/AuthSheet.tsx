@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import DarkSheetShell from "@/components/ui/DarkSheetShell";
 import { useDragToDismiss } from "@/adapters/ui/useDragToDismiss";
-import { lockEdgeGesture } from "@/components/oto-ui/edgeGestureLock";
+import { lockEdgeGesture } from "@/components/shared/edgeGestureLock";
 import { toast } from "@/base/platform/toast";
 import { getBrowserSupabase } from "@/lib/supabase-browser";
 import { resolveAuthNext } from "@/lib/auth-next";

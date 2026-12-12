@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import DynamicAmmoSlot from "@/components/waves/slots/DynamicAmmoSlot";
+import DynamicAmmoSlot from "@/components/shared/slots/DynamicAmmoSlot";
 import type { IAmmoDefinition } from "@/types/ammo-schema";
 
 /** 增长特区内部调试看板（/lab）：20 句真题点选 → 量产 → 质检展示 → dyn 视口预览。 */
