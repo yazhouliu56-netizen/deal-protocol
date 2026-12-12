@@ -188,11 +188,14 @@ export function useVoiceConversation(): VoiceConversation {
     stopBrowserSpeaking();
     setSpeaking(true);
     try {
-      const browserOk =
-        typeof window !== "undefined" && "speechSynthesis" in window
-          ? await speakWithBrowser(t)
-          : false;
-      if (!browserOk) await speakViaTtsApi(t);
+      const hasBrowserTts = typeof window !== "undefined" && "speechSynthesis" in window;
+      if (hasBrowserTts) {
+        // 浏览器端播报通道存在即走原生（成败都不再打服务端 TTS：服务端双链未通时
+        // 逐条 503 只会污染控制台且无实际播报收益——8B 走查实测揪出）。
+        await speakWithBrowser(t);
+      } else {
+        await speakViaTtsApi(t);
+      }
     } catch {
       /* 播报失败不阻断业务（宪法 #10 降级） */
     } finally {

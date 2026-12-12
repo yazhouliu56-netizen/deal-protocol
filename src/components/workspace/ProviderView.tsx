@@ -9,7 +9,7 @@ import { DEMAND_STATUS_LABELS, FUND_STATUS_LABELS, NEGOTIATION_LABELS, UNKNOWN_S
 import { ListSkeleton } from "./Skeletons";
 import AiProgressCard from "./AiProgress";
 import { useWorkspaceView } from "./WorkspaceNav";
-import { extractDomainFocus, type DomainFocusSummary } from "@/lib/demand/domain-focus";
+import type { DomainFocusSummary } from "@/lib/demand/domain-focus";
 import { buildDemandReadingText } from "@/lib/demand/reading-text";
 import { speak, stopSpeaking } from "@/lib/speak";
 
@@ -93,17 +93,11 @@ export default function ProviderView() {
   const loadAll = useCallback(async () => {
     const sb = getBrowserSupabase();
     if (!sb || !user) { setHallLoading(false); return; }
-    const [{ data: hallData }, { data: contractData }, { data: notes }] = await Promise.all([
-      sb
-        .from("demands")
-        .select("id, title, description, status, price, budget, demander_id, protocol_id, timeslot_start, created_at")
-        .in("status", ["OPEN", "BOOKED"])
-        // 8A 数据卫生：测试/调试残留单不进大厅（标题特征过滤，正常单不受影响）
-        .not("title", "ilike", "%调试%")
-        .not("title", "ilike", "%E2E%")
-        .not("title", "ilike", "%冒烟%")
-        .order("created_at", { ascending: false })
-        .limit(50),
+    // 8A：大厅走服务端聚合接口（协议行 RLS 只放行当事方，直查永远看不到别家单的地点/侧重点）。
+    const hallFetch = fetch("/api/demands/hall")
+      .then((r) => (r.ok ? r.json() : { demands: [] }))
+      .catch(() => ({ demands: [] }));
+    const [{ data: contractData }, { data: notes }, hallJson] = await Promise.all([
       sb
         .from("contracts")
         .select("id, demand_id, customer_id, provider_id, fund_status, negotiation_status, negotiation_round, modified_by, amount, created_at")
@@ -117,25 +111,20 @@ export default function ProviderView() {
         .eq("type", "demand_match")
         .order("created_at", { ascending: false })
         .limit(5),
+      hallFetch,
     ]);
-    if (hallData) {
-      const rows = hallData as DemandRow[];
-      setHall(rows);
-      // 5B 行业侧重点：经协议行 category_fields.bizParams.domainFocus 提取（只显场景/标签/已选值）。
-      const pids = [...new Set(rows.map((r) => r.protocol_id).filter(Boolean))] as string[];
-      if (pids.length > 0) {
-        const { data: protos } = await sb.from("protocols").select("id, category_fields").in("id", pids);
-        const map: Record<string, DomainFocusSummary | null> = {};
-        const areaMap: Record<string, string> = {};
-        for (const p of (protos ?? []) as Array<{ id: string; category_fields: unknown }>) {
-          map[p.id] = extractDomainFocus(p.category_fields);
-          const cf = (p.category_fields ?? {}) as Record<string, unknown>;
-          const bp = (cf.bizParams ?? {}) as Record<string, unknown>;
-          if (typeof bp.area === "string" && bp.area.trim()) areaMap[p.id] = bp.area.trim();
-        }
-        setFocusByProtocol(map);
-        setAreaByProtocol(areaMap);
+    const hallRows = (hallJson as { demands?: Array<DemandRow & { area: string | null; focus: DomainFocusSummary | null }> }).demands ?? [];
+    if (Array.isArray(hallRows)) {
+      setHall(hallRows as DemandRow[]);
+      const map: Record<string, DomainFocusSummary | null> = {};
+      const areaMap: Record<string, string> = {};
+      for (const d of hallRows) {
+        if (!d.protocol_id) continue;
+        map[d.protocol_id] = d.focus ?? null;
+        if (d.area) areaMap[d.protocol_id] = d.area;
       }
+      setFocusByProtocol(map);
+      setAreaByProtocol(areaMap);
     }
     if (contractData) setContracts(contractData as ContractRow[]);
     if (notes) setMatchNotes(notes as Array<{ id: string; title: string; content: string }>);

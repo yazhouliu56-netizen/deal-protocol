@@ -494,8 +494,10 @@ export default function ContractWorkspace() {
 
   const doPay = () =>
     act("pay", async () => {
-      const ch = process.env.NEXT_PUBLIC_PAYMENT_CHANNEL;
-      const r = await postJson("/api/payment/create", ch ? { contractId, channel: ch } : { contractId });
+      // 8B 实测揪出：不显式传通道时服务端默认走 PAYMENT_CHANNEL 环境（本地为 wechat），
+      // 返回 200 预支付参数却不推进托管——按钮显示「模拟托管」但点了没反应。显式对齐 UI 通道。
+      const ch = process.env.NEXT_PUBLIC_PAYMENT_CHANNEL || "mock";
+      const r = await postJson("/api/payment/create", { contractId, channel: ch });
       return r.ok
         ? { ok: true, msg: "" }
         : { ok: false, msg: `付款失败：${r.json.message || r.json.error || `状态码 ${r.status}`}` };

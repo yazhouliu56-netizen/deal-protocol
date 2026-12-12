@@ -299,7 +299,8 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
           body: JSON.stringify({
             text,
             history: messages.slice(-6).map((m) => `${m.role === "user" ? "我" : "AI"}：${m.text}`),
-            draft,
+            // 用 ref 取乐观最新草案（chips 点选的同 tick 回写已同步进 ref，避免发旧快照）。
+            draft: draftRef.current,
             photos: pics,
             // 8A 单一数据源：已确认引导值随请求上行，服务端按 key 保留不覆盖。
             guidedFields: [...(resultRef.current?.guidedFields ?? []), ...liveWidgetsRef.current],
@@ -361,6 +362,20 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
       const value = text.includes("：") ? text.slice(text.indexOf("：") + 1) : text;
       manualDirtyRef.current.add(`guided:${field.key}`);
       manualDirtyRef.current.add("note");
+      // 8A 同步双写 ref：setState 未提交前 send() 立即发请求时，refs 必须已是乐观最新值，
+      // 否则本轮响应合并会把刚确认的值当旧值覆盖（鬼打墙的第二条暗道）。
+      if (resultRef.current) {
+        resultRef.current = {
+          ...resultRef.current,
+          guidedFields: (resultRef.current.guidedFields ?? []).map((g) =>
+            g.key === field.key ? { ...g, value } : g,
+          ),
+        };
+      }
+      draftRef.current = {
+        ...draftRef.current,
+        note: [draftRef.current.note, text].filter(Boolean).join("；").slice(0, 300),
+      };
       setResult((prev) =>
         prev
           ? { ...prev, guidedFields: (prev.guidedFields ?? []).map((g) => (g.key === field.key ? { ...g, value } : g)) }
