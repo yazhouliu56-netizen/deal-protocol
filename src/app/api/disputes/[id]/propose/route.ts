@@ -91,6 +91,17 @@ export const POST = withAuth(async (req: Request, user, ...rest: unknown[]) => {
     .eq("status", "OPEN");
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
+  try {
+    const { writeSystemEvent } = await import("@/lib/chat/system-event");
+    await writeSystemEvent(
+      String(d.contract_id),
+      `一方已提议和解：退 ${ratio}%（¥${amount.toFixed(2)}），等待对方在 48 小时内回应。`,
+      svc,
+    );
+  } catch {
+    /* 系统事件失败不阻断提议 */
+  }
+
   const otherId = user.id === c.customer_id ? c.provider_id : c.customer_id;
   await svc
     .from("notifications")

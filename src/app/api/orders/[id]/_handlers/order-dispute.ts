@@ -80,6 +80,14 @@ export async function applyDisputeOpen(
   const otherPartyId = ctx.contract.customer_id === ctx.userId ? ctx.contract.provider_id : ctx.contract.customer_id;
   await insertNotification({ userId: otherPartyId, title: "纠纷已开启", body: `订单 ${ctx.id.slice(0, 8)}... 发起了纠纷，请及时处理`, type: "dispute" });
 
+  // 13B 系统事件：争议动态进沟通室时间轴（失败不阻塞开争议主流程）。
+  try {
+    const { writeSystemEvent } = await import("@/lib/chat/system-event");
+    await writeSystemEvent(ctx.id, "一方已发起争议，款项冻结，等待双方举证与协商。");
+  } catch (eventErr) {
+    console.warn("[dispute/open] system event skipped:", eventErr);
+  }
+
   return { dispute_status: "OPEN", auto_complete_at: null };
 }
 

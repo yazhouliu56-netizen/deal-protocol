@@ -237,6 +237,12 @@ export const POST = withAuth(async (req, user) => {
       console.error("[payment/create] contract event log failed:", e);
     }
     try {
+      const { writeSystemEvent } = await import("@/lib/chat/system-event");
+      await writeSystemEvent(contract.id, "全款已由平台担保托管，合同进入履约。", svc);
+    } catch {
+      /* 系统事件失败不阻塞托管结论 */
+    }
+    try {
       await appendEvidence({
         orderId: contract.id,
         eventType: "PAYMENT_ESCROW_HELD",

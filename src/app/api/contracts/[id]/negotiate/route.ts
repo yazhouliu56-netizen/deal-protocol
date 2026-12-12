@@ -162,6 +162,9 @@ export const POST = withAuth(async (req: Request, user, ...args: unknown[]) => {
     return NextResponse.json({ error: "NEGOTIATION_CONFLICT", message: "并发协商冲突，请刷新重试" }, { status: 409 });
   }
 
+  const { writeSystemEvent } = await import("@/lib/chat/system-event");
+  await writeSystemEvent(contractId, "一方已发起修改约定，等待对方确认。", svc);
+
   const otherId = isCustomer ? c.provider_id : c.customer_id;
   if (otherId) {
     await svc.from("notifications").insert({

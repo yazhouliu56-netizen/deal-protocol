@@ -202,6 +202,17 @@ export async function settleDisputeByRatio(
   ];
   await svc.from("notifications").insert(notes).then(() => {}, () => {});
 
+  try {
+    const { writeSystemEvent } = await import("@/lib/chat/system-event");
+    await writeSystemEvent(
+      c.id,
+      `争议${opts.source === "proposal" ? "和解" : "裁决"}结算完成：退款 ¥${(refundCents / 100).toFixed(2)}，服务方实得 ¥${providerNetYuan.toFixed(2)}。`,
+      svc,
+    );
+  } catch {
+    /* 系统事件失败绝不阻塞结算结论 */
+  }
+
   return {
     refundYuan: refundCents / 100,
     providerNetYuan,

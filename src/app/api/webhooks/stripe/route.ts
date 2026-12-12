@@ -2,6 +2,7 @@ import { NextResponse } from "next/server"
 import Stripe from "stripe"
 import { getServiceClient } from "@/lib/supabase-client"
 import { addContractEvent } from "@/lib/contract/events";
+import { writeSystemEvent } from "@/lib/chat/system-event";
 import { emitEvent } from "@/lib/event-bus"
 
 function getStripe(): Stripe {
@@ -35,6 +36,7 @@ async function handlePaymentSuccess(
     .from("contracts")
     .update({ fund_status: "HELD", updated_at: new Date().toISOString() })
     .eq("id", contractId)
+  await writeSystemEvent(contractId, "全款已由平台担保托管，合同进入履约。", svc);
 
   await svc.from("payments").insert({
     contract_id: contractId,

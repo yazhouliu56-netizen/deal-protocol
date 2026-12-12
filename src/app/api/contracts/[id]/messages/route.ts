@@ -1,0 +1,176 @@
+import { NextResponse } from "next/server";
+import { createHash } from "node:crypto";
+import { withAuth } from "@/lib/api-auth";
+import { getServiceClient } from "@/lib/supabase-client";
+import { checkRateLimit, rateLimitResponse } from "@/lib/rate-limit";
+import { checkContentCompliance, COMPLIANCE_MESSAGE } from "@/base/safe/content-compliance";
+import { detectBypassRisk, ANTI_BYPASS_NOTICE } from "@/lib/chat/anti-bypass";
+import { logComplianceHit } from "@/lib/compliance/audit-log";
+import { isAdminProfile } from "@/lib/role";
+
+/**
+ * 13B 合同 IM：GET 增量拉取（?after= 游标）/ POST 发送（文本三级合规 + 防逃单打标 + 图片 SHA-256）。
+ * 仅限合同当事双方或管理员；系统事件由服务端助手写入（sender_role=system）。
+ */
+
+interface ContractParty {
+  customer_id: string;
+  provider_id: string;
+}
+
+async function loadParty(svc: ReturnType<typeof getServiceClient>, contractId: string) {
+  const { data } = await svc
+    .from("contracts")
+    .select("id, customer_id, provider_id, amount")
+    .eq("id", contractId)
+    .maybeSingle();
+  return (data ?? null) as ({ id: string } & ContractParty) | null;
+}
+
+async function callerSide(svc: ReturnType<typeof getServiceClient>, userId: string, c: ContractParty): Promise<"customer" | "provider" | "admin" | null> {
+  if (userId === c.customer_id) return "customer";
+  if (userId === c.provider_id) return "provider";
+  const { data: profile } = await svc.from("profiles").select("role, roles").eq("id", userId).maybeSingle();
+  if (isAdminProfile(profile as { role?: string; roles?: unknown } | null)) return "admin";
+  return null;
+}
+
+const RULE_SEND = { windowMs: 60_000, maxRequests: 30 };
+const MAX_IMAGE_CHARS = 700_000;
+
+export const GET = withAuth(async (req: Request, user, ...rest: unknown[]) => {
+  const { id: contractId } = await (rest[0] as { params: Promise<{ id: string }> }).params;
+  const svc = getServiceClient();
+  const contract = await loadParty(svc, contractId);
+  if (!contract) return NextResponse.json({ error: "合同不存在" }, { status: 404 });
+  const side = await callerSide(svc, user.id, contract);
+  if (!side) return NextResponse.json({ error: "仅合同当事双方可查看沟通室" }, { status: 403 });
+
+  const after = new URL(req.url).searchParams.get("after");
+  const afterDate = after ? new Date(after) : null;
+  if (after !== null && (!afterDate || Number.isNaN(afterDate.getTime()))) {
+    return NextResponse.json({ error: "after 须为 ISO 时间戳" }, { status: 400 });
+  }
+
+  let q = svc
+    .from("contract_messages")
+    .select("*")
+    .eq("contract_id", contractId)
+    .order("created_at", { ascending: true })
+    .limit(100);
+  if (afterDate) q = q.gt("created_at", afterDate.toISOString());
+  const { data, error } = await q;
+  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+
+  const messages = (data ?? []) as Array<Record<string, unknown>>;
+  const readCol = side === "provider" ? "read_by_provider_at" : "read_by_customer_at";
+  let unread = 0;
+  if (side !== "admin") {
+    const { count } = await svc
+      .from("contract_messages")
+      .select("id", { count: "exact", head: true })
+      .eq("contract_id", contractId)
+      .neq("sender_id", user.id)
+      .in("msg_type", ["text", "image"])
+      .is(readCol, null);
+    unread = count ?? 0;
+  }
+
+  return NextResponse.json({
+    messages,
+    unreadCount: unread,
+    side,
+    serverNow: new Date().toISOString(),
+  });
+});
+
+export const POST = withAuth(async (req: Request, user, ...rest: unknown[]) => {
+  const lim = checkRateLimit(`contract-messages:send:${user.id}`, RULE_SEND);
+  if (!lim.allowed) return rateLimitResponse(lim.resetAt);
+
+  const { id: contractId } = await (rest[0] as { params: Promise<{ id: string }> }).params;
+  const svc = getServiceClient();
+  const contract = await loadParty(svc, contractId);
+  if (!contract) return NextResponse.json({ error: "合同不存在" }, { status: 404 });
+  const side = await callerSide(svc, user.id, contract);
+  if (!side || side === "admin") {
+    return NextResponse.json({ error: "仅合同当事双方可发送消息" }, { status: 403 });
+  }
+
+  const body = (await req.json().catch(() => ({}))) as {
+    content?: unknown; msgType?: unknown; imageDataUrl?: unknown;
+  };
+  const msgType = body.msgType === "image" ? "image" : "text";
+  const content = typeof body.content === "string" ? body.content.trim().slice(0, 2000) : "";
+  const imageDataUrl = typeof body.imageDataUrl === "string" ? body.imageDataUrl : "";
+
+  if (msgType === "text" && !content) {
+    return NextResponse.json({ error: "消息内容不能为空" }, { status: 400 });
+  }
+  if (msgType === "image") {
+    if (!imageDataUrl.startsWith("data:image/")) {
+      return NextResponse.json({ error: "图片格式不合法" }, { status: 400 });
+    }
+    if (imageDataUrl.length > MAX_IMAGE_CHARS) {
+      return NextResponse.json({ error: "图片过大，请压缩后重发" }, { status: 400 });
+    }
+  }
+
+  // 三级合规：违法红线拦截（文本与图片说明都查）；场景偏好仅记录审计不阻断。
+  const comp = checkContentCompliance(content, { category: "合同沟通" });
+  if (comp.tier !== "ok") {
+    await logComplianceHit({ userId: user.id, source: "contract_im", tier: comp.tier, reasons: comp.reasons, text: content, categoryKey: contractId });
+  }
+  if (comp.tier === "hard") {
+    return NextResponse.json(
+      { error: COMPLIANCE_MESSAGE, code: "COMPLIANCE_BLOCKED", tier: comp.tier, reasons: comp.reasons },
+      { status: 400 },
+    );
+  }
+
+  // 防逃单温柔检测：只打标不阻断（正常留电话/门牌不在打击面）。
+  const bypass = msgType === "text" ? detectBypassRisk(content) : { flagged: false, reasons: [] as string[] };
+
+  const attachmentMeta =
+    msgType === "image"
+      ? {
+          sha256: createHash("sha256").update(imageDataUrl).digest("hex"),
+          dataUrl: imageDataUrl,
+          bytes: imageDataUrl.length,
+        }
+      : null;
+
+  const { data: inserted, error } = await svc
+    .from("contract_messages")
+    .insert({
+      contract_id: contractId,
+      sender_id: user.id,
+      sender_role: side,
+      msg_type: msgType,
+      content,
+      attachment_meta: attachmentMeta,
+      compliance_flag: bypass.flagged ? "anti_bypass" : null,
+    })
+    .select("*")
+    .single();
+  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+
+  const otherId = side === "customer" ? contract.provider_id : contract.customer_id;
+  await svc
+    .from("notifications")
+    .insert({
+      user_id: otherId,
+      title: "合同新消息",
+      content: msgType === "image" ? "对方发来一张图片，请在合同沟通室查看。" : content.slice(0, 60),
+      type: "order",
+    })
+    .then(() => {}, () => {});
+
+  return NextResponse.json(
+    {
+      message: inserted,
+      antiBypass: bypass.flagged ? { flagged: true, reasons: bypass.reasons, notice: ANTI_BYPASS_NOTICE } : null,
+    },
+    { status: 201 },
+  );
+});

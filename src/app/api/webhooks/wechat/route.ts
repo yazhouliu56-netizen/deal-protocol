@@ -4,6 +4,7 @@ import {
   getPaymentRegistry,
 } from "@/adapters/payment/registry";
 import { addContractEvent } from "@/lib/contract/events";
+import { writeSystemEvent } from "@/lib/chat/system-event";
 import { emitEvent } from "@/lib/event-bus";
 
 function parseWechatXml(xml: string): Record<string, string> {
@@ -85,6 +86,7 @@ export async function POST(request: Request) {
     .from("contracts")
     .update({ fund_status: "HELD", updated_at: new Date().toISOString() })
     .eq("id", contractId);
+  await writeSystemEvent(contractId, "全款已由平台担保托管，合同进入履约。", svc);
 
   await svc.from("payments").insert({
     contract_id: contractId,

@@ -88,5 +88,26 @@ export const PATCH = withAuth(async (req, user, ...args) => {
     console.warn("[demands/status] service_stage sync failed (non-blocking):", syncErr)
   }
 
+  // 13B 系统事件气泡：履约阶段推进同步进沟通室时间轴（失败不阻塞主推进）。
+  try {
+    const stageEventText: Record<string, string> = {
+      DEPARTED: "服务方已出发，正在前往服务地点。",
+      ARRIVED: "服务方已到达服务地点。",
+      STARTED: "服务已开始。",
+      COMPLETED: "服务已完成，等待验收。",
+    };
+    const text = stageEventText[nextStatus];
+    if (text) {
+      const { data: cRow } = await supabase.from("contracts").select("id").eq("demand_id", demandId).maybeSingle();
+      const cid = (cRow as { id?: string } | null)?.id;
+      if (cid) {
+        const { writeSystemEvent } = await import("@/lib/chat/system-event");
+        await writeSystemEvent(cid, text);
+      }
+    }
+  } catch (eventErr) {
+    console.warn("[demands/status] system event skipped:", eventErr)
+  }
+
   return NextResponse.json({ success: true, updatedStatus: nextStatus })
 })

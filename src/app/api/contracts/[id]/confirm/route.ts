@@ -3,6 +3,7 @@ import { withAuth } from "@/lib/api-auth";
 import { getServiceClient } from "@/lib/supabase-client";
 import { expireContractIfOverdue, voidContractAndReleaseDemand } from "@/lib/contract/expire";
 import { stageAmounts, type StagePlanItem } from "@/base/stages/plan";
+import { writeSystemEvent } from "@/lib/chat/system-event";
 
 /**
  * POST /api/contracts/[id]/confirm（3B Task3 · 确认锁定 / 拒绝作废）
@@ -144,6 +145,7 @@ export const POST = withAuth(async (req: Request, user, ...args: unknown[]) => {
           console.error("[contracts/confirm keep] milestone resync failed:", resyncErr);
         }
       }
+      await writeSystemEvent(contractId, "修改约定已保持原约，协议条款锁定。", svc);
       return NextResponse.json({ ok: true, locked: true, keptOriginal: true, negotiationStatus: "LOCKED" });
     }
     let termsObj: Record<string, unknown> = {};
@@ -165,6 +167,7 @@ export const POST = withAuth(async (req: Request, user, ...args: unknown[]) => {
     if (!updated || (updated as unknown[]).length === 0) {
       return NextResponse.json({ error: "状态已变更，请刷新后重试" }, { status: 409 });
     }
+    await writeSystemEvent(contractId, "修改约定已同意，协议条款锁定。", svc);
     return NextResponse.json({ ok: true, locked: true, negotiationStatus: "LOCKED" });
   }
 
@@ -196,6 +199,9 @@ export const POST = withAuth(async (req: Request, user, ...args: unknown[]) => {
     if (updErr) return NextResponse.json({ error: updErr.message }, { status: 500 });
     if (!updated || (updated as unknown[]).length === 0) {
       return NextResponse.json({ error: "状态已变更，请刷新后重试" }, { status: 409 });
+    }
+    if (willLock) {
+      await writeSystemEvent(contractId, "双方已确认协议，条款锁定。", svc);
     }
     return NextResponse.json({
       ok: true,

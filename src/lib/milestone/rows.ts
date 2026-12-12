@@ -5,6 +5,7 @@ import {
   settleType1,
   type Type1SubjectivePass,
 } from "@/base/money/type1-settlement";
+import { writeSystemEvent } from "@/lib/chat/system-event";
 
 /**
  * 里程碑行级流转（C 全功能 M1 · 用户裁决 2026-09-23）。
@@ -162,6 +163,7 @@ export async function submitStageRow(
   if (error || !flipped || (flipped as unknown[]).length === 0) {
     throw new MilestoneRowError("CONFLICT", 409, "阶段行已被并发变更，请刷新重试");
   }
+  await writeSystemEvent(row.contract_id, `服务方已提交交付验收（第${row.step_number}期「${row.title}」）。`, svc);
   return { submitted: true, stepNumber: row.step_number, autoConfirmAt };
 }
 
@@ -329,6 +331,7 @@ export async function releaseStageRow(
   if (error || !flipped || (flipped as unknown[]).length === 0) {
     throw new MilestoneRowError("CONFLICT", 409, "阶段行已被并发变更，账已记请核对后重试");
   }
+  await writeSystemEvent(row.contract_id, `验收放款完成（第${row.step_number}期「${row.title}」实得 ¥${providerNetYuan.toFixed(2)} 已入钱包）。`, svc);
   return { released: true, amountYuan, providerNetYuan, commissionYuan, channelFeeYuan, qualityFeeYuan, skippedAcceptance };
 }
 
@@ -516,6 +519,7 @@ export async function settleContractIfComplete(
   if (notes.length > 0) {
     await svc.from("notifications").insert(notes).then(() => {}, () => {});
   }
+  await writeSystemEvent(contractId, "全部阶段已验收放款，合同结算完成。", svc);
   return {
     settled: true,
     contractId,

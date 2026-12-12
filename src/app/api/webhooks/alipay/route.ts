@@ -4,6 +4,7 @@ import {
 } from "@/adapters/payment/registry";
 import { getServiceClient } from "@/lib/supabase-client";
 import { addContractEvent } from "@/lib/contract/events";
+import { writeSystemEvent } from "@/lib/chat/system-event";
 import { emitEvent } from "@/lib/event-bus";
 
 export async function POST(request: Request) {
@@ -54,6 +55,7 @@ export async function POST(request: Request) {
     .from("contracts")
     .update({ fund_status: "HELD", updated_at: new Date().toISOString() })
     .eq("id", outTradeNo);
+  await writeSystemEvent(outTradeNo, "全款已由平台担保托管，合同进入履约。", svc);
 
   await svc.from("payments").insert({
     contract_id: outTradeNo,
