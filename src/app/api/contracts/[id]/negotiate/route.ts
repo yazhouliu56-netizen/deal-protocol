@@ -3,6 +3,7 @@ import { withAuth } from "@/lib/api-auth";
 import { getServiceClient } from "@/lib/supabase-client";
 import { expireContractIfOverdue } from "@/lib/contract/expire";
 import { computeTermsDiff } from "@/base/order/negotiation-diff";
+import { checkTextsCompliance, collectStrings, COMPLIANCE_MESSAGE } from "@/base/safe/content-compliance";
 import { stageAmounts, validateStagePlan, type StagePlanItem } from "@/base/stages/plan";
 
 /**
@@ -45,6 +46,17 @@ export const POST = withAuth(async (req: Request, user, ...args: unknown[]) => {
   const body = (await req.json().catch(() => ({}))) as {
     amount?: unknown; startsAt?: unknown; stages?: unknown; customNotes?: unknown; reason?: unknown;
   };
+
+  // 11 批合规红线：协商文本（备注/理由/阶段验收）命中违规直接 400，不写入合同。
+  {
+    const comp = checkTextsCompliance(collectStrings(body));
+    if (!comp.ok) {
+      return NextResponse.json(
+        { error: COMPLIANCE_MESSAGE, code: "COMPLIANCE_BLOCKED", reasons: comp.reasons },
+        { status: 400 },
+      );
+    }
+  }
 
   let oldTerms: Record<string, unknown> = {};
   try {

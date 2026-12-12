@@ -4,6 +4,7 @@ import { withAuth } from "@/lib/api-auth"
 import { getRouteClient } from "@/lib/supabase-route-client"
 import { getServiceClient } from "@/lib/supabase-client"
 import { checkRateLimit, rateLimitResponse, RULE_DEFAULT } from "@/lib/rate-limit"
+import { checkTextsCompliance, collectStrings, COMPLIANCE_MESSAGE } from "@/base/safe/content-compliance"
 import type { SupabaseClient } from "@supabase/supabase-js"
 
 // P0-01: 统一代码路径 — demands 路由转写至 protocols/contracts 核心数据源
@@ -380,6 +381,17 @@ export const POST = withAuth(async (req, user) => {  const userResult = checkRat
 
   try {
     const body = await req.json()
+
+    // 11 批合规红线（落库前全量扫描）：涉黄/着装诱导/敏感年龄等违规内容直接 400，绝不落库、不为违规上浮价格。
+    {
+      const comp = checkTextsCompliance(collectStrings(body))
+      if (!comp.ok) {
+        return NextResponse.json(
+          { error: COMPLIANCE_MESSAGE, code: "COMPLIANCE_BLOCKED", reasons: comp.reasons },
+          { status: 400 },
+        )
+      }
+    }
 
     // 9 批防重三件套（服务端）：前端 clientRequestId 幂等键命中 → 直接返回既有单不重复写库；
     // 无键时同用户同标题同价 10 秒窗内重复提交同样返回既有单（防慢网双击/重试风暴）。

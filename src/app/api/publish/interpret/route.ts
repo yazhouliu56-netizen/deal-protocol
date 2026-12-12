@@ -16,6 +16,7 @@ import {
   normalizeGuidedFields,
 } from "@/base/order/publish-draft";
 import { checkRateLimit, rateLimitResponse } from "@/lib/rate-limit";
+import { checkTextsCompliance, COMPLIANCE_MESSAGE } from "@/base/safe/content-compliance";
 
 configureLlmCompleteText(completeText);
 
@@ -113,6 +114,20 @@ export async function POST(req: Request) {
     : [];
   if (!text && photos.length === 0) {
     return NextResponse.json({ error: "text or photos required" }, { status: 400 });
+  }
+
+  // 11 批合规红线（对话发单输入）：本轮文本或随行引导值命中违规 → 当场拦截（前端展示合规提示，不生成草案）。
+  {
+    const guidedVals = Array.isArray(body.guidedFields)
+      ? (body.guidedFields as Array<{ value?: unknown }>).map((g) => (typeof g?.value === "string" ? g.value : ""))
+      : [];
+    const comp = checkTextsCompliance([text, ...guidedVals]);
+    if (!comp.ok) {
+      return NextResponse.json(
+        { error: COMPLIANCE_MESSAGE, code: "COMPLIANCE_BLOCKED", reasons: comp.reasons },
+        { status: 400 },
+      );
+    }
   }
 
   const [patchPack, factLists] = await Promise.all([
