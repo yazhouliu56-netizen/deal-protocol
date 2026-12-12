@@ -7,7 +7,14 @@ import {
   INTERPRET_MAX_PHOTOS,
   interpretSystemPrompt,
 } from "@/base/ai/publish-interpret";
-import { emptyDraft, MAX_PHOTO_FACTS, normalizeDraft, normalizeGuidedFields } from "@/base/order/publish-draft";
+import {
+  detectIntentSwitch,
+  emptyDraft,
+  matchIndustryInText,
+  MAX_PHOTO_FACTS,
+  normalizeDraft,
+  normalizeGuidedFields,
+} from "@/base/order/publish-draft";
 import { checkRateLimit, rateLimitResponse } from "@/lib/rate-limit";
 
 configureLlmCompleteText(completeText);
@@ -83,7 +90,14 @@ export async function POST(req: Request) {
   const lim = checkRateLimit(`publish:interpret:${clientIp(req)}`, RULE_INTERPRET);
   if (!lim.allowed) return rateLimitResponse(lim.resetAt);
 
-  let body: { text?: unknown; history?: unknown; draft?: unknown; photos?: unknown; guidedFields?: unknown };
+  let body: {
+    text?: unknown;
+    history?: unknown;
+    draft?: unknown;
+    photos?: unknown;
+    guidedFields?: unknown;
+    intentAction?: unknown;
+  };
   try {
     body = await req.json();
   } catch {
@@ -120,6 +134,19 @@ export async function POST(req: Request) {
   const guidedStatus = normalizeGuidedFields(body.guidedFields);
   const lastAssistant = [...history].reverse().find((h) => h.startsWith("AI："));
   const lastAskedText = lastAssistant ? lastAssistant.slice(3).trim() : null;
-  const result = assembleInterpret(prev, patchPack.patch, facts, patchPack.json, guidedStatus, lastAskedText);
+  // 8A 意图切换双管：确定性关键词判定（publish-draft）∨ LLM 自报旗标 ∨ 前端示例胶囊强制旗标。
+  const det = detectIntentSwitch(prev, text);
+  const llmFlag = (patchPack.json as { intentAction?: unknown } | null)?.intentAction === "switch_demand";
+  const clientForce = body.intentAction === "switch_demand";
+  const switchInfo =
+    prev.category && (det.switch || llmFlag || clientForce)
+      ? {
+          previousCategory: prev.category,
+          newCategoryLabel:
+            det.newCategoryLabel ?? matchIndustryInText(text)?.scene ?? patchPack.patch?.category ?? undefined,
+          rawText: text,
+        }
+      : null;
+  const result = assembleInterpret(prev, patchPack.patch, facts, patchPack.json, guidedStatus, lastAskedText, switchInfo);
   return NextResponse.json({ ...result, photoFacts: facts });
 }

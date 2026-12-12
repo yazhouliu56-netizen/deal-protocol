@@ -185,6 +185,53 @@ test("8A 鬼打墙防重：队列轮换，上一轮刚问过的题不连播（�
   assert.equal(rotated.question, "是什么故障现象？", "上一轮问过 time，本轮必须换到下一项，不许连播原句");
 });
 
+test("8C 意图切换：整句品类词触发 switch_demand，整单重置且新品类名绝不进 area", async () => {
+  const { detectIntentSwitch } = await import("../order/publish-draft.ts");
+  const prev = { category: "上门按摩", time: "明天下午", area: "幸福家园", budgetYuan: 150, note: "全身推拿90分钟，女性技师优先" };
+  assert.equal(detectIntentSwitch(prev, "同城跑腿").switch, true);
+  assert.equal(detectIntentSwitch(prev, "同城跑腿").newCategoryLabel, "同城跑腿");
+  assert.equal(detectIntentSwitch(prev, "换成找人修空调").switch, true);
+  assert.equal(detectIntentSwitch(prev, "肩颈调理45分钟").switch, false, "同品类内作答不误判");
+  assert.equal(detectIntentSwitch(emptyDraft(), "同城跑腿").switch, false, "首单无切换概念");
+
+  // 装配：LLM 把新品类名误填进 area（截图原样故障）→ switch 时必须清洗 + 旧上下文全清
+  const r = assembleInterpret(
+    prev,
+    { category: "同城跑腿", time: "", area: "同城跑腿", budgetYuan: 0, note: "同城跑腿" },
+    [],
+    undefined,
+    [{ key: "serviceType", question: "想做哪个项目？", options: [], required: true, value: "全身推拿60分钟", widget: "chips" }],
+    null,
+    { previousCategory: "上门按摩", newCategoryLabel: "同城跑腿", rawText: "同城跑腿" },
+  );
+  assert.equal(r.intentAction, "switch_demand");
+  assert.equal(r.previousCategory, "上门按摩");
+  assert.equal(r.draft.category, "同城跑腿");
+  assert.equal(r.draft.area, "", "新品类名绝不许落进服务地点");
+  assert.equal(r.draft.budgetYuan, 0, "旧预算不继承");
+  assert.ok(!r.draft.note.includes("同城跑腿"), "note 不得被品类词污染");
+  assert.ok(r.guidedFields.some((g) => g.key === "pickupAddress"), "新品类引导重建（取件地址）");
+  assert.ok(!r.guidedFields.some((g) => g.key === "serviceType"), "旧引导项已清除");
+  assert.ok(r.suggestedStages.every((s) => !s.title.includes("技师")), "旧分期已清除");
+  assert.ok(r.domainProfile?.scene.includes("跑腿"));
+
+  // LLM 回声旧上下文（category=上门按摩、time=90分钟）时，整句切换仍强制新类目并清零
+  const echo = assembleInterpret(
+    prev,
+    { category: "上门按摩", time: "90分钟", area: "", budgetYuan: 150, note: "女性技师优先" },
+    [],
+    undefined,
+    null,
+    null,
+    { previousCategory: "上门按摩", newCategoryLabel: "同城跑腿", rawText: "同城跑腿" },
+  );
+  assert.equal(echo.draft.category, "同城跑腿");
+  assert.equal(echo.draft.time, "");
+  assert.equal(echo.draft.budgetYuan, 0);
+  assert.equal(echo.draft.note, "");
+  assert.ok(echo.guidedFields.some((g) => g.key === "pickupAddress"));
+});
+
 test("8A 单一数据源：客户端已确认值按 key 保留（LLM 整表重写不覆盖）+ 语料兜底回填", () => {
   const r = assembleInterpret(
     emptyDraft(),

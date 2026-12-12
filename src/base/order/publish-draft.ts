@@ -30,6 +30,10 @@ export interface InterpretResult {
   photoFacts: string[];
   source: "llm" | "rules";
   /* 5A 升维输出（向后兼容：旧客户端忽略即可；photoFacts 本轮必填见上） */
+  /** 8A 意图动作：切换需求品类时为 switch_demand（前端据此清空旧上下文并承接气泡）。 */
+  intentAction?: "continue" | "switch_demand";
+  /** 切换时上一单类目原文（承接文案用）。 */
+  previousCategory?: string | null;
   domainProfile?: DomainProfile | null;
   guidedFields?: GuidedField[];
   suggestedStages?: SuggestedStage[];
@@ -79,9 +83,14 @@ export function normalizeGuidedWidget(raw: unknown): GuidedWidgetKind | undefine
     : undefined;
 }
 
-/** 渲染侧最终类型：声明优先，缺省有选项→chips、无选项→text。 */
+/** 渲染侧最终类型：声明优先，缺省有选项→chips、无选项→text。
+ *  8C：声明 chips/time_slot 但 options 为空时强制回落 text 真输入框——
+ *  绝不渲染「只有标题的空白卡」（LLM 声明 chips 却不给选项是实测故障形态）。 */
 export function resolveGuidedWidget(field: Pick<GuidedField, "widget" | "options">): GuidedWidgetKind {
   if (field.widget && (GUIDED_WIDGET_KINDS as readonly string[]).includes(field.widget)) {
+    if ((field.widget === "chips" || field.widget === "time_slot") && !(field.options && field.options.length > 0)) {
+      return "text";
+    }
     return field.widget;
   }
   return field.options && field.options.length > 0 ? "chips" : "text";
@@ -327,6 +336,84 @@ const GENERIC_GUIDE: IndustryGuide = {
   responsibilities: ["按约定内容与时间履约并留存交付凭证"],
   breachNotes: ["爽约与违约按平台统一规则处理"],
 };
+
+/* ============ 8C 意图切换判定（switch_demand）：中途换品类必须整单重置 ============ */
+
+export interface IntentSwitchDetection {
+  switch: boolean;
+  /** 命中新品类指南 key。 */
+  matchedKey?: string;
+  /** 新品类场景名（气泡承接文案用）。 */
+  newCategoryLabel?: string;
+  /** 上一单类目原文。 */
+  previousCategory?: string;
+}
+
+const SWITCH_PHRASE_RE = /(换成|改成|切换|改发|重新发|我要发|换一个|改作|其实是|先不[要做]|算了[，,]?换)/;
+
+/** 在文本中找出第一个命中的行业指南（场景名直呼或关键词命中）。 */
+export function matchIndustryInText(text: string): IndustryGuide | null {
+  const t = String(text ?? "");
+  if (!t) return null;
+  for (const g of INDUSTRY_GUIDES) {
+    if (t.includes(g.scene) || g.patterns.some((re) => re.test(t))) return g;
+  }
+  return null;
+}
+
+/**
+ * 确定性切换判定：草案已有类目时，用户本轮输入命中不同品类，
+ * 且（整句较短像品类词本身，或带明确切换措辞）→ switch_demand。
+ * 同类目内作答（命中同一指南）永不误判。
+ */
+export function detectIntentSwitch(prev: TalkDraft, text: string): IntentSwitchDetection {
+  const t = String(text ?? "").trim();
+  if (!prev.category || !t) return { switch: false };
+  const prevGuide = resolveIndustryGuide(`${prev.category} ${prev.note}`);
+  const matched = matchIndustryInText(t);
+  if (!matched || matched.key === prevGuide.key) return { switch: false };
+  const isWholePhrase = t.length <= 18;
+  if (!isWholePhrase && !SWITCH_PHRASE_RE.test(t)) return { switch: false };
+  return {
+    switch: true,
+    matchedKey: matched.key,
+    newCategoryLabel: matched.scene,
+    previousCategory: prev.category,
+  };
+}
+
+/** 切换时清洗补丁：新品类名绝不许落进 area/notes（上一轮追问字段的串扰在此切断）。 */
+export function scrubPatchForSwitch(
+  patch: TalkDraft,
+  detection: IntentSwitchDetection,
+  rawText: string,
+): TalkDraft {
+  const label = detection.newCategoryLabel ?? "";
+  const isCategoryPhrase = (s: string): boolean => {
+    const v = s.trim();
+    if (!v) return false;
+    if (v === rawText.trim()) return true;
+    if (label && (v === label || label.includes(v) || v.includes(label))) return true;
+    return false;
+  };
+  const area = isCategoryPhrase(patch.area) ? "" : patch.area;
+  const noteParts = patch.note
+    .split("；")
+    .map((s) => s.trim())
+    .filter((s) => s && !isCategoryPhrase(s));
+  // 8C 实测加固：LLM 完全可能无视切换指令、把旧类目与旧字段回声回来（如 category=上门按摩、time=90分钟）。
+  // 整句即品类词时补丁整单作废，只保留强制的新类目；带细节的切换句则强制新类目、其余字段经清洗保留。
+  const wholePhrase = rawText.trim().length <= 18 && !/\d|预算|元|点[钟]|时/.test(rawText);
+  if (wholePhrase) {
+    return { category: label || patch.category, time: "", area: "", budgetYuan: 0, note: "" };
+  }
+  return {
+    ...patch,
+    category: label || patch.category,
+    area,
+    note: noteParts.join("；"),
+  };
+}
 
 /** 按类目+备注文本命中行业指南（自由文本，长尾回落通用）。 */
 export function resolveIndustryGuide(corpus: string): IndustryGuide {
