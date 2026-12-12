@@ -4,6 +4,7 @@ import {
   defaultSingleStage,
   type StagePlanItem,
 } from "@/base/stages/plan";
+import { hasComplexitySignals } from "@/base/order/publish-draft";
 
 export interface StagePlanResult {
   plan: StagePlanItem[];
@@ -45,6 +46,10 @@ export async function suggestStagePlan(
       );
       const parsed = JSON.parse(raw) as StagePlanItem[];
       if (validateStagePlan(parsed).length === 0) {
+        // 9 批复杂度门禁（代码执法，不再只靠提示词）：无复杂信号的多期拆分一律收口单期。
+        if (parsed.length > 1 && !hasComplexitySignals(`${category} ${description}`)) {
+          return { plan: defaultSingleStage(), source: "fallback", attempts: attempt };
+        }
         return { plan: parsed, source: "llm", attempts: attempt };
       }
     } catch {

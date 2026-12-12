@@ -266,6 +266,12 @@ export const POST = withAuth(async (req, user, ...args) => {
       throw contractErr ?? new Error("contract insert returned no row")
     }
     contractId = (contractRow as { id: string }).id
+    // 9 批过程轴同步：接单即 ACCEPTED(1)；列缺席（老库）仅告警不阻断建约。
+    try {
+      await svc.from("contracts").update({ service_stage: 1 }).eq("id", contractId)
+    } catch (stageErr) {
+      console.warn("[assign] service_stage init failed (non-blocking):", stageErr)
+    }
 
     const { error: msErr } = await svc.from("milestone_schedules").insert(
       agreement.terms.stages.map((s, i) => ({

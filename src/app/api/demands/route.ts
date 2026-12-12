@@ -40,6 +40,10 @@ function toProtocolCategoryFields(body: Record<string, unknown>, info?: Record<s
   // 在 DB 发单路径被整体丢弃，现统一落 category_fields 扩展位（零 DDL）。
   if (typeof body.ammoId === "string" && body.ammoId) fields.ammoId = body.ammoId
   if (body.bizParams != null && typeof body.bizParams === "object") fields.bizParams = body.bizParams
+  // 9 批幂等键落库（category_fields 扩展位，零 DDL）：同用户同键重提返回既有单。
+  if (typeof body.clientRequestId === "string" && body.clientRequestId && body.clientRequestId.length <= 80) {
+    fields.clientRequestId = body.clientRequestId
+  }
   if (typeof body.startsAt === "string" && body.startsAt) fields.startsAt = body.startsAt
   else if (typeof body.startsAt === "number" && Number.isFinite(body.startsAt)) fields.startsAt = new Date(body.startsAt).toISOString()
   if (typeof body.latitude === "number") fields.latitude = body.latitude
@@ -376,6 +380,72 @@ export const POST = withAuth(async (req, user) => {  const userResult = checkRat
 
   try {
     const body = await req.json()
+
+    // 9 批防重三件套（服务端）：前端 clientRequestId 幂等键命中 → 直接返回既有单不重复写库；
+    // 无键时同用户同标题同价 10 秒窗内重复提交同样返回既有单（防慢网双击/重试风暴）。
+    // 查询失败（如测试替身/老库列差异）只告警放行，绝不阻断正常发单。
+    let idemHit: NextResponse | null = null
+    try {
+      idemHit = await runIdempotencyGuard(svc, user.id, body)
+    } catch (idemErr) {
+      console.warn("[demands] idempotency guard skipped (fail-open):", idemErr)
+    }
+    if (idemHit) return idemHit
+
+    async function runIdempotencyGuard(
+      svc: SupabaseClient,
+      userId: string,
+      body: Record<string, unknown>,
+    ): Promise<NextResponse | null> {
+    const clientRequestId =
+      typeof body.clientRequestId === "string" && body.clientRequestId && body.clientRequestId.length <= 80
+        ? body.clientRequestId
+        : null
+    if (clientRequestId) {
+      const { data: dupProto } = await svc
+        .from("protocols")
+        .select("id")
+        .eq("demander_id", user.id)
+        .eq("category_fields->>clientRequestId", clientRequestId)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle()
+      if (dupProto?.id) {
+        const { data: dupDemand } = await svc
+          .from("demands")
+          .select("id")
+          .eq("protocol_id", dupProto.id)
+          .maybeSingle()
+        return NextResponse.json(
+          { id: dupProto.id, demandId: dupDemand?.id ?? null, idempotent: true, custom: { customTotal: 0, publishFeeDue: 0, customPlatformDue: 0 } },
+          { status: 200 },
+        )
+      }
+    } else {
+      const price = resolveDemandPrice(body)
+      const titleGuess = (body.title as string | undefined) ?? (body.text ? undefined : undefined)
+      if (price != null && titleGuess) {
+        const since = new Date(Date.now() - 10_000).toISOString()
+        const { data: recentDup } = await svc
+          .from("demands")
+          .select("id, protocol_id")
+          .eq("demander_id", user.id)
+          .eq("title", titleGuess)
+          .eq("price", price)
+          .gte("created_at", since)
+          .order("created_at", { ascending: false })
+          .limit(1)
+          .maybeSingle()
+        if (recentDup?.id) {
+          return NextResponse.json(
+            { id: recentDup.protocol_id, demandId: recentDup.id, idempotent: true, custom: { customTotal: 0, publishFeeDue: 0, customPlatformDue: 0 } },
+            { status: 200 },
+          )
+        }
+      }
+    }
+    return null
+    }
 
     // R-0928-12 预约建单：未来时段 → BOOKED，否则 OPEN（既有）；非法时段 400。
     const { parseBookingFields } = await import("@/lib/demand/booking")

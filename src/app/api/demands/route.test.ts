@@ -61,12 +61,18 @@ let insertedRows: Record<string, unknown>[];
 let protocolRows: Record<string, unknown>[];
 let demandInsertError: { message: string } | null;
 let deletedProtocols: string[];
+let dupProtoRow: Record<string, unknown> | null;
+let dupDemandRow: Record<string, unknown> | null;
+let recentDupRow: Record<string, unknown> | null;
 
 function mockSvc() {
   insertedRows = [];
   protocolRows = [];
   demandInsertError = null;
   deletedProtocols = [];
+  dupProtoRow = null;
+  dupDemandRow = null;
+  recentDupRow = null;
   svcFrom.mockImplementation((table: string) => {
     if (table === "profiles") {
       return {
@@ -74,7 +80,18 @@ function mockSvc() {
       };
     }
     if (table === "protocols") {
+      const protoChain = (): Record<string, unknown> => {
+        const c: Record<string, unknown> = {
+          eq: () => c,
+          order: () => c,
+          limit: () => c,
+          maybeSingle: async () => ({ data: dupProtoRow, error: null }),
+          single: async () => ({ data: dupProtoRow, error: null }),
+        };
+        return c;
+      };
       return {
+        select: () => protoChain(),
         insert: (row: Record<string, unknown>) => {
           protocolRows.push(row);
           return { select: () => ({ single: async () => ({ data: { id: "p-1" }, error: null }) }) };
@@ -87,11 +104,23 @@ function mockSvc() {
       };
     }
     if (table === "demands") {
+      const demandChain = (cols: string): Record<string, unknown> => {
+        const pick = () => (cols.includes("protocol_id") ? recentDupRow : dupDemandRow);
+        const c: Record<string, unknown> = {
+          eq: () => c,
+          gte: () => c,
+          order: () => c,
+          limit: () => c,
+          maybeSingle: async () => ({ data: pick(), error: null }),
+          single: async () => ({ data: pick(), error: null }),
+        };
+        return c;
+      };
       return {
         select: (_cols: string, opts?: { count?: string }) =>
           opts?.count
             ? { eq: () => ({ gte: async () => ({ count: 0, error: null }) }) }
-            : { eq: () => ({ single: async () => ({ data: null, error: null }) }) },
+            : demandChain(_cols),
         insert: (row: Record<string, unknown>) => ({
           select: () => ({
             single: async () => {
@@ -216,5 +245,43 @@ describe("POST /api/demands · 3A H8 动态字段全存库", () => {
     const fields = protocolRows[0].category_fields as Record<string, unknown>;
     expect(fields.startsAt).toBe(iso(NOW + 3600_000));
     expect(fields.ammoId).toBeUndefined();
+  });
+});
+
+describe("POST /api/demands · 9 批防重幂等", () => {
+  it("同 clientRequestId 重提 → 返回既有单且不重复写库", async () => {
+    dupProtoRow = { id: "p-dup" };
+    dupDemandRow = { id: "d-dup" };
+    const res = await POST(
+      makeReq({ title: "同城跑腿", budget: 55, category: "同城跑腿", clientRequestId: "req-abc-123" }),
+      USER,
+    );
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as { id: string; demandId: string; idempotent: boolean };
+    expect(json.idempotent).toBe(true);
+    expect(json.id).toBe("p-dup");
+    expect(json.demandId).toBe("d-dup");
+    expect(protocolRows).toHaveLength(0);
+    expect(insertedRows).toHaveLength(0);
+  });
+
+  it("无键短窗重复（同标题同价 10 秒内）→ 返回既有单不写库", async () => {
+    recentDupRow = { id: "d-recent", protocol_id: "p-recent" };
+    const res = await POST(makeReq({ title: "同城跑腿", budget: 55, category: "同城跑腿" }), USER);
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as { id: string; idempotent: boolean };
+    expect(json.idempotent).toBe(true);
+    expect(json.id).toBe("p-recent");
+    expect(protocolRows).toHaveLength(0);
+  });
+
+  it("clientRequestId 落 category_fields 供后续命中", async () => {
+    const res = await POST(
+      makeReq({ title: "同城跑腿", budget: 55, category: "同城跑腿", clientRequestId: "req-xyz-9" }),
+      USER,
+    );
+    expect(res.status).toBe(201);
+    const fields = protocolRows[0].category_fields as Record<string, unknown>;
+    expect(fields.clientRequestId).toBe("req-xyz-9");
   });
 });

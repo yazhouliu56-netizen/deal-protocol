@@ -51,7 +51,7 @@ test("5A 行业分化：四行业引导/阶段/预览侧重点互不相同（规
     assert.equal(r.domainProfile.scene, c.scene, c.cat);
     assert.ok(r.domainProfile.focusTags.length >= 2, c.cat);
     assert.ok(r.guidedFields.some((g) => g.key === c.guidedKey), `${c.cat} guided`);
-    assert.ok(r.guidedFields.length >= 2 && r.guidedFields.length <= 4, c.cat);
+    assert.ok(r.guidedFields.length >= 2 && r.guidedFields.length <= 6, c.cat);
     assert.ok(r.suggestedStages.some((s) => s.title === c.stageTitle), `${c.cat} stages`);
     assert.equal(r.suggestedStages.reduce((s, x) => s + x.weightPct, 0), 100, c.cat);
     assert.ok(r.liveProtocolPreview.title.includes("智能协议"), c.cat);

@@ -24,6 +24,8 @@ export interface DraftToDemandOptions {
   /** ISO 时间串（由 UI 时间选择器给出；对话自由文本时间不强行解析，避免误填）。 */
   startsAt?: string | null;
   ammoId?: string | null;
+  /** 9 批防重幂等键（同用户同键重复提交服务端返回既有单，不重复写库）。 */
+  clientRequestId?: string;
   extras?: DraftDemandExtras;
   latitude?: number;
   longitude?: number;
@@ -74,6 +76,7 @@ export function draftToDemandBody(
     category: draft.category.trim() || "综合服务",
     ...(draft.budgetYuan > 0 ? { budget: draft.budgetYuan } : {}),
     ...(opts.ammoId ? { ammoId: opts.ammoId } : {}),
+    ...(opts.clientRequestId ? { clientRequestId: opts.clientRequestId } : {}),
     ...(opts.startsAt ? { startsAt: opts.startsAt } : {}),
     ...(Object.keys(bizParams).length > 0 ? { bizParams } : {}),
     ...(stages ? { stages } : {}),

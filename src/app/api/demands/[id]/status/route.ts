@@ -76,5 +76,17 @@ export const PATCH = withAuth(async (req, user, ...args) => {
     )
   }
 
+  // 9 批过程轴同步：demands.status 推进同时写 contracts.service_stage（0-5 映射），
+  // 消除双轨漂移；同步失败仅告警（列缺席老库不阻断主推进）。
+  try {
+    const { demandStatusToServiceStage } = await import("@/base/money/refund-unified")
+    await supabase
+      .from("contracts")
+      .update({ service_stage: demandStatusToServiceStage(nextStatus) })
+      .eq("demand_id", demandId)
+  } catch (syncErr) {
+    console.warn("[demands/status] service_stage sync failed (non-blocking):", syncErr)
+  }
+
   return NextResponse.json({ success: true, updatedStatus: nextStatus })
 })

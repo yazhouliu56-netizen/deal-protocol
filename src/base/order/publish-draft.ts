@@ -237,6 +237,7 @@ const INDUSTRY_GUIDES: IndustryGuide[] = [
       { key: "pickupAddress", question: "从哪里取件？", options: [], required: true },
       { key: "deliveryAddress", question: "送到哪里？", options: [], required: true },
       { key: "itemInfo", question: "是什么物品？贵重或易碎吗？", options: ["普通物品", "一般贵重", "易碎品"], required: true, widget: "chips" },
+      { key: "contactMethod", question: "取件联系谁、怎么交接？", options: ["当面交接", "放驿站/前台", "电话联系我"], required: true, widget: "chips" },
       { key: "deadline", question: "希望多久送到？", options: ["1小时内", "半天内", "当天内"], required: false, widget: "time_slot" },
     ],
     stages: [{ title: "取送交接", weightPct: 100, acceptance: "取件与送达双端核销拍照确认" }],
@@ -413,6 +414,15 @@ export function scrubPatchForSwitch(
     area,
     note: noteParts.join("；"),
   };
+}
+
+/* ============ 9 批复杂度门禁：简单单次禁拆期，复杂任务才允许多阶段 ============ */
+
+/** 复杂任务文本信号（全屋/水电/防水/多天/多工序等长周期多工序特征）。 */
+export const COMPLEX_TEXT_RE = /全屋|水电|防水|多天|多工序|多阶段|分期|长期服务|连续\s*\d|整体装修|泥木|油漆|吊顶|陪护数日|住院陪护/;
+
+export function hasComplexitySignals(text: string): boolean {
+  return COMPLEX_TEXT_RE.test(String(text ?? ""));
 }
 
 /** 按类目+备注文本命中行业指南（自由文本，长尾回落通用）。 */

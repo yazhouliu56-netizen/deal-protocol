@@ -14,6 +14,7 @@ import {
   buildLiveProtocolPreview,
   emptyDraft,
   extractGuidedValue,
+  hasComplexitySignals,
   mergeDraft,
   missingOf,
   nextQuestion,
@@ -39,7 +40,7 @@ export function interpretSystemPrompt(): string {
   return [
     "你是 OTO 本地生活发单助手。把用户的口语需求抽成 JSON 草稿，只回 JSON：",
     '{"category":"服务品类（如上门做饭）","time":"时间（如明天上午10点）","area":"地点","budgetYuan":数字,"note":"补充要求","intentAction":"continue（用户明显换成另一个独立服务品类时填 switch_demand，此时 category 填新品类、其余字段一律留空，绝不要把新品类名填进 area 或 note）","domainProfile":{"scene":"行业场景名","focusTags":["风控侧重点标签"]},"guidedFields":[{"key":"字段键","question":"引导问题","options":["快捷选项"],"required":true,"value":"已提取值或空","widget":"chips|toggle|number_step|stage_ratio|time_slot 之一，可缺省"}],"suggestedStages":[{"title":"阶段名","weightPct":数字,"acceptance":"验收标准"}],"liveProtocolPreview":{"title":"协议标题","responsibilities":["双方权责要点"],"acceptanceRules":["验收规则"],"breachNotes":["违约保障要点"]}}',
-    "缺项留空字符串、budget 缺失填 0；不要 markdown；guidedFields 按行业给 2~4 个最关键问题（options 可空数组），suggestedStages 给 1~3 期且权重合计 100。",
+    "缺项留空字符串、budget 缺失填 0；不要 markdown；guidedFields 按行业给 2~4 个最关键问题（options 可空数组）。suggestedStages：简单单次服务（跑腿/按摩/维修/保洁等一次交付）只给 1 期整单 100%；仅真正复杂多工序/长周期任务（装修/多天陪护等）才给 2~3 期，权重合计 100。",
   ].join("\n");
 }
 
@@ -127,7 +128,7 @@ export function assembleInterpret(
     isSwitch ? [] : (guidedStatus ?? []).filter((g) => g.value).map((g) => [g.key, g.value] as const),
   );
   const fullCorpus = `${draft.category} ${draft.note} ${draft.area} ${draft.time}`;
-  const guided0 = guidedBase.map((g) => {
+  const mergedGuided = guidedBase.map((g) => {
     const confirmed = clientConfirmed.get(g.key);
     if (confirmed) return { ...g, value: confirmed };
     if (!g.value) {
@@ -136,9 +137,25 @@ export function assembleInterpret(
     }
     return g;
   });
+  // 9 批跨轮保留：上一轮引导项（无论已答未答）若在本轮列表中 key 与文案都对不上，
+  // 追加保留原样——未答项不蒸发，已答项不因 LLM 换题而孤儿化（switch_demand 时整体作废）。
+  const retained = isSwitch
+    ? []
+    : (guidedStatus ?? []).filter(
+        (g) => !mergedGuided.some((x) => x.key === g.key || x.question === g.question),
+      );
+  const guided0 = [...mergedGuided, ...retained].slice(0, 6);
+  // 9 批复杂度门禁：原生单期指南（跑腿/按摩/维修/保洁/通用）强制单期收口（大模型不得擅自拆期）；
+  // 原生多期指南（看护/装修）或文本命中复杂信号才允许 LLM 分期，LLM 若只给单期则回 GUIDE 多期默认。
+  const llmStages = normalizeSuggestedStages(extras.suggestedStages);
+  const allowMulti = guide.stages.length > 1 || hasComplexitySignals(`${corpus} ${patch?.note ?? ""}`);
   const stages0 = isSwitch
     ? guide.stages.map((s) => ({ ...s }))
-    : (normalizeSuggestedStages(extras.suggestedStages) ?? guide.stages.map((s) => ({ ...s })));
+    : !allowMulti
+      ? guide.stages.map((s) => ({ ...s }))
+      : llmStages && llmStages.length > 1
+        ? llmStages
+        : guide.stages.map((s) => ({ ...s }));
   const preview0 = isSwitch
     ? buildLiveProtocolPreview(draft, guide, stages0)
     : (normalizeLiveProtocolPreview(extras.liveProtocolPreview) ??
