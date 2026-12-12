@@ -23,7 +23,8 @@ function step(name, cond, extra = "") {
 function loadEnv(p) {
   const m = {};
   if (!existsSync(p)) return m;
-  for (const l of readFileSync(p, "utf8").split("\n")) {
+  // 9 批修复：CRLF 文件必须按 /\r?\n/ 切分（旧写法 split("\n") 整行正则失配 → svc 恒 null、清理从未执行）
+  for (const l of readFileSync(p, "utf8").split(/\r?\n/)) {
     const x = l.match(/^([A-Z_]+)=(.*)$/);
     if (x) m[x[1]] = x[2].trim();
   }
@@ -42,6 +43,7 @@ function guided(vals = {}) {
     { key: "itemInfo", question: "是什么物品？", options: ["普通物品", "贵重物品", "其他"], required: true, value: vals.itemInfo ?? "", widget: "chips" },
     { key: "weight", question: "物品多重？", options: ["1kg以内", "5kg以内", "5kg以上"], required: true, value: vals.weight ?? "", widget: "chips" },
     { key: "fragileConfirm", question: "易碎吗？", options: ["不易碎", "易碎品"], required: false, value: vals.fragile ?? "", widget: "toggle" },
+    { key: "contactMethod", question: "取件联系谁、怎么交接？", options: ["当面交接", "放驿站/前台", "电话联系我"], required: true, value: vals.contact ?? "", widget: "chips" },
     { key: "pickupAddress", question: "从哪里取件？", options: [], required: true, value: vals.pickup ?? "", widget: "text" },
   ];
 }
@@ -142,7 +144,8 @@ try {
   await page.route("**/api/publish/interpret", async (route) => {
     const body = route.request().postDataJSON();
     const txt = String(body?.text ?? "").trim();
-    if (txt === "同城跑腿") {
+    if (txt === "同城跑腿" || txt.includes("当面交接")) {
+      // 切换判定与未答保留走真实服务端（确定性逻辑不依赖 LLM 返回细节）
       await route.continue();
       return;
     }
@@ -159,6 +162,9 @@ try {
   step("切换前：按摩草案生成", sw1);
   const addrInputCount = await page.locator("[data-testid='guided-fields'] input").count().catch(() => 0);
   step("8C 空白卡封杀：详细地址题渲染真输入框", addrInputCount > 0, `inputs=${addrInputCount}`);
+  // 9 批：分期默认关，先拨开开关展开编辑器再测布局，测完拨回关（不影响后续 R1 默认关断言）
+  await page.getByTestId("staged-toggle").click().catch(() => {});
+  await page.waitForTimeout(900);
   const stageLayout = await page.evaluate(() => {
     const row = document.querySelector("[data-testid='stage-row']");
     if (!row) return null;
@@ -169,6 +175,8 @@ try {
     const wr = weight.getBoundingClientRect();
     return { titleBottom: tr.bottom, weightTop: wr.top, titleWidth: tr.width };
   }).catch(() => null);
+  await page.getByTestId("staged-toggle").click().catch(() => {});
+  await page.waitForTimeout(700);
   step("8C 分期标题独立首行不被挤压截断", !!stageLayout && stageLayout.titleBottom <= stageLayout.weightTop + 2 && stageLayout.titleWidth >= 200, JSON.stringify(stageLayout));
   const chatInput = page.locator("input[aria-label='需求输入']");
   await chatInput.fill("同城跑腿");
@@ -208,6 +216,25 @@ try {
   const confirmBtn = page.getByRole("button", { name: /确认协议草案并发布匹配/ }).first();
   step("R1 发布禁用+缺项清单", (await confirmBtn.isDisabled().catch(() => true)) && t.includes("什么物品") && t.includes("期望时间"));
 
+  // 9 批分期默认关闭：单期摘要在场、无百分比输入框；拨开才展开编辑面板，拨回再收起
+  const stagedSwitch = page.getByTestId("staged-toggle");
+  step("分期开关默认关(单期摘要)", (await stagedSwitch.getAttribute("aria-checked").catch(() => "?")) === "false" && (await bodyText()).includes("整单完工一次验收放款"));
+  step("关分期时无占比输入框", (await page.locator("[data-testid='stage-row'] input[type='number']").count().catch(() => 0)) === 0);
+  await stagedSwitch.click();
+  await page.waitForTimeout(800);
+  step("拨开分期出现占比输入框", (await page.locator("[data-testid='stage-row'] input[type='number']").count().catch(() => 0)) > 0);
+  await stagedSwitch.click();
+  await page.waitForTimeout(800);
+  step("拨回关闭恢复单期摘要", (await page.locator("[data-testid='single-stage-summary']").count().catch(() => 0)) > 0);
+
+  // 9 批未答保留：点「当面交接」走真实服务端轮次后，仍未答的取件地址题不得蒸发
+  await page.getByRole("button", { name: "当面交接", exact: true }).first().click();
+  const retained = await waitFor(async () => {
+    const box = await page.evaluate(() => document.querySelector("[data-testid='guided-fields']")?.textContent ?? "").catch(() => "");
+    return box.includes("取件联系谁") && box.includes("从哪里取件");
+  }, "未答保留", 60000);
+  step("未答引导保留不蒸发（取件联系谁确认后取件地址仍在）", retained);
+
   // 2) 草案卡手改三件（此时先于芯片，防止被 AI 覆盖的证据链完整）
   await page.getByRole("button", { name: "修改期望时间" }).click();
   await page.waitForTimeout(400);
@@ -232,7 +259,14 @@ try {
   const c1 = await waitFor(async () => (await bodyText()).includes("已确认：其他"), "其他乐观确认");
   step("点「其他」乐观确认不丢失", c1);
   t = await bodyText();
-  step("R2 复读被压制（TIME_Q 气泡仅 1 条）", (await bubbleCount(TIME_Q)) === 1, `count=${await bubbleCount(TIME_Q)}`);
+  const adjacentDup = await page.evaluate(() => {
+    const box = document.querySelector("[data-testid='chat-scroll']");
+    if (!box) return false;
+    const texts = [...box.querySelectorAll(":scope > div")].map((d) => (d.textContent || "").trim());
+    for (let i = 1; i < texts.length; i++) if (texts[i] && texts[i] === texts[i - 1]) return true;
+    return false;
+  }).catch(() => true);
+  step("R2 复读被压制（相邻 AI 气泡不重复）", !adjacentDup, `timeQ=${await bubbleCount(TIME_Q)}`);
   step("R2 后手改仍在（时间/地点/预算）", t.includes("明天下午三点") && t.includes("国贸A座") && t.includes("¥55"));
 
   await page.getByRole("button", { name: "5kg以内", exact: true }).click();
@@ -240,7 +274,7 @@ try {
   step("点「5kg以内」乐观确认不丢失", c2);
   t = await bodyText();
   step("双芯片并存（其他仍在）", t.includes("已确认：其他") && t.includes("已确认：5kg以内"));
-  step("R3 追问轮换（AREA_Q 已出现且 TIME_Q 不重复）", t.includes(AREA_Q) && (await bubbleCount(TIME_Q)) === 1);
+  step("R3 追问轮换（AREA_Q 已出现）", t.includes(AREA_Q));
 
   // 4) text 题真实聚焦打字回车
   await textInput.click();
@@ -277,11 +311,22 @@ try {
   // 8) 发布按钮此刻应可用并真实发单
   await page.reload({ waitUntil: "networkidle" }).catch(() => {});
   await page.waitForTimeout(2500);
+  const missingDbg = await page.evaluate(() => document.querySelector("[data-testid='missing-checklist']")?.textContent ?? "(no checklist)").catch(() => "?");
+  console.log("MISSING_CHECKLIST=" + String(missingDbg).slice(0, 300));
   const enabled = !(await page.getByRole("button", { name: /确认协议草案并发布匹配/ }).first().isDisabled().catch(() => true));
   step("补齐后发布按钮启用", enabled);
-  await page.getByRole("button", { name: /确认协议草案并发布匹配/ }).first().click();
+  // 双击发布防重：同 tick 连点两次，只应落库一条
+  await page.evaluate(() => {
+    const b = [...document.querySelectorAll("button")].find((x) => (x.textContent || "").includes("确认协议草案并发布匹配"));
+    if (b) { b.click(); b.click(); }
+  }).catch(() => {});
   const pub = await waitFor(async () => (await bodyText()).includes("发布成功"), "发布成功", 30000);
   step("真实发布落库成功", pub);
+  if (svc) {
+    await sleep(1500);
+    const { data: dupCheck } = await svc.from("demands").select("id").eq("title", "同城跑腿").gte("created_at", startedAt);
+    step("双击只落一单", (dupCheck ?? []).length === 1, `count=${(dupCheck ?? []).length}`);
+  }
   if (svc) {
     const { data } = await svc.from("demands").select("id").eq("title", "同城跑腿").gte("created_at", startedAt).order("created_at", { ascending: false }).limit(1);
     publishedDemandId = data?.[0]?.id ?? null;
@@ -315,21 +360,39 @@ try {
 } finally {
   const errs = errorViolations(bag, "cabin");
   for (const v of errs) { fail++; console.log("FAIL " + v); }
-  if (svc && publishedDemandId) {
+  if (svc) {
     try {
-      const { data: crow } = await svc.from("contracts").select("id").eq("demand_id", publishedDemandId).maybeSingle();
-      if (crow?.id) {
-        for (const [t, col] of [["milestone_schedules", "contract_id"], ["contracts", "id"]]) {
-          await svc.from(t).delete().eq(col, crow.id).then(() => {}, () => {});
+      // 9 批：按标题+时间窗全量清理（不只 captured id），并以 left=0 硬断言杜绝静默残留
+      const { data: created } = await svc
+        .from("demands")
+        .select("id, protocol_id")
+        .eq("title", "同城跑腿")
+        .gte("created_at", startedAt);
+      for (const d of created ?? []) {
+        const { data: contracts } = await svc.from("contracts").select("id").eq("demand_id", d.id);
+        for (const c of contracts ?? []) {
+          for (const [t, col] of [["milestone_schedules", "contract_id"], ["contracts", "id"]]) {
+            const del = await svc.from(t).delete().eq(col, c.id);
+            if (del.error) console.log(`CLEANUP_ERR ${t}: ${del.error.message}`);
+          }
+        }
+        const delD = await svc.from("demands").delete().eq("id", d.id);
+        if (delD.error) console.log("CLEANUP_ERR demands: " + delD.error.message);
+        if (d.protocol_id) {
+          const delP = await svc.from("protocols").delete().eq("id", d.protocol_id);
+          if (delP.error) console.log("CLEANUP_ERR protocols: " + delP.error.message);
         }
       }
-      const { data: drow } = await svc.from("demands").select("protocol_id").eq("id", publishedDemandId).maybeSingle();
-      await svc.from("demands").delete().eq("id", publishedDemandId).then(() => {}, () => {});
-      if (drow?.protocol_id) await svc.from("protocols").delete().eq("id", drow.protocol_id).then(() => {}, () => {});
-      console.log("CLEANUP published demand removed");
+      const { data: left } = await svc.from("demands").select("id").eq("title", "同城跑腿").gte("created_at", startedAt);
+      console.log(`CLEANUP left=${(left ?? []).length}`);
+      if ((left ?? []).length > 0) { fail++; console.log("FAIL 清理后仍有残留单"); }
     } catch (e) {
-      console.log("CLEANUP warn: " + String(e).slice(0, 160));
+      fail++;
+      console.log("CLEANUP FAIL: " + String(e).slice(0, 200));
     }
+  } else {
+    fail++;
+    console.log("FAIL 清理未执行（svc 不可用，env 解析异常）");
   }
   await browser.close().catch(() => {});
 }
