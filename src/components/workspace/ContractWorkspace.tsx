@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useSession } from "@/components/SessionProvider";
@@ -24,6 +24,8 @@ import { checkTextsCompliance, COMPLIANCE_MESSAGE } from "@/base/safe/content-co
 import type { NegotiatePatchDelta } from "@/base/live/tools";
 import LiveCallDock from "./LiveCallDock";
 import DisputeCenter from "./DisputeCenter";
+import ContractChatPanel from "./ContractChatPanel";
+import { useRealtimeSync } from "@/lib/realtime/useRealtimeSync";
 import { ContractSkeleton } from "./Skeletons";
 
 interface ContractRow {
@@ -271,6 +273,21 @@ export default function ContractWorkspace() {
   const liveNegConnected =
     liveNeg.state === "connected" || liveNeg.state === "listening" || liveNeg.state === "speaking";
 
+  // 13B 合同级实时联动：对方操作后无需手动刷新（contracts/分期行/争议变更 → 本页增量重拉，含切后台补拉基线）。
+  const loadAllRef = useRef<() => Promise<void>>(async () => {});
+  useRealtimeSync({
+    channelName: `contract-page:${contractId ?? "none"}`,
+    subscriptions: [
+      { table: "contracts", filter: contractId ? `id=eq.${contractId}` : undefined },
+      { table: "milestone_schedules", filter: contractId ? `contract_id=eq.${contractId}` : undefined },
+      { table: "disputes", filter: contractId ? `contract_id=eq.${contractId}` : undefined },
+    ].filter((s) => !!contractId && !!s.filter) as Array<{ table: string; filter: string }>,
+    onChange: () => {
+      void loadAllRef.current();
+    },
+    enabled: !!contractId,
+  });
+
   const loadAll = useCallback(async () => {
     const sb = getBrowserSupabase();
     if (!sb || !contractId) return;
@@ -315,6 +332,7 @@ export default function ContractWorkspace() {
   }, [contractId, setContract, setDemandStatus, setDemandTitle, setDemandProtocolId, setErr, setLoading, setMilestones, setNames, setReviews, setSplits]);
 
   useEffect(() => {
+    loadAllRef.current = loadAll;
     let cancelled = false;
     void (async () => {
       await loadAll();
@@ -1446,13 +1464,16 @@ export default function ContractWorkspace() {
       )}
 
       {isParty && (
-        <DisputeCenter
-          key={`${contractId}:${String(contract?.dispute_status ?? "")}`}
-          contractId={contractId}
-          amountYuan={Number(contract?.amount ?? 0)}
-          stageLabel={["尚未开始", "已接单", "已出发", "已到达现场", "服务进行中", "已完成"][Math.max(0, Math.min(5, contract?.service_stage ?? 0))]}
-          onChanged={() => void loadAll()}
-        />
+        <>
+          <DisputeCenter
+            key={`${contractId}:${String(contract?.dispute_status ?? "")}`}
+            contractId={contractId}
+            amountYuan={Number(contract?.amount ?? 0)}
+            stageLabel={["尚未开始", "已接单", "已出发", "已到达现场", "服务进行中", "已完成"][Math.max(0, Math.min(5, contract?.service_stage ?? 0))]}
+            onChanged={() => void loadAll()}
+          />
+          <ContractChatPanel contractId={contractId} />
+        </>
       )}
 
       {isParty && (fund === "COMPLETED" || fund === "SATISFACTION_HELD") && (

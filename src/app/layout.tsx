@@ -4,6 +4,7 @@ import SessionProvider from "@/components/SessionProvider";
 import Script from "next/script";
 import { UXProvider } from "@/components/providers/UXProvider";
 import ToastHost from "@/components/shared/ToastHost";
+import { NotificationProvider } from "@/components/providers/NotificationProvider";
 import "./globals.css";
 import { getSiteUrl } from "@/lib/site-url";
 
@@ -106,11 +107,13 @@ export default function RootLayout({
         style={{ WebkitTapHighlightColor: "transparent" }}
       >
         <SessionProvider>
+            <NotificationProvider>
             <UXProvider>
               <main className="flex-1">{children}</main>
               {/* P9-1 Toast 单轨：全路由唯一挂载（zustand store + Duo 样式） */}
               <ToastHost />
             </UXProvider>
+            </NotificationProvider>
           <Script id="register-sw" strategy="afterInteractive">
             {`if ('serviceWorker' in navigator) { navigator.serviceWorker.register('/sw.js', { scope: '/' }); }`}
           </Script>

@@ -90,6 +90,9 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
     const supabase = getBrowserSupabase()
     if (!supabase) return
 
+    // 13B 补拉基线：频道重连成功（非首次 SUBSCRIBED）、切回前台、网络恢复时静默补拉，
+    // 避免手机切后台期间遗漏通知（旧 20 秒轮询退役，补拉为最终一致性兜底）。
+    let everSubscribed = false
     const channel = supabase
       .channel(`realtime:user_notifications:${user.id}`)
       .on(
@@ -102,7 +105,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
         },
         (payload) => {
           const newNotif = payload.new as NotificationItem
-          setNotifications((prev) => [newNotif, ...prev])
+          setNotifications((prev) => (prev.some((n) => n.id === newNotif.id) ? prev : [newNotif, ...prev]))
 
           const tone = newNotif.type === "finance" ? "success" : newNotif.type === "arbitration" ? "error" : "info";
           toast(`${newNotif.title}：${newNotif.content}`, tone, {
@@ -111,12 +114,26 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
           });
         },
       )
-      .subscribe()
+      .subscribe((status) => {
+        if (status === "SUBSCRIBED") {
+          if (everSubscribed) void fetchNotifications()
+          everSubscribed = true
+        }
+      })
+
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void fetchNotifications()
+    }
+    const onOnline = () => void fetchNotifications()
+    document.addEventListener("visibilitychange", onVisible)
+    window.addEventListener("online", onOnline)
 
     return () => {
-      supabase.removeChannel(channel)
+      document.removeEventListener("visibilitychange", onVisible)
+      window.removeEventListener("online", onOnline)
+      void supabase.removeChannel(channel)
     }
-  }, [user?.id])
+  }, [user?.id, fetchNotifications])
 
   return (
     <NotificationContext.Provider value={{ notifications, unreadCount, fetchNotifications, markAsRead, markAllAsRead }}>

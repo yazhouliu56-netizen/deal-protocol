@@ -26,6 +26,9 @@ vi.mock("next/navigation", () => ({
 }));
 
 import WorkspaceShell from "./WorkspaceNav";
+import { NotificationProvider } from "@/components/providers/NotificationProvider";
+
+const wrap = (el: React.ReactNode) => <NotificationProvider>{el}</NotificationProvider>;
 
 beforeAll(() => {
   if (typeof globalThis.requestAnimationFrame !== "function") {
@@ -49,7 +52,7 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 describe("WorkspaceShell SSR 首帧一致性", () => {
   it("SSR 输出为登录确认占位（无登录卡、无快捷按钮、无品牌标题）", () => {
-    const html = renderToString(<WorkspaceShell>child</WorkspaceShell>);
+    const html = renderToString(wrap(<WorkspaceShell>child</WorkspaceShell>));
     expect(html).toContain("正在确认登录状态");
     expect(html).not.toContain("通用 OTO 智能交易平台");
     expect(html).not.toContain("一键登录");
@@ -61,7 +64,7 @@ describe("WorkspaceShell SSR 首帧一致性", () => {
     const root = createRoot(container);
     mounted.push({ root, container });
     act(() => {
-      root.render(<WorkspaceShell>child</WorkspaceShell>);
+      root.render(wrap(<WorkspaceShell>child</WorkspaceShell>));
     });
     // 首帧：占位，与 SSR 完全同构
     expect(container.textContent).toContain("正在确认登录状态");
@@ -82,7 +85,7 @@ describe("WorkspaceShell SSR 首帧一致性", () => {
       loading: false,
     };
     await act(async () => {
-      root.render(<WorkspaceShell>child</WorkspaceShell>);
+      root.render(wrap(<WorkspaceShell>child</WorkspaceShell>));
       await wait(20);
     });
     expect(container.textContent).toContain("语音播报");

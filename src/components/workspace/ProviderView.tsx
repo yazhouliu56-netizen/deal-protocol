@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useSession } from "@/components/SessionProvider";
+import { useRealtimeSync } from "@/lib/realtime/useRealtimeSync";
 import { getBrowserSupabase } from "@/lib/supabase-browser";
 import { DEMAND_STATUS_LABELS, FUND_STATUS_LABELS, NEGOTIATION_LABELS, UNKNOWN_STATUS_LABEL } from "./status-labels";
 import { ListSkeleton } from "./Skeletons";
@@ -136,6 +137,24 @@ export default function ProviderView() {
       await loadAll();
     })();
   }, [loadAll]);
+
+  // 13B 大厅实时：新单发布/接单状态变化秒级刷新（无需手动刷新），切后台回来自动补拉。
+  useRealtimeSync({
+    channelName: `hall:${user?.id ?? "anon"}`,
+    subscriptions: [
+      { table: "demands" },
+      ...(user?.id
+        ? [
+            { table: "contracts", filter: `customer_id=eq.${user.id}` },
+            { table: "contracts", filter: `provider_id=eq.${user.id}` },
+          ]
+        : []),
+    ],
+    onChange: () => {
+      void loadAll();
+    },
+    enabled: !!user?.id,
+  });
 
   const grab = async (d: DemandRow) => {
     setErrorMsg("");

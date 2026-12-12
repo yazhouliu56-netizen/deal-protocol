@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useSession } from "@/components/SessionProvider";
+import { useRealtimeSync } from "@/lib/realtime/useRealtimeSync";
 import { getBrowserSupabase } from "@/lib/supabase-browser";
 import { DEMAND_STATUS_LABELS, FUND_STATUS_LABELS, UNKNOWN_STATUS_LABEL } from "./status-labels";
 import ConfirmDialog from "./ConfirmDialog";
@@ -121,6 +122,21 @@ export default function DemanderView() {
       await loadDemands();
     })();
   }, [loadTemplates, loadDemands]);
+
+  // 13B 需求方订单列表实时：接单/状态推进/合同变更秒级刷新（切后台补拉同基线）。
+  useRealtimeSync({
+    channelName: `demander-orders:${user?.id ?? "anon"}`,
+    subscriptions: user?.id
+      ? [
+          { table: "demands", filter: `demander_id=eq.${user.id}` },
+          { table: "contracts", filter: `customer_id=eq.${user.id}` },
+        ]
+      : [],
+    onChange: () => {
+      void loadDemands();
+    },
+    enabled: !!user?.id,
+  });
 
   const selectedTemplate = templates.find((t) => t.ammo_id === ammoId);
 

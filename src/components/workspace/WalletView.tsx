@@ -5,6 +5,8 @@
  * 数据全部来自 /api/finance/overview 与 payout-accounts 接口；完整收款账号永不下发前端。
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSession } from "@/components/SessionProvider";
+import { useRealtimeSync } from "@/lib/realtime/useRealtimeSync";
 import ConfirmDialog from "./ConfirmDialog";
 
 interface FlowItem {
@@ -49,6 +51,7 @@ interface FeePreview {
 const CHANNEL_LABEL: Record<string, string> = { ALIPAY: "支付宝", WECHAT: "微信支付", BANK: "银行卡" };
 
 export default function WalletView() {
+  const { user } = useSession();
   const [overview, setOverview] = useState<OverviewData | null>(null);
   const [accounts, setAccounts] = useState<PayoutAccount[]>([]);
   const [loadErr, setLoadErr] = useState("");
@@ -98,6 +101,21 @@ export default function WalletView() {
       void loadAll();
     });
   }, [loadAll]);
+
+  // 13B 钱包实时：放款入账/提现状态变化自动刷新余额卡（管理员终审后秒级可见）。
+  useRealtimeSync({
+    channelName: `wallet:${user?.id ?? "anon"}`,
+    subscriptions: user?.id
+      ? [
+          { table: "provider_wallets", filter: `provider_id=eq.${user.id}` },
+          { table: "withdrawal_requests", filter: `provider_id=eq.${user.id}` },
+        ]
+      : [],
+    onChange: () => {
+      void loadAll();
+    },
+    enabled: !!user?.id,
+  });
 
   // 手续费实时试算（防抖 400ms；金额/渠道变化即刷新；展示值按当前键匹配，过期结果不显示）。
   const feeKey = selectedAccount && amount > 0 ? `${amount}:${selectedAccount.channel}` : "";

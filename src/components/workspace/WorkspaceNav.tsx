@@ -13,6 +13,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useSession } from "@/components/SessionProvider";
 import { isAdminProfile } from "@/lib/role";
+import { useNotifications } from "@/components/providers/NotificationProvider";
 import { getBrowserSupabase } from "@/lib/supabase-browser";
 import { Scroll } from "lucide-react";
 import { stopSpeaking } from "@/lib/speak";
@@ -52,7 +53,7 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
   const { user, loading } = useSession();
   const [view, setView] = useState<WorkspaceView>("demander");
   const [profile, setProfile] = useState<ProfileBrief | null>(null);
-  const [notifs, setNotifs] = useState<NotifRow[]>([]);
+  // notifs 由 NotificationProvider 上下文提供（见下方 useNotifications 解构）。
   const [bellOpen, setBellOpen] = useState(false);
   const bellRef = useRef<HTMLDivElement>(null);
   // 水合门（4B 修复）：挂载前两端统一渲染登录确认占位，mounted 后才按真实会话分支，
@@ -111,27 +112,16 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
     if (data) setProfile(data as ProfileBrief);
   }, [user]);
 
-  const loadNotifs = useCallback(async () => {
-    const sb = getBrowserSupabase();
-    if (!sb || !user) return;
-    const { data } = await sb
-      .from("notifications")
-      .select("id, title, content, type, is_read, created_at")
-      .eq("user_id", user.id)
-      .order("created_at", { ascending: false })
-      .limit(20);
-    if (data) setNotifs(data as NotifRow[]);
-  }, [user]);
+  // 13B：通知铃铛改走 NotificationProvider 实时上下文（Realtime 秒推 + 切后台补拉），退役 20 秒轮询。
+  const { notifications: ctxNotifs, unreadCount, markAsRead, markAllAsRead: ctxMarkAll, fetchNotifications } = useNotifications();
+  const notifs = ctxNotifs as unknown as NotifRow[];
 
   useEffect(() => {
     if (!user) return;
     void (async () => {
       await loadProfile();
-      await loadNotifs();
     })();
-    const t = setInterval(() => void loadNotifs(), 20_000);
-    return () => clearInterval(t);
-  }, [user, loadProfile, loadNotifs]);
+  }, [user, loadProfile]);
 
   useEffect(() => {
     if (!bellOpen) return;
@@ -142,30 +132,16 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
     return () => document.removeEventListener("mousedown", onDoc);
   }, [bellOpen]);
 
-  const unread = notifs.filter((n) => !n.is_read).length;
+  const unread = unreadCount;
 
   const markAllRead = async () => {
-    try {
-      await fetch("/api/notifications/mark-read", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ all: true }),
-      });
-    } catch { /* 读失败不阻断跳转 */ }
-    setNotifs((prev) => prev.map((n) => ({ ...n, is_read: true })));
+    await ctxMarkAll();
   };
 
   const openNotif = async (n: NotifRow) => {
     setBellOpen(false);
     if (!n.is_read) {
-      try {
-        await fetch("/api/notifications/mark-read", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ notificationId: n.id }),
-        });
-      } catch { /* ignore */ }
-      setNotifs((prev) => prev.map((x) => (x.id === n.id ? { ...x, is_read: true } : x)));
+      await markAsRead(n.id);
     }
     const base = window.location.pathname.startsWith("/workspace/contracts") ? "/workspace" : window.location.pathname;
     if (n.type === "demand_match") {
@@ -289,7 +265,7 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
 
             <div className="relative" ref={bellRef}>
               <button
-                onClick={() => { setBellOpen((v) => !v); void loadNotifs(); }}
+                onClick={() => { setBellOpen((v) => !v); void fetchNotifications(); }}
                 className="relative inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-swan)] bg-white px-3 py-1 hover:bg-[var(--color-duo-polar)]"
                 aria-label="通知铃铛"
               >
