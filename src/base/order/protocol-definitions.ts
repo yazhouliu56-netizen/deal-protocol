@@ -201,16 +201,27 @@ export function projectRefundRules(ammo: IAmmoDefinition): ProtocolDef["refundRu
       t.stage === "BOOKED_NOSHOW_DEMANDER" || t.stage === "BOOKED_NOSHOW_PROVIDER"
         ? { withinHours: 24 }
         : {};
-    if (t.demanderRefundRatio >= 1) return { stage, customerGets: "all" as const, ...timed }
+    // 8A 责任方：仅 BOOKED_NOSHOW_PROVIDER 属服务方爽约，其余声明档均为需求方取消语义。
+    const faultParty = t.stage === "BOOKED_NOSHOW_PROVIDER" ? ("provider" as const) : ("customer" as const);
+    if (t.demanderRefundRatio >= 1) return { stage, customerGets: "all" as const, faultParty, ...timed }
     return {
       stage,
       providerRatio: Math.max(0, 1 - t.demanderRefundRatio),
       providerMax: t.providerCompensationYuan > 0 ? t.providerCompensationYuan : undefined,
       customerGets: "rest" as const,
+      faultParty,
       ...timed,
     }
   })
-  return rules.filter((r): r is NonNullable<typeof r> => r !== null)
+  const projected = rules.filter((r): r is NonNullable<typeof r> => r !== null)
+  // 8A 去重：投影内部按 (stage, withinHours, faultParty) 只留首条（两条 BOOKED 档责任相反、双保留语义不变）。
+  const seen = new Set<string>();
+  return projected.filter((r) => {
+    const key = `${r.stage}|${r.withinHours ?? ""}|${r.faultParty ?? "customer"}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  })
 }
 
 type RefundRuleEntry = NonNullable<ProtocolDef["refundRules"]>[number]
@@ -227,7 +238,7 @@ function mergeRefundRules(
 ): ProtocolDef["refundRules"] {
   if (!projected) return metaRules
   if (!metaRules) return projected
-  const key = (r: RefundRuleEntry) => `${r.stage}|${r.withinHours ?? ""}`
+  const key = (r: RefundRuleEntry) => `${r.stage}|${r.withinHours ?? ""}|${r.faultParty ?? "customer"}`
   const seen = new Set(projected.map(key))
   const merged = [...projected, ...metaRules.filter((r) => !seen.has(key(r)))]
   return merged.sort(

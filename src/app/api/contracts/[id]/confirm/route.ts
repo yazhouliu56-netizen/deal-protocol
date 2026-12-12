@@ -2,20 +2,23 @@ import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/api-auth";
 import { getServiceClient } from "@/lib/supabase-client";
 import { expireContractIfOverdue, voidContractAndReleaseDemand } from "@/lib/contract/expire";
+import { stageAmounts, type StagePlanItem } from "@/base/stages/plan";
 
 /**
  * POST /api/contracts/[id]/confirm（3B Task3 · 确认锁定 / 拒绝作废）
- * body: { action: "confirm" | "reject" }
+ * body: { action: "confirm" | "reject" | "keep" }
  * - DRAFT：需求方确认直接锁定；服务方确认先落戳，双戳齐才锁定；任一方拒绝作废。
  * - PENDING_COUNTERPARTY_CONFIRM：必须非修改方操作（修改方自确/自拒 409）；
- *   同意 → LOCKED 且 terms.arbitrationAgreement=true；拒绝 → 作废+需求释放回 OPEN。
+ *   同意 → LOCKED 且 terms.arbitrationAgreement=true；拒绝 → 作废+需求释放回 OPEN；
+ *   keep（8A 保持原约）→ 按 terms_diff.before 还原原条款后 LOCKED，不作废不释放。
  */
 export const POST = withAuth(async (req: Request, user, ...args: unknown[]) => {
   const { id: contractId } = await (args[0] as { params: Promise<{ id: string }> }).params;
   const body = (await req.json().catch(() => ({}))) as { action?: unknown };
-  const action = body.action === "reject" ? "reject" : body.action === "confirm" ? "confirm" : null;
+  const action =
+    body.action === "reject" ? "reject" : body.action === "confirm" ? "confirm" : body.action === "keep" ? "keep" : null;
   if (!action) {
-    return NextResponse.json({ error: "action 须为 confirm|reject" }, { status: 400 });
+    return NextResponse.json({ error: "action 须为 confirm|reject|keep" }, { status: 400 });
   }
 
   const svc = getServiceClient();
@@ -25,7 +28,8 @@ export const POST = withAuth(async (req: Request, user, ...args: unknown[]) => {
     id: string;
     customer_id?: string | null; provider_id?: string | null;
     fund_status?: string | null; negotiation_status?: string | null;
-    modified_by?: string | null; terms?: string | null;
+    modified_by?: string | null; terms?: string | null; terms_diff?: unknown;
+    amount?: unknown;
     agreed_by_customer_at?: string | null; agreed_by_provider_at?: string | null;
     payment_deadline?: string | null;
   };
@@ -48,15 +52,99 @@ export const POST = withAuth(async (req: Request, user, ...args: unknown[]) => {
   if (status === "PENDING_COUNTERPARTY_CONFIRM") {
     if (c.modified_by && c.modified_by === user.id) {
       return NextResponse.json(
-        { error: "MODIFIER_CANNOT_CONFIRM", message: "微调发起方不可自行确认，须由对方确认" },
+        { error: "MODIFIER_CANNOT_CONFIRM", message: "修改约定发起方不可自行确认，须由对方确认" },
         { status: 409 },
       );
     }
     if (action === "reject") {
       const voided = await voidContractAndReleaseDemand(
-        svc, c, "协议微调被拒绝", "对方拒绝了本次协议微调，合同已作废，需求已释放回大厅。",
+        svc, c, "协议修改被拒绝", "对方拒绝了本次修改约定，合同已作废，需求已退回大厅重新匹配。",
       );
       return NextResponse.json({ ok: true, voided, negotiationStatus: "VOIDED" });
+    }
+    if (action === "keep") {
+      // 8A 保持原约：按 terms_diff.before 逐项还原原条款与金额，合同不作废、不释放，直接锁定。
+      let termsObj: Record<string, unknown> = {};
+      try {
+        termsObj = c.terms ? (JSON.parse(c.terms) as Record<string, unknown>) : {};
+      } catch {
+        termsObj = {};
+      }
+      const diffs = Array.isArray(c.terms_diff)
+        ? (c.terms_diff as Array<{ field: string; before: unknown }>)
+        : [];
+      let restoredAmount = Number(termsObj.amountYuan ?? c.amount ?? 0) || 0;
+      for (const d of diffs) {
+        if (d.field === "amountYuan" && typeof d.before === "number") {
+          termsObj.amountYuan = d.before;
+          restoredAmount = d.before;
+        } else if (d.field === "startsAt") {
+          if (d.before == null) delete termsObj.startsAt;
+          else termsObj.startsAt = d.before;
+        } else if (d.field === "stages") {
+          if (Array.isArray(d.before)) termsObj.stages = d.before.map((s) => ({ ...(s as Record<string, unknown>) }));
+          else delete termsObj.stages;
+        } else if (d.field === "customNotes") {
+          if (d.before == null) delete termsObj.customNotes;
+          else termsObj.customNotes = d.before;
+        }
+      }
+      termsObj.arbitrationAgreement = true;
+      const restoredStages = (Array.isArray(termsObj.stages) ? termsObj.stages : []) as StagePlanItem[];
+      const amounts = restoredStages.length > 0 ? stageAmounts(restoredAmount, restoredStages) : [];
+      if (restoredStages.length > 0) {
+        termsObj.stages = restoredStages.map((s, i) => ({ ...s, amountYuan: amounts[i] ?? 0 }));
+      }
+      const { data: updated, error: updErr } = await svc
+        .from("contracts")
+        .update({
+          terms: JSON.stringify(termsObj),
+          amount: restoredAmount,
+          terms_diff: [],
+          negotiation_status: "LOCKED",
+          ...(isCustomer ? { agreed_by_customer_at: nowIso } : { agreed_by_provider_at: nowIso }),
+        })
+        .eq("id", contractId)
+        .eq("negotiation_status", "PENDING_COUNTERPARTY_CONFIRM")
+        .select("id");
+      if (updErr) return NextResponse.json({ error: updErr.message }, { status: 500 });
+      if (!updated || (updated as unknown[]).length === 0) {
+        return NextResponse.json({ error: "状态已变更，请刷新后重试" }, { status: 409 });
+      }
+      // 分期行同步还原（协商仅 PENDING_HELD，行必全 PENDING；行数不变原地更新，变化才删建）。
+      if (restoredStages.length > 0) {
+        try {
+          const { data: existingRows } = await svc
+            .from("milestone_schedules")
+            .select("id, step_number, status")
+            .eq("contract_id", contractId)
+            .order("step_number", { ascending: true });
+          const rows = (existingRows ?? []) as Array<{ id: string; step_number: number; status: string }>;
+          const allPending = rows.every((r) => r.status === "PENDING");
+          if (allPending && rows.length === restoredStages.length) {
+            for (let i = 0; i < rows.length; i++) {
+              await svc
+                .from("milestone_schedules")
+                .update({ title: restoredStages[i].title, amount: amounts[i] ?? 0 })
+                .eq("id", rows[i].id);
+            }
+          } else if (allPending && rows.length > 0) {
+            await svc.from("milestone_schedules").delete().eq("contract_id", contractId);
+            await svc.from("milestone_schedules").insert(
+              restoredStages.map((s, i) => ({
+                contract_id: contractId,
+                title: s.title,
+                amount: amounts[i] ?? 0,
+                step_number: i + 1,
+                status: "PENDING",
+              })),
+            );
+          }
+        } catch (resyncErr) {
+          console.error("[contracts/confirm keep] milestone resync failed:", resyncErr);
+        }
+      }
+      return NextResponse.json({ ok: true, locked: true, keptOriginal: true, negotiationStatus: "LOCKED" });
     }
     let termsObj: Record<string, unknown> = {};
     try {

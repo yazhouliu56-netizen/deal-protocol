@@ -12,6 +12,7 @@ import {
   buildDomainProfile,
   buildGuidedFields,
   buildLiveProtocolPreview,
+  extractGuidedValue,
   mergeDraft,
   missingOf,
   nextQuestion,
@@ -83,6 +84,8 @@ export function assembleInterpret(
   patch: TalkDraft | null,
   photoFacts: string[],
   extrasRaw?: unknown,
+  guidedStatus?: GuidedField[] | null,
+  lastAskedText?: string | null,
 ): InterpretAssembly {
   const draft = mergeDraft(prev, patch ?? { category: "", time: "", area: "", budgetYuan: 0, note: "" }, photoFacts);
   const missing = missingOf(draft);
@@ -90,7 +93,22 @@ export function assembleInterpret(
   const guide = resolveIndustryGuide(corpus);
   const extras = (extrasRaw && typeof extrasRaw === "object" ? extrasRaw : {}) as Record<string, unknown>;
   const domainProfile = normalizeDomainProfile(extras.domainProfile) ?? buildDomainProfile(draft, guide);
-  const guided0 = normalizeGuidedFields(extras.guidedFields) ?? buildGuidedFields(draft, guide);
+  const guidedBase = normalizeGuidedFields(extras.guidedFields) ?? buildGuidedFields(draft, guide);
+  // 8A 单一数据源：客户端已确认值按 key 优先保留（LLM 每轮整表重写也不得覆盖），
+  // 空缺值再用语料子串规则兜底抽取——芯片答案不再靠 LLM 自觉回填。
+  const clientConfirmed = new Map(
+    (guidedStatus ?? []).filter((g) => g.value).map((g) => [g.key, g.value] as const),
+  );
+  const fullCorpus = `${draft.category} ${draft.note} ${draft.area} ${draft.time}`;
+  const guided0 = guidedBase.map((g) => {
+    const confirmed = clientConfirmed.get(g.key);
+    if (confirmed) return { ...g, value: confirmed };
+    if (!g.value) {
+      const extracted = extractGuidedValue(g.options, fullCorpus);
+      if (extracted) return { ...g, value: extracted };
+    }
+    return g;
+  });
   const stages0 =
     normalizeSuggestedStages(extras.suggestedStages) ?? guide.stages.map((s) => ({ ...s }));
   const preview0 =
@@ -106,7 +124,7 @@ export function assembleInterpret(
   return {
     draft,
     missing,
-    question: nextQuestion(missing),
+    question: nextQuestion(missing, guidedFields, lastAskedText),
     source: patch ? "llm" : "rules",
     domainProfile,
     guidedFields,

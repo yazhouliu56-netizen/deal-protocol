@@ -55,14 +55,14 @@ export type HousekeepingStage = (typeof HOUSEKEEPING_STAGES)[number];
 
 /** 按服务阶段分级取消退款规则（存量 refundRules 投影：stage → 师傅拿/客户退）。 */
 export const HOUSEKEEPING_REFUND_RULES = [
-  { stage: 0, customerGets: "all" },
-  { stage: 1, customerGets: "all" },
+  { stage: 0, customerGets: "all", faultParty: "customer" },
+  { stage: 1, customerGets: "all", faultParty: "customer" },
   // R-0928-12 彻底版：需求方当日爽约（<24h）赔车马费，上限 ¥30；24h 外沿用上条无损退。
-  { stage: 1, providerRatio: 1, providerMax: 30, customerGets: "rest", withinHours: 24 },
-  { stage: 2, providerRatio: 0.1, providerMax: 30, customerGets: "rest" },
-  { stage: 3, providerRatio: 0.15, providerMax: 50, customerGets: "rest" },
-  { stage: 4, providerRatio: 0.5, customerGets: "rest" },
-  { stage: 5, providerRatio: 0.5, customerGets: "rest" },
+  { stage: 1, providerRatio: 1, providerMax: 30, customerGets: "rest", withinHours: 24, faultParty: "customer" },
+  { stage: 2, providerRatio: 0.1, providerMax: 30, customerGets: "rest", faultParty: "customer" },
+  { stage: 3, providerRatio: 0.15, providerMax: 50, customerGets: "rest", faultParty: "customer" },
+  { stage: 4, providerRatio: 0.5, customerGets: "rest", faultParty: "customer" },
+  // 8A：删除原 stage 5 孤儿行（阶段枚举只有 0-4，阶段 5 的 50% 是界面荒谬来源之一）。
 ] as const;
 
 /** 完工验收证据契约（存量 evidence 投影：before/after 照片必填，maxCount 5）。 */

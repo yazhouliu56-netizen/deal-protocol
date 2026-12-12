@@ -36,8 +36,8 @@ test("快照：protocol_housekeeping 投影指纹（3A 合并语义：退款档 
   assert.equal(d!.funding.fees.satisfaction_hold, 0.15);
   assert.equal(d!.funding.autoReleaseTimeout, 7 * 86400);
   assert.deepEqual(d!.slaPhases, { ACCEPTED: 1800, DEPARTED: 3600 });
-  // 3A 前为静态表独占 7 档；现 holographic 声明档优先 + BOOKED 自动档 + 静态补缺 = 8 档
-  assert.equal(d!.refundRules?.length, 8);
+  // 3A 前为静态表独占 7 档；现 holographic 声明档优先 + BOOKED 自动档 + 静态补缺 = 7 档（8A 删阶段5孤儿行）
+  assert.equal(d!.refundRules?.length, 7);
   assert.deepEqual(
     d!.evidence.map((e) => e.type),
     ["before_photo", "after_photo", "chat_log", "gps_track", "receipt"],
@@ -94,8 +94,8 @@ test("预约爽约档投影（R-0928-12）：双档落 stage 1，语义谁赔谁
     },
   } as unknown as Parameters<typeof projectRefundRules>[0]);
   assert.deepEqual(rules, [
-    { stage: 1, customerGets: "all", withinHours: 24 },
-    { stage: 1, providerRatio: 1, providerMax: 30, customerGets: "rest", withinHours: 24 },
+    { stage: 1, customerGets: "all", faultParty: "provider", withinHours: 24 },
+    { stage: 1, providerRatio: 1, providerMax: 30, customerGets: "rest", faultParty: "customer", withinHours: 24 },
   ]);
 });
 
@@ -104,8 +104,8 @@ test("supportsBooking 全能开关＋全开默认：无自带档自动附加标�
     holographic: { supportsBooking: true },
   } as unknown as Parameters<typeof projectRefundRules>[0]);
   assert.deepEqual(auto, [
-    { stage: 1, customerGets: "all", withinHours: 24 },
-    { stage: 1, providerRatio: 1, providerMax: 30, customerGets: "rest", withinHours: 24 },
+    { stage: 1, customerGets: "all", faultParty: "provider", withinHours: 24 },
+    { stage: 1, providerRatio: 1, providerMax: 30, customerGets: "rest", faultParty: "customer", withinHours: 24 },
   ]);
   // 全开默认：无 flag 同自动附加。
   const def = projectRefundRules({
@@ -125,7 +125,7 @@ test("supportsBooking 全能开关＋全开默认：无自带档自动附加标�
       ],
     },
   } as unknown as Parameters<typeof projectRefundRules>[0]);
-  assert.deepEqual(self, [{ stage: 1, customerGets: "all", withinHours: 24 }]);
+  assert.deepEqual(self, [{ stage: 1, customerGets: "all", faultParty: "provider", withinHours: 24 }]);
 });
 
 /* ══════════════════════════════════════════════════════════════════════

@@ -10,6 +10,7 @@
  * 接单主链走 generateSmartAgreement 并把 terms 落 contracts.terms。
  */
 import { completeText } from "@/adapters/ai/gateway/engine";
+import { renderRefundMarkdown } from "@/lib/contract/refund-display";
 import { appendEvidence } from "@/modules/m11-evidence-log/evidence-chain";
 import type { ProtocolJSON } from "@/lib/contracts";
 import {
@@ -97,6 +98,34 @@ async function resolveProtocolDef(
     if (input.ammoId) {
       const byAmmo = getProtocol(input.ammoId);
       if (byAmmo) return { defId: byAmmo.id, def: byAmmo };
+      // 8A 根因修复：种子/落库模板若不在内存池（进程重启后常见），回查 ammo_templates
+      // 直查定义投影——此前此类合同 refundRules/evidence 恒为空数组，条款摘要无内容。
+      // （loadAmmoTemplate 的装配校验对种子定义偏严不可靠，故直查投影兜底，不依赖注册成功。）
+      try {
+        const { loadAmmoTemplate } = await import("@/ammo/template-store");
+        await loadAmmoTemplate(input.ammoId).catch(() => null);
+        const inPool = getProtocol(input.ammoId);
+        if (inPool) return { defId: inPool.id, def: inPool };
+        const { getServiceClient } = await import("@/lib/supabase-client");
+        const { projectDynamicAmmo } = await import("@/base/order/protocol-definitions");
+        const { data } = await getServiceClient()
+          .from("ammo_templates")
+          .select("definition")
+          .eq("ammo_id", input.ammoId)
+          .eq("enabled", true)
+          .maybeSingle();
+        const defJson = (data as { definition?: Record<string, unknown> } | null)?.definition;
+        if (defJson?.ammoId) {
+          const dynamicDef = projectDynamicAmmo({
+            ammoId: String(defJson.ammoId),
+            category: String(defJson.category ?? input.category ?? "综合服务"),
+            holographic: defJson,
+          } as unknown as Parameters<typeof projectDynamicAmmo>[0]);
+          return { defId: dynamicDef.id, def: dynamicDef as unknown as ProtoDef };
+        }
+      } catch {
+        /* 库表不可达 → 空兜底（生成不中断） */
+      }
     }
   } catch {
     // 注册表不可用 → def 缺省，条款以空规则兜底（生成不中断）
@@ -139,19 +168,9 @@ function buildTerms(
   };
 }
 
-function renderRefundLines(rules: unknown[]): string {
-  if (!rules.length) return "- 按平台标准规则退款（未服务全退）";
-  return rules
-    .map((r) => {
-      const row = r as { stage?: number; customerGets?: string; providerRatio?: number; providerMax?: number; withinHours?: number };
-      const head = `阶段${row.stage ?? "?"}${row.withinHours ? `（开始前${row.withinHours}小时内）` : ""}`;
-      if (row.customerGets === "all") return `- ${head}：客户全退`;
-      const parts: string[] = [];
-      if (row.providerRatio !== undefined) parts.push(`服务方得 ${Math.round(row.providerRatio * 100)}%`);
-      if (row.providerMax !== undefined) parts.push(`上限 ¥${row.providerMax}`);
-      return `- ${head}：${parts.join("，") || "按比例结算"}，其余退客户`;
-    })
-    .join("\n");
+function renderRefundLines(rules: unknown[], amountYuan?: number): string {
+  // 8A：与页面同源的人话分组（责任方分段 + 按本单金额折算），不再直出阶段号数组。
+  return renderRefundMarkdown(rules, amountYuan);
 }
 
 function buildFallbackMarkdown(input: SmartAgreementInput, terms: SmartTerms): string {
@@ -172,7 +191,7 @@ ${stageLines}
 全款先行托管至平台，验收通过后按阶段放款至服务方；平台抽佣 ${Math.round(terms.commission.platform * 100)}%。
 
 ## 取消与退款（违约规则）
-${renderRefundLines(terms.refundRules)}
+${renderRefundLines(terms.refundRules, terms.amountYuan)}
 
 ## 履约证据
 ${evidenceLines}
@@ -197,7 +216,7 @@ async function tryLlmMarkdown(
     `协议金额（元）：${terms.amountYuan}`,
     terms.startsAt ? `约定开始：${terms.startsAt}` : "",
     `阶段计划：${terms.stages.map((s) => `${s.title}=¥${s.amountYuan}(${s.acceptance})`).join("；")}`,
-    `退款规则：${renderRefundLines(terms.refundRules)}`,
+    `退款规则：${renderRefundLines(terms.refundRules, terms.amountYuan)}`,
     `证据要求：${terms.evidence.map((e) => e.label).join("、") || "完工照片"}`,
     `平台抽佣：${Math.round(terms.commission.platform * 100)}%`,
     input.bizParams ? `动态约定参数：${JSON.stringify(input.bizParams).slice(0, 600)}` : "",

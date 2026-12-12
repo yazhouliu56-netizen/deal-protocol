@@ -78,7 +78,8 @@ export const PATCH = withAuth(async (req, user) => {
   const updateData: Record<string, unknown> = {};
 
   if (name) updateData.name = name;
-  if (phone !== undefined) updateData.phone = phone;
+  // 8A 高危修复：GET 返回的是脱敏手机号（如 130****0002），客户端误把掩码值回传时绝不写库覆盖真号。
+  if (phone !== undefined && !(typeof phone === "string" && phone.includes("*"))) updateData.phone = phone;
   // P5a 师傅定制总开关（布尔直写；附说明见前端）。
   if (accepts_custom !== undefined) updateData.accepts_custom = !!accepts_custom;
   // P6 交通工具（twoWheel/fourWheel；取消补偿基准用）。

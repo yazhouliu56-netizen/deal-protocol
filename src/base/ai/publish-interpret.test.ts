@@ -161,3 +161,47 @@ test("6 拍照联动：现场事实进引导项-siteFacts，每期验收与预�
   assert.equal(none.guidedFields.some((g) => g.key === "siteFacts"), false);
   assert.ok(none.suggestedStages.every((s) => !s.acceptance.includes("现场对比照片")));
 });
+
+test("8A 鬼打墙防重：队列轮换，上一轮刚问过的题不连播（队列≥2）", () => {
+  // 缺 time 主字段 + 必填引导（fault）未答：首问 time；上一轮已问 time 时须轮换到下一项
+  const guided = [
+    { key: "fault", question: "是什么故障现象？", options: [], required: true, value: "", widget: "text" as const },
+  ];
+  const first = assembleInterpret(
+    emptyDraft(),
+    { category: "家电维修", time: "", area: "海淀区", budgetYuan: 200, note: "" },
+    [],
+    { guidedFields: guided },
+  );
+  assert.equal(first.question, "希望什么时候上门？比如：明天上午 10 点");
+  const rotated = assembleInterpret(
+    emptyDraft(),
+    { category: "家电维修", time: "", area: "海淀区", budgetYuan: 200, note: "" },
+    [],
+    { guidedFields: guided },
+    null,
+    "希望什么时候上门？比如：明天上午 10 点",
+  );
+  assert.equal(rotated.question, "是什么故障现象？", "上一轮问过 time，本轮必须换到下一项，不许连播原句");
+});
+
+test("8A 单一数据源：客户端已确认值按 key 保留（LLM 整表重写不覆盖）+ 语料兜底回填", () => {
+  const r = assembleInterpret(
+    emptyDraft(),
+    { category: "同城跑腿", time: "明天下午", area: "国贸", budgetYuan: 40, note: "物品易碎品" },
+    [],
+    {
+      guidedFields: [
+        { key: "itemInfo", question: "是什么物品？贵重或易碎吗？", options: ["普通物品", "易碎品"], required: true, value: "" },
+        { key: "deadline", question: "希望多久送到？", options: ["1小时内", "半天内"], required: false, value: "" },
+      ],
+    },
+    [
+      { key: "itemInfo", question: "是什么物品？贵重或易碎吗？", options: ["普通物品", "易碎品"], required: true, value: "易碎品" },
+    ],
+  );
+  const byKey = Object.fromEntries(r.guidedFields.map((g) => [g.key, g.value]));
+  assert.equal(byKey.itemInfo, "易碎品", "用户已确认值优先于 LLM 空值");
+  // 语料兜底：note 含「易碎品」时 deadline 无命中保持空（不误填）
+  assert.equal(byKey.deadline, "");
+});

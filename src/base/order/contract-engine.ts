@@ -77,6 +77,8 @@ export interface IContractRefundRule {
   customerGets: "rest" | "all";
   /** 当日档限定（R-0928-12）：仅距服务开始不足该小时数时命中；缺席为 timeless 档。 */
   withinHours?: number;
+  /** 8A 责任方（缺省按 customer 解读，与存量规则兼容）。 */
+  faultParty?: "customer" | "provider";
 }
 
 export interface IContractProtocolDef {
@@ -225,7 +227,10 @@ export function selectRefundRule(
   serviceStage: number,
   hoursBeforeStart?: number,
 ): IContractRefundRule | undefined {
-  const exact = rules.filter((r) => r.stage === serviceStage);
+  const exactAll = rules.filter((r) => r.stage === serviceStage);
+  // 8A：默认按需求方取消语义择档——优先非 provider 责任方档（存量无 faultParty 时整池等价旧行为）。
+  const preferred = exactAll.filter((r) => r.faultParty !== "provider");
+  const exact = preferred.length > 0 ? preferred : exactAll;
   if (exact.length > 0) {
     if (hoursBeforeStart == null || !Number.isFinite(hoursBeforeStart)) {
       return exact.find((r) => r.withinHours == null) ?? exact[0];

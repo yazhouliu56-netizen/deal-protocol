@@ -165,10 +165,35 @@ const FIELD_QUESTION: Record<DraftField, string> = {
   budget: "预算大概多少？比如：100",
 };
 
-/** 规则追问（#10 兜底）：按固定优先级问第一个缺项。 */
-export function nextQuestion(missing: DraftField[]): string | null {
-  if (missing.length === 0) return null;
-  return FIELD_QUESTION[missing[0]];
+/** 统一待办追问项（8A）：主字段缺失 + 必填引导未答共用一条有序队列。 */
+export interface QuestionItem {
+  key: string;
+  text: string;
+  kind: "main" | "guided";
+}
+
+/** 待办队列构建：主字段按固定顺序在前，必填未答引导项在后（已确认项自动出队）。 */
+export function buildQuestionQueue(missing: DraftField[], guided: GuidedField[] = []): QuestionItem[] {
+  const items: QuestionItem[] = missing.map((f) => ({ key: `main:${f}`, text: FIELD_QUESTION[f], kind: "main" as const }));
+  for (const g of guided) {
+    if (g.required && !g.value) items.push({ key: `guided:${g.key}`, text: g.question, kind: "guided" });
+  }
+  return items;
+}
+
+/**
+ * 规则追问（#10 兜底）：队列首项，但**绝不连续两轮输出同一字符串**——
+ * 若队首文本与上一轮已问文本相同且队列里还有其他项，轮换到下一项。
+ * （队列仅剩一项时无可轮换，重复不可避免，此时原样返回。）
+ */
+export function nextQuestion(missing: DraftField[], guided: GuidedField[] = [], lastAskedText?: string | null): string | null {
+  const queue = buildQuestionQueue(missing, guided);
+  if (queue.length === 0) return null;
+  if (lastAskedText && queue.length > 1) {
+    const rotated = queue.find((q) => q.text !== lastAskedText);
+    if (rotated) return rotated.text;
+  }
+  return queue[0].text;
 }
 
 /** 照片事实条数上限（防 note 膨胀）。 */
@@ -312,7 +337,7 @@ export function resolveIndustryGuide(corpus: string): IndustryGuide {
   return GENERIC_GUIDE;
 }
 
-function extractGuidedValue(options: string[], corpus: string): string {
+export function extractGuidedValue(options: string[], corpus: string): string {
   for (const o of options) if (o && corpus.includes(o)) return o;
   return "";
 }

@@ -7,7 +7,7 @@ import {
   INTERPRET_MAX_PHOTOS,
   interpretSystemPrompt,
 } from "@/base/ai/publish-interpret";
-import { emptyDraft, MAX_PHOTO_FACTS, normalizeDraft } from "@/base/order/publish-draft";
+import { emptyDraft, MAX_PHOTO_FACTS, normalizeDraft, normalizeGuidedFields } from "@/base/order/publish-draft";
 import { checkRateLimit, rateLimitResponse } from "@/lib/rate-limit";
 
 configureLlmCompleteText(completeText);
@@ -83,7 +83,7 @@ export async function POST(req: Request) {
   const lim = checkRateLimit(`publish:interpret:${clientIp(req)}`, RULE_INTERPRET);
   if (!lim.allowed) return rateLimitResponse(lim.resetAt);
 
-  let body: { text?: unknown; history?: unknown; draft?: unknown; photos?: unknown };
+  let body: { text?: unknown; history?: unknown; draft?: unknown; photos?: unknown; guidedFields?: unknown };
   try {
     body = await req.json();
   } catch {
@@ -116,6 +116,10 @@ export async function POST(req: Request) {
     Promise.all(photos.map((p) => visionFacts(p))),
   ]);
   const facts = factLists.flat().slice(0, MAX_PHOTO_FACTS);
-  const result = assembleInterpret(prev, patchPack.patch, facts, patchPack.json);
+  // 8A：客户端已确认引导值按 key 合并保留；上一轮 AI 问句从 history 末尾提取供轮换去重。
+  const guidedStatus = normalizeGuidedFields(body.guidedFields);
+  const lastAssistant = [...history].reverse().find((h) => h.startsWith("AI："));
+  const lastAskedText = lastAssistant ? lastAssistant.slice(3).trim() : null;
+  const result = assembleInterpret(prev, patchPack.patch, facts, patchPack.json, guidedStatus, lastAskedText);
   return NextResponse.json({ ...result, photoFacts: facts });
 }

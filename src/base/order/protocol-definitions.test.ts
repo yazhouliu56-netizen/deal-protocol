@@ -29,10 +29,10 @@ test("housekeeping 投影：7 态 17 转换 + 金额/时机与 ammo 一致", () 
   assert.equal(d.funding.fees.platform_commission, 0.15);
   assert.equal(d.funding.fees.satisfaction_hold, 0.15);
   assert.equal(d.completion.autoTimeoutSeconds, 24 * 3600);
-  // 3A 合并语义：holographic 4 档 + BOOKED 自动 2 档优先，静态表补 (1,无时限)/(5) 两档 → 8
-  assert.equal(d.refundRules?.length, 8);
-  // 退款计算权威在 Base 合同引擎（旧 engine.calcRefund 语义等价）
-  assert.deepEqual(calcContractRefund(d, 5, 100), { provider: 50, customer: 50 });
+  // 3A+8A 合并语义：holographic 4 档 + BOOKED 自动 2 档优先，静态表补 (1,无时限) 一档 → 7（8A 删除阶段5孤儿）
+  assert.equal(d.refundRules?.length, 7);
+  // 退款计算权威在 Base 合同引擎：阶段 5 已无规则，回落阶段 4（IN_SERVICE 服务方 100%）
+  assert.deepEqual(calcContractRefund(d, 5, 100), { provider: 100, customer: 0 });
   assert.deepEqual(calcContractRefund(d, 0, 100), { provider: 0, customer: 100 });
 });
 

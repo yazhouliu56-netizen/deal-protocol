@@ -212,4 +212,50 @@ describe("POST /api/contracts/[id]/confirm · 锁定与作废", () => {
     const j2 = (await byCustomer.json()) as { locked: boolean };
     expect(j2.locked).toBe(true);
   });
+
+  it("8A 保持原约：对方 keep → 按 before 还原金额/分期并 LOCKED（不作废）；修改方自 keep → 409", async () => {
+    const modifiedTerms = JSON.stringify({
+      title: "保洁单",
+      amountYuan: 180,
+      startsAt: null,
+      customNotes: "改后约定",
+      stages: [
+        { title: "上门", weightPct: 40, acceptance: "到场", amountYuan: 72 },
+        { title: "交付", weightPct: 60, acceptance: "完成", amountYuan: 108 },
+      ],
+      arbitrationAgreement: false,
+    });
+    contractRow = draftContract({
+      negotiation_status: "PENDING_COUNTERPARTY_CONFIRM",
+      negotiation_round: 1,
+      modified_by: "prov-1",
+      amount: 180,
+      terms: modifiedTerms,
+      terms_diff: [
+        { field: "amountYuan", label: "协议金额（元）", before: 200, after: 180, changeType: "modified" },
+        {
+          field: "customNotes", label: "特别约定", before: null, after: "改后约定", changeType: "added",
+        },
+      ],
+    });
+    const selfKeep = await confirmPOST(reqFor("/x", { action: "keep" }, "prov-1"), nctx);
+    expect(selfKeep.status).toBe(409);
+
+    const res = await confirmPOST(reqFor("/x", { action: "keep" }, "cust-1"), nctx);
+    const json = (await res.json()) as { ok: boolean; keptOriginal?: boolean; locked?: boolean };
+    expect(res.status).toBe(200);
+    expect(json.keptOriginal).toBe(true);
+    expect(json.locked).toBe(true);
+    expect(capturedUpdate?.amount).toBe(200);
+    expect(capturedUpdate?.negotiation_status).toBe("LOCKED");
+    expect(capturedUpdate?.terms_diff).toEqual([]);
+    const terms = JSON.parse(String(capturedUpdate?.terms)) as {
+      amountYuan: number;
+      customNotes?: string;
+      stages: Array<{ amountYuan: number }>;
+    };
+    expect(terms.amountYuan).toBe(200);
+    expect(terms.customNotes).toBeUndefined();
+    expect(terms.stages.map((s) => s.amountYuan)).toEqual([80, 120]);
+  });
 });
