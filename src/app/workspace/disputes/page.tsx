@@ -10,8 +10,20 @@ interface DisputeListItem {
   title: string | null;
   reason: string;
   status: string;
-  proposal: { ratio: number | null; amount: number | null; status: string | null } | null;
+  proposal: { ratio: number | null; amount: number | null; status: string | null; expiresAt?: string | null } | null;
+  resolution?: string | null;
   createdAt: string;
+}
+
+/** 模块7 和解剩余时间文案（静态计算一次，足够列表场景提示）。 */
+function proposalDeadlineText(expiresAt?: string | null): string {
+  if (!expiresAt) return "";
+  const leftMs = Date.parse(expiresAt) - Date.now();
+  const stamp = expiresAt.slice(0, 16).replace("T", " ");
+  if (!Number.isFinite(leftMs) || leftMs <= 0) return `和解已截止（${stamp}）`;
+  const h = Math.floor(leftMs / 3600000);
+  const left = h >= 24 ? `剩约 ${Math.floor(h / 24)} 天` : h >= 1 ? `剩约 ${h} 小时` : "剩约不足 1 小时";
+  return `和解截止 ${stamp} · ${left}`;
 }
 
 const STATUS_LABEL: Record<string, string> = {
@@ -88,11 +100,21 @@ export default function MyDisputesPage() {
                 )}
                 {d.proposal?.status === "pending" && (
                   <span className="rounded-full bg-[var(--color-duo-blue-mist)] px-2 py-0.5 text-[11px] font-medium text-[var(--color-duo-blue-ink)]">
-                    和解提议待响应（退 {d.proposal.ratio ?? "—"}%）
+                    和解提议待响应（退 {d.proposal.ratio ?? "—"}%{d.proposal.amount != null ? ` · ¥${d.proposal.amount.toFixed(2)}` : ""}）
                   </span>
                 )}
               </div>
               <p className="mt-1 text-sm leading-6 text-[var(--color-duo-wolf)]">{d.reason}</p>
+              {d.proposal?.status === "pending" && d.proposal.expiresAt && (
+                <p className="mt-1 text-xs font-bold text-[var(--color-duo-blue-ink)]" data-testid="dispute-proposal-deadline">
+                  {proposalDeadlineText(d.proposal.expiresAt)}
+                </p>
+              )}
+              {d.status === "RESOLVED" && d.resolution && (
+                <p className="mt-1.5 rounded-xl bg-[var(--color-duo-green-mist,var(--color-duo-blue-mist))] px-3 py-2 text-xs font-bold leading-5 text-[var(--color-duo-green-ink)]" data-testid="dispute-resolution">
+                  最终裁决：{d.resolution}
+                </p>
+              )}
               <div className="mt-2 flex items-center justify-between gap-2">
                 <span className="text-[11px] text-[var(--color-duo-hare)]">{d.createdAt.slice(0, 10)}</span>
                 {d.contractId && (

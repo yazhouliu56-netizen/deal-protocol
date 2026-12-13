@@ -60,20 +60,48 @@ export const GET = withAuth(async (req, user) => {
     user: userMap.get(q.user_id) ? { name: userMap.get(q.user_id)!.name, phone: maskPhone(userMap.get(q.user_id)!.phone) } : null,
   }))
 
+  // 模块7：从 verification_certificates 混合载荷提取可看图（实名页上传的 URL/dataUrl 字符串）
+  // 与文字说明（{note} 对象/纯字符串），管理员鉴权后回缩略图源供灯箱放大——不再盲审。
+  const extractCertMedia = (raw: unknown): { images: string[]; notes: string[] } => {
+    const images: string[] = [];
+    const notes: string[] = [];
+    const items = Array.isArray(raw) ? raw : raw ? [raw] : [];
+    for (const it of items) {
+      if (typeof it === "string") {
+        if (it.startsWith("http") || it.startsWith("data:image/")) images.push(it);
+        else if (it.trim()) notes.push(it);
+      } else if (it && typeof it === "object") {
+        const o = it as Record<string, unknown>;
+        const img = [o.image, o.url, o.dataUrl].find(
+          (v): v is string => typeof v === "string" && (v.startsWith("http") || v.startsWith("data:image/")),
+        );
+        if (img) images.push(img);
+        const note = typeof o.note === "string" ? o.note : typeof o.text === "string" ? o.text : "";
+        if (note.trim()) notes.push(note.trim());
+      }
+    }
+    return { images: images.slice(0, 6), notes: notes.slice(0, 3) };
+  };
+
   const pendingSkillCerts = ((skillsRes.data ?? []) as Array<{
     id: string; name: string | null; phone: string | null; skills: string[] | null;
     skills_risk_tier: string | null; skills_audited_at: string | null; verification_certificates: unknown;
-  }>).map((p) => ({
-    id: p.id,
-    type: 'skill_cert',
-    status: 'pending',
-    category: '技能证照（高敏预审）',
-    risk_tier: p.skills_risk_tier ?? undefined,
-    skills: p.skills ?? [],
-    hasCertificates: Array.isArray(p.verification_certificates) && (p.verification_certificates as unknown[]).length > 0,
-    created_at: p.skills_audited_at ?? new Date().toISOString(),
-    user: p.name ? { name: p.name, phone: maskPhone(p.phone) } : null,
-  }))
+  }>).map((p) => {
+    const media = extractCertMedia(p.verification_certificates);
+    return {
+      id: p.id,
+      type: 'skill_cert',
+      status: 'pending',
+      category: '技能证照（高敏预审）',
+      risk_tier: p.skills_risk_tier ?? undefined,
+      skills: p.skills ?? [],
+      hasCertificates: media.images.length > 0 || media.notes.length > 0,
+      certImages: media.images,
+      certNotes: media.notes,
+      created_at: p.skills_audited_at ?? new Date().toISOString(),
+      user: p.name ? { name: p.name, phone: maskPhone(p.phone) } : null,
+    };
+  })
 
   const allItems = [...pendingSkillCerts, ...pendingQualifications, ...pendingProtocols].sort(
     (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
@@ -146,6 +174,9 @@ export const PATCH = withAuth(async (req, user) => {
         ? '管理员已审核通过您的高敏技能证照，现可接对应高敏订单。'
         : `管理员驳回了您的证照申请：${String(reason).slice(0, 200)}。请补充材料后重新提交。`,
       type: 'cert_review',
+      // 模块7 深链：直达技能档案页
+      link_url: '/workspace/skills',
+      metadata: { category: 'order' },
     })
   } else if (itemType === 'provider_qualification') {
     if (action === 'approve') {

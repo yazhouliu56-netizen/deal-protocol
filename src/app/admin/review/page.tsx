@@ -31,6 +31,8 @@ interface ReviewItem {
   qualification_type?: string
   skills?: string[]
   hasCertificates?: boolean
+  certImages?: string[]
+  certNotes?: string[]
   created_at: string
   user: { name: string; phone: string } | null
 }
@@ -42,6 +44,7 @@ export default function AdminReviewPage() {
   const [actionId, setActionId] = useState<string | null>(null)
   const [actionType, setActionType] = useState<"approve" | "reject">("approve")
   const [reason, setReason] = useState("")
+  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
 
   const fetchItems = async () => {
@@ -171,6 +174,20 @@ export default function AdminReviewPage() {
                               {item.hasCertificates ? "已提交证照材料" : "尚未提交证照材料"}
                             </span>
                           </p>
+                          {/* 模块7 证书原图：缩略图 + 点击灯箱放大（管理员专属数据） */}
+                          {(item.certImages?.length ?? 0) > 0 && (
+                            <div className="mt-2 flex flex-wrap gap-2" data-testid="cert-thumbs">
+                              {item.certImages!.map((u, i) => (
+                                <button key={i} type="button" aria-label={`证书图片 ${i + 1}`} onClick={() => setLightboxUrl(u)} className="overflow-hidden rounded-lg border border-slate-200">
+                                  {/* eslint-disable-next-line @next/next/no-img-element -- 证书存图 */}
+                                  <img src={u} alt={`资质证书 ${i + 1}`} className="h-20 w-20 object-cover" />
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                          {(item.certNotes?.length ?? 0) > 0 && (
+                            <p className="mt-1.5 text-xs leading-5 text-slate-500">资质说明：{item.certNotes!.join("；")}</p>
+                          )}
                         </div>
                       )}
                       {item.final_price != null && (
@@ -276,6 +293,19 @@ export default function AdminReviewPage() {
         </div>
       )}
       </div>
+      {/* 模块7 证书灯箱 */}
+      {lightboxUrl && (
+        <div
+          className="fixed inset-0 z-[90] flex items-center justify-center bg-black/70 p-4"
+          role="dialog"
+          aria-label="证书大图"
+          data-testid="cert-lightbox"
+          onClick={() => setLightboxUrl(null)}
+        >
+          {/* eslint-disable-next-line @next/next/no-img-element -- 证书存图 */}
+          <img src={lightboxUrl} alt="资质证书大图" className="max-h-[88dvh] max-w-full rounded-2xl object-contain shadow-2xl" />
+        </div>
+      )}
     </>
   )
 }

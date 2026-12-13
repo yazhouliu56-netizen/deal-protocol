@@ -175,9 +175,10 @@ export async function settleDisputeByRatio(
   }
 
   // CAS 关闭争议（仅 OPEN 行可结）。
+  // 模块7：结案理由附精确金额（退款/实得/平台费），用户端列表与合同页据此明示分账结果。
   const patch: Record<string, unknown> = {
     status: "RESOLVED",
-    resolution: opts.resolutionNote,
+    resolution: `${opts.resolutionNote}（退款 ¥${(refundCents / 100).toFixed(2)}，服务方实得 ¥${providerNetYuan.toFixed(2)}，平台费 ¥${(platformCents / 100).toFixed(2)}）`,
     ...(opts.source === "proposal" ? { proposal_status: "accepted" } : {}),
   };
   const { data: closed, error: closeErr } = await svc

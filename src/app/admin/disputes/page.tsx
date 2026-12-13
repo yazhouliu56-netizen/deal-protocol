@@ -15,10 +15,29 @@ interface DisputeItem {
   evidence?: unknown
   responderEvidence?: unknown
   proposal?: { ratio: number | null; amount: number | null; by: string | null; status: string | null } | null
+  aiSuggestion?: { ratio: number | null; rationale: string | null } | null
   status: "pending" | "refunded" | "force_settled" | "OPEN" | "RESOLVED" | "REJECTED" | "PENDING_REVIEW"
   created_at: string
   demand_title?: string
   demand_price?: number
+}
+
+// 模块7 全证据包（/api/admin/disputes/evidence）
+interface EvidencePack {
+  legacy: boolean
+  disputeId: string | null
+  contractId: string | null
+  demandId: string | null
+  amountYuan: number | null
+  messages: Array<{ id: string; senderRole: string; msgType: string; content: string; image: string | null; createdAt: string }>
+  scenePhotos: string[]
+  proofs: Array<{ milestoneId: string | null; title: string; images: string[]; createdAt: string | null }>
+  initiatorEvidence: { text: string; photos: string[] }
+  responderEvidence: { text: string; photos: string[] }
+  aiSuggestion: { ratio: number | null; rationale: string | null } | null
+  sos: { triggeredBy: string | null; createdAt: string | null } | null
+  trailSummary: { points: number; lastAt: string | null; lastLat: number | null; lastLng: number | null } | null
+  preview: { totalYuan: number; commissionRate: number; channelProvider: string | null; channelRates: { wechat: number; alipay: number; stripe: number } } | null
 }
 
 export default function AdminDisputesWorkspace() {
@@ -31,6 +50,51 @@ export default function AdminDisputesWorkspace() {
     active: false,
     type: null,
   })
+  // 模块7 全证据包 + 比例裁决预览 + 灯箱
+  const [evidencePack, setEvidencePack] = useState<EvidencePack | null>(null)
+  const [arbRatio, setArbRatio] = useState<number>(100)
+  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null)
+  const selectedId = selectedDispute?.id ?? null
+  useEffect(() => {
+    if (!selectedId) return
+    let cancelled = false
+    void (async () => {
+      try {
+        const r = await fetch(`/api/admin/disputes/evidence?disputeId=${encodeURIComponent(selectedId)}`)
+        const j = (await r.json().catch(() => null)) as EvidencePack | null
+        if (cancelled) return
+        setEvidencePack(r.ok ? j : null)
+        const ai = j?.aiSuggestion?.ratio
+        if (typeof ai === "number") setArbRatio(Math.max(0, Math.min(100, ai)))
+      } catch {
+        if (!cancelled) setEvidencePack(null)
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [selectedId])
+
+  // 仅当前选中案件的证据包有效（切换案件时旧包不串台）
+  const packForSelected = evidencePack && evidencePack.disputeId === selectedDispute?.id ? evidencePack : null
+
+  // 比例结算预览：与 settleDisputeByRatio 同公式（退款额 / 服务方实得(扣佣金通道费) / 平台费）
+  const previewCalc = (() => {
+    const totalYuan = packForSelected?.preview?.totalYuan ?? packForSelected?.amountYuan ?? selectedDispute?.demand_price ?? 0
+    const ratio = Math.max(0, Math.min(100, Number.isFinite(arbRatio) ? arbRatio : 0))
+    const totalCents = Math.round(totalYuan * 100)
+    const refundCents = Math.round((totalCents * ratio) / 100)
+    const grossCents = Math.max(0, totalCents - refundCents)
+    const commissionRate = packForSelected?.preview?.commissionRate ?? 0
+    const commissionCents = Math.round(grossCents * commissionRate)
+    const rates = packForSelected?.preview?.channelRates
+    const prov = packForSelected?.preview?.channelProvider
+    const rate = prov === "stripe" ? (rates?.stripe ?? 0) : prov === "alipay" ? (rates?.alipay ?? 0) : prov === "wechat" ? (rates?.wechat ?? 0) : 0
+    const channelFeeCents = Math.round((grossCents / 100) * rate * 100)
+    const netCents = Math.max(0, grossCents - commissionCents - channelFeeCents)
+    const platformCents = totalCents - refundCents - netCents
+    return { refundYuan: refundCents / 100, netYuan: netCents / 100, platformYuan: platformCents / 100 }
+  })()
   // 模块5 管理员只读安全视图（SOS 事件 + 守护轨迹摘要，坐标已脱敏）
   const [sosEvents, setSosEvents] = useState<Array<{ id: string; protocolId: string | null; triggeredBy: string | null; lat: number | null; lng: number | null; createdAt: string | null }>>([])
   const [sosTrails, setSosTrails] = useState<Array<{ demandId: string; points: number; lastAt: string | null; lastLat: number | null; lastLng: number | null }>>([])
@@ -89,7 +153,7 @@ export default function AdminDisputesWorkspace() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(
           selectedDispute.source === "contract"
-            ? { disputeId: selectedDispute.id, action: showModal.type === "refund" ? "refund" : "force_settle" }
+            ? { disputeId: selectedDispute.id, action: showModal.type === "refund" ? "refund" : "force_settle", refundPct: Math.max(0, Math.min(100, arbRatio)) }
             : {
                 orderId: selectedDispute.order_id,
                 action: showModal.type === "refund" ? "refund" : "force_settle",
@@ -266,42 +330,167 @@ export default function AdminDisputesWorkspace() {
                     当事人和解提议中：退 {selectedDispute.proposal.ratio ?? "—"}%（¥{selectedDispute.proposal.amount ?? "—"}），等待对方响应；也可直接裁决。
                   </p>
                 )}
-                {selectedDispute.responderEvidence != null && (
-                  <p className="mt-2 text-xs leading-relaxed text-[var(--color-duo-eel)]">
-                    对方反证：{typeof selectedDispute.responderEvidence === "string" ? selectedDispute.responderEvidence : JSON.stringify(selectedDispute.responderEvidence).slice(0, 300)}
+                {/* 模块7 全证据包：IM / 现场+完工图 / 反证图文 / AI 建议 / 本案 SOS 与轨迹 */}
+                {packForSelected?.legacy && (
+                  <p className="mt-3 rounded-lg bg-amber-100 px-3 py-2 text-xs font-bold text-amber-800" data-testid="admin-evidence-legacy">
+                    历史记录（只读）：遗留争议仅供留存查看，不可经新裁决路径处置。
                   </p>
                 )}
-                <div className="mt-4 pt-3.5 border-t border-[var(--color-duo-swan)]">
-                  <h5 className="text-xs font-medium text-[var(--color-duo-wolf)] mb-2 flex items-center gap-1">
-                    <ImageIcon className="w-3.5 h-3.5" /> 双端履约及现场证据链 (0)
-                  </h5>
-                  <div className="flex gap-2">
-                    <div className="w-16 h-16 border border-dashed border-[var(--color-duo-swan)] bg-white rounded-lg flex items-center justify-center text-xs text-[var(--color-duo-hare)]">
-                      无图证
+                {!packForSelected && <p className="mt-3 text-xs text-[var(--color-duo-wolf)]">正在拉取本案全证据包（聊天记录与图片）…</p>}
+                {packForSelected && !packForSelected.legacy && (
+                  <div className="mt-3 space-y-3">
+                    {(packForSelected.aiSuggestion ?? selectedDispute.aiSuggestion) && (
+                      <div className="rounded-lg bg-white px-3 py-2.5 border border-[var(--color-duo-swan)]" data-testid="admin-evidence-ai">
+                        <p className="text-xs font-bold text-[var(--color-duo-eel)]">
+                          AI 议会建议：退 {(packForSelected.aiSuggestion ?? selectedDispute.aiSuggestion)?.ratio ?? "—"}%
+                        </p>
+                        <p className="mt-0.5 text-xs leading-5 text-[var(--color-duo-wolf)]">
+                          {(packForSelected.aiSuggestion ?? selectedDispute.aiSuggestion)?.rationale ?? "暂无理据说明"}
+                        </p>
+                      </div>
+                    )}
+                    <div data-testid="admin-evidence-im">
+                      <p className="text-xs font-bold text-[var(--color-duo-eel)] mb-1.5">① 合同 IM 记录（只读）</p>
+                      <div className="max-h-56 space-y-1.5 overflow-y-auto rounded-lg bg-white p-2.5 border border-[var(--color-duo-swan)]">
+                        {packForSelected.messages.length === 0 && <p className="text-xs text-[var(--color-duo-hare)]">本案无聊天记录</p>}
+                        {packForSelected.messages.map((m) => (
+                          <div key={m.id} className={m.msgType === "system_event" ? "flex justify-center" : `flex ${m.senderRole === "customer" ? "justify-start" : "justify-end"}`}>
+                            <span className={`max-w-[85%] rounded-2xl px-3 py-1.5 text-xs leading-5 ${m.msgType === "system_event" ? "bg-[var(--color-duo-polar)] text-[var(--color-duo-wolf)]" : m.senderRole === "customer" ? "bg-[var(--color-duo-polar)] text-[var(--color-duo-eel)]" : "bg-[var(--color-duo-green)] text-neutral-900"}`}>
+                              <b className="mr-1 text-[10px] opacity-70">{m.senderRole === "system" ? "系统" : m.senderRole === "customer" ? "需求方" : "服务方"}</b>
+                              {m.image && (
+                                <button type="button" aria-label="查看聊天图片" onClick={() => setLightboxUrl(m.image)} className="mb-1 block">
+                                  {/* eslint-disable-next-line @next/next/no-img-element -- 合同存证图 */}
+                                  <img src={m.image} alt="聊天图片" className="max-h-28 w-auto rounded-lg" />
+                                </button>
+                              )}
+                              {m.content}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                    <div data-testid="admin-evidence-photos">
+                      <p className="text-xs font-bold text-[var(--color-duo-eel)] mb-1.5 flex items-center gap-1">
+                        <ImageIcon className="w-3.5 h-3.5" /> ② 发单现场照 + 各期完工原图（点击放大）
+                      </p>
+                      {packForSelected.scenePhotos.length === 0 && packForSelected.proofs.length === 0 ? (
+                        <p className="text-xs text-[var(--color-duo-hare)]">本案暂无图片证据</p>
+                      ) : (
+                        <div className="space-y-2">
+                          {packForSelected.scenePhotos.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5">
+                              <span className="w-full text-[11px] font-bold text-[var(--color-duo-wolf)]">发单现场</span>
+                              {packForSelected.scenePhotos.map((u, i) => (
+                                <button key={`scene-${i}`} type="button" aria-label={`现场照 ${i + 1}`} onClick={() => setLightboxUrl(u)} className="overflow-hidden rounded-lg">
+                                  {/* eslint-disable-next-line @next/next/no-img-element -- 存证图 */}
+                                  <img src={u} alt={`发单现场照 ${i + 1}`} className="h-16 w-16 object-cover" />
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                          {packForSelected.proofs.map((p, pi) => (
+                            <div key={`proof-${pi}`} className="flex flex-wrap gap-1.5">
+                              <span className="w-full text-[11px] font-bold text-[var(--color-duo-wolf)]">
+                                完工交验{p.title ? ` · ${p.title}` : ""}{p.createdAt ? ` · ${p.createdAt.slice(0, 16).replace("T", " ")}` : ""}
+                              </span>
+                              {p.images.map((u, i) => (
+                                <button key={`proof-${pi}-${i}`} type="button" aria-label={`完工图 ${i + 1}`} onClick={() => setLightboxUrl(u)} className="overflow-hidden rounded-lg">
+                                  {/* eslint-disable-next-line @next/next/no-img-element -- 存证图 */}
+                                  <img src={u} alt={`完工原图 ${i + 1}`} className="h-16 w-16 object-cover" />
+                                </button>
+                              ))}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                    <div className="grid gap-2 sm:grid-cols-2" data-testid="admin-evidence-counter">
+                      {[
+                        ["发起方举证", packForSelected.initiatorEvidence],
+                        ["被诉方反证", packForSelected.responderEvidence],
+                      ].map(([label, ev]) => (
+                        <div key={label as string} className="rounded-lg bg-white px-3 py-2.5 border border-[var(--color-duo-swan)]">
+                          <p className="text-xs font-bold text-[var(--color-duo-eel)] mb-1">③ {label as string}</p>
+                          <p className="text-xs leading-5 text-[var(--color-duo-eel)]">{(ev as { text: string }).text || "（无文字）"}</p>
+                          <div className="mt-1.5 flex flex-wrap gap-1.5">
+                            {(ev as { photos: string[] }).photos.map((u, i) => (
+                              <button key={i} type="button" aria-label={`${label as string}图片 ${i + 1}`} onClick={() => setLightboxUrl(u)} className="overflow-hidden rounded-lg">
+                                {/* eslint-disable-next-line @next/next/no-img-element -- 反证存图 */}
+                                <img src={u} alt={`${label as string}图片 ${i + 1}`} className="h-14 w-14 object-cover" />
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                    <div data-testid="admin-evidence-sos">
+                      <p className="text-xs font-bold text-[var(--color-duo-eel)] mb-1">⑤ 本案安全状态</p>
+                      {packForSelected.sos ? (
+                        <p className="text-xs leading-5 text-red-700">
+                          本案曾触发 SOS（触发方 {String(packForSelected.sos.triggeredBy ?? "—").slice(0, 8)}…，{packForSelected.sos.createdAt ? packForSelected.sos.createdAt.slice(0, 16).replace("T", " ") : ""}）
+                        </p>
+                      ) : (
+                        <p className="text-xs text-[var(--color-duo-wolf)]">本案无 SOS 记录</p>
+                      )}
+                      {packForSelected.trailSummary ? (
+                        <p className="text-xs leading-5 text-[var(--color-duo-wolf)]">
+                          守护轨迹共 {packForSelected.trailSummary.points} 点，最新 {packForSelected.trailSummary.lastAt ? packForSelected.trailSummary.lastAt.slice(0, 16).replace("T", " ") : "—"}
+                          {packForSelected.trailSummary.lastLat != null && packForSelected.trailSummary.lastLng != null ? ` · 约 (${packForSelected.trailSummary.lastLat}, ${packForSelected.trailSummary.lastLng})` : ""}
+                        </p>
+                      ) : (
+                        <p className="text-xs text-[var(--color-duo-wolf)]">本案无守护轨迹点</p>
+                      )}
                     </div>
                   </div>
-                </div>
+                )}
               </div>
 
+              {/* 模块7 比例裁决：管理员直接调整退款比例 0–100%，预览与后台结算同公式分毫不差 */}
               <div className="space-y-3">
-                <div className="p-3.5 bg-[var(--color-duo-polar)] border border-[var(--color-duo-swan)] rounded-xl text-center">
-                  <p className="text-xs text-[var(--color-duo-wolf)] mb-2.5">此操作将撤销托管池资金，原路全额退款给下单客户</p>
+                <div className="p-3.5 bg-[var(--color-duo-polar)] border border-[var(--color-duo-swan)] rounded-xl">
+                  <label className="block text-xs font-bold text-[var(--color-duo-eel)]">
+                    裁决退款比例（退给客户 %，其余结算服务方）
+                    <span className="mt-1.5 flex items-center gap-2">
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        aria-label="裁决退款比例"
+                        data-testid="arb-ratio-input"
+                        value={arbRatio}
+                        disabled={selectedDispute.source === "legacy" || packForSelected?.legacy === true}
+                        onChange={(e) => setArbRatio(Math.max(0, Math.min(100, Number(e.target.value) || 0)))}
+                        className="min-h-[44px] w-28 rounded-xl border border-[var(--color-duo-swan)] bg-white px-3 text-base font-bold text-[var(--color-duo-eel)] outline-none focus:border-[var(--color-duo-blue)] disabled:opacity-50"
+                      />
+                      <span className="text-sm text-[var(--color-duo-wolf)]">%</span>
+                      {(packForSelected?.aiSuggestion ?? selectedDispute.aiSuggestion)?.ratio != null && (
+                        <button
+                          type="button"
+                          data-testid="arb-ai-fill"
+                          onClick={() => {
+                            const ai = (packForSelected?.aiSuggestion ?? selectedDispute.aiSuggestion)?.ratio;
+                            if (typeof ai === "number") setArbRatio(Math.max(0, Math.min(100, ai)));
+                          }}
+                          className="inline-flex min-h-[36px] items-center rounded-full bg-white px-3 text-xs font-bold text-[var(--color-duo-blue-ink)] border border-[var(--color-duo-blue)]"
+                        >
+                          填入 AI 建议 {(packForSelected?.aiSuggestion ?? selectedDispute.aiSuggestion)?.ratio}%
+                        </button>
+                      )}
+                    </span>
+                  </label>
+                  <p className="mt-2.5 text-xs leading-5 text-[var(--color-duo-eel)]" data-testid="arb-preview">
+                    按此比例：退客户 <b>¥{previewCalc.refundYuan.toFixed(2)}</b> · 服务方实得 <b className="text-[var(--color-duo-green-ink)]">¥{previewCalc.netYuan.toFixed(2)}</b>（已扣平台费 ¥{previewCalc.platformYuan.toFixed(2)}）入钱包
+                  </p>
                   <button
-                    onClick={() => setShowModal({ active: true, type: "refund" })}
-                    className="w-full rounded-xl bg-red-600 hover:bg-red-500 text-zinc-50 py-2.5 text-xs font-semibold tracking-wide shadow-lg shadow-red-200/50 transition duration-150"
+                    disabled={selectedDispute.source === "legacy" || packForSelected?.legacy === true}
+                    onClick={() => setShowModal({ active: true, type: arbRatio >= 100 ? "refund" : "force_settle" })}
+                    className="mt-3 w-full min-h-[44px] rounded-xl bg-[var(--color-duo-eel)] hover:bg-[var(--color-duo-wolf)] text-white py-2.5 text-xs font-semibold tracking-wide shadow-md transition duration-150 disabled:opacity-40"
                   >
-                    判定 A：全额退款给客户
+                    按退 {arbRatio}% 裁决结案
                   </button>
-                </div>
-
-                <div className="p-3.5 bg-[var(--color-duo-polar)] border border-[var(--color-duo-swan)] rounded-xl text-center">
-                  <p className="text-xs text-[var(--color-duo-wolf)] mb-2.5">此操作将强行完成分账，按 90% 划拨给服务商师傅钱包</p>
-                  <button
-                    onClick={() => setShowModal({ active: true, type: "force_settle" })}
-                    className="w-full rounded-xl bg-emerald-600 hover:bg-emerald-500 text-zinc-50 py-2.5 text-xs font-semibold tracking-wide shadow-lg shadow-emerald-200/50 transition duration-150"
-                  >
-                    判定 B：强行结算放款给师傅
-                  </button>
+                  {(selectedDispute.source === "legacy" || packForSelected?.legacy === true) && (
+                    <p className="mt-2 text-center text-[11px] font-bold text-amber-700">历史记录（只读），不可裁决</p>
+                  )}
                 </div>
               </div>
             </div>
@@ -314,6 +503,20 @@ export default function AdminDisputesWorkspace() {
         </div>
       </div>
 
+      {/* 模块7 证据灯箱 */}
+      {lightboxUrl && (
+        <div
+          className="fixed inset-0 z-[90] flex items-center justify-center bg-black/70 p-4"
+          role="dialog"
+          aria-label="证据大图"
+          data-testid="admin-evidence-lightbox"
+          onClick={() => setLightboxUrl(null)}
+        >
+          {/* eslint-disable-next-line @next/next/no-img-element -- 存证图 */}
+          <img src={lightboxUrl} alt="证据大图" className="max-h-[88dvh] max-w-full rounded-2xl object-contain shadow-2xl" />
+        </div>
+      )}
+
       {showModal.active && showModal.type && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm transition-all">
           <div className="w-full max-w-md rounded-2xl border border-[var(--color-duo-swan)] bg-white p-6 text-left shadow-2xl mx-4">
@@ -324,7 +527,7 @@ export default function AdminDisputesWorkspace() {
             <p className="text-xs text-[var(--color-duo-wolf)] mt-2.5 leading-relaxed">您当前正在启动由平台总控介入的终极硬核分账判决。一旦确认执行：</p>
             <ul className="list-disc list-inside text-xs text-[var(--color-duo-wolf)] mt-2 space-y-1 bg-[var(--color-duo-polar)] p-3 rounded-lg border border-[var(--color-duo-swan)]">
               <li>资金将发生不可逆转的物理层面划扣。</li>
-              <li>{showModal.type === "refund" ? "客户将重新获得全部工单款项。" : "师傅将按照 90% 的比例获得最终结款报酬。"}</li>
+              <li>按退 {arbRatio}% 结算：退款 ¥{previewCalc.refundYuan.toFixed(2)} 给客户，服务方实得 ¥{previewCalc.netYuan.toFixed(2)} 入钱包（平台费 ¥{previewCalc.platformYuan.toFixed(2)}），与预览一致。</li>
               <li>全站相关的自动化订单流水流水线会自动增量更新。</li>
             </ul>
             <div className="mt-5 pt-3.5 border-t border-[var(--color-duo-swan)] flex items-center justify-end gap-3">

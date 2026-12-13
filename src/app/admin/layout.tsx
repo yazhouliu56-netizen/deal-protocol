@@ -5,16 +5,26 @@ import { usePathname } from "next/navigation"
 import { useState } from "react"
 import {
   LayoutDashboard, Scale, Settings, Gavel, Wallet, Menu, X, ShieldCheck,
+  TrendingUp, Flag, BookOpen, Star, Factory,
 } from "lucide-react"
 
-// 13A 导航收敛（六项主干）；投诉/信誉/工厂等页仍可路由直达，入口在根概览快捷区。
+// 模块7 后台收敛：根概览 /admin 为唯一正门，dashboard 降为「深度看板」子页；
+// 其余运营页全部分组进侧边栏，消除 URL 直达孤岛（共 11 页全可达）。
 const NAV_ITEMS = [
-  { href: "/admin/dashboard", label: "概览", icon: LayoutDashboard },
+  { href: "/admin", label: "概览", icon: LayoutDashboard },
+  { href: "/admin/dashboard", label: "深度看板", icon: TrendingUp },
   { href: "/admin/review", label: "技能证照审核", icon: Gavel },
   { href: "/admin/withdrawals", label: "提现审核", icon: Wallet },
   { href: "/admin/disputes", label: "争议终裁", icon: Scale },
   { href: "/admin/compliance", label: "合规审计", icon: ShieldCheck },
   { href: "/admin/config", label: "协议与风控配置", icon: Settings },
+]
+
+const NAV_EXTRA_ITEMS = [
+  { href: "/admin/complaints", label: "举报处理", icon: Flag },
+  { href: "/admin/protocols", label: "协议管理", icon: BookOpen },
+  { href: "/admin/reputation", label: "信誉管理", icon: Star },
+  { href: "/admin/factory", label: "工厂控制台", icon: Factory },
 ]
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
@@ -45,8 +55,9 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
       {/* Sidebar */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex w-60 flex-col border-r border-[var(--color-duo-swan)] bg-white transition-transform duration-200 lg:static lg:tranzinc-x-0 ${
-          sidebarOpen ? "tranzinc-x-0" : "-tranzinc-x-full"
+        data-testid="admin-sidebar"
+        className={`fixed inset-y-0 left-0 z-40 flex w-60 flex-col border-r border-[var(--color-duo-swan)] bg-white transition-transform duration-200 lg:static lg:translate-x-0 ${
+          sidebarOpen ? "translate-x-0" : "-translate-x-full"
         }`}
       >
         <div className="flex h-14 items-center gap-2 border-b border-[var(--color-duo-swan)] px-5">
@@ -60,6 +71,25 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
         <nav className="flex-1 space-y-1 overflow-y-auto p-3">
           {NAV_ITEMS.map((item) => {
+            const active = item.href === "/admin" ? pathname === item.href : pathname === item.href || pathname.startsWith(item.href + "/")
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                onClick={() => setSidebarOpen(false)}
+                className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${
+                  active
+                    ? "bg-[var(--color-duo-blue)]/10 text-[var(--color-duo-blue-ink)]"
+                    : "text-[var(--color-duo-wolf)] hover:bg-[var(--color-duo-polar)]"
+                }`}
+              >
+                <item.icon className="size-4 shrink-0" />
+                {item.label}
+              </Link>
+            )
+          })}
+          <p className="px-3 pt-4 pb-1 text-[10px] font-bold uppercase tracking-wider text-[var(--color-duo-hare)]">更多运营</p>
+          {NAV_EXTRA_ITEMS.map((item) => {
             const active = pathname === item.href || pathname.startsWith(item.href + "/")
             return (
               <Link
