@@ -119,12 +119,13 @@ export const GET = withAuth(async (_request: Request, user) => {
 
     const { data: recentWithdrawals } = await supabase
       .from("withdrawal_requests")
-      .select("id, amount, channel, account_info, status, created_at")
+      .select("id, amount, channel, account_info, status, created_at, reject_reason, payout_ref, payout_remark, decided_at")
       .eq("provider_id", user.id)
       .order("created_at", { ascending: false })
       .limit(20);
     const withdrawals = ((recentWithdrawals ?? []) as Array<{
       id: string; amount: number; channel: string; account_info: string; status: string; created_at: string;
+      reject_reason?: string | null; payout_ref?: string | null; payout_remark?: string | null; decided_at?: string | null;
     }>).map((w) => ({
       id: w.id,
       amount: Number(w.amount) || 0,
@@ -132,6 +133,10 @@ export const GET = withAuth(async (_request: Request, user) => {
       account: maskAccount(w.account_info),
       status: w.status,
       created_at: w.created_at,
+      rejectReason: w.reject_reason ?? null,
+      payoutRef: w.payout_ref ?? null,
+      payoutRemark: w.payout_remark ?? null,
+      decidedAt: w.decided_at ?? null,
     }));
 
     // 模块4 买家账单：托管支出（payments 成功行）+ 锁款中（本人为需求方 HELD 合计）+ 退款到账（REFUNDED 行）

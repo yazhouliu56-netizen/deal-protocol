@@ -68,6 +68,15 @@ export const POST = withAuth(async (req: Request, user) => {
   if (comp.tier === "hard") return NextResponse.json({ error: COMPLIANCE_MESSAGE, code: "COMPLIANCE_BLOCKED" }, { status: 400 });
 
   const svc = getServiceClient();
+  // 模块7 防重复绑定：同服务方 + 同渠道 + 同账号规范值不可重复（先查后插 + DB 唯一索引兜底）
+  const { data: dup } = await svc
+    .from("provider_payout_accounts")
+    .select("id")
+    .eq("provider_id", user.id)
+    .eq("channel", channel)
+    .eq("account_no", accountNo)
+    .maybeSingle();
+  if (dup) return bad("该收款账号已绑定，请勿重复添加", 409);
   const { count } = await svc
     .from("provider_payout_accounts")
     .select("id", { count: "exact", head: true })
@@ -88,7 +97,10 @@ export const POST = withAuth(async (req: Request, user) => {
     })
     .select("*")
     .single();
-  if (error) return bad(error.message, 500);
+  if (error) {
+    if (String((error as { code?: string }).code) === "23505") return bad("该收款账号已绑定，请勿重复添加", 409);
+    return bad(error.message, 500);
+  }
   return NextResponse.json({ account: toPublic(data as AccountRow) }, { status: 201 });
 });
 

@@ -25,6 +25,10 @@ interface WithdrawalItem {
   account: string;
   status: string;
   created_at: string;
+  rejectReason?: string | null;
+  payoutRef?: string | null;
+  payoutRemark?: string | null;
+  decidedAt?: string | null;
 }
 interface BuyerFlowItem {
   id: string;
@@ -74,6 +78,8 @@ export default function WalletView() {
   const [loadErr, setLoadErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  // 模块7 双视图：接单钱包与提现 ⇄ 消费与退款账单（纯买家不必整页长滚）
+  const [walletTab, setWalletTab] = useState<"earn" | "spend">("earn");
 
   const [selectedAccountId, setSelectedAccountId] = useState("");
   const [amountText, setAmountText] = useState("");
@@ -260,6 +266,32 @@ export default function WalletView() {
         </p>
       )}
 
+      {/* 模块7 双视图切换 */}
+      <div className="flex w-full rounded-full border border-[var(--color-duo-swan)] bg-[var(--color-duo-polar)] p-1 text-sm sm:w-auto" role="tablist" aria-label="钱包视图切换">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={walletTab === "earn"}
+          data-testid="wallet-tab-earn"
+          onClick={() => setWalletTab("earn")}
+          className={`min-h-[44px] flex-1 rounded-full px-4 py-2 transition-colors sm:flex-none ${walletTab === "earn" ? "bg-[var(--color-duo-green)] font-bold text-neutral-900 shadow-sm" : "text-[var(--color-duo-wolf)] hover:bg-white"}`}
+        >
+          接单钱包与提现
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={walletTab === "spend"}
+          data-testid="wallet-tab-spend"
+          onClick={() => setWalletTab("spend")}
+          className={`min-h-[44px] flex-1 rounded-full px-4 py-2 transition-colors sm:flex-none ${walletTab === "spend" ? "bg-[var(--color-duo-eel)] font-bold text-white shadow-sm" : "text-[var(--color-duo-wolf)] hover:bg-white"}`}
+        >
+          消费与退款账单
+        </button>
+      </div>
+
+      {walletTab === "earn" && (
+        <>
       <section className="grid gap-3 sm:grid-cols-3" data-testid="wallet-cards">
         <div className={cardCls}>
           <p className="text-xs text-[var(--color-duo-wolf)]">担保进行中</p>
@@ -318,10 +350,11 @@ export default function WalletView() {
                 inputMode="decimal"
                 value={amountText}
                 onChange={(e) => setAmountText(e.target.value.replace(/[^\d.]/g, ""))}
-                placeholder={overview ? `最多可提 ¥${overview.availableBalance.toFixed(2)}` : "输入金额"}
+                placeholder={overview ? `最多可提 ¥${overview.availableBalance.toFixed(2)}（最低 ¥10）` : "输入金额（最低 ¥10）"}
                 className={inputCls + " mt-1"}
               />
             </label>
+            <p className="text-[11px] text-[var(--color-duo-hare)]">单笔最低 ¥10、上限 ¥50,000；需选择已绑定的收款账号。</p>
             {fee && amount > 0 && (
               <p className="rounded-2xl bg-[var(--color-duo-polar)] px-3 py-2 text-xs leading-5 text-[var(--color-duo-wolf)]" data-testid="fee-preview" role="status">
                 提现 ¥{amount.toFixed(2)} − 手续费 ¥{fee.fee.toFixed(2)}（{fee.desc}）= 预计到账{" "}
@@ -414,18 +447,38 @@ export default function WalletView() {
                 </b>{" "}
                 {f.contractTitle ? `· ${f.contractTitle}` : ""} {f.description ?? f.type}
               </span>
-              <span className="text-[11px] text-[var(--color-duo-hare)]">{f.created_at.slice(0, 10)}</span>
+              <span className="text-[11px] text-[var(--color-duo-hare)]">{f.created_at.slice(0, 16).replace("T", " ")}</span>
             </li>
           ))}
           {(overview?.withdrawals ?? []).map((w) => (
-            <li key={w.id} className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--color-duo-polar)] pb-1.5">
-              <span>
-                提现 ¥{w.amount.toFixed(2)} · {CHANNEL_LABEL[w.channel] ?? w.channel} {w.account} ·
-                <span className={w.status === "approved" ? "text-[var(--color-duo-green-ink)]" : w.status === "rejected" ? "text-red-600" : "text-amber-700"}>
-                  {w.status === "approved" ? "已打款" : w.status === "rejected" ? "已驳回" : "审核中"}
+            <li key={w.id} className="border-b border-[var(--color-duo-polar)] pb-2" data-testid="withdrawal-row">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <span>
+                  提现 ¥{w.amount.toFixed(2)} · {CHANNEL_LABEL[w.channel] ?? w.channel} {w.account} ·
+                  <span className={w.status === "approved" ? "font-bold text-[var(--color-duo-green-ink)]" : w.status === "rejected" ? "font-bold text-red-600" : "font-bold text-amber-700"}>
+                    {w.status === "approved" ? "已打款" : w.status === "rejected" ? "已驳回" : "审核中"}
+                  </span>
                 </span>
-              </span>
-              <span className="text-[11px] text-[var(--color-duo-hare)]">{w.created_at.slice(0, 10)}</span>
+                <span className="text-[11px] text-[var(--color-duo-hare)]">申请 {w.created_at.slice(0, 16).replace("T", " ")}</span>
+              </div>
+              {/* 模块7 提现时间线：申请 → 审核 → 打款流水号/驳回理由（精确到分） */}
+              <p className="mt-0.5 text-[11px] leading-4 text-[var(--color-duo-wolf)]">
+                {w.status === "approved" && (
+                  <>
+                    已于 {w.decidedAt ? w.decidedAt.slice(0, 16).replace("T", " ") : "—"} 打款
+                    {w.payoutRef ? <> · 流水号 <b className="text-[var(--color-duo-eel)]">{w.payoutRef}</b></> : ""}
+                    {w.payoutRemark ? <> · {w.payoutRemark}</> : ""}
+                  </>
+                )}
+                {w.status === "rejected" && (
+                  <>
+                    已于 {w.decidedAt ? w.decidedAt.slice(0, 16).replace("T", " ") : "—"} 驳回
+                    {w.rejectReason ? <>：<span className="font-bold text-red-600">{w.rejectReason}</span></> : ""}
+                    {" · 冻结金额已退回余额"}
+                  </>
+                )}
+                {w.status === "pending" && <>等待管理员审核打款中</>}
+              </p>
             </li>
           ))}
           {overview && overview.flows.length === 0 && overview.withdrawals.length === 0 && (
@@ -433,8 +486,11 @@ export default function WalletView() {
           )}
         </ul>
       </section>
+        </>
+      )}
 
-      {/* 模块4 买家账单：托管支出 / 担保锁款 / 退款到账 + 诚意金逐笔（需求方视角） */}
+      {/* 模块4 买家账单：托管支出 / 担保锁款 / 退款到账 + 诚意金逐笔（需求方视角，模块7 独立视图） */}
+      {walletTab === "spend" && (
       <section className={cardCls} data-testid="buyer-bill">
         <h3 className="text-base font-bold text-[var(--color-duo-eel)]">消费与退款账单（需求方视角）</h3>
         <div className="mt-2 grid gap-2 sm:grid-cols-3">
@@ -469,7 +525,7 @@ export default function WalletView() {
                 {f.channel ? ` · ${CHANNEL_LABEL[f.channel.toUpperCase()] ?? f.channel}` : ""}
                 {f.ref ? ` · 流水 ${f.ref}` : ""}
               </span>
-              <span className="text-[11px] text-[var(--color-duo-hare)]">{f.created_at.slice(0, 10)}</span>
+              <span className="text-[11px] text-[var(--color-duo-hare)]">{f.created_at.slice(0, 16).replace("T", " ")}</span>
             </li>
           ))}
           {overview && (overview.buyer?.flows.length ?? 0) === 0 && (
@@ -477,6 +533,7 @@ export default function WalletView() {
           )}
         </ul>
       </section>
+      )}
 
       <ConfirmDialog
         open={confirmOpen}

@@ -25,6 +25,10 @@ export default function AdminWithdrawalsWorkspace() {
   const [isLoading, setIsLoading] = useState<boolean>(true)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [isProcessing, setIsProcessing] = useState<boolean>(false)
+  // 模块7 对账字段：打款流水号/备注（批准回传）、驳回理由（驳回必填）
+  const [payoutRef, setPayoutRef] = useState("")
+  const [payoutRemark, setPayoutRemark] = useState("")
+  const [rejectReason, setRejectReason] = useState("")
 
   const fetchRequests = useCallback(async () => {
     setIsLoading(true)
@@ -57,6 +61,10 @@ export default function AdminWithdrawalsWorkspace() {
 
   const handleReviewAction = async (action: "approve" | "reject") => {
     if (!selectedItem) return
+    if (action === "reject" && !rejectReason.trim()) {
+      toast("驳回时必须填写具体理由", "error")
+      return
+    }
     setIsProcessing(true)
     const toastId = toast(`财务流水清算中 [${action.toUpperCase()}]...`, "info")
 
@@ -64,7 +72,13 @@ export default function AdminWithdrawalsWorkspace() {
       const response = await fetch("/api/admin/withdraw/review", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ requestId: selectedItem.id, action }),
+        body: JSON.stringify({
+          requestId: selectedItem.id,
+          action,
+          payoutRef: action === "approve" ? payoutRef.trim() : undefined,
+          payoutRemark: action === "approve" ? payoutRemark.trim() : undefined,
+          rejectReason: action === "reject" ? rejectReason.trim() : undefined,
+        }),
       })
 
       const result = await response.json()
@@ -79,6 +93,9 @@ export default function AdminWithdrawalsWorkspace() {
       )
       setRequests((prev) => prev.filter((item) => item.id !== selectedItem.id))
       setSelectedItem(null)
+      setPayoutRef("")
+      setPayoutRemark("")
+      setRejectReason("")
     } catch (error: unknown) {
       updateToast(toastId, `决议中断: ${error instanceof Error ? error.message : String(error)}`, "error")
     } finally {
@@ -202,7 +219,41 @@ export default function AdminWithdrawalsWorkspace() {
                 </div>
               </div>
 
-              <div className="p-3 bg-amber-500/5 border border-amber-500/10 rounded-xl flex gap-2.5 mb-5 text-xs text-amber-400/90 leading-relaxed">
+              {/* 模块7 对账录入：打款流水号/备注随批准回传服务方，驳回理由必填随通知下发 */}
+              <div className="space-y-3 mb-5">
+                <label className="block text-xs font-medium text-[var(--color-duo-wolf)]">
+                  打款流水号（批准时回传给服务方对账）
+                  <input
+                    data-testid="withdraw-payout-ref"
+                    value={payoutRef}
+                    onChange={(e) => setPayoutRef(e.target.value)}
+                    placeholder="如支付宝转账单号 / 银行回单号"
+                    className="mt-1 min-h-[44px] w-full rounded-xl border border-[var(--color-duo-swan)] bg-white px-3 text-sm text-[var(--color-duo-eel)] outline-none focus:border-[var(--color-duo-blue)]"
+                  />
+                </label>
+                <label className="block text-xs font-medium text-[var(--color-duo-wolf)]">
+                  打款备注（可选）
+                  <input
+                    data-testid="withdraw-payout-remark"
+                    value={payoutRemark}
+                    onChange={(e) => setPayoutRemark(e.target.value)}
+                    placeholder="如：已通过支付宝代付"
+                    className="mt-1 min-h-[44px] w-full rounded-xl border border-[var(--color-duo-swan)] bg-white px-3 text-sm text-[var(--color-duo-eel)] outline-none focus:border-[var(--color-duo-blue)]"
+                  />
+                </label>
+                <label className="block text-xs font-medium text-[var(--color-duo-wolf)]">
+                  驳回理由（驳回时必填，将通知服务方）
+                  <input
+                    data-testid="withdraw-reject-reason"
+                    value={rejectReason}
+                    onChange={(e) => setRejectReason(e.target.value)}
+                    placeholder="如：收款账号与实名信息不一致，请核对后重提"
+                    className="mt-1 min-h-[44px] w-full rounded-xl border border-[var(--color-duo-swan)] bg-white px-3 text-sm text-[var(--color-duo-eel)] outline-none focus:border-[var(--color-duo-blue)]"
+                  />
+                </label>
+              </div>
+
+              <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl flex gap-2.5 mb-5 text-xs text-amber-800 leading-relaxed">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                 <div>
                   审批提示：执行 [批准打款] 代表您已在线下或通过三方自动化代付网关成功打款。若选择 [拒绝申请]，冻结金额将原路全额无损退回服务商钱包。
@@ -213,7 +264,7 @@ export default function AdminWithdrawalsWorkspace() {
                 <button
                   disabled={isProcessing}
                   onClick={() => handleReviewAction("reject")}
-                  className="rounded-xl border border-red-900/30 bg-red-950/20 hover:bg-red-900/30 text-red-400 py-2.5 text-xs font-semibold transition flex items-center justify-center gap-1.5"
+                  className="min-h-[44px] rounded-xl border border-red-200 bg-white hover:bg-red-50 text-red-700 py-2.5 text-xs font-semibold transition flex items-center justify-center gap-1.5"
                 >
                   <XCircle className="w-4 h-4" /> 拒绝提现并退款
                 </button>

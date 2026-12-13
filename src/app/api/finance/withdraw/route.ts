@@ -8,18 +8,30 @@ import { getRouteClient } from "@/lib/supabase-route-client";
 // 成功即进入管理员审核流（admin/withdraw/review）。Modal 只读 ok/error，零改动。
 // 必须走 getRouteClient（用户 JWT）：函数内 auth.uid() 落 provider_id，service
 // 上下文 uid 为空必回 Unauthorized。
+/** 模块7 风控：最低提现 ¥10、单笔上限 ¥50,000（防 1 分钱刷流水与异常大额）。 */
+const MIN_WITHDRAW_YUAN = 10;
+const MAX_WITHDRAW_YUAN = 50000;
+
 export const POST = withAuth(async (request: Request, user) => {
   try {
     const body = await request.json();
     const { amount } = body as { amount?: number };
-    let { payoutMethod, accountInfo } = body as { payoutMethod?: string; accountInfo?: string };
+    let payoutMethod = "";
+    let accountInfo = "";
     const payoutAccountId = (body as { payoutAccountId?: unknown }).payoutAccountId;
 
     if (!amount || amount <= 0) {
       return NextResponse.json({ error: "提现金额必须大于 0" }, { status: 400 });
     }
+    if (Number(amount) < MIN_WITHDRAW_YUAN) {
+      return NextResponse.json({ error: `提现金额最低 ¥${MIN_WITHDRAW_YUAN}，请调整金额` }, { status: 400 });
+    }
+    if (Number(amount) > MAX_WITHDRAW_YUAN) {
+      return NextResponse.json({ error: `单笔提现上限 ¥${MAX_WITHDRAW_YUAN}，请分笔或联系客服` }, { status: 400 });
+    }
 
-    // 13A：优先按已绑账号解析（完整账号仅服务端可见）；无绑定时回落旧式自填 accountInfo。
+    // 模块7 收紧：只允许按已绑定且归属校验过的收款账号提现；删除旧式任意自填 accountInfo 回落
+    // （完整账号仅服务端可见，杜绝未绑字符串绕过账号簿校验通道）。
     if (typeof payoutAccountId === "string" && payoutAccountId) {
       const { getServiceClient } = await import("@/lib/supabase-client");
       const svc = getServiceClient();
@@ -37,7 +49,7 @@ export const POST = withAuth(async (request: Request, user) => {
     }
 
     if (!payoutMethod || !accountInfo) {
-      return NextResponse.json({ error: "缺少提现渠道或账号信息" }, { status: 400 });
+      return NextResponse.json({ error: "请先绑定收款账号并选择后再提现" }, { status: 400 });
     }
 
     const supabase = await getRouteClient();
