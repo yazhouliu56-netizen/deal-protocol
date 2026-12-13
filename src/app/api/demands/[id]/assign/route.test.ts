@@ -73,9 +73,14 @@ let updateCalls: number;
 let notified: unknown[];
 let contractRows: Record<string, unknown>[];
 let milestoneRows: unknown[];
+let protoBiz: Record<string, unknown> = { note: "自带工具" };
 
-function makeReq(): Request {
-  return new Request("http://localhost:3000/api/demands/d-1/assign", { method: "POST" });
+function makeReq(body?: Record<string, unknown>): Request {
+  return new Request("http://localhost:3000/api/demands/d-1/assign", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined,
+  });
 }
 
 function mockAll() {
@@ -137,7 +142,7 @@ function mockAll() {
                     { title: "完工交付", weightPct: 60, acceptance: "验收通过" },
                   ],
                   ammoId: "housekeeping-v1",
-                  bizParams: { note: "自带工具" },
+                  bizParams: protoBiz,
                 },
                 core_fields: { description: "厨房保洁" },
                 category: "家政保洁",
@@ -198,6 +203,7 @@ beforeEach(() => {
   svcFrom.mockReset();
   demandRow = { id: "d-1", demander_id: "demander-1", title: "保洁" };
   activeRows = [];
+  protoBiz = { note: "自带工具" };
   mockAll();
 });
 
@@ -311,5 +317,43 @@ describe("POST assign · 撞单保护（R-0928-12）", () => {
     expect(ms).toHaveLength(2);
     expect(ms[0].contract_id).toBe("c-1");
     expect(ms[0].status).toBe("PENDING");
+  });
+});
+
+describe("POST assign · 模块2 双模报价", () => {
+  it("B 模式单：直抢被拒 409 QUOTE_MODE_MULTI 且不写库", async () => {
+    demandRow = { ...demandRow, protocol_id: "p-1", price: 200 };
+    protoBiz = { quoteMode: "B" };
+    mockAll();
+    const res = await POST(makeReq());
+    const json = (await res.json()) as { code: string };
+    expect(res.status).toBe(409);
+    expect(json.code).toBe("QUOTE_MODE_MULTI");
+    expect(updateCalls).toBe(0);
+    expect(contractRows).toHaveLength(0);
+  });
+
+  it("A2 带报价接单：合同金额=报价且置待确认态并留红绿 diff", async () => {
+    demandRow = { ...demandRow, protocol_id: "p-1", price: 200 };
+    protoBiz = { quoteMode: "A2", allowProviderQuote: true };
+    mockAll();
+    const res = await POST(makeReq({ quoteAmount: 150, quoteMessage: "含工具当日到" }));
+    expect(res.status).toBe(200);
+    expect(contractRows).toHaveLength(1);
+    const crow = contractRows[0] as Record<string, unknown>;
+    expect(crow.amount).toBe(150);
+    expect(crow.negotiation_status).toBe("PENDING_COUNTERPARTY_CONFIRM");
+    expect(crow.modified_by).toBe("provider-1");
+    const diff = crow.terms_diff as Array<{ field: string; before: unknown; after: unknown }>;
+    expect(diff[0].field).toBe("amount");
+    expect(diff[0].before).toBe(200);
+    expect(diff[0].after).toBe(150);
+  });
+
+  it("非法报价金额 → 400 QUOTE_INVALID", async () => {
+    const res = await POST(makeReq({ quoteAmount: -5 }));
+    const json = (await res.json()) as { code: string };
+    expect(res.status).toBe(400);
+    expect(json.code).toBe("QUOTE_INVALID");
   });
 });

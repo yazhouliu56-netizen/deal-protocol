@@ -1,0 +1,191 @@
+import { NextResponse } from "next/server";
+import { withAuth } from "@/lib/api-auth";
+import { getServiceClient } from "@/lib/supabase-client";
+import { checkContentCompliance, COMPLIANCE_MESSAGE } from "@/base/safe/content-compliance";
+
+/**
+ * 模块2 模式 B 多人报价：提交/更新本人报价 + 需求方读取名下全部报价。
+ * - 提交：仅 B 模式单、禁自报价、实名/高敏/时段门禁与 assign 同口径；同人重复提交更新本人待选报价。
+ * - 读取：需求方读名下单全部报价；服务方只读本人报价；其余 403。
+ */
+
+async function loadDemand(svc: ReturnType<typeof getServiceClient>, demandId: string) {
+  const { data } = await svc
+    .from("demands")
+    .select("id, demander_id, status, title, protocol_id, timeslot_start, timeslot_end")
+    .eq("id", demandId)
+    .maybeSingle();
+  return data as {
+    id: string; demander_id: string; status: string; title?: string | null;
+    protocol_id?: string | null; timeslot_start?: string | null; timeslot_end?: string | null;
+  } | null;
+}
+
+async function demandQuoteMode(svc: ReturnType<typeof getServiceClient>, protocolId: string | null | undefined) {
+  if (!protocolId) return { mode: "A1" as const, riskHigh: false };
+  const { data } = await svc.from("protocols").select("category_fields, risk_tier").eq("id", protocolId).maybeSingle();
+  const bp = (((data as { category_fields?: Record<string, unknown> } | null)?.category_fields?.bizParams ?? {}) as Record<string, unknown>);
+  const mode = bp.quoteMode === "B" || bp.quoteMode === "A2" ? bp.quoteMode : "A1";
+  return { mode, riskHigh: (data as { risk_tier?: string } | null)?.risk_tier === "high" };
+}
+
+export const POST = withAuth(async (req, user, ...args: unknown[]) => {
+  const { id: demandId } = await (args[0] as { params: Promise<{ id: string }> }).params;
+  const svc = getServiceClient();
+  const demand = await loadDemand(svc, demandId);
+  if (!demand) return NextResponse.json({ error: "需求不存在" }, { status: 404 });
+  if (demand.demander_id === user.id) {
+    return NextResponse.json({ reason: "不能给自己的单报价", code: "SELF_QUOTE_FORBIDDEN" }, { status: 403 });
+  }
+  if (!["OPEN", "BOOKED"].includes(demand.status)) {
+    return NextResponse.json({ reason: "该单已不可报价", code: "DEMAND_NOT_OPEN" }, { status: 409 });
+  }
+  const modeInfo = await demandQuoteMode(svc, demand.protocol_id);
+  if (modeInfo.mode !== "B") {
+    return NextResponse.json(
+      { reason: "该单不是多人报价比选模式，请直接接单", code: "QUOTE_MODE_NOT_MULTI" },
+      { status: 409 },
+    );
+  }
+
+  // 实名门禁（与 assign 同口径）
+  const { checkVerificationGate } = await import("@/base/safe/verification");
+  const { data: full } = await svc
+    .from("profiles")
+    .select("verification_status, phone_verified_at, verification_id_number, face_verified_at, created_at, skills_risk_tier, verification_certificates")
+    .eq("id", user.id)
+    .maybeSingle();
+  const gate = checkVerificationGate((full ?? {}) as Parameters<typeof checkVerificationGate>[0], Date.now());
+  if (!gate.allowed) {
+    return NextResponse.json(
+      { reason: `报价前需要先完成实名认证（缺：${gate.missing.join("、")}）`, code: "VERIFICATION_REQUIRED" },
+      { status: 403 },
+    );
+  }
+  const f = full as { skills_risk_tier?: string | null; verification_certificates?: unknown } | null;
+  const certs = f?.verification_certificates;
+  const hasCert = Array.isArray(certs) ? certs.length > 0 : !!certs;
+  if (f?.skills_risk_tier === "high" && !hasCert) {
+    return NextResponse.json(
+      { reason: "高敏技能需先补充证照并通过门禁后才能报价（技能预审标 high）", code: "SKILLS_CERT_REQUIRED" },
+      { status: 409 },
+    );
+  }
+
+  // 时段冲突（与 assign 同口径）
+  if (demand.timeslot_start && demand.timeslot_end) {
+    try {
+      const { hasSlotConflict, BOOKED_ACTIVE_STATUSES } = await import("@/lib/demand/booking");
+      const { data: active } = await svc
+        .from("demands")
+        .select("timeslot_start, timeslot_end")
+        .eq("matched_provider_id", user.id)
+        .in("status", [...BOOKED_ACTIVE_STATUSES]);
+      const rows = ((active ?? []) as { timeslot_start: string | null; timeslot_end: string | null }[]);
+      if (hasSlotConflict(rows, { timeslot_start: demand.timeslot_start, timeslot_end: demand.timeslot_end })) {
+        return NextResponse.json(
+          { reason: "报价失败：该时段已有履约单（撞单保护）", code: "SLOT_CONFLICT" },
+          { status: 409 },
+        );
+      }
+    } catch {
+      /* 查询异常放行 */
+    }
+  }
+
+  const body = (await req.json().catch(() => ({}))) as { amount?: unknown; message?: unknown };
+  const amount = typeof body.amount === "number" && Number.isFinite(body.amount) ? body.amount : NaN;
+  if (!(amount > 0) || amount > 1_000_000) {
+    return NextResponse.json({ reason: "报价金额不合法", code: "QUOTE_INVALID" }, { status: 400 });
+  }
+  const message = typeof body.message === "string" ? body.message.trim().slice(0, 500) : "";
+  const comp = checkContentCompliance(message, { category: "服务报价" });
+  if (comp.tier === "hard") {
+    return NextResponse.json({ error: COMPLIANCE_MESSAGE, code: "COMPLIANCE_BLOCKED" }, { status: 400 });
+  }
+
+  const { data: existing } = await svc
+    .from("demand_quotes")
+    .select("id, status")
+    .eq("demand_id", demandId)
+    .eq("provider_id", user.id)
+    .maybeSingle();
+  const ex = existing as { id: string; status: string } | null;
+  if (ex && ex.status !== "pending" && ex.status !== "withdrawn") {
+    return NextResponse.json({ reason: "该报价已锁定，不可更改", code: "QUOTE_LOCKED" }, { status: 409 });
+  }
+
+  const { data: saved, error } = await svc
+    .from("demand_quotes")
+    .upsert(
+      {
+        demand_id: demandId,
+        provider_id: user.id,
+        amount,
+        message,
+        status: "pending",
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "demand_id,provider_id" },
+    )
+    .select("id, demand_id, provider_id, amount, message, status, created_at, updated_at")
+    .single();
+  if (error) return NextResponse.json({ error: "报价保存失败" }, { status: 500 });
+  return NextResponse.json({ quote: saved }, { status: ex ? 200 : 201 });
+});
+
+export const GET = withAuth(async (_req, user, ...args: unknown[]) => {
+  const { id: demandId } = await (args[0] as { params: Promise<{ id: string }> }).params;
+  const svc = getServiceClient();
+  const demand = await loadDemand(svc, demandId);
+  if (!demand) return NextResponse.json({ error: "需求不存在" }, { status: 404 });
+  const isDemander = demand.demander_id === user.id;
+  let q = svc
+    .from("demand_quotes")
+    .select("id, demand_id, provider_id, amount, message, status, created_at, updated_at")
+    .eq("demand_id", demandId)
+    .order("created_at", { ascending: true });
+  if (!isDemander) q = q.eq("provider_id", user.id);
+  const { data, error } = await q;
+  if (error) return NextResponse.json({ error: "报价读取失败" }, { status: 500 });
+  const rows = (data ?? []) as Array<Record<string, unknown>>;
+  if (!isDemander && rows.length === 0) {
+    // 非当事方且无本人报价 → 无权查看整单报价池
+    return NextResponse.json({ error: "仅需求方或报价方本人可查看报价" }, { status: 403 });
+  }
+
+  const pids = [...new Set(rows.map((r) => String(r.provider_id)))];
+  const pubById = new Map<string, { displayName: string; avatarPreset: string; creditScore: number; verified: boolean }>();
+  if (pids.length > 0) {
+    const { data: profs } = await svc
+      .from("profiles")
+      .select("id, name, credit_score, verification_status, avatar_preset, verification_real_name")
+      .in("id", pids);
+    for (const pf of (profs ?? []) as Array<Record<string, unknown>>) {
+      const nm = typeof pf.name === "string" ? pf.name.trim() : "";
+      const approved = pf.verification_status === "approved";
+      pubById.set(String(pf.id), {
+        displayName:
+          approved && typeof pf.verification_real_name === "string" && nm && nm === String(pf.verification_real_name).trim()
+            ? `${nm.slice(0, 1)}**`
+            : nm || "OTO 用户",
+        avatarPreset: typeof pf.avatar_preset === "string" ? pf.avatar_preset : "mint",
+        creditScore: typeof pf.credit_score === "number" ? pf.credit_score : 0,
+        verified: approved,
+      });
+    }
+  }
+
+  const quotes = rows.map((r) => ({
+    id: r.id,
+    demandId: r.demand_id,
+    providerId: r.provider_id,
+    amount: Number(r.amount ?? 0),
+    message: String(r.message ?? ""),
+    status: String(r.status ?? "pending"),
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+    provider: pubById.get(String(r.provider_id)) ?? null,
+  }));
+  return NextResponse.json({ quotes, count: quotes.filter((x) => x.status === "pending").length });
+});

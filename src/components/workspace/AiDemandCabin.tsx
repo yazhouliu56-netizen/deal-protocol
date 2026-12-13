@@ -19,7 +19,15 @@ import {
   SOFT_COMPLIANCE_MESSAGE,
   isPrivacySensitiveText,
 } from "@/base/safe/content-compliance";
-import { buildDemandBodyFromDraft } from "@/lib/demand/draft-to-demand";
+import { buildDemandBodyFromDraft, type QuoteMode } from "@/lib/demand/draft-to-demand";
+import { maskPublicArea } from "@/lib/demand/public-area";
+import { WebGeoSrc } from "@/adapters/geo/geoAdapter";
+import dynamic from "next/dynamic";
+
+const MapViewLazy = dynamic(() => import("@/components/shared/MapView"), {
+  ssr: false,
+  loading: () => <div className="flex h-full items-center justify-center rounded-2xl bg-[var(--color-duo-polar)] text-xs text-[var(--color-duo-wolf)]">地图加载中…（也可直接输入商圈）</div>,
+});
 import { readVoiceBroadcastPref } from "@/lib/voice-pref";
 import { stopSpeaking } from "@/lib/speak";
 import { useVoiceConversation } from "@/adapters/ai/voice/useVoiceConversation";
@@ -109,6 +117,29 @@ async function downscalePhoto(file: File): Promise<string | null> {
   }
 }
 
+/** 模块2 现场缩略图：480px 压缩 dataURL（仅非隐私类目发单时随单落库供大厅预览）。 */
+async function makeThumbFromDataUrl(dataUrl: string): Promise<string | null> {
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const im = new Image();
+      im.onload = () => resolve(im);
+      im.onerror = () => reject(new Error("img load failed"));
+      im.src = dataUrl;
+    });
+    const maxSide = 480;
+    const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(img.width * scale));
+    canvas.height = Math.max(1, Math.round(img.height * scale));
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL("image/jpeg", 0.72);
+  } catch {
+    return null;
+  }
+}
+
 /**
  * AI 语音对话需求舱（5B）：一句话进 → 多轮引导 → 协议草案实时生长 → 一键真实发单。
  * 语音双通道：原生 Web Speech 实时出字（hook 内优先）/ 录音转写兜底；播报受右上角开关控制。
@@ -125,6 +156,15 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
   const [publishMsg, setPublishMsg] = useState<CabinPublishResult | null>(null);
   const [photos, setPhotos] = useState<string[]>([]);
   const [photoFacts, setPhotoFacts] = useState<string[]>([]);
+  // 模块2 地址双保险 + 接单模式（进会话暂存，登录/切页不丢）
+  const [quoteMode, setQuoteMode] = useState<QuoteMode>("A1");
+  const [onlineOnly, setOnlineOnly] = useState(false);
+  const [exactAddress, setExactAddress] = useState("");
+  const [geoPoint, setGeoPoint] = useState<{ lat: number; lng: number } | null>(null);
+  const [addressBook, setAddressBook] = useState<Array<{ id: string; label: string; public_area: string; exact_address: string; latitude: number | null; longitude: number | null }>>([]);
+  const [addrLabel, setAddrLabel] = useState("");
+  const [addrMsg, setAddrMsg] = useState("");
+  const [mapOpen, setMapOpen] = useState(false);
   const [previewVersion, setPreviewVersion] = useState(0);
   // 7B Live 实时通话状态（微件推送/相机建议/错误行）
   const [liveWidgets, setLiveWidgets] = useState<GuidedField[]>([]);
@@ -175,6 +215,10 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
             needsPhotoState?: boolean;
             manualDirty?: string[];
             stagedState?: boolean;
+            quoteMode?: string;
+            onlineOnly?: boolean;
+            exactAddress?: string;
+            geoPoint?: { lat: number; lng: number } | null;
           };
           if (Array.isArray(saved.messages) && saved.messages.length > 0) setMessages(saved.messages.slice(-12));
           if (saved.draft) setDraft(saved.draft);
@@ -187,6 +231,10 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
             manualDirtyRef.current = new Set(saved.manualDirty.filter((x): x is string => typeof x === "string"));
           }
           if (typeof saved.stagedState === "boolean") setStagedState(saved.stagedState);
+          if (saved.quoteMode === "A2" || saved.quoteMode === "B") setQuoteMode(saved.quoteMode);
+          if (typeof saved.onlineOnly === "boolean") setOnlineOnly(saved.onlineOnly);
+          if (typeof saved.exactAddress === "string") setExactAddress(saved.exactAddress);
+          if (saved.geoPoint && typeof saved.geoPoint.lat === "number" && typeof saved.geoPoint.lng === "number") setGeoPoint(saved.geoPoint);
         }
       } catch {
         /* 暂存不可用则从零开始 */
@@ -209,12 +257,16 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
           needsPhotoState,
           manualDirty: [...manualDirtyRef.current],
           stagedState,
+          quoteMode,
+          onlineOnly,
+          exactAddress,
+          geoPoint,
         }),
       );
     } catch {
       /* 配额超限静默降级不持久化 */
     }
-  }, [messages, draft, result, stages, liveWidgets, photoFacts, needsPhotoState, stagedState]);
+  }, [messages, draft, result, stages, liveWidgets, photoFacts, needsPhotoState, stagedState, quoteMode, onlineOnly, exactAddress, geoPoint]);
   const draftRef = useRef(draft);
   const resultRef = useRef(result);
   const stagesRef = useRef<SuggestedStage[]>([]);
@@ -880,6 +932,15 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
       const publishStages = stagedEnabled
         ? stages
         : [{ title: "整单一次交付", weightPct: 100, acceptance: stages[0]?.acceptance ?? "整体完工确认" }];
+      // 模块2：现场缩略图（隐私类目禁传）+ 地址分层 + 接单模式随单落库
+      let photoThumbs: string[] = [];
+      if (
+        photos.length > 0 &&
+        !isPrivacySensitiveText(`${draft.category} ${result?.domainProfile?.scene ?? ""}`)
+      ) {
+        const thumb = await makeThumbFromDataUrl(photos[0]).catch(() => null);
+        if (thumb) photoThumbs = [thumb];
+      }
       const body = await buildDemandBodyFromDraft(
         draft,
         {
@@ -889,10 +950,16 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
             suggestedStages: publishStages,
             photoFacts,
             liveProtocolPreview: result?.liveProtocolPreview ?? null,
+            exactAddress: exactAddress.trim() || draft.area,
+            onlineOnly,
+            quoteMode,
+            photoThumbs,
           },
           ammoId: knownAmmoIdFor?.(draft.category) ?? null,
           clientRequestId: publishReqIdRef.current,
-          allowProviderQuote: allowProviderQuote || undefined,
+          allowProviderQuote: quoteMode !== "A1" || allowProviderQuote || undefined,
+          latitude: geoPoint?.lat,
+          longitude: geoPoint?.lng,
         },
         {
           findByCategory: async (category) => knownAmmoIdFor?.(category) ?? null,
@@ -912,6 +979,7 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
         setNeedsPhotoState(false);
         setStagedState(null);
         setAllowProviderQuote(false);
+        setQuoteMode("A1");
         prevStagesRef.current = [];
         setRespBaseline(null);
         setMessages([{ role: "assistant", text: "✅ 已成功发布！可去下方订单列表查看，或点此【发新需求】。" }]);
@@ -928,7 +996,89 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
       publishingRef.current = false;
       setPublishing(false);
     }
-  }, [allowProviderQuote, appendMsg, displayGuided, draft, isAuthed, knownAmmoIdFor, onPublish, onRequestLogin, photoFacts, result, stagedEnabled, stages]);
+  }, [allowProviderQuote, appendMsg, displayGuided, draft, exactAddress, geoPoint, isAuthed, knownAmmoIdFor, onPublish, onRequestLogin, onlineOnly, photoFacts, photos, quoteMode, result, stagedEnabled, stages]);
+
+  // 模块2 地址双保险处理函数（定位/地址簿/地图选点）
+  const loadAddressBook = useCallback(async () => {
+    if (!isAuthed) return;
+    try {
+      const r = await fetch("/api/address-book");
+      if (!r.ok) return;
+      const j = (await r.json().catch(() => null)) as { addresses?: typeof addressBook } | null;
+      if (j?.addresses) setAddressBook(j.addresses);
+    } catch {
+      /* 地址簿读失败不阻断发单 */
+    }
+  }, [isAuthed]);
+
+  useEffect(() => {
+    queueMicrotask(() => {
+      void loadAddressBook();
+    });
+  }, [loadAddressBook]);
+
+  const locateCurrent = async () => {
+    setAddrMsg("");
+    try {
+      const p = await new WebGeoSrc().current();
+      if (!p) {
+        setAddrMsg("未取到当前位置（权限被拒或设备不支持），可直接输入商圈名或在地图上点选。");
+        return;
+      }
+      setGeoPoint(p);
+      setAddrMsg("已定位到当前区域，精确门牌请在下方补充（仅成交后可见）。");
+    } catch {
+      setAddrMsg("定位失败，可直接输入商圈名或在地图上点选。");
+    }
+  };
+
+  const saveCurrentToBook = async () => {
+    if (!isAuthed) {
+      onRequestLogin?.();
+      return;
+    }
+    const pub = maskPublicArea(exactAddress || draft.area);
+    const exact = exactAddress.trim() || draft.area.trim();
+    if (!exact && !geoPoint) {
+      setAddrMsg("先填写地址或完成定位，再存为常用地址。");
+      return;
+    }
+    try {
+      const r = await fetch("/api/address-book", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          label: addrLabel.trim() || "常用地址",
+          publicArea: pub,
+          exactAddress: exact,
+          latitude: geoPoint?.lat ?? null,
+          longitude: geoPoint?.lng ?? null,
+        }),
+      });
+      if (!r.ok) throw new Error("save failed");
+      setAddrMsg("已存入常用地址簿。");
+      void loadAddressBook();
+    } catch {
+      setAddrMsg("保存失败，请稍后再试。");
+    }
+  };
+
+  const pickSavedAddress = (id: string) => {
+    const hit = addressBook.find((a) => a.id === id);
+    if (!hit) return;
+    setExactAddress(hit.exact_address || "");
+    if (hit.latitude != null && hit.longitude != null) setGeoPoint({ lat: hit.latitude, lng: hit.longitude });
+    handleDraftChange({ area: hit.public_area || hit.exact_address });
+    setAddrMsg(`已选用「${hit.label}」：精确门牌仅成交后可见。`);
+  };
+
+  const toggleOnlineOnly = (v: boolean) => {
+    setOnlineOnly(v);
+    if (v) {
+      handleDraftChange({ area: "纯线上远程交付" });
+      manualDirtyRef.current.add("area");
+    }
+  };
 
   return (
     <div className="grid items-start gap-4 lg:grid-cols-[3fr_2fr]">
@@ -1253,6 +1403,112 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
 
       {/* 右：协议草案实时生长预览 */}
       <div key={previewVersion} className={`min-w-0 ${previewVersion > 0 ? "duo-grow" : ""}`}>
+        {/* 模块2 地址双保险：定位/常用地址/地图选点/纯线上；精确门牌仅成交后可见 */}
+        <section className="duo-card mb-3 p-4" data-testid="address-panel">
+          <h3 className="text-sm font-bold text-[var(--color-duo-eel)]">
+            📍 服务地点
+            <span className="ml-2 text-xs font-medium text-[var(--color-duo-wolf)]">
+              {onlineOnly ? "纯线上远程交付 · 不限距离" : `大厅只看脱敏商圈：${maskPublicArea(exactAddress || draft.area)}`}
+            </span>
+          </h3>
+          {!onlineOnly && (
+            <input
+              aria-label="精确门牌（仅成交后服务方可见）"
+              data-testid="exact-address-input"
+              value={exactAddress}
+              onChange={(e) => setExactAddress(e.target.value)}
+              placeholder="精确门牌（仅成交后服务方可见，如 幸福家园3号楼2单元802室）"
+              className="mt-2 min-h-[48px] w-full rounded-2xl border border-[var(--color-duo-swan)] bg-white px-3.5 text-base text-[var(--color-duo-eel)] outline-none focus:border-[var(--color-duo-blue)]"
+            />
+          )}
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              onClick={() => void locateCurrent()}
+              data-testid="locate-current-btn"
+              className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-blue-mist)] px-3.5 text-xs font-bold text-[var(--color-duo-blue-ink)] hover:brightness-105"
+            >
+              📍 一键当前定位
+            </button>
+            <button
+              type="button"
+              aria-pressed={mapOpen}
+              onClick={() => setMapOpen((v) => !v)}
+              data-testid="map-pick-toggle"
+              className="inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-blue)] bg-white px-3.5 text-xs font-bold text-[var(--color-duo-blue-ink)] hover:bg-[var(--color-duo-blue-mist)]"
+            >
+              🗺️ 地图选点
+            </button>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={onlineOnly}
+              onClick={() => toggleOnlineOnly(!onlineOnly)}
+              data-testid="online-only-toggle"
+              className={`inline-flex min-h-[44px] items-center rounded-full px-3.5 text-xs font-bold shadow-sm ${
+                onlineOnly
+                  ? "bg-[var(--color-duo-green)] text-neutral-900"
+                  : "border border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-wolf)]"
+              }`}
+            >
+              💻 纯线上远程交付{onlineOnly ? " ✓" : ""}
+            </button>
+          </div>
+          {geoPoint && (
+            <p className="mt-1.5 text-[11px] text-[var(--color-duo-wolf)]" data-testid="geo-point-readout">
+              已选坐标 {geoPoint.lat.toFixed(4)}, {geoPoint.lng.toFixed(4)}（发布时随单落库算距离）
+            </p>
+          )}
+          {mapOpen && !onlineOnly && (
+            <div className="mt-2">
+              <div className="h-[220px] overflow-hidden rounded-2xl border border-[var(--color-duo-swan)]">
+                <MapViewLazy
+                  className="h-full w-full"
+                  focus={geoPoint ?? undefined}
+                  dots={geoPoint ? [{ id: "pick", position: geoPoint, hot: 1, category: "选点" }] : []}
+                  onMapClick={(p) => setGeoPoint(p)}
+                />
+              </div>
+              <p className="mt-1 text-[11px] text-[var(--color-duo-wolf)]">点地图任意位置即设为服务地点；地图加载慢/失败时直接输入商圈名同样可用。</p>
+            </div>
+          )}
+          {isAuthed && (
+            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+              {addressBook.length > 0 && (
+                <select
+                  aria-label="选择常用地址"
+                  data-testid="saved-address-select"
+                  defaultValue=""
+                  onChange={(e) => pickSavedAddress(e.target.value)}
+                  className="min-h-[44px] rounded-full border border-[var(--color-duo-swan)] bg-white px-3 text-xs text-[var(--color-duo-eel)]"
+                >
+                  <option value="" disabled>📑 选择常用地址</option>
+                  {addressBook.map((a) => (
+                    <option key={a.id} value={a.id}>{a.label} · {a.public_area}</option>
+                  ))}
+                </select>
+              )}
+              <input
+                aria-label="常用地址备注名"
+                value={addrLabel}
+                onChange={(e) => setAddrLabel(e.target.value)}
+                placeholder="备注名（家/公司…）"
+                className="min-h-[44px] min-w-0 flex-1 rounded-full border border-[var(--color-duo-swan)] bg-white px-3 text-base sm:max-w-44"
+              />
+              <button
+                type="button"
+                onClick={() => void saveCurrentToBook()}
+                data-testid="save-address-btn"
+                className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-green)] px-3.5 text-xs font-bold text-neutral-900 shadow-sm hover:brightness-105"
+              >
+                存为常用地址
+              </button>
+            </div>
+          )}
+          {addrMsg && (
+            <p className="mt-1.5 text-xs text-[var(--color-duo-blue-ink)]" role="status">{addrMsg}</p>
+          )}
+        </section>
         <ProtocolPreviewCard
           draft={draft}
           domainProfile={result?.domainProfile ?? null}
@@ -1276,7 +1532,16 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
           aiRecommendedStaged={stages.length > 1}
           priceSuggestion={priceSuggestion}
           allowProviderQuote={allowProviderQuote}
-          onToggleAllowProviderQuote={setAllowProviderQuote}
+          onToggleAllowProviderQuote={(v) => {
+            setAllowProviderQuote(v);
+            if (v && quoteMode === "A1") setQuoteMode("A2");
+            if (!v && quoteMode === "A2") setQuoteMode("A1");
+          }}
+          quoteMode={quoteMode}
+          onQuoteModeChange={(m) => {
+            setQuoteMode(m);
+            setAllowProviderQuote(m !== "A1");
+          }}
           focusSignal={focusSignal}
         />
       </div>

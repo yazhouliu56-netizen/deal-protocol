@@ -10,6 +10,9 @@ import type {
   SuggestedStage,
   TalkDraft,
 } from "@/base/order/publish-draft";
+import { maskPublicArea } from "@/lib/demand/public-area";
+
+export type QuoteMode = "A1" | "A2" | "B";
 
 export interface DraftDemandExtras {
   domainProfile?: DomainProfile | null;
@@ -19,6 +22,16 @@ export interface DraftDemandExtras {
   photoFacts?: string[];
   /** 11 批：草案卡可编辑预览（交付要求/违约条款）落 bizParams.protocolPreview 持久化并纳入落库合规扫描。 */
   liveProtocolPreview?: LiveProtocolPreview | null;
+  /** 模块2 隐私分层：完整履约地址（只进履约链路，绝不下发大厅）。 */
+  exactAddress?: string;
+  /** 模块2 脱敏商圈（已算好则直用，否则由 draft.area 经 maskPublicArea 派生）。 */
+  publicArea?: string;
+  /** 模块2 纯线上远程交付（免地址与距离）。 */
+  onlineOnly?: boolean;
+  /** 模块2 接单模式：A1 快接直签 / A2 单接可带报价 / B 多人报价比选。 */
+  quoteMode?: QuoteMode;
+  /** 模块2 现场缩略图（非隐私类目、已压缩 dataURL；隐私类目调用方不得传入）。 */
+  photoThumbs?: string[];
 }
 
 export interface DraftToDemandOptions {
@@ -69,7 +82,20 @@ export function draftToDemandBody(
   if (photoFacts.length > 0) domainFocus.photoFacts = photoFacts;
 
   const bizParams: Record<string, unknown> = {};
-  if (draft.area.trim()) bizParams.area = draft.area.trim();
+  // 模块2 隐私分层：area 永远存脱敏商圈；完整门牌只进 exactAddress（履约链路读，大厅永不下发）。
+  const exactAddress = opts.extras?.exactAddress?.trim() || draft.area.trim();
+  const publicArea =
+    opts.extras?.publicArea?.trim() ||
+    (opts.extras?.onlineOnly ? "纯线上远程交付" : maskPublicArea(exactAddress));
+  if (publicArea) bizParams.area = publicArea;
+  if (opts.extras?.publicArea?.trim()) bizParams.publicArea = opts.extras.publicArea.trim();
+  if (exactAddress && !opts.extras?.onlineOnly) bizParams.exactAddress = exactAddress;
+  if (opts.extras?.onlineOnly) bizParams.onlineOnly = true;
+  if (opts.extras?.quoteMode) bizParams.quoteMode = opts.extras.quoteMode;
+  const photoThumbs = (opts.extras?.photoThumbs ?? []).filter(
+    (u) => typeof u === "string" && (u.startsWith("data:image/") || u.startsWith("http")),
+  );
+  if (photoThumbs.length > 0) bizParams.photoThumbs = photoThumbs.slice(0, 2);
   if (notes.length > 0) bizParams.notes = notes;
   if (Object.keys(domainFocus).length > 0) bizParams.domainFocus = domainFocus;
   if (opts.allowProviderQuote) bizParams.allowProviderQuote = true;

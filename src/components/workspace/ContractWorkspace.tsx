@@ -182,6 +182,9 @@ export default function ContractWorkspace() {
   const [splits, setSplits] = useState<SplitRow[]>([]);
   const [names, setNames] = useState<Record<string, string>>({});
   const [trustUserId, setTrustUserId] = useState<string | null>(null);
+  // 模块2 履约地址（精确门牌仅合同双方可见，大厅永不下发）
+  const [exactAddressShow, setExactAddressShow] = useState<string | null>(null);
+  const [onlineOnlyShow, setOnlineOnlyShow] = useState(false);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState("");
@@ -301,6 +304,18 @@ export default function ContractWorkspace() {
     }
     const crow = c as ContractRow;
     setContract(crow);
+    // 模块2 履约地址解锁：合同成立后经需求行找协议行读精确门牌（RLS 仅当事方）展示
+    // 注：contracts.protocol_id 是协议定义 id（如 protocol_housekeeping），非协议行 UUID
+    if (crow.demand_id) {
+      const { data: demRow } = await sb.from("demands").select("protocol_id").eq("id", crow.demand_id).maybeSingle();
+      const protoUuid = (demRow as { protocol_id?: string | null } | null)?.protocol_id;
+      const { data: protoRow } = protoUuid
+        ? await sb.from("protocols").select("category_fields").eq("id", protoUuid).maybeSingle()
+        : { data: null };
+      const bp = (((protoRow as { category_fields?: Record<string, unknown> } | null)?.category_fields?.bizParams ?? {}) as Record<string, unknown>);
+      setExactAddressShow(typeof bp.exactAddress === "string" && bp.exactAddress ? bp.exactAddress : null);
+      setOnlineOnlyShow(bp.onlineOnly === true);
+    }
     if (crow.demand_id) {
       const { data: d } = await sb
         .from("demands")
@@ -344,7 +359,7 @@ export default function ContractWorkspace() {
     }
     setLoading(false);
     // setter 均为 useState 稳定引用，列全以满足 React Compiler 手工记忆校验（值不变）。
-  }, [contractId, setContract, setDemandStatus, setDemandTitle, setDemandProtocolId, setErr, setLoading, setMilestones, setNames, setReviews, setSplits]);
+  }, [contractId, setContract, setDemandStatus, setDemandTitle, setDemandProtocolId, setErr, setLoading, setMilestones, setNames, setReviews, setSplits, setExactAddressShow, setOnlineOnlyShow]);
 
   useEffect(() => {
     loadAllRef.current = loadAll;
@@ -944,6 +959,13 @@ export default function ContractWorkspace() {
                 {names[contract.provider_id ?? ""] ?? "—"}
               </button>
             </p>
+            {onlineOnlyShow ? (
+              <p className="mt-1 text-xs font-bold text-[var(--color-duo-blue-ink)]" data-testid="contract-online-only">💻 纯线上远程交付（无地址履约）</p>
+            ) : exactAddressShow ? (
+              <p className="mt-1 text-xs text-[var(--color-duo-wolf)]" data-testid="contract-exact-address">
+                履约地址（仅双方可见）：{exactAddressShow}
+              </p>
+            ) : null}
             {isProvider && (
               <p className="mt-1 text-xs font-medium text-[var(--color-duo-blue-ink)]">
                 接单确认与服务约定（源自需求方要约 · AI 辅助整理条款）

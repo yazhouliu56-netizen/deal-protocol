@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useSession } from "@/components/SessionProvider";
 import { useRealtimeSync } from "@/lib/realtime/useRealtimeSync";
 import { getBrowserSupabase } from "@/lib/supabase-browser";
@@ -10,6 +11,8 @@ import ConfirmDialog from "./ConfirmDialog";
 import TrustProfileModal from "./TrustProfileModal";
 import { ListSkeleton } from "./Skeletons";
 import AiDemandCabin, { type CabinPublishResult } from "./AiDemandCabin";
+import { maskPublicArea } from "@/lib/demand/public-area";
+import { WebGeoSrc } from "@/adapters/geo/geoAdapter";
 
 interface TemplateRow {
   ammo_id: string;
@@ -40,6 +43,7 @@ const primaryBtn =
   "inline-flex min-h-[44px] items-center justify-center rounded-full bg-[var(--color-duo-green)] shadow-sm px-5 py-2 text-sm font-medium text-neutral-900 hover:brightness-105 disabled:opacity-50";
 
 export default function DemanderView() {
+  const router = useRouter();
   const { user } = useSession();
   const [templates, setTemplates] = useState<TemplateRow[]>([]);
   // 5B：AI 对话舱为默认主角；传统填表下沉折叠。
@@ -70,6 +74,16 @@ export default function DemanderView() {
   const [contractByDemand, setContractByDemand] = useState<Record<string, { id: string; fund_status: string }>>({});
   const [providerNames, setProviderNames] = useState<Record<string, string>>({});
   const [trustUserId, setTrustUserId] = useState<string | null>(null);
+  // 模块2 传统表单地址/模式 + 报价抽屉
+  const [legacyArea, setLegacyArea] = useState("");
+  const [legacyExact, setLegacyExact] = useState("");
+  const [legacyOnline, setLegacyOnline] = useState(false);
+  const [legacyQuoteMode, setLegacyQuoteMode] = useState<"A1" | "A2" | "B">("A1");
+  const [legacyGeo, setLegacyGeo] = useState<{ lat: number; lng: number } | null>(null);
+  const [quoteCounts, setQuoteCounts] = useState<Record<string, number>>({});
+  const [quotesDemand, setQuotesDemand] = useState<DemandRow | null>(null);
+  const [quotesList, setQuotesList] = useState<Array<{ id: string; providerId: string; amount: number; message: string; status: string; provider: { displayName: string; creditScore: number; verified: boolean } | null }>>([]);
+  const [quotesBusy, setQuotesBusy] = useState("");
 
   const loadTemplates = useCallback(async () => {
     const sb = getBrowserSupabase();
@@ -124,6 +138,25 @@ export default function DemanderView() {
         for (const e of entries) if (e) names[e[0]] = e[1];
         setProviderNames(names);
       }
+      // 模块2：开放单报价计数（B 模式抽屉入口徽章）
+      const openRows = rows.filter((r) => r.status === "OPEN" || r.status === "BOOKED");
+      if (openRows.length > 0) {
+        const countEntries = await Promise.all(
+          openRows.map(async (r) => {
+            try {
+              const rr = await fetch(`/api/demands/${r.id}/quotes`);
+              if (!rr.ok) return [r.id, 0] as const;
+              const jj = (await rr.json().catch(() => null)) as { count?: number } | null;
+              return [r.id, jj?.count ?? 0] as const;
+            } catch {
+              return [r.id, 0] as const;
+            }
+          }),
+        );
+        const counts: Record<string, number> = {};
+        for (const [did, c] of countEntries) counts[did] = c;
+        setQuoteCounts(counts);
+      }
     }
     setDemandsLoading(false);
   }, [user]);
@@ -142,6 +175,7 @@ export default function DemanderView() {
       ? [
           { table: "demands", filter: `demander_id=eq.${user.id}` },
           { table: "contracts", filter: `customer_id=eq.${user.id}` },
+          { table: "demand_quotes" },
         ]
       : [],
     onChange: () => {
@@ -244,7 +278,16 @@ export default function DemanderView() {
           budget: Number(budget),
           category: selectedTemplate?.category ?? "综合服务",
           ...(ammoId ? { ammoId } : {}),
-          ...(notes.length ? { bizParams: { notes } } : {}),
+          // 模块2 地址分层 + 纯线上 + 接单模式（传统表单与对话舱同口径）
+          bizParams: {
+            ...(notes.length ? { notes } : {}),
+            area: legacyOnline ? "纯线上远程交付" : maskPublicArea(legacyArea || legacyExact),
+            ...(legacyExact.trim() && !legacyOnline ? { exactAddress: legacyExact.trim() } : {}),
+            ...(legacyOnline ? { onlineOnly: true } : {}),
+            quoteMode: legacyQuoteMode,
+            ...(legacyQuoteMode !== "A1" ? { allowProviderQuote: true } : {}),
+          },
+          ...(legacyGeo && !legacyOnline ? { latitude: legacyGeo.lat, longitude: legacyGeo.lng } : {}),
           ...(startsAt ? { startsAt: new Date(startsAt).toISOString() } : {}),
           ...(stageMode === "multi" ? { stages } : {}),
         }),
@@ -290,6 +333,41 @@ export default function DemanderView() {
       return { ok: false, message: "发布请求失败，请检查网络后重试。" };
     } finally {
       publishLockRef.current = false;
+    }
+  };
+
+  // 模块2 报价抽屉：打开某单报价列表（本人需求才有计数入口）
+  const openQuotes = async (d: DemandRow) => {
+    setQuotesDemand(d);
+    setQuotesList([]);
+    try {
+      const r = await fetch(`/api/demands/${d.id}/quotes`);
+      const j = (await r.json().catch(() => null)) as { quotes?: typeof quotesList } | null;
+      if (r.ok && j?.quotes) setQuotesList(j.quotes);
+    } catch {
+      /* 抽屉内空态兜底 */
+    }
+  };
+
+  const selectQuote = async (quoteId: string) => {
+    if (!quotesDemand || quotesBusy) return;
+    setQuotesBusy(quoteId);
+    try {
+      const r = await fetch(`/api/demands/${quotesDemand.id}/select-quote`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ quoteId }),
+      });
+      const j = (await r.json().catch(() => ({}))) as { contractId?: string; reason?: string; error?: string };
+      if (!r.ok || !j.contractId) {
+        setFeedback(`选定失败：${j.reason || j.error || "请稍后重试"}`);
+        return;
+      }
+      router.push(`/workspace/contracts/${j.contractId}`);
+    } catch {
+      setFeedback("选定失败：网络异常，请稍后重试。");
+    } finally {
+      setQuotesBusy("");
     }
   };
 
@@ -415,6 +493,47 @@ export default function DemanderView() {
           <label className={labelCls} htmlFor="ws-notes">补充约定（每行一条，随单落库并写入智能协议）</label>
           <textarea id="ws-notes" rows={2} className={inputCls} placeholder={"自带工具\n周六上午到场"} value={notesText} onChange={(e) => setNotesText(e.target.value)} />
         </div>
+        {/* 模块2 传统表单地址双保险 + 纯线上 + 接单模式 */}
+        <div className="mt-4 grid gap-4 sm:grid-cols-2">
+          <div className="space-y-2">
+            <label className={labelCls} htmlFor="ws-area">商圈/小区（大厅可见脱敏后）</label>
+            <input id="ws-area" className={inputCls} placeholder="如 国贸 / 望京SOHO" value={legacyArea} onChange={(e) => setLegacyArea(e.target.value)} disabled={legacyOnline} />
+          </div>
+          <div className="space-y-2">
+            <label className={labelCls} htmlFor="ws-exact">精确门牌（仅成交后可见）</label>
+            <input id="ws-exact" className={inputCls} placeholder="如 幸福家园3号楼2单元802室" value={legacyExact} onChange={(e) => setLegacyExact(e.target.value)} disabled={legacyOnline} />
+          </div>
+        </div>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            data-testid="legacy-locate-btn"
+            onClick={() => void (async () => {
+              const p = await new WebGeoSrc().current().catch(() => null);
+              if (p) { setLegacyGeo(p); setFeedback("已定位到当前区域，大厅将按距离展示脱敏商圈。"); }
+              else setFeedback("未取到当前位置，可直接填写商圈名。");
+            })()}
+            className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-blue-mist)] px-3.5 text-xs font-bold text-[var(--color-duo-blue-ink)]"
+          >
+            📍 一键当前定位
+          </button>
+          <label className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[var(--color-duo-swan)] bg-white px-3 text-xs font-bold text-[var(--color-duo-eel)]">
+            <input type="checkbox" checked={legacyOnline} onChange={(e) => setLegacyOnline(e.target.checked)} data-testid="legacy-online-toggle" className="h-4 w-4" />
+            💻 纯线上远程交付（免地址与距离）
+          </label>
+          <select
+            aria-label="接单模式"
+            data-testid="legacy-quote-mode"
+            value={legacyQuoteMode}
+            onChange={(e) => setLegacyQuoteMode(e.target.value as "A1" | "A2" | "B")}
+            className="min-h-[44px] rounded-full border border-[var(--color-duo-swan)] bg-white px-3 text-xs font-medium text-[var(--color-duo-eel)]"
+          >
+            <option value="A1">快接直签</option>
+            <option value="A2">单接可带报价</option>
+            <option value="B">多人报价比选</option>
+          </select>
+          {legacyGeo && <span className="text-[11px] text-[var(--color-duo-wolf)]">已定位 {legacyGeo.lat.toFixed(4)}, {legacyGeo.lng.toFixed(4)}</span>}
+        </div>
 
         <div className="mt-4">
           <span className={labelCls}>验收分期</span>
@@ -520,6 +639,16 @@ export default function DemanderView() {
                     {contract && <> · 合同：{FUND_STATUS_LABELS[contract.fund_status] ?? UNKNOWN_STATUS_LABEL}</>}
                   </div>
                 </div>
+                {(quoteCounts[d.id] ?? 0) > 0 && (
+                  <button
+                    type="button"
+                    data-testid="demand-quotes-entry"
+                    onClick={() => void openQuotes(d)}
+                    className="rounded-full bg-amber-100 px-4 py-1.5 text-sm min-h-[44px] inline-flex items-center font-bold text-amber-800 hover:bg-amber-200"
+                  >
+                    已收到 {quoteCounts[d.id]} 份服务方报价
+                  </button>
+                )}
                 {contract && (
                   <Link href={`/workspace/contracts/${contract.id}`} className="rounded-full bg-[var(--color-duo-eel)] px-4 py-1.5 text-sm min-h-[44px] inline-flex items-center font-medium text-white hover:bg-[var(--color-duo-wolf)]">
                     查看智能协议
@@ -553,6 +682,74 @@ export default function DemanderView() {
         }}
         onCancel={() => setConfirmCancel(null)}
       />
+
+      {/* 模块2 报价对比抽屉：每份报价可直连服务方公开信任名片 */}
+      {quotesDemand && (
+        <div
+          className="fixed inset-0 z-[70] flex items-end justify-center bg-black/40 sm:items-center sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="服务方报价对比"
+          data-testid="quotes-drawer"
+          onClick={() => setQuotesDemand(null)}
+        >
+          <div
+            className="max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-white p-5 shadow-xl sm:rounded-3xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-base font-bold text-[var(--color-duo-eel)]">已收到 {quotesList.filter((q) => q.status === "pending").length} 份服务方报价</h3>
+              <button
+                type="button"
+                aria-label="关闭报价抽屉"
+                onClick={() => setQuotesDemand(null)}
+                className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[var(--color-duo-swan)] text-[var(--color-duo-wolf)]"
+              >
+                ✕
+              </button>
+            </div>
+            <p className="mt-1 truncate text-xs text-[var(--color-duo-wolf)]">需求：{quotesDemand.title}</p>
+            {quotesList.length === 0 ? (
+              <p className="py-8 text-center text-sm text-[var(--color-duo-wolf)]">暂时还没有服务方报价，等待师傅提交中…</p>
+            ) : (
+              <ul className="mt-3 space-y-2.5">
+                {quotesList.map((q) => (
+                  <li key={q.id} className="rounded-2xl border border-[var(--color-duo-swan)] bg-white p-3.5 shadow-sm" data-testid="quote-row">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        data-testid="quote-provider-trust"
+                        onClick={() => setTrustUserId(q.providerId)}
+                        className="font-bold text-[var(--color-duo-blue-ink)] underline"
+                      >
+                        {q.provider?.displayName ?? "服务方"}
+                      </button>
+                      {q.provider?.verified && <span className="text-[11px] font-bold text-[var(--color-duo-green-ink)]">🛡️实名</span>}
+                      <span className="text-xs text-[var(--color-duo-wolf)]">信用 {q.provider?.creditScore ?? "—"}</span>
+                      <span className="ml-auto text-base font-black text-[var(--color-duo-eel)]">¥{Number(q.amount).toFixed(2)}</span>
+                    </div>
+                    {q.message && <p className="mt-1.5 text-sm leading-6 text-[var(--color-duo-eel)]">{q.message}</p>}
+                    <p className="mt-1 text-[11px] text-[var(--color-duo-hare)]">
+                      {q.status === "pending" ? "待选定" : q.status === "selected" ? "已选定" : q.status === "rejected" ? "未选中（已自动关闭）" : "已撤回"}
+                    </p>
+                    {q.status === "pending" && quotesDemand.status !== "ASSIGNED" && (
+                      <button
+                        type="button"
+                        data-testid="select-quote-btn"
+                        disabled={quotesBusy === q.id}
+                        onClick={() => void selectQuote(q.id)}
+                        className="mt-2 inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-green)] px-4 text-sm font-bold text-neutral-900 shadow-sm hover:brightness-105 disabled:opacity-50"
+                      >
+                        {quotesBusy === q.id ? "生成协议中…" : "选定 TA 并生成智能协议"}
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      )}
 
       <TrustProfileModal userId={trustUserId} onClose={() => setTrustUserId(null)} />
     </div>

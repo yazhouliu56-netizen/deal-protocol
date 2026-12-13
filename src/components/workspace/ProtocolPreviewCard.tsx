@@ -57,6 +57,9 @@ export interface ProtocolPreviewCardProps {
   priceSuggestion?: PriceSuggestion | null;
   allowProviderQuote?: boolean;
   onToggleAllowProviderQuote?: (v: boolean) => void;
+  /** 模块2 接单模式：A1 快接直签 / A2 单接可带报价 / B 多人报价比选。 */
+  quoteMode?: "A1" | "A2" | "B";
+  onQuoteModeChange?: (m: "A1" | "A2" | "B") => void;
   /** 缺失芯片点击定位信号（卡片据此打开对应内联编辑并高亮 2 秒）。 */
   focusSignal?: FocusSignal | null;
 }
@@ -194,6 +197,8 @@ export default function ProtocolPreviewCard({
   priceSuggestion,
   allowProviderQuote,
   onToggleAllowProviderQuote,
+  quoteMode = "A1",
+  onQuoteModeChange,
   focusSignal,
 }: ProtocolPreviewCardProps) {
   const [showFull, setShowFull] = useState(false);
@@ -552,6 +557,44 @@ export default function ProtocolPreviewCard({
                   {staged ? "已开启 ●" : "已关闭 ○"}
                 </span>
               </button>
+            )}
+            {onQuoteModeChange && (
+              <div className="mt-3" data-testid="quote-mode-control">
+                <p className="text-xs font-bold text-[var(--color-duo-eel)]">
+                  接单模式
+                  {(staged || budgetGap?.kind === "belowRange") && (
+                    <span className="ml-2 rounded-full bg-[var(--color-duo-blue-mist)] px-2 py-0.5 text-[11px] font-bold text-[var(--color-duo-blue-ink)]">
+                      AI 建议：多人报价优选
+                    </span>
+                  )}
+                </p>
+                <div className="mt-1.5 flex flex-wrap gap-1.5" role="radiogroup" aria-label="接单模式">
+                  {(
+                    [
+                      { key: "A1", label: "快接直签", desc: "首位合规师傅一键接单" },
+                      { key: "A2", label: "单接可带报价", desc: "师傅可报价后您确认" },
+                      { key: "B", label: "多人报价比选", desc: "多份报价择优选定" },
+                    ] as const
+                  ).map((o) => (
+                    <button
+                      key={o.key}
+                      type="button"
+                      role="radio"
+                      aria-checked={quoteMode === o.key}
+                      data-testid={`quote-mode-${o.key.toLowerCase()}`}
+                      onClick={() => onQuoteModeChange(o.key)}
+                      className={`min-h-[44px] rounded-2xl border px-3 py-1.5 text-left shadow-sm ${
+                        quoteMode === o.key
+                          ? "border-[var(--color-duo-green)] bg-[var(--color-duo-green)]/10"
+                          : "border-[var(--color-duo-swan)] bg-white hover:border-[var(--color-duo-blue)]"
+                      }`}
+                    >
+                      <span className="block text-xs font-bold text-[var(--color-duo-eel)]">{o.label}</span>
+                      <span className="block text-[11px] text-[var(--color-duo-wolf)]">{o.desc}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
             )}
             {!staged ? (
               <p className="mt-2 rounded-2xl bg-[var(--color-duo-polar)] px-3 py-2.5 text-sm leading-6 text-[var(--color-duo-wolf)]" data-testid="single-stage-summary">

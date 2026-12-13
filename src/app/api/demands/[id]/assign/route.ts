@@ -7,6 +7,17 @@ import { DEMAND_STATUSES } from "@/lib/demand/state"
 export const POST = withAuth(async (req, user, ...args) => {
   const demandId = (await (args[0] as { params: Promise<{ id: string }> }).params).id
   const providerId = user.id
+  // 模块2 A2 报价：可选请求体 { quoteAmount, quoteMessage }；无体即 A1 直签（兼容旧 grab）。
+  const body = (await req.json().catch(() => ({}))) as { quoteAmount?: unknown; quoteMessage?: unknown }
+  const quoteAmount =
+    typeof body.quoteAmount === "number" && Number.isFinite(body.quoteAmount) && body.quoteAmount > 0
+      ? Math.min(body.quoteAmount, 1_000_000)
+      : body.quoteAmount === undefined
+        ? null
+        : -1
+  if (quoteAmount === -1) {
+    return NextResponse.json({ reason: "报价金额不合法", code: "QUOTE_INVALID" }, { status: 400 })
+  }
   const supabase = await getRouteClient()
   const svc = getServiceClient()
 
@@ -88,6 +99,26 @@ export const POST = withAuth(async (req, user, ...args) => {
       { reason: "不能接自己发布的单", code: "SELF_GRAB_FORBIDDEN" },
       { status: 403 },
     )
+  }
+
+  // 模块2 模式 B：多人报价比选单禁止单方直抢锁死，引导走报价接口。
+  if (demand?.protocol_id) {
+    try {
+      const { data: protoMode } = await svc
+        .from("protocols")
+        .select("category_fields")
+        .eq("id", demand.protocol_id)
+        .maybeSingle()
+      const bp = (((protoMode as { category_fields?: Record<string, unknown> } | null)?.category_fields?.bizParams ?? {}) as Record<string, unknown>)
+      if (bp.quoteMode === "B") {
+        return NextResponse.json(
+          { reason: "该单为多人报价比选模式，请提交报价方案等待买家选择", code: "QUOTE_MODE_MULTI" },
+          { status: 409 },
+        )
+      }
+    } catch {
+      /* 模式读取失败不阻断 A1/A2 主链 */
+    }
   }
 
   // R-0928-12 撞单保护（供给方重复占时段，判供给方担责）：新单带时段且与
@@ -193,96 +224,34 @@ export const POST = withAuth(async (req, user, ...args) => {
     /* ETA 快照失败不阻断接单 */
   }
 
-  // 3B Task2：接单瞬间双保险生成《智能协议》并建正式合同+分期行。
+  // 3B Task2：接单瞬间双保险生成《智能协议》并建正式合同+分期行（模块2 起经助手与报价选定共用）。
   // 生成本身永不抛错（builder 内兜底）；落库失败则补偿回滚接单（需求回 OPEN）并 500。
   let contractId: string | null = null
   let agreementSource: string | null = null
   try {
-    const { data: protoRow } = demand?.protocol_id
-      ? await svc
-          .from("protocols")
-          .select("category_fields, core_fields, category")
-          .eq("id", demand.protocol_id)
-          .maybeSingle()
-      : { data: null }
-    const proto = protoRow as {
-      category_fields?: Record<string, unknown> | null;
-      core_fields?: Record<string, unknown> | null;
-      category?: string | null;
-    } | null
-    const catFields = proto?.category_fields ?? {}
-    const { generateSmartAgreement } = await import("@/lib/contract-builder")
-    const { data: custProf } = demand?.demander_id
-      ? await svc.from("profiles").select("name").eq("id", demand.demander_id).maybeSingle()
-      : { data: null }
-    const { data: provProf } = await svc
-      .from("profiles")
-      .select("name")
-      .eq("id", providerId)
-      .maybeSingle()
-    let deadlineHours = 24
-    try {
-      const { getConfig } = await import("@/lib/platform/config")
-      const cfg = await getConfig()
-      const h = (cfg.fees as unknown as Record<string, unknown>)?.paymentDeadlineHours
-      if (typeof h === "number" && Number.isFinite(h) && h > 0) deadlineHours = h
-    } catch { /* 配置缺席回落默认 24h */ }
-
-    const agreement = await generateSmartAgreement({
-      demandTitle: String(demand?.title ?? "服务订单"),
-      description: String(demand?.description ?? proto?.core_fields?.description ?? ""),
-      category: proto?.category ?? (typeof catFields.category === "string" ? catFields.category : demand?.title ?? null),
-      bizParams: (catFields.bizParams as Record<string, unknown>) ?? null,
-      startsAt: typeof catFields.startsAt === "string" ? catFields.startsAt : null,
-      amountYuan: Number(demand?.price ?? catFields.budget ?? 0) || 0,
-      stages: (Array.isArray(catFields.stages) ? catFields.stages : []) as Parameters<
-        typeof generateSmartAgreement
-      >[0]["stages"],
-      ammoId: typeof catFields.ammoId === "string" ? catFields.ammoId : null,
-      customerName: (custProf as { name?: string } | null)?.name ?? null,
-      providerName: (provProf as { name?: string } | null)?.name ?? null,
-    })
-    agreementSource = agreement.source
-
-    const { data: contractRow, error: contractErr } = await svc
-      .from("contracts")
-      .insert({
-        demand_id: demandId,
-        customer_id: demand?.demander_id ?? null,
-        provider_id: providerId,
-        protocol_id: agreement.terms.protocolDefId,
-        ammo_id: agreement.terms.ammoId,
-        fund_status: "PENDING_HELD",
-        negotiation_status: "DRAFT",
-        negotiation_round: 0,
-        amount: agreement.terms.amountYuan,
-        terms: JSON.stringify(agreement.terms),
-        contract_doc_markdown: agreement.markdown,
-        payment_deadline: new Date(Date.now() + deadlineHours * 3_600_000).toISOString(),
-      })
-      .select("id")
-      .single()
-    if (contractErr || !contractRow) {
-      throw contractErr ?? new Error("contract insert returned no row")
-    }
-    contractId = (contractRow as { id: string }).id
-    // 9 批过程轴同步：接单即 ACCEPTED(1)；列缺席（老库）仅告警不阻断建约。
-    try {
-      await svc.from("contracts").update({ service_stage: 1 }).eq("id", contractId)
-    } catch (stageErr) {
-      console.warn("[assign] service_stage init failed (non-blocking):", stageErr)
-    }
-
-    const { error: msErr } = await svc.from("milestone_schedules").insert(
-      agreement.terms.stages.map((s, i) => ({
-        contract_id: contractId,
-        title: s.title,
-        amount: s.amountYuan,
-        step_number: i + 1,
-        status: "PENDING",
-      })),
+    const { createContractForDemand } = await import("@/lib/contract/create-from-demand")
+    const created = await createContractForDemand(
+      (demand ?? { id: demandId }) as Parameters<typeof createContractForDemand>[0],
+      providerId,
+      quoteAmount != null
+        ? {
+            amountYuanOverride: quoteAmount,
+            negotiationStatus: "PENDING_COUNTERPARTY_CONFIRM",
+            modifiedBy: providerId,
+            termsDiff: [
+              {
+                field: "amount",
+                label: "服务方报价（金额）",
+                before: Number(demand?.price ?? 0) || 0,
+                after: quoteAmount,
+                changeType: "modified",
+              },
+            ],
+          }
+        : {},
     )
-    if (msErr) throw msErr
+    contractId = created.contractId
+    agreementSource = created.agreementSource
   } catch (contractBuildErr) {
     console.error("[assign] smart contract creation failed, rolling back grab:", contractBuildErr)
     try {
@@ -331,3 +300,4 @@ export const POST = withAuth(async (req, user, ...args) => {
     { status: 200 },
   )
 })
+

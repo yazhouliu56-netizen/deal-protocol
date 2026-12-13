@@ -15,6 +15,15 @@ import { buildDemandReadingText } from "@/lib/demand/reading-text";
 import { speak, stopSpeaking } from "@/lib/speak";
 import TrustProfileModal from "./TrustProfileModal";
 import AvatarPreset from "@/components/shared/AvatarPreset";
+import dynamic from "next/dynamic";
+import { useVoiceConversation } from "@/adapters/ai/voice/useVoiceConversation";
+import { WebGeoSrc } from "@/adapters/geo/geoAdapter";
+import { geoFromName } from "@/base/geo/geo";
+
+const MapViewLazy = dynamic(() => import("@/components/shared/MapView"), {
+  ssr: false,
+  loading: () => <div className="flex h-full items-center justify-center rounded-2xl bg-[var(--color-duo-polar)] text-xs text-[var(--color-duo-wolf)]">地图加载中…</div>,
+});
 
 interface DemandRow {
   id: string;
@@ -35,6 +44,23 @@ interface DemandRow {
     creditScore: number;
     verified: boolean;
   } | null;
+  /** 模块2 距离/模式/风险扩展字段（服务端计算下发）。 */
+  allowProviderQuote?: boolean;
+  distanceKm?: number | null;
+  onlineOnly?: boolean;
+  quoteMode?: "A1" | "A2" | "B";
+  riskHigh?: boolean;
+  matchLabel?: string | null;
+  publicLat?: number;
+  publicLng?: number;
+}
+
+interface ViewerGate {
+  verified: boolean;
+  skillsGate: string | null;
+  highRiskNoCert: boolean;
+  hasLocation: boolean;
+  bookedSlots: Array<{ start: string | null; end: string | null }>;
 }
 interface ContractRow {
   id: string;
@@ -74,7 +100,7 @@ export default function ProviderView() {
   const [areaByProtocol, setAreaByProtocol] = useState<Record<string, string>>({});
   const [hallQuery, setHallQuery] = useState("");
   const [hallCat, setHallCat] = useState("all");
-  const [hallSort, setHallSort] = useState<"new" | "budget" | "time">("new");
+  const [hallSort, setHallSort] = useState<"new" | "budget" | "time" | "distance">("new");
   const [hallLoading, setHallLoading] = useState(true);
   const [contracts, setContracts] = useState<ContractRow[]>([]);
   const [matchNotes, setMatchNotes] = useState<Array<{ id: string; title: string; content: string }>>([]);
@@ -85,6 +111,17 @@ export default function ProviderView() {
   // 6 批读单经纪人：展开的要点卡 id + 正在朗读的单 id（交互后状态，无水合风险）。
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
+  // 模块2：事前防呆信号 / 距离筛选 / 视图切换 / 报价表单 / 语音筛单
+  const [viewerGate, setViewerGate] = useState<ViewerGate | null>(null);
+  const [hallDist, setHallDist] = useState<"all" | "3" | "5" | "10" | "online">("all");
+  const [viewMode, setViewMode] = useState<"list" | "map">("list");
+  const [quoteForId, setQuoteForId] = useState<string | null>(null);
+  const [quoteAmountText, setQuoteAmountText] = useState("");
+  const [quoteMsgText, setQuoteMsgText] = useState("");
+  const [quoteBusy, setQuoteBusy] = useState(false);
+  const [myQuoteStatus, setMyQuoteStatus] = useState<string | null>(null);
+  const [locMsg, setLocMsg] = useState("");
+  const voice = useVoiceConversation();
 
   const toggleSpeak = (d: DemandRow, focus: DomainFocusSummary | null) => {
     if (speakingId === d.id) {
@@ -126,6 +163,8 @@ export default function ProviderView() {
       hallFetch,
     ]);
     const hallRows = (hallJson as { demands?: Array<DemandRow & { area: string | null; focus: DomainFocusSummary | null }> }).demands ?? [];
+    const gate = (hallJson as { viewerGate?: ViewerGate }).viewerGate;
+    if (gate) setViewerGate(gate);
     if (Array.isArray(hallRows)) {
       setHall(hallRows as DemandRow[]);
       const map: Record<string, DomainFocusSummary | null> = {};
@@ -167,13 +206,131 @@ export default function ProviderView() {
     enabled: !!user?.id,
   });
 
-  const grab = async (d: DemandRow) => {
+  // 模块2 事前防呆：与本人已接订单时段重叠判定（数据来自 viewerGate.bookedSlots）
+  const slotConflict = (d: DemandRow): boolean => {
+    if (!d.timeslot_start || !viewerGate?.bookedSlots?.length) return false;
+    const s = Date.parse(d.timeslot_start);
+    const e = s + 2 * 60 * 60 * 1000;
+    return viewerGate.bookedSlots.some((b) => {
+      if (!b.start) return false;
+      const bs = Date.parse(b.start);
+      const be = b.end ? Date.parse(b.end) : bs + 2 * 60 * 60 * 1000;
+      return s < be && bs < e;
+    });
+  };
+
+  const blockedReason = (d: DemandRow): string | null => {
+    if (d.demander_id === user?.id) return null;
+    if (viewerGate && !viewerGate.verified) return "需先完成实名认证";
+    if (slotConflict(d)) return "与已有订单撞时段";
+    if (d.riskHigh && viewerGate?.highRiskNoCert) return "需持证 · 尚未满足";
+    return null;
+  };
+
+  const openQuoteForm = async (d: DemandRow) => {
+    const next = quoteForId === d.id ? null : d.id;
+    setQuoteForId(next);
+    setMyQuoteStatus(null);
+    if (next) {
+      setQuoteAmountText(String(d.price ?? d.budget ?? ""));
+      setQuoteMsgText("");
+      if (d.quoteMode === "B") {
+        try {
+          const r = await fetch(`/api/demands/${d.id}/quotes`);
+          const j = (await r.json().catch(() => null)) as { quotes?: Array<{ status: string; amount: number; message: string }> } | null;
+          const mine = j?.quotes?.[0];
+          if (mine) {
+            setMyQuoteStatus(mine.status);
+            setQuoteAmountText(String(mine.amount));
+            setQuoteMsgText(mine.message ?? "");
+          }
+        } catch {
+          /* 报价表单空态兜底 */
+        }
+      }
+    }
+  };
+
+  const submitQuote = async (d: DemandRow) => {
+    const amount = Number(quoteAmountText);
+    if (!(amount > 0)) {
+      setErrorMsg("请填写正确的报价金额（元）。");
+      return;
+    }
+    setQuoteBusy(true);
+    setErrorMsg("");
+    try {
+      if (d.quoteMode === "B") {
+        const r = await fetch(`/api/demands/${d.id}/quotes`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ amount, message: quoteMsgText.trim() }),
+        });
+        const j = (await r.json().catch(() => ({}))) as { reason?: string; error?: string };
+        if (!r.ok) {
+          setErrorMsg(j.reason || j.error || "报价提交失败，请稍后再试。");
+          return;
+        }
+        setMyQuoteStatus("pending");
+        setErrorMsg("报价已提交，等待买家选定（期间可更新或撤回）。");
+      } else {
+        await grab(d, { amount, message: quoteMsgText.trim() });
+      }
+    } catch {
+      setErrorMsg("报价提交失败，请检查网络后重试。");
+    } finally {
+      setQuoteBusy(false);
+    }
+  };
+
+  const withdrawMyQuote = async (d: DemandRow) => {
+    try {
+      const r = await fetch(`/api/demands/${d.id}/quotes`);
+      const j = (await r.json().catch(() => null)) as { quotes?: Array<{ id: string }> } | null;
+      const qid = j?.quotes?.[0]?.id;
+      if (!qid) return;
+      const wr = await fetch(`/api/demands/${d.id}/quotes/${qid}/withdraw`, { method: "POST" });
+      if (wr.ok) {
+        setMyQuoteStatus("withdrawn");
+        setErrorMsg("报价已撤回，可重新提交。");
+      }
+    } catch {
+      /* 撤回失败静默，状态以服务端为准 */
+    }
+  };
+
+  const setMyLocation = async () => {
+    setLocMsg("");
+    const p = await new WebGeoSrc().current().catch(() => null);
+    if (!p) {
+      setLocMsg("未取到当前位置（权限被拒或设备不支持），可稍后再试。");
+      return;
+    }
+    try {
+      const r = await fetch("/api/provider/location", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ latitude: p.lat, longitude: p.lng }),
+      });
+      if (!r.ok) throw new Error("save failed");
+      setLocMsg("接单位置已更新，大厅将按真实距离排序。");
+      void loadAll();
+    } catch {
+      setLocMsg("位置保存失败，请稍后再试。");
+    }
+  };
+
+  const grab = async (d: DemandRow, quote?: { amount: number; message: string }) => {
     setErrorMsg("");
     setNeedsSkills(false);
     setNeedsVerif(false);
     setGrabbingId(d.id);
     try {
-      const res = await fetch(`/api/demands/${d.id}/assign`, { method: "POST" });
+      const res = await fetch(`/api/demands/${d.id}/assign`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(quote ? { quoteAmount: quote.amount, quoteMessage: quote.message } : {}),
+      });
       const j = (await res.json().catch(() => ({}))) as {
         contractId?: string;
         code?: string;
@@ -190,6 +347,9 @@ export default function ProviderView() {
           setErrorMsg(j.reason || "接单前需要先完成实名认证，完成后即可接单。");
         } else if (j.code === "SELF_GRAB_FORBIDDEN") {
           setErrorMsg("这是您自己发布的单，不能自己接自己的单。");
+        } else if (j.code === "QUOTE_MODE_MULTI") {
+          setErrorMsg("该单为多人报价比选，请用下方报价表单提交方案等待买家选定。");
+          void openQuoteForm(d);
         } else {
           setErrorMsg(j.reason || j.message || j.error || "接单失败，可能已被别人接走，请刷新大厅。");
         }
@@ -235,6 +395,13 @@ export default function ProviderView() {
     const q = hallQuery.trim().toLowerCase();
     const rows = hall.filter((d) => {
       const focus = d.protocol_id ? focusByProtocol[d.protocol_id] : null;
+      if (hallDist === "online") {
+        if (!d.onlineOnly) return false;
+      } else if (hallDist !== "all") {
+        const maxKm = Number(hallDist);
+        if (d.onlineOnly) return false;
+        if (d.distanceKm == null || d.distanceKm > maxKm) return false;
+      }
       if (hallCat !== "all" && focus?.scene !== hallCat) return false;
       if (!q) return true;
       const area = d.protocol_id ? (areaByProtocol[d.protocol_id] ?? "") : "";
@@ -249,9 +416,15 @@ export default function ProviderView() {
         const tb = b.timeslot_start ? Date.parse(b.timeslot_start) : Number.POSITIVE_INFINITY;
         return ta - tb;
       });
+    } else if (hallSort === "distance") {
+      rows.sort((a, b) => {
+        const da = a.onlineOnly ? Number.POSITIVE_INFINITY : (a.distanceKm ?? Number.POSITIVE_INFINITY);
+        const db = b.onlineOnly ? Number.POSITIVE_INFINITY : (b.distanceKm ?? Number.POSITIVE_INFINITY);
+        return da - db;
+      });
     }
     return rows;
-  }, [hall, hallCat, hallQuery, hallSort, focusByProtocol, areaByProtocol]);
+  }, [hall, hallCat, hallDist, hallQuery, hallSort, focusByProtocol, areaByProtocol]);
 
   return (
     <div className="space-y-8">
@@ -296,6 +469,40 @@ export default function ProviderView() {
       <section>
         <h2 className="text-lg font-bold text-[var(--color-duo-eel)]">需求大厅（可接单）</h2>
         <p className="mt-1 text-sm text-[var(--color-duo-wolf)]">点【立即接单】即确认接下这单；接单要点源自需求方要约，AI 只是辅助整理成协议，跳到协议页与需求方确认后担保付款。</p>
+        {/* 模块2 接单位置 + 视图切换 */}
+        <div className="mt-2 flex flex-wrap items-center gap-2" data-testid="hall-location-bar">
+          <span className="text-xs text-[var(--color-duo-wolf)]">
+            {viewerGate?.hasLocation ? "已设置接单位置，大厅按真实距离展示" : "未设置接单位置，距离将不显示"}
+          </span>
+          <button
+            type="button"
+            onClick={() => void setMyLocation()}
+            className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-blue-mist)] px-3.5 text-xs font-bold text-[var(--color-duo-blue-ink)] hover:brightness-105"
+          >
+            📍 一键设置我的接单位置
+          </button>
+          {locMsg && <span className="text-xs text-[var(--color-duo-blue-ink)]" role="status">{locMsg}</span>}
+          <span className="ml-auto flex gap-1.5" role="group" aria-label="视图切换">
+            <button
+              type="button"
+              aria-pressed={viewMode === "list"}
+              data-testid="hall-view-list"
+              onClick={() => setViewMode("list")}
+              className={`inline-flex min-h-[44px] items-center rounded-full px-3.5 text-xs font-bold ${viewMode === "list" ? "bg-[var(--color-duo-eel)] text-white" : "border border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-wolf)]"}`}
+            >
+              📋 列表视图
+            </button>
+            <button
+              type="button"
+              aria-pressed={viewMode === "map"}
+              data-testid="hall-view-map"
+              onClick={() => setViewMode("map")}
+              className={`inline-flex min-h-[44px] items-center rounded-full px-3.5 text-xs font-bold ${viewMode === "map" ? "bg-[var(--color-duo-eel)] text-white" : "border border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-wolf)]"}`}
+            >
+              🗺️ 地图找单
+            </button>
+          </span>
+        </div>
         {hall.length > 0 && (
           <div className="mt-3 flex flex-wrap gap-2" data-testid="hall-filters">
             <input
@@ -305,6 +512,30 @@ export default function ProviderView() {
               aria-label="搜索大厅需求"
               className="min-h-[44px] min-w-0 flex-1 rounded-full border border-[var(--color-duo-swan)] bg-white px-3.5 text-base text-[var(--color-duo-eel)] shadow-sm focus:border-[var(--color-duo-blue)] focus:outline-none sm:max-w-56"
             />
+            <button
+              type="button"
+              aria-label="语音筛单"
+              title="说出关键词自动筛选"
+              aria-pressed={voice.listening}
+              data-testid="hall-voice-filter"
+              onClick={() => {
+                if (voice.listening) {
+                  voice.stopListening();
+                  return;
+                }
+                voice.stopSpeaking();
+                void voice.startListening({
+                  onText: (t) => {
+                    setHallQuery(t);
+                    if (/附近|最近|离我/.test(t)) setHallSort("distance");
+                  },
+                  onError: (m) => setErrorMsg(m),
+                });
+              }}
+              className={`flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full text-lg ${voice.listening ? "voice-listening bg-[var(--color-duo-green)]" : "bg-[var(--color-duo-blue-mist)]"}`}
+            >
+              🎙️
+            </button>
             <select
               value={hallCat}
               onChange={(e) => setHallCat(e.target.value)}
@@ -318,13 +549,27 @@ export default function ProviderView() {
             </select>
             <select
               value={hallSort}
-              onChange={(e) => setHallSort(e.target.value as "new" | "budget" | "time")}
+              onChange={(e) => setHallSort(e.target.value as "new" | "budget" | "time" | "distance")}
               aria-label="排序方式"
               className="min-h-[44px] rounded-full border border-[var(--color-duo-swan)] bg-white px-3 text-sm text-[var(--color-duo-eel)] shadow-sm"
             >
               <option value="new">最新发布</option>
               <option value="budget">预算从高到低</option>
               <option value="time">约定时间最近</option>
+              <option value="distance">离我最近</option>
+            </select>
+            <select
+              value={hallDist}
+              onChange={(e) => setHallDist(e.target.value as typeof hallDist)}
+              aria-label="按距离筛选"
+              data-testid="hall-dist-filter"
+              className="min-h-[44px] rounded-full border border-[var(--color-duo-swan)] bg-white px-3 text-sm text-[var(--color-duo-eel)] shadow-sm"
+            >
+              <option value="all">全部距离</option>
+              <option value="3">3km 内</option>
+              <option value="5">5km 内</option>
+              <option value="10">10km 内</option>
+              <option value="online">纯线上</option>
             </select>
           </div>
         )}
@@ -353,12 +598,37 @@ export default function ProviderView() {
             </button>
           </p>
         )}
+        {viewMode === "map" ? (
+          <div className="mt-3" data-testid="hall-map-view">
+            <div className="h-[420px] overflow-hidden rounded-3xl border border-[var(--color-duo-swan)] shadow-sm">
+              <MapViewLazy
+                className="h-full w-full"
+                dots={filteredHall.map((d) => ({
+                  id: d.id,
+                  position:
+                    d.publicLat != null && d.publicLng != null
+                      ? { lat: d.publicLat, lng: d.publicLng }
+                      : geoFromName(areaByProtocol[d.protocol_id ?? ""] ?? d.title, { lat: 30.5728, lng: 104.0668 }),
+                  hot: d.onlineOnly ? 0 : 2,
+                  category: d.title,
+                }))}
+                onDotClick={(id) => {
+                  setViewMode("list");
+                  setExpandedId(id);
+                  setTimeout(() => document.getElementById(`hall-card-${id}`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 350);
+                }}
+              />
+            </div>
+            <p className="mt-1.5 text-[11px] text-[var(--color-duo-wolf)]">点位为脱敏商圈附近位置（保护买家精确门牌）；点任意点位回列表查看该单详情。</p>
+          </div>
+        ) : (
         <div className="mt-3 space-y-3">
           {filteredHall.map((d) => {
             const mine = d.demander_id === user?.id;
             const focus = d.protocol_id ? focusByProtocol[d.protocol_id] : null;
+            const blocked = mine ? null : blockedReason(d);
             return (
-              <div key={d.id} className="duo-rise flex flex-wrap items-center gap-3 rounded-3xl border border-[var(--color-duo-swan)]/70 bg-white px-4 py-3 shadow-[0_2px_16px_rgba(15,23,42,0.04)]">
+              <div key={d.id} id={`hall-card-${d.id}`} className="duo-rise flex flex-wrap items-center gap-3 rounded-3xl border border-[var(--color-duo-swan)]/70 bg-white px-4 py-3 shadow-[0_2px_16px_rgba(15,23,42,0.04)]">
                 <div className="min-w-0 flex-1">
                   <div className="truncate font-medium text-[var(--color-duo-eel)]">{d.title}</div>
                   <div className="mt-0.5 line-clamp-2 text-xs text-[var(--color-duo-wolf)]">{d.description ?? ""}</div>
@@ -385,7 +655,45 @@ export default function ProviderView() {
                         支持师傅报价
                       </span>
                     )}
+                    {d.onlineOnly ? (
+                      <span className="ml-1 font-bold text-[var(--color-duo-blue-ink)]"> · 💻 纯线上 · 不限距离</span>
+                    ) : d.distanceKm != null ? (
+                      <span className="ml-1 font-bold text-[var(--color-duo-blue-ink)]"> · 距您 {d.distanceKm} km</span>
+                    ) : null}
+                    {d.matchLabel && (
+                      <span className="ml-1 rounded-full bg-[var(--color-duo-green)]/15 px-2 py-0.5 text-[11px] font-bold text-[var(--color-duo-green-ink)]">
+                        {d.matchLabel}
+                      </span>
+                    )}
                   </div>
+                  {/* 模块2 事前防呆：实名/持证/撞时段在点单前直观预亮 */}
+                  {(viewerGate || d.riskHigh || slotConflict(d)) && (
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5" data-testid="hall-preflight">
+                      {viewerGate && !viewerGate.verified && (
+                        <Link
+                          href={`/verification?next=${encodeURIComponent(typeof window !== "undefined" ? `${window.location.pathname}${window.location.search}` : "/?view=provider")}`}
+                          className="rounded-full bg-red-50 px-2.5 py-1 text-[11px] font-bold text-red-700 underline"
+                        >
+                          需实名（去认证）
+                        </Link>
+                      )}
+                      {d.riskHigh && viewerGate?.highRiskNoCert && (
+                        <Link href="/workspace/skills" className="rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-bold text-amber-800 underline">
+                          需补充资质才可接（点击补证）
+                        </Link>
+                      )}
+                      {d.riskHigh && viewerGate && !viewerGate.highRiskNoCert && (
+                        <span className="rounded-full bg-[var(--color-duo-green)]/15 px-2.5 py-1 text-[11px] font-bold text-[var(--color-duo-green-ink)]">
+                          需持证 · 您已满足 ✓
+                        </span>
+                      )}
+                      {slotConflict(d) && (
+                        <span className="rounded-full bg-red-50 px-2.5 py-1 text-[11px] font-bold text-red-700">
+                          ⚠️ 与您已有订单撞时段
+                        </span>
+                      )}
+                    </div>
+                  )}
                   {d.demander && (
                     <button
                       type="button"
@@ -423,22 +731,108 @@ export default function ProviderView() {
                     </button>
                   </div>
                   {expandedId === d.id && (
-                    <p className="duo-rise mt-2 rounded-2xl bg-[var(--color-duo-blue-mist)] px-3 py-2 text-xs leading-5 text-[var(--color-duo-blue-ink)]">
-                      {buildDemandReadingText(d, focus)}
-                    </p>
+                    <div className="duo-rise mt-2 rounded-2xl bg-[var(--color-duo-blue-mist)] px-3 py-2 text-xs leading-5 text-[var(--color-duo-blue-ink)]">
+                      <p>{buildDemandReadingText(d, focus)}</p>
+                      {focus && focus.thumbs.length > 0 && (
+                        <div className="mt-2 flex flex-wrap gap-2" data-testid="hall-photo-thumbs">
+                          {focus.thumbs.map((u, i) => (
+                            // eslint-disable-next-line @next/next/no-img-element -- 发单现场缩略图 dataURL/公开图
+                            <img key={i} src={u} alt="需求方现场照片" className="h-24 w-24 rounded-xl object-cover shadow-sm" />
+                          ))}
+                        </div>
+                      )}
+                      {focus && focus.photoFacts.length > 0 && (
+                        <p className="mt-1.5" data-testid="hall-photo-facts">现场识图：{focus.photoFacts.join("；")}</p>
+                      )}
+                    </div>
                   )}
                 </div>
-                <button
-                  disabled={mine || grabbingId === d.id}
-                  onClick={() => void grab(d)}
-                  className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-eel)] px-4 py-1.5 text-sm font-medium text-white hover:bg-[var(--color-duo-wolf)] disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {grabbingId === d.id ? "AI 正在生成智能协议…" : mine ? "不可接自己单" : "立即接单（AI 生成智能协议）"}
-                </button>
+                <div className="flex flex-col items-stretch gap-2">
+                  {d.quoteMode === "B" ? (
+                    <button
+                      disabled={mine || !!blocked || quoteBusy}
+                      title={blocked ?? undefined}
+                      onClick={() => void openQuoteForm(d)}
+                      data-testid="hall-quote-b-btn"
+                      className="inline-flex min-h-[44px] items-center rounded-full bg-amber-600 px-4 py-1.5 text-sm font-bold text-white hover:bg-amber-700 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {mine ? "不可接自己单" : (blocked ?? "提交报价方案")}
+                    </button>
+                  ) : (d.quoteMode === "A2" || d.allowProviderQuote) ? (
+                    <button
+                      disabled={mine || !!blocked || quoteBusy}
+                      title={blocked ?? undefined}
+                      onClick={() => void openQuoteForm(d)}
+                      data-testid="hall-quote-a2-btn"
+                      className="inline-flex min-h-[44px] items-center rounded-full bg-amber-600 px-4 py-1.5 text-sm font-bold text-white hover:bg-amber-700 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {mine ? "不可接自己单" : (blocked ?? "我要报价接单")}
+                    </button>
+                  ) : (
+                    <button
+                      disabled={mine || !!blocked || grabbingId === d.id}
+                      title={blocked ?? undefined}
+                      onClick={() => void grab(d)}
+                      className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-eel)] px-4 py-1.5 text-sm font-medium text-white hover:bg-[var(--color-duo-wolf)] disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {mine ? "不可接自己单" : blocked ? blocked : grabbingId === d.id ? "AI 正在生成智能协议…" : "立即接单（AI 生成智能协议）"}
+                    </button>
+                  )}
+                  {quoteForId === d.id && (
+                    <div className="w-64 space-y-2 rounded-2xl border border-[var(--color-duo-swan)] bg-[var(--color-duo-polar)] p-3 sm:w-72" data-testid="quote-form">
+                      <input
+                        aria-label="报价金额（元）"
+                        data-testid="quote-amount-input"
+                        inputMode="decimal"
+                        value={quoteAmountText}
+                        onChange={(e) => setQuoteAmountText(e.target.value.replace(/[^\d.]/g, ""))}
+                        placeholder="报价金额（元）"
+                        className="min-h-[44px] w-full rounded-xl border border-[var(--color-duo-swan)] bg-white px-3 text-base text-[var(--color-duo-eel)] outline-none focus:border-[var(--color-duo-blue)]"
+                      />
+                      <input
+                        aria-label="报价说明"
+                        data-testid="quote-message-input"
+                        value={quoteMsgText}
+                        onChange={(e) => setQuoteMsgText(e.target.value)}
+                        placeholder="方案说明（工期/材料/优势）"
+                        className="min-h-[44px] w-full rounded-xl border border-[var(--color-duo-swan)] bg-white px-3 text-base text-[var(--color-duo-eel)] outline-none focus:border-[var(--color-duo-blue)]"
+                      />
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          data-testid="quote-submit"
+                          disabled={quoteBusy}
+                          onClick={() => void submitQuote(d)}
+                          className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-green)] px-4 text-sm font-bold text-neutral-900 shadow-sm hover:brightness-105 disabled:opacity-50"
+                        >
+                          {quoteBusy ? "提交中…" : d.quoteMode === "B" ? "提交报价" : "报价并接单（待买家确认）"}
+                        </button>
+                        {d.quoteMode === "B" && myQuoteStatus === "pending" && (
+                          <button
+                            type="button"
+                            onClick={() => void withdrawMyQuote(d)}
+                            className="inline-flex min-h-[44px] items-center rounded-full border border-red-300 bg-white px-3 text-xs font-bold text-red-700 hover:bg-red-50"
+                          >
+                            撤回报价
+                          </button>
+                        )}
+                      </div>
+                      {d.quoteMode === "B" && myQuoteStatus && (
+                        <p className="text-[11px] text-[var(--color-duo-wolf)]">
+                          当前报价状态：{myQuoteStatus === "pending" ? "待买家选定（可更新或撤回）" : myQuoteStatus === "withdrawn" ? "已撤回（可重新提交）" : myQuoteStatus}
+                        </p>
+                      )}
+                      {d.quoteMode === "A2" && (
+                        <p className="text-[11px] leading-4 text-[var(--color-duo-wolf)]">将按您的报价生成待确认合同，买家确认后锁付；拒绝则合同作废、单子回大厅。</p>
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
             );
           })}
         </div>
+        )}
       </section>
 
       <section>

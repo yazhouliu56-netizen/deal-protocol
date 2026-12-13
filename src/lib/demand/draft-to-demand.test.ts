@@ -36,7 +36,9 @@ describe("draftToDemandBody 纯映射", () => {
     expect(body.budget).toBe(3000);
     expect(body.startsAt).toBe("2026-12-20T09:00:00.000Z");
     const biz = body.bizParams as Record<string, unknown>;
-    expect(biz.area).toBe("海淀区某小区");
+    // 模块2 隐私分层：area 永远存脱敏商圈，原始地址只进 exactAddress（履约链路）
+    expect(biz.area).toBe("海淀区某小区附近");
+    expect(biz.exactAddress).toBe("海淀区某小区");
     expect(biz.notes).toEqual(["需要包工包料，涉及高压电工"]);
     const focus = biz.domainFocus as Record<string, unknown>;
     expect(focus.scene).toBe("装修维修");
