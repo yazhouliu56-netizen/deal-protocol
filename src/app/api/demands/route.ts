@@ -475,6 +475,50 @@ export const POST = withAuth(async (req, user) => {  const userResult = checkRat
     return null
     }
 
+    // 模块4 发单三门：短时冷却 + 时长缩放地板价硬卡 + 周免费额度/¥1 诚意金（幂等命中已在上游返回，不重复占额）
+    {
+      const cool = checkRateLimit(`demand-publish-cooldown:${user.id}`, { windowMs: 10_000, maxRequests: 8 })
+      if (!cool.allowed) {
+        return NextResponse.json({ error: "发布太频繁了，请稍等片刻再发下一单", code: "PUBLISH_COOLDOWN" }, { status: 429 })
+      }
+    }
+    let validDepositId: string | null = null
+    {
+      const budgetForGate = resolveDemandPrice(body as Record<string, unknown>)
+      if (budgetForGate != null && budgetForGate > 0) {
+        const { suggestPrice } = await import("@/base/pricing/suggest-price")
+        const guided = (((body.bizParams as Record<string, unknown> | undefined)?.domainFocus as Record<string, unknown> | undefined)?.guided ?? {}) as Record<string, string>
+        const sug = suggestPrice({
+          category: typeof body.category === "string" ? body.category : null,
+          guidedValues: guided,
+          note: typeof body.description === "string" ? body.description : null,
+        })
+        if (budgetForGate < sug.floorYuan) {
+          return NextResponse.json(
+            { error: `报价低于该类服务的最低保障价 ¥${sug.floorYuan}（已按服务时长折算），请调整预算后发布`, code: "PRICE_BELOW_FLOOR", floorYuan: sug.floorYuan, minYuan: sug.minYuan },
+            { status: 403 },
+          )
+        }
+      }
+      const { computePublishQuota } = await import("@/lib/demand/publish-deposit")
+      const quota = await computePublishQuota(svc, user.id)
+      if (quota.depositRequired) {
+        const depId = typeof body.publishDepositId === "string" ? body.publishDepositId : null
+        if (!depId) {
+          return NextResponse.json(
+            { reason: "本周免费发单次数已用完，请先支付 ¥1 防刷诚意发布金：成交托管后自动原路退回，无人接单过期或主动撤单不退", code: "PUBLISH_DEPOSIT_REQUIRED", depositRequired: true },
+            { status: 403 },
+          )
+        }
+        const { data: dep } = await svc.from("demand_publish_deposits").select("id, status, demand_id").eq("id", depId).eq("user_id", user.id).maybeSingle()
+        const depRow = dep as { status?: string; demand_id?: string | null } | null
+        if (!depRow || depRow.status !== "paid" || depRow.demand_id) {
+          return NextResponse.json({ reason: "诚意金记录无效或已被使用，请重新缴纳", code: "PUBLISH_DEPOSIT_INVALID" }, { status: 400 })
+        }
+        validDepositId = depId
+      }
+    }
+
     // R-0928-12 预约建单：未来时段 → BOOKED，否则 OPEN（既有）；非法时段 400。
     const { parseBookingFields } = await import("@/lib/demand/booking")
     const bookingParsed = parseBookingFields(
@@ -512,6 +556,10 @@ export const POST = withAuth(async (req, user) => {  const userResult = checkRat
         { publishFeeDue: pre.publishFeeDue, customPlatformDue: pre.customPlatformDue },
         booking,
       )
+      if (validDepositId && created.demandId) {
+        const { linkPublishDepositToDemand } = await import("@/lib/demand/publish-deposit")
+        await linkPublishDepositToDemand(svc, validDepositId, user.id, created.demandId).catch(() => false)
+      }
       const protocol = created.protocol
       if (created.demandId) await insertCustomRows(svc, created.demandId, pre.rows)
 
@@ -543,6 +591,10 @@ export const POST = withAuth(async (req, user) => {  const userResult = checkRat
       { publishFeeDue: pre.publishFeeDue, customPlatformDue: pre.customPlatformDue },
       booking,
     )
+    if (validDepositId && created.demandId) {
+      const { linkPublishDepositToDemand } = await import("@/lib/demand/publish-deposit")
+      await linkPublishDepositToDemand(svc, validDepositId, user.id, created.demandId).catch(() => false)
+    }
     const protocol = created.protocol
     if (created.demandId) await insertCustomRows(svc, created.demandId, pre.rows)
     const custom = { customTotal: pre.customTotal, publishFeeDue: pre.publishFeeDue, customPlatformDue: pre.customPlatformDue }

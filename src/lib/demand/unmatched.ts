@@ -26,5 +26,12 @@ export async function voidUnmatchedDemand(
   if (!opts.keepFees) {
     await svc.from("demands").update({ fee_status: "void" }).eq("id", demand.id);
   }
+  // 模块4：无人接单过期/作废 → ¥1 诚意金没收（已退/已没收的不重复处理）
+  try {
+    const { markPublishDepositForfeited } = await import("@/lib/demand/publish-deposit");
+    await markPublishDepositForfeited(svc, demand.id);
+  } catch {
+    /* 诚意金没收失败不阻断作废主流程 */
+  }
   return { customRefunded: ids.length };
 }

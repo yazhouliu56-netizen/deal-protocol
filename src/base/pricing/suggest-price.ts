@@ -132,13 +132,15 @@ export function suggestPrice(ctx: PricingContext): PriceSuggestion {
   if (/全身推拿|全身SPA|全身spa|全身项目/i.test(joined)) add("全身项目 +15%", 1.15);
   if (/技师自带耗材/.test(joined)) { flat += 10; basis.push("自带耗材 +¥10"); }
 
-  // 11 批时长真实等比：按时计价品类（按摩/家政/短期看护）按基准时长比例缩放，下限 0.5 防极端低估。
+  // 11 批时长真实等比 → 模块4 全品类地板缩放：无 unitMinutes 的品类以 120 分钟为基准时长，
+  // 时长越长地板价等比抬升（360 分钟单的地板必须显著高于 60 分钟，禁止长时低价蒙混）。
   const durationMinutes = resolveDurationMinutes(ctx);
-  if (base.unitMinutes && durationMinutes !== null && durationMinutes > 0) {
-    const ratio = Math.max(0.5, durationMinutes / base.unitMinutes);
+  const unitMinutes = base.unitMinutes ?? 120;
+  if (durationMinutes !== null && durationMinutes > 0) {
+    const ratio = Math.max(0.5, durationMinutes / unitMinutes);
     if (Math.abs(ratio - 1) > 0.01) {
       factor *= ratio;
-      basis.push(`含 ${formatDurationMinutes(durationMinutes)}服务时长（基准 ${base.unitMinutes} 分钟等比）`);
+      basis.push(`含 ${formatDurationMinutes(durationMinutes)}服务时长（基准 ${unitMinutes} 分钟等比）`);
     } else {
       basis.push(`服务时长 ${formatDurationMinutes(durationMinutes)}`);
     }
