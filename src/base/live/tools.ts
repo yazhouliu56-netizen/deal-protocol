@@ -11,6 +11,7 @@ import {
   type GuidedWidgetKind,
   type SuggestedStage,
 } from "../order/publish-draft.ts";
+import { checkContentCompliance } from "../safe/content-compliance";
 
 /* ============ 模型候选链（2026-12 本机 FlClash 实测排序） ============ */
 
@@ -70,7 +71,24 @@ export const LIVE_TOOL_DECLARATIONS = [
             scene: str("行业场景名，如 同城跑腿"),
             focusTags: strList("行业侧重点标签，最多 6 个"),
             time: str("期望时间，如 明天下午三点"),
-            area: str("服务地点，如 国贸附近小区"),
+            area: str("服务地点（兼容旧字段，等同脱敏商圈），如 国贸附近小区"),
+            publicArea: str("脱敏公开商圈（大厅可见），如 国贸附近小区——不要填门牌号"),
+            exactAddress: str("精确履约地址（门牌，仅成交后当事方可见），如 国贸A座1508室"),
+            onlineOnly: { type: "boolean", description: "是否纯线上远程交付（不用上门）：用户说线上交付/远程时传 true，线下上门时传 false（仅变化时传）" },
+            quoteMode: str("接单匹配模式：A1 快接 / A2 带报价 / B 多人报价比选。仅用户明确表达要比价/多人报价时传 B，要单人报价传 A2，普通快接传 A1"),
+            durationMinutes: num("服务时长（分钟），如 做6小时传 360、半小时传 30。仅用户说出时长时传"),
+            guidedPatch: {
+              type: "array",
+              description: "结构化槽位答案增量：只传本轮新确认的槽位，每项 {key: 槽位键, value: 答案}，如时长 duration=360分钟、物品 itemInfo=贵重物品",
+              items: {
+                type: "object",
+                properties: {
+                  key: str("槽位键，如 duration / itemInfo / weight"),
+                  value: str("答案文本"),
+                },
+                required: ["key", "value"],
+              },
+            },
             budgetYuan: num("预算金额（元），用户明确说过才传"),
             deliveryNotes: str("交付要求，如 取送双址核销、完工对比照片"),
             specialNotes: str("禁忌或特别约定，如 腰部不适不要推拿"),
@@ -180,43 +198,91 @@ function cleanStrList(v: unknown, maxItems: number, maxLen: number): string[] {
   return out;
 }
 
+export type LiveQuoteMode = "A1" | "A2" | "B";
+
 export interface PatchContractDraftDelta {
   category?: string;
   scene?: string;
   focusTags?: string[];
   time?: string;
   area?: string;
+  /** 脱敏公开商圈（新字段优先于 area；area 保留兼容旧声明）。 */
+  publicArea?: string;
+  exactAddress?: string;
+  onlineOnly?: boolean;
+  quoteMode?: LiveQuoteMode;
+  durationMinutes?: number;
+  guidedPatch?: Array<{ key: string; value: string }>;
   budgetYuan?: number;
   deliveryNotes?: string;
   specialNotes?: string;
   needsComparisonPhoto?: boolean;
   suggestedStages?: SuggestedStage[];
+  /** 模块8 合规：被三级合规硬拦而剔除的字段名（调用方据此回错误响应告知模型，绝不写入草案）。 */
+  complianceRejected?: string[];
+}
+
+const QUOTE_MODES = new Set(["A1", "A2", "B"]);
+
+/** 合规硬拦判定（🔴明确违法）：命中返回 true，由围栏剔除该字段。 */
+function isHardBlocked(text: string): boolean {
+  return text.trim() !== "" && checkContentCompliance(text).tier === "hard";
 }
 
 export function sanitizePatchContractDraft(args: unknown): PatchContractDraftDelta | null {
   if (!args || typeof args !== "object") return null;
   const r = args as Record<string, unknown>;
   const out: PatchContractDraftDelta = {};
-  const category = cleanStr(r.category, 40);
-  if (category) out.category = category;
-  const scene = cleanStr(r.scene, 40);
-  if (scene) out.scene = scene;
-  const focusTags = cleanStrList(r.focusTags, 6, 24);
+  const rejected: string[] = [];
+  // 模块8 三级合规入口：文本字段逐个过 checkContentCompliance，🔴 命中直接剔除该字段并记名，
+  // 绝不进入草案（合法部分照常通过）；🟠 偏好仅放行（定价侧既有逻辑保证不加价）。
+  const takeStr = (field: keyof PatchContractDraftDelta, raw: unknown, max: number) => {
+    const v = cleanStr(raw, max);
+    if (!v) return;
+    if (isHardBlocked(v)) {
+      rejected.push(field);
+      return;
+    }
+    (out as Record<string, unknown>)[field] = v;
+  };
+  takeStr("category", r.category, 40);
+  takeStr("scene", r.scene, 40);
+  const focusTags = cleanStrList(r.focusTags, 6, 24).filter((t) => !isHardBlocked(t));
   if (focusTags.length > 0) out.focusTags = focusTags;
-  const time = cleanStr(r.time, 60);
-  if (time) out.time = time;
-  const area = cleanStr(r.area, 60);
-  if (area) out.area = area;
+  takeStr("time", r.time, 60);
+  takeStr("area", r.area, 60);
+  takeStr("publicArea", r.publicArea, 60);
+  takeStr("exactAddress", r.exactAddress, 60);
+  if (typeof r.onlineOnly === "boolean") out.onlineOnly = r.onlineOnly;
+  const qm = cleanStr(r.quoteMode, 4).toUpperCase();
+  if (QUOTE_MODES.has(qm)) out.quoteMode = qm as LiveQuoteMode;
+  const dur = Number(r.durationMinutes);
+  if (Number.isFinite(dur) && dur > 0 && dur <= 1440) out.durationMinutes = Math.round(dur);
+  if (Array.isArray(r.guidedPatch)) {
+    const entries: Array<{ key: string; value: string }> = [];
+    for (const it of r.guidedPatch.slice(0, 6)) {
+      if (!it || typeof it !== "object") continue;
+      const key = cleanStr((it as Record<string, unknown>).key, 32);
+      const value = cleanStr((it as Record<string, unknown>).value, 60);
+      if (!key || !value) continue;
+      if (isHardBlocked(value)) {
+        rejected.push(`guidedPatch:${key}`);
+        continue;
+      }
+      entries.push({ key, value });
+    }
+    if (entries.length > 0) out.guidedPatch = entries;
+  }
   const budget = Number(r.budgetYuan);
   if (Number.isFinite(budget) && budget > 0 && budget <= 10_000_000) out.budgetYuan = Math.round(budget);
-  const deliveryNotes = cleanStr(r.deliveryNotes, 300);
-  if (deliveryNotes) out.deliveryNotes = deliveryNotes;
-  const specialNotes = cleanStr(r.specialNotes, 300);
-  if (specialNotes) out.specialNotes = specialNotes;
+  takeStr("deliveryNotes", r.deliveryNotes, 300);
+  takeStr("specialNotes", r.specialNotes, 300);
   if (typeof r.needsComparisonPhoto === "boolean") out.needsComparisonPhoto = r.needsComparisonPhoto;
   const stages = normalizeSuggestedStages(r.suggestedStages);
   if (stages) out.suggestedStages = stages;
-  return Object.keys(out).length > 0 ? out : null;
+  if (rejected.length > 0) out.complianceRejected = rejected;
+  const meaningful = Object.keys(out).some((k) => k !== "complianceRejected");
+  return meaningful ? out : rejected.length > 0 ? { complianceRejected: rejected } : null;
 }
 
 export interface GuidedWidgetPush {
@@ -356,6 +422,16 @@ export interface LiveDraftSnapshotLike {
   budgetYuan?: unknown;
   deliveryNotes?: unknown;
   specialNotes?: unknown;
+  /** 模块8 完整续传字段（新字段全覆盖，防断线失忆） */
+  onlineOnly?: unknown;
+  quoteMode?: unknown;
+  publicArea?: unknown;
+  exactAddress?: unknown;
+  durationMinutes?: unknown;
+  guidedValues?: unknown;
+  stages?: unknown;
+  photoFacts?: unknown;
+  manualLocked?: unknown;
 }
 
 /** 客户端草案概要 → 服务端可安全拼入 systemInstruction 的中文摘要（其余字段一律忽略）。 */
@@ -388,6 +464,43 @@ export function composeLiveSessionContext(input: {
   if (delivery) lines.push(`交付要求：${delivery}`);
   const special = cleanStr(snap.specialNotes, 120);
   if (special) lines.push(`禁忌/特别约定：${special}`);
+  // 模块8：新字段与结构化状态进摘要（重连/首连同路，模型不再从头追问已确认项）
+  if (snap.onlineOnly === true) lines.push("交付方式：纯线上远程交付（不用上门）");
+  else if (snap.onlineOnly === false) lines.push("交付方式：线下上门");
+  const qm = cleanStr(snap.quoteMode, 4).toUpperCase();
+  if (qm === "A1") lines.push("接单模式：A1 快接");
+  else if (qm === "A2") lines.push("接单模式：A2 单接带报价");
+  else if (qm === "B") lines.push("接单模式：B 多人报价比选");
+  const pubArea = cleanStr(snap.publicArea, 60);
+  if (pubArea) lines.push(`公开商圈：${pubArea}`);
+  const exact = cleanStr(snap.exactAddress, 60);
+  if (exact) lines.push(`精确地址（仅履约可见）：${exact}`);
+  const dur = Number(snap.durationMinutes);
+  if (Number.isFinite(dur) && dur > 0) lines.push(`服务时长：${Math.round(dur)} 分钟`);
+  const guidedParts: string[] = [];
+  if (Array.isArray(snap.guidedValues)) {
+    for (const it of snap.guidedValues.slice(0, 8) as Array<Record<string, unknown>>) {
+      const k = cleanStr(it?.key, 32);
+      const v = cleanStr(it?.value, 40);
+      if (k && v) guidedParts.push(`${k}=${v}`);
+    }
+  } else if (snap.guidedValues && typeof snap.guidedValues === "object") {
+    for (const [k, v] of Object.entries(snap.guidedValues as Record<string, unknown>).slice(0, 8)) {
+      const val = cleanStr(v, 40);
+      if (val) guidedParts.push(`${k}=${val}`);
+    }
+  }
+  if (guidedParts.length > 0) lines.push(`已确认要素：${guidedParts.join("；")}`);
+  if (Array.isArray(snap.stages) && snap.stages.length > 0) {
+    const titles = (snap.stages as unknown[]).slice(0, 3).map((s) =>
+      typeof s === "string" ? cleanStr(s, 30) : cleanStr((s as Record<string, unknown>)?.title, 30),
+    ).filter(Boolean);
+    if (titles.length > 0) lines.push(`分期方案：${titles.join(" → ")}`);
+  }
+  const facts = cleanStrList(snap.photoFacts, 3, 60);
+  if (facts.length > 0) lines.push(`现场识图事实：${facts.join("；")}`);
+  const locked = cleanStrList(snap.manualLocked, 8, 32);
+  if (locked.length > 0) lines.push(`以下字段用户已手改锁定、不要覆盖：${locked.join("、")}`);
   return lines.join("\n");
 }
 

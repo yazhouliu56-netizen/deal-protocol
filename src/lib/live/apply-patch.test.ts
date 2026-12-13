@@ -78,6 +78,53 @@ describe("applyLivePatchToCabinState", () => {
     expect(merged.suggestedStages?.[0].title).toBe("我的阶段");
   });
 
+  it("模块8 手改锁：Live patch 不覆盖手改预算/类目，并产出采纳建议", () => {
+    const seeded: CabinLiveState = {
+      ...base,
+      draft: { category: "日常保洁", time: "周六", area: "小区", budgetYuan: 55, note: "自带工具" },
+    };
+    const next = applyLivePatchToCabinState(
+      seeded,
+      { budgetYuan: 999, category: "同城跑腿", time: "明天" },
+      { dirty: new Set(["budgetYuan"]) },
+    );
+    expect(next.draft.budgetYuan).toBe(55);
+    expect(next.draft.category).toBe("同城跑腿"); // 未锁字段正常更新
+    expect(next.patchSuggestions?.[0]).toMatchObject({ field: "budgetYuan", valueText: "¥999" });
+  });
+
+  it("模块8 新字段落位：onlineOnly/quoteMode/exactAddress 与时长进引导槽位", () => {
+    const next = applyLivePatchToCabinState(base, {
+      onlineOnly: true,
+      quoteMode: "B",
+      exactAddress: "望京SOHO T2 1508",
+      publicArea: "望京商圈",
+      durationMinutes: 360,
+      guidedPatch: [{ key: "itemInfo", value: "贵重物品" }],
+    });
+    expect(next.onlineOnly).toBe(true);
+    expect(next.quoteMode).toBe("B");
+    expect(next.exactAddress).toBe("望京SOHO T2 1508");
+    expect(next.draft.area).toBe("望京商圈");
+    const dur = next.guidedFields.find((g) => g.key === "duration");
+    expect(dur?.value).toContain("360");
+    expect(next.guidedFields.find((g) => g.key === "itemInfo")?.value).toBe("贵重物品");
+  });
+
+  it("模块8 槽位归一：同槽位 guidedPatch 只留一条（新值更新旧值）", () => {
+    const seeded: CabinLiveState = {
+      ...base,
+      guidedFields: [
+        { key: "duration", question: "服务时长？", options: [], required: true, value: "60分钟" },
+        { key: "duration2", question: "做多久？", options: [], required: false, value: "30分钟" },
+      ],
+    };
+    const next = applyLivePatchToCabinState(seeded, { durationMinutes: 360 });
+    const durFields = next.guidedFields.filter((g) => g.key.startsWith("duration"));
+    expect(durFields).toHaveLength(1);
+    expect(durFields[0].value).toContain("360");
+  });
+
   it("空增量保持既有草案（预览仍可构建）", () => {
     const seeded: CabinLiveState = {
       ...base,

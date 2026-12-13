@@ -28,6 +28,12 @@ export interface CabinLiveState {
   stages: SuggestedStage[];
   photoFacts: string[];
   liveProtocolPreview: LiveProtocolPreview | null;
+  /** 模块8 新字段（舱内独立状态，经 onPatch 回写 setter；缺省保持现值）。 */
+  onlineOnly?: boolean;
+  quoteMode?: string;
+  exactAddress?: string;
+  /** 被手改锁挡下而未覆盖的 AI 修改建议（UI 展示「已保留您的手改（点此采纳）」）。 */
+  patchSuggestions?: Array<{ field: string; label: string; valueText: string }>;
 }
 
 function appendNote(prevNote: string, additions: Array<string | undefined>): string {
@@ -36,18 +42,51 @@ function appendNote(prevNote: string, additions: Array<string | undefined>): str
   return deduped.join("；").slice(0, 300);
 }
 
+const PATCH_FIELD_LABELS: Record<string, string> = {
+  category: "服务类目",
+  time: "期望时间",
+  area: "公开商圈",
+  publicArea: "公开商圈",
+  budgetYuan: "预算",
+  note: "交付备注",
+  stages: "分期方案",
+  onlineOnly: "交付方式",
+  quoteMode: "接单模式",
+  exactAddress: "精确地址",
+  durationMinutes: "服务时长",
+};
+
 export function applyLivePatchToCabinState(
   state: CabinLiveState,
   patch: PatchContractDraftDelta,
+  opts?: { dirty?: ReadonlySet<string> },
 ): CabinLiveState {
-  const category = patch.category ?? patch.scene ?? state.draft.category;
+  const dirty = opts?.dirty ?? new Set<string>();
+  const suggestions: Array<{ field: string; label: string; valueText: string }> = [];
+  const suggest = (field: string, valueText: string) => {
+    if (valueText) suggestions.push({ field, label: PATCH_FIELD_LABELS[field] ?? field, valueText });
+  };
+  const categoryLocked = dirty.has("category");
+  const category = categoryLocked ? state.draft.category : (patch.category ?? patch.scene ?? state.draft.category);
+  if (categoryLocked && (patch.category || patch.scene)) suggest("category", patch.category ?? patch.scene ?? "");
+  const timeLocked = dirty.has("time");
+  if (timeLocked && patch.time) suggest("time", patch.time);
+  const areaLocked = dirty.has("area") || dirty.has("publicArea");
+  const areaValue = patch.publicArea ?? patch.area;
+  if (areaLocked && areaValue) suggest("publicArea", areaValue);
+  const budgetLocked = dirty.has("budgetYuan");
+  if (budgetLocked && patch.budgetYuan != null) suggest("budgetYuan", `¥${patch.budgetYuan}`);
+  const noteLocked = dirty.has("note");
+  if (noteLocked && (patch.deliveryNotes || patch.specialNotes)) {
+    suggest("note", [patch.deliveryNotes, patch.specialNotes].filter(Boolean).join("；"));
+  }
   const draft: TalkDraft = {
     ...state.draft,
     category,
-    time: patch.time ?? state.draft.time,
-    area: patch.area ?? state.draft.area,
-    budgetYuan: patch.budgetYuan ?? state.draft.budgetYuan,
-    note: appendNote(state.draft.note, [patch.deliveryNotes, patch.specialNotes]),
+    time: timeLocked ? state.draft.time : (patch.time ?? state.draft.time),
+    area: areaLocked ? state.draft.area : (areaValue ?? state.draft.area),
+    budgetYuan: budgetLocked ? state.draft.budgetYuan : (patch.budgetYuan ?? state.draft.budgetYuan),
+    note: noteLocked ? state.draft.note : appendNote(state.draft.note, [patch.deliveryNotes, patch.specialNotes]),
   };
   const domainProfile: DomainProfile | null =
     patch.scene || patch.category || patch.focusTags
@@ -59,7 +98,55 @@ export function applyLivePatchToCabinState(
               : (state.domainProfile?.focusTags ?? []),
         }
       : state.domainProfile;
-  const stages = patch.suggestedStages ?? state.stages;
+  const stagesLocked = dirty.has("stages");
+  if (stagesLocked && patch.suggestedStages) suggest("stages", patch.suggestedStages.map((s) => s.title).join(" → "));
+  const stages = stagesLocked ? state.stages : (patch.suggestedStages ?? state.stages);
+
+  // 模块8 结构化槽位：guidedPatch 与 durationMinutes 并入 guidedFields 并做语义槽位归一（同槽永远一条）
+  let guidedFields = state.guidedFields;
+  const upsertGuided = (key: string, value: string) => {
+    const idx = guidedFields.findIndex((g) => g.key === key);
+    if (idx >= 0) {
+      guidedFields = guidedFields.map((g, i) => (i === idx ? { ...g, value } : g));
+    } else {
+      guidedFields = [...guidedFields, { key, question: key, options: [], required: false, value, widget: "text" }];
+    }
+  };
+  if (patch.guidedPatch) {
+    for (const gp of patch.guidedPatch) {
+      if (dirty.has(`guided:${gp.key}`)) {
+        suggest(`guided:${gp.key}`, gp.value);
+        continue;
+      }
+      upsertGuided(gp.key, gp.value);
+    }
+  }
+  if (patch.durationMinutes != null) {
+    const durField = guidedFields.find((g) => semanticSlotOf(g) === "duration");
+    const durKey = durField?.key ?? "duration";
+    if (dirty.has(`guided:${durKey}`)) {
+      suggest("durationMinutes", `${patch.durationMinutes} 分钟`);
+    } else {
+      // 同槽位只留目标行（防 dedupe 时后序旧时长反盖新值）
+      guidedFields = guidedFields.filter((g) => semanticSlotOf(g) !== "duration" || g.key === durKey);
+      upsertGuided(durKey, `${patch.durationMinutes}分钟`);
+    }
+  }
+  guidedFields = dedupeGuidedFields(guidedFields);
+  // 时长规范化后清理备注里的旧时长表述（与文字链同口径）
+  {
+    const durField = guidedFields.find((g) => semanticSlotOf(g) === "duration" && g.value);
+    const mins = durField ? parseDurationMinutes(durField.value) : null;
+    if (mins !== null) draft.note = scrubStaleDurationFromNote(draft.note, mins);
+  }
+
+  // 模块8 新字段落位（手改锁同样生效；onlineOnly/quoteMode/exactAddress 由舱状态承接）
+  const onlineOnlyLocked = dirty.has("onlineOnly");
+  if (onlineOnlyLocked && patch.onlineOnly != null) suggest("onlineOnly", patch.onlineOnly ? "纯线上远程交付" : "线下上门");
+  const quoteModeLocked = dirty.has("quoteMode");
+  if (quoteModeLocked && patch.quoteMode) suggest("quoteMode", patch.quoteMode);
+  const exactLocked = dirty.has("exactAddress");
+  if (exactLocked && patch.exactAddress) suggest("exactAddress", patch.exactAddress);
 
   const needsPhoto =
     patch.needsComparisonPhoto ?? stages.some((s) => s.acceptance.includes("对比照片"));
@@ -76,7 +163,18 @@ export function applyLivePatchToCabinState(
     };
   }
 
-  return { draft, domainProfile, guidedFields: state.guidedFields, stages, photoFacts: state.photoFacts, liveProtocolPreview: preview };
+  return {
+    draft,
+    domainProfile,
+    guidedFields,
+    stages,
+    photoFacts: state.photoFacts,
+    liveProtocolPreview: preview,
+    onlineOnly: onlineOnlyLocked ? state.onlineOnly : (patch.onlineOnly ?? state.onlineOnly),
+    quoteMode: quoteModeLocked ? state.quoteMode : (patch.quoteMode ?? state.quoteMode),
+    exactAddress: exactLocked ? state.exactAddress : (patch.exactAddress ?? state.exactAddress),
+    patchSuggestions: suggestions.length > 0 ? suggestions : undefined,
+  };
 }
 
 /**

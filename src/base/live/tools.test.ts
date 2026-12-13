@@ -156,3 +156,62 @@ test("上下文拼装：只取白名单概要，注入字段忽略；重连消�
   assert.equal(buildReconnectContextMessage(undefined), null);
   assert.equal(buildReconnectContextMessage({}), null);
 });
+
+test("模块8 新字段：onlineOnly/quoteMode/publicArea/exactAddress/durationMinutes/guidedPatch 透传，非法模式丢弃", () => {
+  const out = sanitizePatchContractDraft({
+    onlineOnly: true,
+    quoteMode: "B",
+    publicArea: "望京商圈",
+    exactAddress: "望京SOHO T2 1508",
+    durationMinutes: 360,
+    guidedPatch: [{ key: "itemInfo", value: "贵重物品" }, { key: "bad", value: "" }],
+  });
+  assert.equal(out?.onlineOnly, true);
+  assert.equal(out?.quoteMode, "B");
+  assert.equal(out?.publicArea, "望京商圈");
+  assert.equal(out?.exactAddress, "望京SOHO T2 1508");
+  assert.equal(out?.durationMinutes, 360);
+  assert.deepEqual(out?.guidedPatch, [{ key: "itemInfo", value: "贵重物品" }]);
+  assert.equal(sanitizePatchContractDraft({ quoteMode: "Z9" }), null);
+  assert.equal(sanitizePatchContractDraft({ durationMinutes: 99999 }), null);
+});
+
+test("模块8 合规入口：违法红线字段被剔除并记名，合法部分照常通过", () => {
+  const out = sanitizePatchContractDraft({
+    category: "日常保洁",
+    specialNotes: "出售毒品",
+    guidedPatch: [{ key: "itemInfo", value: "出售毒品" }, { key: "weight", value: "5kg以内" }],
+  });
+  assert.equal(out?.category, "日常保洁");
+  assert.equal(out?.specialNotes, undefined);
+  assert.deepEqual([...(out?.complianceRejected ?? [])].sort(), ["guidedPatch:itemInfo", "specialNotes"]);
+  assert.deepEqual(out?.guidedPatch, [{ key: "weight", value: "5kg以内" }]);
+  // 全部被拦时仍回结构（让调用方据 complianceRejected 告知模型），不静默吞掉
+  const allBad = sanitizePatchContractDraft({ deliveryNotes: "提供上门性服务" });
+  assert.deepEqual(allBad?.complianceRejected, ["deliveryNotes"]);
+});
+
+test("模块8 重连快照：新字段与结构化状态全量进摘要", () => {
+  const ctx = composeLiveSessionContext({
+    mode: "demander",
+    draftSnapshot: {
+      onlineOnly: true,
+      quoteMode: "B",
+      publicArea: "望京商圈",
+      exactAddress: "望京SOHO T2 1508",
+      durationMinutes: 360,
+      guidedValues: [{ key: "duration", value: "360分钟" }],
+      stages: [{ title: "整单交付" }],
+      photoFacts: ["厨房水槽漏水"],
+      manualLocked: ["budgetYuan"],
+    },
+  });
+  assert.ok(ctx.includes("纯线上远程交付"));
+  assert.ok(ctx.includes("多人报价比选"));
+  assert.ok(ctx.includes("望京商圈"));
+  assert.ok(ctx.includes("1508"));
+  assert.ok(ctx.includes("360 分钟"));
+  assert.ok(ctx.includes("duration=360分钟"));
+  assert.ok(ctx.includes("漏水"));
+  assert.ok(ctx.includes("不要覆盖"));
+});

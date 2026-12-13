@@ -301,6 +301,8 @@ export function useGeminiLiveSession(options: GeminiLiveSessionOptions): GeminiL
         body: JSON.stringify({
           mode: opts.mode ?? "demander",
           draftSnapshot: opts.getDraftSnapshot?.(),
+          // 模块8 受控重连续接标志：服务端据此免扣每日配额（上限防滥用）
+          reconnect,
         }),
       });
       const j = (await res.json().catch(() => ({}))) as {
