@@ -612,7 +612,8 @@ export const POST = withAuth(async (req, user) => {  const userResult = checkRat
       }
     })
 
-    return NextResponse.json({ id: protocol.id, custom }, { status: 201 })
+    // 模块8 发布直达：响应带 demandId（与幂等命中路径同口径），前端成功卡据此定位高亮新单
+    return NextResponse.json({ id: protocol.id, demandId: created.demandId ?? null, custom }, { status: 201 })
   } catch (err) {
     console.error("Create demand error:", err)
     const msg = err instanceof Error ? err.message : String(err)

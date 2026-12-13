@@ -377,13 +377,13 @@ export default function DemanderView() {
         headers: { "content-type": "application/json" },
         body: JSON.stringify(dep.depositId ? { ...body, publishDepositId: dep.depositId } : body),
       });
-      const j = (await res.json().catch(() => ({}))) as { error?: string; message?: string; reason?: string; code?: string };
+      const j = (await res.json().catch(() => ({}))) as { error?: string; message?: string; reason?: string; code?: string; demandId?: string | null };
       if (!res.ok) {
         if (j.code === "VERIFICATION_REQUIRED") setNeedVerif(true);
         return { ok: false, code: j.code, message: `发布失败：${j.reason || j.message || j.error || "请稍后重试"}` };
       }
       await loadDemands();
-      return { ok: true, message: "发布成功！系统已开始为你匹配服务方，匹配到人后会第一时间通知对方。" };
+      return { ok: true, demandId: j.demandId ?? undefined, message: "发布成功！系统已开始为你匹配服务方，匹配到人后会第一时间通知对方。" };
     } catch {
       return { ok: false, message: "发布请求失败，请检查网络后重试。" };
     } finally {
@@ -671,7 +671,7 @@ export default function DemanderView() {
           {demands.map((d) => {
             const contract = contractByDemand[d.id];
             return (
-              <div key={d.id} className="flex flex-wrap items-center gap-3 rounded-xl border border-[var(--color-duo-swan)] bg-white px-4 py-3 shadow-sm">
+              <div key={d.id} data-demand-card={d.id} className="flex flex-wrap items-center gap-3 rounded-xl border border-[var(--color-duo-swan)] bg-white px-4 py-3 shadow-sm">
                 <div className="min-w-0 flex-1">
                   <div className="truncate font-medium text-[var(--color-duo-eel)]">{d.title}</div>
                   <div className="mt-0.5 text-xs text-[var(--color-duo-wolf)]">

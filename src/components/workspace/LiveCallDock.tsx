@@ -17,6 +17,8 @@ export interface LiveCallDockProps {
   onHangup: () => void;
   /** 每帧压缩 JPEG dataURL 回调（cabin 转发到 live.sendImageFrame）。 */
   onSendFrame?: (dataUrl: string) => void;
+  /** 模块8 定格留存：手动定格或离镜自动定格最后一帧（dataUrl, 是否自动）。 */
+  onFreezeFrame?: (dataUrl: string, auto: boolean) => void;
   /** AI 触发的看现场建议原因（有值时温和高亮提示）。 */
   cameraSuggestReason?: string | null;
   showCamera?: boolean;
@@ -39,6 +41,7 @@ export default function LiveCallDock({
   onInterrupt,
   onHangup,
   onSendFrame,
+  onFreezeFrame,
   cameraSuggestReason,
   showCamera = true,
   lastLine,
@@ -53,6 +56,26 @@ export default function LiveCallDock({
   useEffect(() => {
     sendFrameRef.current = onSendFrame;
   });
+  // 模块8 定格留存：保留最后一帧；手动定格或离镜自动定格（每开镜会话至多自动留 1 张）
+  const lastFrameRef = useRef<string | null>(null);
+  const frozenThisSessionRef = useRef(false);
+  const [frozenThisSession, setFrozenThisSession] = useState(false);
+  const freezeFrameRef = useRef(onFreezeFrame);
+  useEffect(() => {
+    freezeFrameRef.current = onFreezeFrame;
+  });
+  const freezeCurrentFrame = useCallback((auto: boolean) => {
+    if (frozenThisSessionRef.current) return;
+    const url = lastFrameRef.current;
+    if (!url) return;
+    frozenThisSessionRef.current = true;
+    setFrozenThisSession(true);
+    try {
+      freezeFrameRef.current?.(url, auto);
+    } catch {
+      /* 留存失败不打扰通话 */
+    }
+  }, []);
 
   const cameraOpen = cameraRequested && liveConnected;
 
@@ -67,7 +90,9 @@ export default function LiveCallDock({
       const cctx = canvas.getContext("2d");
       if (!cctx) return;
       cctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-      sendFrameRef.current?.(canvas.toDataURL("image/jpeg", 0.7));
+      const dataUrl = canvas.toDataURL("image/jpeg", 0.7);
+      lastFrameRef.current = dataUrl;
+      sendFrameRef.current?.(dataUrl);
     } catch {
       /* 单帧失败忽略，下一帧重试 */
     }
@@ -104,7 +129,10 @@ export default function LiveCallDock({
         countTimer = setInterval(() => {
           remain -= 1;
           setRemainSec(remain);
-          if (remain <= 0) setCameraRequested(false);
+          if (remain <= 0) {
+            freezeCurrentFrame(true); // 倒计时结束自动定格留存最后一帧
+            setCameraRequested(false);
+          }
         }, 1000);
       } catch {
         if (!cancelled) setCameraError("摄像头授权被拒绝或不可用，可继续用语音描述现场");
@@ -112,6 +140,7 @@ export default function LiveCallDock({
     })();
     return () => {
       cancelled = true;
+      freezeCurrentFrame(true); // 离镜（手动关闭/挂断/卸载）自动留存最后一帧
       if (frameTimer) clearInterval(frameTimer);
       if (countTimer) clearInterval(countTimer);
       try {
@@ -122,17 +151,21 @@ export default function LiveCallDock({
       streamRef.current = null;
       if (videoRef.current) videoRef.current.srcObject = null;
     };
-  }, [cameraRequested, liveConnected, captureFrame]);
+  }, [cameraRequested, liveConnected, captureFrame, freezeCurrentFrame]);
 
   const openCamera = useCallback(() => {
+    frozenThisSessionRef.current = false;
+    setFrozenThisSession(false);
+    lastFrameRef.current = null;
     setRemainSec(CAMERA_AUTO_STOP_SEC);
     setCameraError("");
     setCameraRequested(true);
   }, []);
 
   const stopCamera = useCallback(() => {
+    freezeCurrentFrame(true);
     setCameraRequested(false);
-  }, []);
+  }, [freezeCurrentFrame]);
 
   if (state === "idle") return null;
 
@@ -217,6 +250,15 @@ export default function LiveCallDock({
                 <span className="text-xs font-medium text-[var(--color-duo-blue-ink)]">
                   镜头省流模式 · 约 {remainSec} 秒后自动关闭
                 </span>
+                <button
+                  type="button"
+                  data-testid="camera-freeze-btn"
+                  onClick={() => freezeCurrentFrame(false)}
+                  disabled={frozenThisSession}
+                  className={`${btnBase} bg-[var(--color-duo-green)] text-neutral-900 hover:brightness-110 disabled:opacity-50`}
+                >
+                  📸 定格这一帧给师傅看
+                </button>
                 <button
                   type="button"
                   onClick={stopCamera}

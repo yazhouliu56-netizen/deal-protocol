@@ -6,6 +6,8 @@ import {
   emptyDraft,
   guidedStepOf,
   missingOf,
+  parseDurationMinutes,
+  semanticSlotOf,
   type DraftField,
   type InterpretResult,
   type SuggestedStage,
@@ -34,6 +36,10 @@ import { useVoiceConversation } from "@/adapters/ai/voice/useVoiceConversation";
 import { useGeminiLiveSession } from "@/lib/live/useGeminiLiveSession";
 import { applyLivePatchToCabinState, mergeManualProtectedResult, toInterpretResult } from "@/lib/live/apply-patch";
 import type { GuidedField } from "@/base/order/publish-draft";
+import { sanitizeLiveToolCall, type PatchContractDraftDelta } from "@/base/live/tools";
+
+/** 模块8 文字模式三态等待文案（轮换呈现，避免单一脉冲的漫长感）。 */
+const BUSY_STAGES = ["① 理解需求要素…", "② 梳理行业侧重点…", "③ 同步更新协议与参考价…"];
 import { assembleInterpret } from "@/base/ai/publish-interpret";
 import ProtocolPreviewCard from "./ProtocolPreviewCard";
 import GuidedWidget from "./GuidedWidget";
@@ -43,6 +49,7 @@ export interface CabinPublishResult {
   ok: boolean;
   message?: string;
   code?: string;
+  demandId?: string;
 }
 
 export interface AiDemandCabinProps {
@@ -190,6 +197,13 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
   // 9 批：分期开关（null=跟随服务端推荐），发布同步锁与幂等键，发布成功状态卡。
   const [stagedState, setStagedState] = useState<boolean | null>(null);
   const [showPublishedCard, setShowPublishedCard] = useState(false);
+  // 模块8：发布直达（刚发布单 id + 发布时的接单模式，成功后卡片按钮据此定位/标明待报价）
+  const [publishedDemandId, setPublishedDemandId] = useState<string | null>(null);
+  const [publishedQuoteMode, setPublishedQuoteMode] = useState<QuoteMode>("A1");
+  // 模块8：Live 手改建议条（字段 + 建议值），采纳走正常手改通道
+  const [patchSuggestion, setPatchSuggestion] = useState<{ field: string; label: string; valueText: string } | null>(null);
+  // 模块8：文字模式三态等待反馈
+  const [busyStage, setBusyStage] = useState(0);
   const publishingRef = useRef(false);
   const publishReqIdRef = useRef<string | null>(null);
   const prevStagesRef = useRef<SuggestedStage[]>([]);
@@ -296,19 +310,16 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
     setMessages((prev) => [...prev.slice(-11), { role, text }]);
   }, []);
 
-  // 7B Gemini Live 实时通话：转写进气泡流、工具增量合并进草案（STATE_DELTA）、微件动态渲染。
-  const live = useGeminiLiveSession({
-    mode: "demander",
-    getDraftSnapshot: () => ({
-      category: draftRef.current.category,
-      scene: resultRef.current?.domainProfile?.scene,
-      focusTags: resultRef.current?.domainProfile?.focusTags,
-      time: draftRef.current.time,
-      area: draftRef.current.area,
-      budgetYuan: draftRef.current.budgetYuan,
-      deliveryNotes: draftRef.current.note || undefined,
-    }),
-    onPatch: (patch) => {
+  // 模块8 文字模式三态等待：busy 期间每 2.6s 前进一步（重置点在 send() 事件路径）
+  useEffect(() => {
+    if (!busy) return;
+    const t = setInterval(() => setBusyStage((s) => Math.min(BUSY_STAGES.length - 1, s + 1)), 2600);
+    return () => clearInterval(t);
+  }, [busy]);
+
+  // 模块8 Live patch 手改保护：dirty 字段绝不覆盖，改为建议条；新字段（线上/模式/精确地址）落位舱状态
+  const handleLivePatch = useCallback(
+    (patch: PatchContractDraftDelta) => {
       const next = applyLivePatchToCabinState(
         {
           draft: draftRef.current,
@@ -317,14 +328,94 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
           stages: stagesRef.current,
           photoFacts: photoFactsRef.current,
           liveProtocolPreview: resultRef.current?.liveProtocolPreview ?? null,
+          onlineOnly,
+          quoteMode,
+          exactAddress,
         },
         patch,
+        { dirty: manualDirtyRef.current },
       );
       setDraft(next.draft);
       setStages(next.stages);
       setResult(toInterpretResult(next));
+      if (next.onlineOnly != null) setOnlineOnly(next.onlineOnly);
+      if (next.quoteMode === "A1" || next.quoteMode === "A2" || next.quoteMode === "B") setQuoteMode(next.quoteMode);
+      if (next.exactAddress != null) setExactAddress(next.exactAddress);
+      if (next.patchSuggestions && next.patchSuggestions.length > 0) {
+        setPatchSuggestion(next.patchSuggestions[0]);
+      }
       setPreviewVersion((v) => v + 1);
     },
+    [onlineOnly, quoteMode, exactAddress],
+  );
+  const handleLivePatchRef = useRef(handleLivePatch);
+  useEffect(() => {
+    handleLivePatchRef.current = handleLivePatch;
+  }, [handleLivePatch]);
+
+  // 模块8 摄像头定格留存：最多 2 张，自动帧与手动帧同走舱内 photos 通道（可删除、随发布进 photoThumbs）
+  const frozenCountRef = useRef(0);
+  const handleFreezeFrame = useCallback(
+    (dataUrl: string, auto: boolean) => {
+      if (!dataUrl.startsWith("data:image/")) return;
+      if (frozenCountRef.current >= 2) return;
+      frozenCountRef.current += 1;
+      setPhotos((prev) => (prev.includes(dataUrl) ? prev : [...prev, dataUrl]));
+      appendMsg(
+        "assistant",
+        auto
+          ? "📸 已为您保存 1 张现场照随单展示给师傅，不用可删除照片后重新发布。"
+          : "📸 定格成功，这张现场照会随单展示给接单师傅看。",
+      );
+    },
+    [appendMsg],
+  );
+  const handleFreezeRef = useRef(handleFreezeFrame);
+  useEffect(() => {
+    handleFreezeRef.current = handleFreezeFrame;
+  }, [handleFreezeFrame]);
+
+  // 模块8 E2E 测试桥（仅非生产）：供 Playwright 确定性触发 Live patch/定格回调，生产构建不暴露
+  useEffect(() => {
+    if (process.env.NODE_ENV === "production") return;
+    const w = window as unknown as { __otoCabinLive?: unknown };
+    w.__otoCabinLive = {
+      // 与真实链路同口径：先过 sanitizeLiveToolCall 围栏（含合规剔除）再找不到合并
+      patch: (raw: unknown) => {
+        const delta = sanitizeLiveToolCall("patch_contract_draft", raw);
+        if (delta?.kind === "patch") handleLivePatchRef.current(delta.patch);
+      },
+      freeze: (url: string) => handleFreezeRef.current(url, false),
+    };
+  }, []);
+
+  // 7B Gemini Live 实时通话：转写进气泡流、工具增量合并进草案（STATE_DELTA）、微件动态渲染。
+  const live = useGeminiLiveSession({
+    mode: "demander",
+    getDraftSnapshot: () => {
+      // 模块8 完整续传快照：新字段 + 已答引导 + 分期 + photoFacts + 手改锁全量（断线不失忆）
+      const guidedNow = resultRef.current?.guidedFields ?? [];
+      const durField = guidedNow.find((g) => semanticSlotOf(g) === "duration" && g.value);
+      return {
+        category: draftRef.current.category,
+        scene: resultRef.current?.domainProfile?.scene,
+        focusTags: resultRef.current?.domainProfile?.focusTags,
+        time: draftRef.current.time,
+        area: draftRef.current.area,
+        budgetYuan: draftRef.current.budgetYuan,
+        deliveryNotes: draftRef.current.note || undefined,
+        onlineOnly,
+        quoteMode,
+        publicArea: maskPublicArea(exactAddress || draftRef.current.area),
+        exactAddress: exactAddress || undefined,
+        durationMinutes: durField ? parseDurationMinutes(durField.value) ?? undefined : undefined,
+        guidedValues: guidedNow.filter((g) => g.value).map((g) => ({ key: g.key, value: g.value })),
+        stages: stagesRef.current.map((s) => s.title),
+        photoFacts: photoFactsRef.current,
+        manualLocked: [...manualDirtyRef.current],
+      };
+    },
+    onPatch: handleLivePatch,
     onWidgets: (widgets) => {
       const mapped: GuidedField[] = widgets.map((w) => ({
         key: w.key,
@@ -334,13 +425,18 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
         required: false,
         value: "",
       }));
-      setLiveWidgets((prev) => [...prev.filter((p) => !mapped.some((m) => m.key === p.key)), ...mapped].slice(-3));
+      // 模块8 槽位归一：同语义槽位只留最新微件（key 不同但同槽位也不并排）
+      setLiveWidgets((prev) =>
+        [...prev.filter((p) => !mapped.some((m) => m.key === p.key || semanticSlotOf(m) === semanticSlotOf(p))), ...mapped].slice(-3),
+      );
     },
     onCameraSuggest: (s) => setCameraSuggest(s.reason),
     onInputTranscript: (text, final) => {
       if (final) {
         appendMsg("user", text);
-        setInput("");
+        // 模块8：终稿同样遵循非空保护——用户手打的半句绝不被语音终稿冲掉
+        if (inputRef.current.trim() === "") setInput("");
+        else setLiveLastLine(`听到你说：${text}`);
       } else if (inputRef.current.trim() === "") {
         // 8A：用户正在手打半句时，实时转写绝不覆盖输入框，改走通话行展示。
         setInput(text);
@@ -349,8 +445,9 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
       }
     },
     onOutputTranscript: (text) => {
+      // 模块8 累积平滑缓冲：Dock 实时行显示累积全文（不再单 chunk 跳闪），整轮结束才落气泡清零
       outputBufferRef.current += text;
-      setLiveLastLine(text);
+      setLiveLastLine(outputBufferRef.current);
     },
     onTurnComplete: () => {
       const t = outputBufferRef.current.trim();
@@ -467,6 +564,7 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
       }
       busyRef.current = true;
       setBusy(true);
+      setBusyStage(0);
       setPublishMsg(null);
       voice.stopSpeaking();
       appendMsg("user", text || "（发送了一张图片）");
@@ -1001,6 +1099,8 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
         setRespBaseline(null);
         setMessages([{ role: "assistant", text: "✅ 已成功发布！可去下方订单列表查看，或点此【发新需求】。" }]);
         setShowPublishedCard(true);
+        setPublishedDemandId(r.demandId ?? null);
+        setPublishedQuoteMode(quoteMode);
         try {
           window.sessionStorage.removeItem("oto:cabin:v1");
         } catch {
@@ -1090,12 +1190,35 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
   };
 
   const toggleOnlineOnly = (v: boolean) => {
+    manualDirtyRef.current.add("onlineOnly");
     setOnlineOnly(v);
     if (v) {
       handleDraftChange({ area: "纯线上远程交付" });
       manualDirtyRef.current.add("area");
     }
   };
+
+  // 模块8 采纳 AI 建议（简单字段走正常手改通道；复杂字段仅关闭提示）
+  const applyPatchSuggestion = useCallback(() => {
+    const s = patchSuggestion;
+    if (!s) return;
+    if (s.field === "budgetYuan") {
+      const n = Number(s.valueText.replace(/[^0-9.]/g, ""));
+      if (Number.isFinite(n) && n > 0) handleDraftChange({ budgetYuan: n });
+    } else if (s.field === "category") handleDraftChange({ category: s.valueText });
+    else if (s.field === "time") handleDraftChange({ time: s.valueText });
+    else if (s.field === "publicArea") handleDraftChange({ area: s.valueText });
+    else if (s.field === "onlineOnly") toggleOnlineOnly(s.valueText.startsWith("纯线上"));
+    else if (s.field === "quoteMode" && (s.valueText === "A1" || s.valueText === "A2" || s.valueText === "B")) {
+      manualDirtyRef.current.add("quoteMode");
+      setQuoteMode(s.valueText);
+      setAllowProviderQuote(s.valueText !== "A1");
+    } else if (s.field === "exactAddress") {
+      manualDirtyRef.current.add("exactAddress");
+      setExactAddress(s.valueText);
+    }
+    setPatchSuggestion(null);
+  }, [patchSuggestion, handleDraftChange, toggleOnlineOnly]);
 
   return (
     <div className="grid items-start gap-4 lg:grid-cols-[3fr_2fr]">
@@ -1177,7 +1300,7 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
           {busy && (
             <div className="flex justify-start" aria-live="polite">
               <div className="animate-pulse rounded-3xl rounded-bl-md bg-[var(--color-duo-blue-mist)] px-4 py-2.5 text-sm text-[var(--color-duo-blue-ink)]">
-                AI 正在理解你的需求…
+                {BUSY_STAGES[busyStage] ?? BUSY_STAGES[0]}
               </div>
             </div>
           )}
@@ -1331,6 +1454,8 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
             onInterrupt={() => live.interrupt()}
             onHangup={hangupLive}
             onSendFrame={(dataUrl) => live.sendImageFrame(dataUrl)}
+            onFreezeFrame={(dataUrl, auto) => handleFreezeFrame(dataUrl, auto)}
+            showCamera={!isPrivacySensitiveText(`${draft.category} ${result?.domainProfile?.scene ?? ""}`)}
             cameraSuggestReason={cameraSuggest}
             lastLine={liveLastLine}
             error={liveError}
@@ -1340,6 +1465,31 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
           <p className="-mt-1 mb-2 text-xs text-[var(--color-duo-wolf)]">
             通话中也可以打字发送，草案以你最后改动的内容为准（手改不会被 AI 覆盖）。
           </p>
+        )}
+
+        {/* 模块8 AI 修改建议条（手改锁挡下时展示，可一键采纳） */}
+        {patchSuggestion && (
+          <div className="mb-2 flex flex-wrap items-center gap-2 rounded-2xl bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900" data-testid="patch-suggestion" role="status">
+            <span>
+              💡 AI 建议把{patchSuggestion.label}改为「{patchSuggestion.valueText}」，已保留您的手改。
+            </span>
+            <button
+              type="button"
+              data-testid="patch-suggestion-apply"
+              onClick={applyPatchSuggestion}
+              className="inline-flex min-h-[32px] items-center rounded-full bg-amber-600 px-3 font-bold text-white"
+            >
+              采纳
+            </button>
+            <button
+              type="button"
+              aria-label="忽略建议"
+              onClick={() => setPatchSuggestion(null)}
+              className="inline-flex min-h-[32px] items-center rounded-full px-2 font-bold text-amber-700 underline"
+            >
+              保留我的
+            </button>
+          </div>
         )}
 
         {/* ChatGPT 式底部输入胶囊 */}
@@ -1556,6 +1706,7 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
           }}
           quoteMode={quoteMode}
           onQuoteModeChange={(m) => {
+            manualDirtyRef.current.add("quoteMode");
             setQuoteMode(m);
             setAllowProviderQuote(m !== "A1");
           }}
@@ -1574,10 +1725,26 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
           <div className="mt-2 flex flex-wrap gap-2">
             <button
               type="button"
-              onClick={() => window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" })}
-              className="inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-blue)] bg-white px-4 text-sm font-medium text-[var(--color-duo-blue-ink)] shadow-sm"
+              data-testid="published-view-btn"
+              onClick={() => {
+                // 模块8 发布直达：定位并短暂高亮刚发布的那张订单卡（无 id 时回落滚到底部列表）
+                const el = publishedDemandId
+                  ? document.querySelector(`[data-demand-card="${publishedDemandId}"]`)
+                  : null;
+                if (el) {
+                  el.scrollIntoView({ behavior: "smooth", block: "center" });
+                  const node = el as HTMLElement;
+                  node.style.boxShadow = "0 0 0 4px #58cc02";
+                  window.setTimeout(() => {
+                    node.style.boxShadow = "";
+                  }, 2500);
+                } else {
+                  window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
+                }
+              }}
+              className="inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-blue)] bg-white px-4 text-sm font-bold text-[var(--color-duo-blue-ink)] shadow-sm"
             >
-              查看下方订单列表
+              {publishedQuoteMode === "B" ? "立即查看这笔需求 · 待收报价 →" : "立即查看这笔需求 →"}
             </button>
             <button
               type="button"
