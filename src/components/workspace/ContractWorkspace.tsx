@@ -1954,7 +1954,7 @@ export default function ContractWorkspace() {
             stageLabel={["尚未开始", "已接单", "已出发", "已到达现场", "服务进行中", "已完成"][Math.max(0, Math.min(5, contract?.service_stage ?? 0))]}
             onChanged={() => void loadAll()}
           />
-          <ContractChatPanel contractId={contractId} />
+          <ContractChatPanel contractId={contractId} myRole={isProvider ? "provider" : "customer"} />
           {/* 模块5 退回整改确认（填写具体意见后提交） */}
           <ConfirmDialog
             open={revisionTarget !== null}
