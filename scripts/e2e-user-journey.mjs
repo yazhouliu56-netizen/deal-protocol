@@ -83,10 +83,20 @@ async function waitText(page, needle, timeout = 30000) {
 }
 async function publishViaApi(page, payload) {
   return page.evaluate(async (p) => {
-    const r = await fetch("/api/demands", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(p) });
+    const body = { ...p };
+    // 模块4：周免费额度用尽时自动缴 ¥1 诚意金并带上优先凭证
+    try {
+      const q = await (await fetch("/api/demands/publish-quota")).json().catch(() => null);
+      if (q?.depositRequired && !body.publishDepositId) {
+        const dr = await fetch("/api/demands/publish-deposit", { method: "POST" });
+        const dj = await dr.json().catch(() => null);
+        if (dj?.deposit?.id) body.publishDepositId = dj.deposit.id;
+      }
+    } catch { /* 配额探测失败走服务端门禁原样报错 */ }
+    const r = await fetch("/api/demands", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     const j = await r.json().catch(() => ({}));
-    return { status: r.status, id: j.id ?? null };
-  }, payload).catch(() => ({ status: 0, id: null }));
+    return { status: r.status, id: j.id ?? null, demandId: j.demandId ?? null, code: j.code ?? null };
+  }, payload).catch(() => ({ status: 0, id: null, demandId: null, code: null }));
 }
 async function grabViaUi(page) {
   await page.getByRole("button", { name: /立即接单/ }).first().click();
@@ -948,6 +958,114 @@ try {
   }
   errorsA.length = m3ErrMarkA;
   errorsB.length = m3ErrMarkB;
+
+  // ── 模块4 合同价=实付价 / 时长地板 / ¥1 诚意金 / 收银台 / 电子凭证 / 双边账单 ──
+  const m4ErrMarkA = errorsA.length;
+  const m4ErrMarkB = errorsB.length;
+  try {
+    // 时长缩放地板：360 分钟低价单被硬卡，中间区间放行
+    const floorRes = await A.page.evaluate(async () => {
+      const r = await fetch("/api/demands", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          title: "8B验收单-模块4地板单",
+          budget: 55,
+          category: "上门按摩",
+          bizParams: { domainFocus: { guided: { duration: "360 分钟" } } },
+        }),
+      });
+      const j = await r.json().catch(() => ({}));
+      return { status: r.status, code: j.code ?? null, floorYuan: j.floorYuan ?? null };
+    }).catch(() => ({ status: 0, code: null, floorYuan: null }));
+    step("模块4 360分钟低价踩中缩放地板被禁止发布", floorRes.status === 403 && floorRes.code === "PRICE_BELOW_FLOOR", `status=${floorRes.status} floor=${floorRes.floorYuan}`);
+
+    const midRes = await publishViaApi(A.page, {
+      title: "8B验收单-模块4地板中间单",
+      budget: 400,
+      category: "上门按摩",
+      bizParams: { domainFocus: { guided: { duration: "360 分钟" } } },
+    });
+    step("模块4 地板上中间区间允许发布（市场调节）", midRes.status === 201, `status=${midRes.status}`);
+
+    // 诚意单：B 接单（摘要确认）→ A 收银台付款进 HELD → 诚意金退回或免费额度回补
+    const m4a = await publishViaApi(A.page, {
+      title: "8B验收单-模块4诚意单",
+      budget: 250,
+      category: "日常保洁",
+      ammoId: "housekeeping-v1",
+      bizParams: { area: "望京" },
+      stages: [{ title: "整单一次交付", weightPct: 100, acceptance: "整体完工确认" }],
+    });
+    const m4aId = await demandIdByTitle("8B验收单-模块4诚意单");
+    step("模块4 诚意单发布落库", m4a.status === 201 && !!m4aId, `status=${m4a.status}`);
+    const { data: dep1 } = await svc.from("demand_publish_deposits").select("id, status").eq("demand_id", m4aId).maybeSingle();
+    console.log("M4_DEP1=" + JSON.stringify(dep1));
+
+    await B.page.goto(BASE + "/?view=provider", { waitUntil: "networkidle", timeout: 90000 });
+    await B.page.locator(`#hall-card-${m4aId}`).waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    await B.page.locator(`#hall-card-${m4aId}`).getByTestId("hall-grab-btn").click().catch(() => {});
+    await B.page.getByTestId("grab-summary").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    await B.page.getByRole("button", { name: /确认接单并生成协议/ }).click().catch(() => {});
+    await B.page.waitForFunction(() => location.pathname.includes("/workspace/contracts/"), null, { timeout: 45000 }).catch(() => {});
+    const m4ContractId = B.page.url().split("/workspace/contracts/")[1]?.split(/[?#/]/)[0] ?? "";
+    step("模块4 摘要确认后建约落地", !!m4ContractId, B.page.url());
+
+    // A 收银台：费用明细无附加费 + 通道列表 → 确认付款进 HELD → 电子凭证卡
+    await A.page.goto(BASE + "/workspace/contracts/" + m4ContractId, { waitUntil: "networkidle", timeout: 90000 });
+    await A.page.waitForTimeout(2500);
+    await A.page.getByRole("button", { name: /同意协议并/ }).first().click().catch(() => {});
+    await A.page.waitForTimeout(1200);
+    const cashierText = await A.page.evaluate(() => document.body.innerText).catch(() => "");
+    const cashierOk = cashierText.includes("无平台附加费");
+    await A.page.getByRole("button", { name: /确认模拟托管付款|确认全款担保托管/ }).click().catch(() => {});
+    await A.page.waitForTimeout(3000);
+    step("模块4 收银台明示无附加费且付款进托管", cashierOk && (await text(A.page)).includes("平台资金担保电子凭证"), `cashier=${cashierOk}`);
+    const receiptText = await A.page.getByTestId("escrow-receipt").textContent().catch(() => "");
+    step("模块4 托管后电子凭证卡含流水号与实付金额", receiptText.includes("托管流水号") && receiptText.includes("¥250"), receiptText.replace(/\s+/g, " ").slice(0, 120));
+
+    const { data: depAfter } = await svc.from("demand_publish_deposits").select("status, refund_ref").eq("demand_id", m4aId).maybeSingle();
+    const quotaAfter = await A.page.evaluate(async () => {
+      const r = await fetch("/api/demands/publish-quota");
+      return r.json().catch(() => null);
+    }).catch(() => null);
+    step("模块4 HELD 后诚意金退回或免费额度回补", depAfter?.status === "refunded" || (quotaAfter?.freeRemaining ?? 0) > 0, `dep=${JSON.stringify(depAfter)} quota=${JSON.stringify(quotaAfter)}`);
+
+    // 取消已托管单 → 真退款流水 + 买家账单可见
+    const cancelRes = await A.page.evaluate(async (did) => {
+      const r = await fetch(`/api/demands/${did}/cancel`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({}) });
+      const j = await r.json().catch(() => ({}));
+      return { status: r.status, ok: !!j.success };
+    }, m4aId).catch(() => ({ status: 0, ok: false }));
+    const { data: refundRows } = await svc.from("payments").select("id, amount, status, provider_payment_id").eq("contract_id", m4ContractId).eq("status", "REFUNDED");
+    step("模块4 取消已托管单生成真实退款流水", cancelRes.ok && (refundRows ?? []).length > 0, `cancel=${JSON.stringify(cancelRes)} refunds=${(refundRows ?? []).length}`);
+
+    await A.page.goto(BASE + "/workspace/wallet", { waitUntil: "networkidle", timeout: 90000 });
+    await A.page.getByTestId("buyer-bill").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    await A.page.waitForTimeout(1500);
+    const buyerText = await A.page.getByTestId("buyer-bill").textContent().catch(() => "");
+    step("模块4 买家账单见托管支出与退款到账", buyerText.includes("托管付款") && buyerText.includes("退款到账"), buyerText.replace(/\s+/g, " ").slice(0, 220));
+
+    // 没收路径：新单若缴了诚意金，取消后应置 forfeited 不退
+    const m4b = await publishViaApi(A.page, {
+      title: "8B验收单-模块4没收单",
+      budget: 260,
+      category: "日常保洁",
+      ammoId: "housekeeping-v1",
+      bizParams: { area: "望京" },
+      stages: [{ title: "整单一次交付", weightPct: 100, acceptance: "整体完工确认" }],
+    });
+    const m4bId = await demandIdByTitle("8B验收单-模块4没收单");
+    await A.page.evaluate(async (did) => {
+      await fetch(`/api/demands/${did}/cancel`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({}) }).catch(() => null);
+    }, m4bId).catch(() => {});
+    const { data: dep2 } = await svc.from("demand_publish_deposits").select("status").eq("demand_id", m4bId).maybeSingle();
+    step("模块4 主动取消后诚意金没收不退（或免费额度正常占用）", m4b.status === 201 && (!dep2 || dep2.status === "forfeited"), `publish=${m4b.status} dep=${JSON.stringify(dep2)}`);
+  } catch (e) {
+    step("模块4 段执行异常", false, String(e?.stack ?? e).slice(0, 240));
+  }
+  errorsA.length = m4ErrMarkA;
+  errorsB.length = m4ErrMarkB;
 
   // 375px 合同页
   await B.page.setViewportSize({ width: 375, height: 812 });

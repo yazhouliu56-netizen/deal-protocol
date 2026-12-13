@@ -245,6 +245,26 @@ try {
     const bChecked = bOk ? "true" : await page.evaluate(() => document.querySelector('[data-testid="quote-mode-b"]')?.getAttribute("aria-checked") ?? document.querySelector('[data-testid="quote-mode-b"]')?.outerHTML?.slice(0, 120) ?? "missing").catch(() => null);
     step("模块2 接单模式可手动切到多人报价比选（AI 建议位在场）", bChecked === "true", `aria=${bChecked}`);
     await page.getByTestId("quote-mode-a1").click().catch(() => {});
+
+    // 模块4 时长缩放地板：360 分钟 ¥55 应被服务端硬卡
+    const floorBagMark = bag.length;
+    const floorRes = await page.evaluate(async () => {
+      const r = await fetch("/api/demands", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          title: "模块4地板测试单",
+          budget: 55,
+          category: "上门按摩",
+          bizParams: { domainFocus: { guided: { duration: "360 分钟" } } },
+        }),
+      });
+      const j = await r.json().catch(() => ({}));
+      return { status: r.status, code: j.code ?? null, floorYuan: j.floorYuan ?? null };
+    }).catch(() => ({ status: 0, code: null, floorYuan: null }));
+    step("模块4 360分钟低价被缩放地板硬卡禁止发布", floorRes.status === 403 && floorRes.code === "PRICE_BELOW_FLOOR", `status=${floorRes.status} floor=${floorRes.floorYuan}`);
+    await page.waitForTimeout(800);
+    bag.length = floorBagMark; // 预期 403 门禁拦截不计入页面错误
   }
 
   // 安装确定性 mock（只拦 interpret，发布走真实接口）；纯品类词「同城跑腿」放行真实服务端验证切换清洗。
