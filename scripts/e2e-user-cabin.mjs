@@ -701,6 +701,50 @@ try {
     step("模块8 发布成功一键直达定位并高亮新需求卡", cardInView);
   }
 
+  // ── 模块9 情绪价值三档 + 夜间因子（按摩单草案）──
+  const m9ErrMark = bag.length;
+  try {
+    await page.getByText("90分钟上门按摩").first().click().catch(() => {});
+    let tiersOk = false;
+    let tierAmount = "";
+    try {
+      await page.getByTestId("experiential-tiers").waitFor({ state: "visible", timeout: 25000 });
+      tiersOk = true;
+      tierAmount = (await page.getByTestId("tier-资深口碑档").textContent().catch(() => "")) ?? "";
+    } catch {}
+    step("模块9 按摩单见三档体验参考价", tiersOk && tierAmount.includes("资深口碑档"), tierAmount.replace(/\s+/g, " ").slice(0, 60));
+    if (tiersOk) {
+      await page.getByTestId("tier-资深口碑档").click().catch(() => {});
+      await page.waitForTimeout(1000);
+      if ((await page.getByLabel("预算金额").count().catch(() => 0)) === 0) {
+        await page.getByRole("button", { name: "修改预算" }).click().catch(() => {});
+        await page.waitForTimeout(600);
+      }
+      const budgetVal = await page.getByLabel("预算金额").inputValue().catch(() => "");
+      const amtMatch = tierAmount.match(/¥(\d+)/);
+      step("模块9 点选资深口碑档预算即采用档位金额", !!amtMatch && budgetVal === amtMatch[1], `budget=${budgetVal} tier=${tierAmount}`);
+    }
+    // 夜间因子（服务端确定性估价对照）
+    const nightCmp = await page
+      .evaluate(async () => {
+        const one = async (isNight) => {
+          const r = await fetch("/api/pricing/estimate", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ category: "上门按摩", guidedValues: { duration: "60分钟" }, isNight }),
+          });
+          const j = await r.json().catch(() => null);
+          return j?.suggestion?.recommendedYuan ?? null;
+        };
+        return { day: await one(false), night: await one(true) };
+      })
+      .catch(() => null);
+    step("模块9 夜间因子涨价对照", !!nightCmp && nightCmp.night > nightCmp.day, JSON.stringify(nightCmp));
+  } catch (e) {
+    step("模块9 段执行异常", false, String(e?.stack ?? e).slice(0, 240));
+  }
+  bag.length = m9ErrMark;
+
   // 375px 首页
   await page.setViewportSize({ width: 375, height: 812 });
   await page.reload({ waitUntil: "networkidle" }).catch(() => {});

@@ -1619,6 +1619,75 @@ try {
   errorsB.length = m7ErrMarkB;
   errorsC.length = m7ErrMarkC;
 
+  // ── 模块9 配置即生效（管理员改模板价）+ 协议页 405 修复 + 情绪三档 ──
+  const m9ErrMarkA = errorsA.length;
+  const m9ErrMarkC = errorsC.length;
+  try {
+    await C.page.goto(BASE + "/admin/factory", { waitUntil: "networkidle", timeout: 90000 });
+    await C.page.waitForTimeout(2500);
+    const errandRow = C.page.getByTestId("gov-template-row").filter({ hasText: "同城跑腿" }).first();
+    const rowVisible = await errandRow.waitFor({ state: "visible", timeout: 30000 }).then(() => true).catch(() => false);
+    step("模块9 工厂治理台可见库内模板行", rowVisible);
+    if (rowVisible) {
+      await errandRow.click().catch(() => {});
+      await C.page.getByTestId("gov-editor").waitFor({ state: "visible", timeout: 20000 }).catch(() => {});
+      await C.page.getByTestId("gov-rec").fill("100").catch(() => {});
+      await C.page.getByTestId("gov-min").fill("90").catch(() => {});
+      await C.page.getByTestId("gov-max").fill("160").catch(() => {});
+      await C.page.getByTestId("gov-floor").fill("30").catch(() => {});
+      await C.page.getByTestId("gov-save").click().catch(() => {});
+      await C.page.waitForTimeout(2000);
+    }
+    const estAfterEdit = await A.page
+      .evaluate(async () => {
+        const r = await fetch("/api/pricing/estimate", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ category: "同城跑腿" }),
+        });
+        const j = await r.json().catch(() => null);
+        return { status: r.status, rec: j?.suggestion?.recommendedYuan ?? null, floor: j?.suggestion?.floorYuan ?? null };
+      })
+      .catch(() => null);
+    step("模块9 后台改价后估价同步为新参考价 ¥100", estAfterEdit?.status === 200 && estAfterEdit?.rec === 100, JSON.stringify(estAfterEdit));
+    // 恢复种子价位避免污染后续 375 段（改回 45/30/80/15）
+    if (rowVisible) {
+      await C.page.getByTestId("gov-rec").fill("45").catch(() => {});
+      await C.page.getByTestId("gov-min").fill("30").catch(() => {});
+      await C.page.getByTestId("gov-max").fill("80").catch(() => {});
+      await C.page.getByTestId("gov-floor").fill("15").catch(() => {});
+      await C.page.getByTestId("gov-save").click().catch(() => {});
+      await C.page.waitForTimeout(1500);
+    }
+    // 协议页：列表可达（无 405）且动态行启停可用
+    await C.page.goto(BASE + "/admin/protocols", { waitUntil: "networkidle", timeout: 90000 });
+    await C.page.waitForTimeout(2500);
+    const protoBody = await text(C.page);
+    step("模块9 协议页正常打开（无 405、无假加载）", protoBody.includes("同城跑腿") && !protoBody.includes("加载中"), protoBody.replace(/\s+/g, " ").slice(0, 120));
+    // 情绪价值三档（服务端估价）
+    const tiersRes = await A.page
+      .evaluate(async () => {
+        const r = await fetch("/api/pricing/estimate", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ category: "上门按摩", guidedValues: { duration: "60分钟" } }),
+        });
+        const j = await r.json().catch(() => null);
+        return j?.suggestion ?? null;
+      })
+      .catch(() => null);
+    const tr = tiersRes?.experientialTiers;
+    step(
+      "模块9 情绪型三档体验价递增且不破地板",
+      !!tr && tr.premium > tr.comfort && tr.bespoke > tr.premium && tr.comfort >= tiersRes.floorYuan,
+      JSON.stringify(tr),
+    );
+  } catch (e) {
+    step("模块9 段执行异常", false, String(e?.stack ?? e).slice(0, 240));
+  }
+  errorsA.length = m9ErrMarkA;
+  errorsC.length = m9ErrMarkC;
+
   // ── 模块8 轻量回归：发布响应带 demandId + Live 令牌配额形状 ──
   const m8ErrMarkA2 = errorsA.length;
   try {
