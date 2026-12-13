@@ -237,10 +237,14 @@ export const POST = withAuth(async (req, user, ...args) => {
         ? {
             amountYuanOverride: quoteAmount,
             negotiationStatus: "PENDING_COUNTERPARTY_CONFIRM",
+            negotiationRound: 1,
+            sourceMode: "A2_QUOTE",
             modifiedBy: providerId,
+            modifyReason: typeof body.quoteMessage === "string" ? body.quoteMessage.slice(0, 500) : null,
+            // 模块3 P0：字段名统一 amountYuan（与 computeTermsDiff/保持原约还原口径一致）
             termsDiff: [
               {
-                field: "amount",
+                field: "amountYuan",
                 label: "服务方报价（金额）",
                 before: Number(demand?.price ?? 0) || 0,
                 after: quoteAmount,
@@ -248,7 +252,7 @@ export const POST = withAuth(async (req, user, ...args) => {
               },
             ],
           }
-        : {},
+        : { sourceMode: "A1_DIRECT" },
     )
     contractId = created.contractId
     agreementSource = created.agreementSource

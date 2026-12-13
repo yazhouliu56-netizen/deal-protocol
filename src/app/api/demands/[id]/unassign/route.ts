@@ -5,9 +5,10 @@ import { appendEvidence } from "@/modules/m11-evidence-log/evidence-chain";
 import { updateCredit } from "@/modules/m07-credit/credit-engine";
 
 /**
- * P6 师傅退单（对称：用户取消赔钱，师傅退单赔分）。
- * 仅 ASSIGNED（未出发）可退 → demand 回 OPEN＋matched 清空＋信用 violation 一次。
- * DEPARTED+ 不可退（必须履约或走纠纷）。
+ * 模块3 服务方待付款撤单闭环：合同未付款托管（PENDING_HELD）且未出发前可撤回接单。
+ * 原子序：先作废未付合同（CAS）→ 释放需求回 OPEN（CAS：ASSIGNED/BOOKED）→ 失败回滚合同状态；
+ * 记信用 violation 一次、通知需求方并入 IM 系统气泡，绝不留幽灵合同。
+ * DEPARTED+ 不可退（必须履约或走纠纷）；已托管（HELD）不可退。
  */
 export const POST = withAuth(async (req, user, ...args) => {
   const { id } = await (args[0] as { params: Promise<{ id: string }> }).params;
@@ -15,30 +16,70 @@ export const POST = withAuth(async (req, user, ...args) => {
 
   const { data: demand } = await svc
     .from("demands")
-    .select("id, status, matched_provider_id")
+    .select("id, status, matched_provider_id, demander_id, title")
     .eq("id", id)
     .single();
-  const d = demand as { id: string; status: string; matched_provider_id: string | null } | null;
+  const d = demand as {
+    id: string; status: string; matched_provider_id: string | null;
+    demander_id?: string | null; title?: string | null;
+  } | null;
   if (!d) return NextResponse.json({ error: "需求不存在" }, { status: 404 });
   if (d.matched_provider_id !== user.id) {
-    return NextResponse.json({ error: "仅接单师傅可退单" }, { status: 403 });
+    return NextResponse.json({ error: "仅接单师傅可撤回接单" }, { status: 403 });
   }
-  if (d.status !== "ASSIGNED") {
+  if (d.status !== "ASSIGNED" && d.status !== "BOOKED") {
     return NextResponse.json(
-      { error: "ORDER_UNASSIGN_NOT_ALLOWED", message: "已出发不可退单（请履约或走纠纷）" },
+      { error: "ORDER_UNASSIGN_NOT_ALLOWED", message: "已出发或已托管不可撤单（请履约或走纠纷）" },
       { status: 409 },
     );
   }
 
-  const { error } = await svc
+  // 1) 作废该单未付合同（若有）
+  const { data: contractRow } = await svc
+    .from("contracts")
+    .select("id, fund_status")
+    .eq("demand_id", id)
+    .eq("provider_id", user.id)
+    .eq("fund_status", "PENDING_HELD")
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  const contract = contractRow as { id: string } | null;
+  let contractVoided = false;
+  if (contract) {
+    const { data: voided } = await svc
+      .from("contracts")
+      .update({ fund_status: "CANCELLED", negotiation_status: "VOIDED", terms_diff: [] })
+      .eq("id", contract.id)
+      .eq("fund_status", "PENDING_HELD")
+      .select("id");
+    contractVoided = !!voided && (voided as unknown[]).length > 0;
+    if (!contractVoided) {
+      return NextResponse.json({ error: "合同状态已变更，撤单失败" , code: "CONTRACT_STATE_CHANGED" }, { status: 409 });
+    }
+  }
+
+  // 2) 释放需求回 OPEN（CAS）
+  const { data: released, error } = await svc
     .from("demands")
     .update({ status: "OPEN", matched_provider_id: null, estimated_arrival_min: null, assigned_at: null })
     .eq("id", id)
-    .eq("status", "ASSIGNED")
-    .eq("matched_provider_id", user.id);
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    .in("status", ["ASSIGNED", "BOOKED"])
+    .eq("matched_provider_id", user.id)
+    .select("id");
+  if (error || !released || (released as unknown[]).length === 0) {
+    // 回滚合同作废，避免幽灵状态
+    if (contractVoided && contract) {
+      await svc
+        .from("contracts")
+        .update({ fund_status: "PENDING_HELD", negotiation_status: "DRAFT" })
+        .eq("id", contract.id)
+        .then(() => {}, () => {});
+    }
+    return NextResponse.json({ error: "撤单失败，订单状态已变更", code: "DEMAND_STATE_CHANGED" }, { status: 409 });
+  }
 
-  // 信用代价：violation 一次（月度累计进 checkCancelPenalty 限单）。
+  // 3) 信用代价：violation 一次（月度累计进 checkCancelPenalty 限单）
   try {
     const ev = await appendEvidence({
       protocolId: "",
@@ -47,11 +88,32 @@ export const POST = withAuth(async (req, user, ...args) => {
       capturedBy: user.id,
     });
     if (ev) {
-      await updateCredit({ userId: user.id, eventType: "violation", evidenceId: ev.id, description: `接单后退单: 需求 ${id}` });
+      await updateCredit({ userId: user.id, eventType: "violation", evidenceId: ev.id, description: `接单后撤单: 需求 ${id}` });
     }
   } catch (e) {
     console.warn("[demands/unassign] credit penalty skipped:", e instanceof Error ? e.message : e);
   }
 
-  return NextResponse.json({ success: true });
+  // 4) 通知需求方 + IM 系统气泡
+  if (d.demander_id) {
+    await svc
+      .from("notifications")
+      .insert({
+        user_id: d.demander_id,
+        title: "服务方撤回接单",
+        content: `「${d.title ?? "订单"}」的服务方已撤回接单，需求已退回大厅重新匹配。`,
+        type: "order",
+      })
+      .then(() => {}, () => {});
+  }
+  if (contract) {
+    try {
+      const { writeSystemEvent } = await import("@/lib/chat/system-event");
+      await writeSystemEvent(contract.id, "服务方已撤回接单，本协议作废，需求已退回大厅重新匹配。", svc);
+    } catch {
+      /* 气泡失败不影响撤单结论 */
+    }
+  }
+
+  return NextResponse.json({ success: true, contractVoided });
 });

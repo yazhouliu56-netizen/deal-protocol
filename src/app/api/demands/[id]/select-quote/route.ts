@@ -95,7 +95,7 @@ export const POST = withAuth(async (req, user, ...args: unknown[]) => {
     const created = await createContractForDemand(
       demand as Parameters<typeof createContractForDemand>[0],
       quote.provider_id,
-      { amountYuanOverride: Number(quote.amount) },
+      { amountYuanOverride: Number(quote.amount), sourceMode: "B_SELECTED_QUOTE" },
     );
     contractId = created.contractId;
   } catch (e) {

@@ -4,6 +4,7 @@ import { getServiceClient } from "@/lib/supabase-client";
 import { expireContractIfOverdue, voidContractAndReleaseDemand } from "@/lib/contract/expire";
 import { stageAmounts, type StagePlanItem } from "@/base/stages/plan";
 import { writeSystemEvent } from "@/lib/chat/system-event";
+import { buildContractMarkdownFromTerms, type SmartTerms } from "@/lib/contract-builder";
 
 /**
  * POST /api/contracts/[id]/confirm（3B Task3 · 确认锁定 / 拒绝作废）
@@ -101,6 +102,7 @@ export const POST = withAuth(async (req: Request, user, ...args: unknown[]) => {
         .update({
           terms: JSON.stringify(termsObj),
           amount: restoredAmount,
+          contract_doc_markdown: buildContractMarkdownFromTerms(termsObj as unknown as SmartTerms, null),
           terms_diff: [],
           negotiation_status: "LOCKED",
           ...(isCustomer ? { agreed_by_customer_at: nowIso } : { agreed_by_provider_at: nowIso }),
@@ -157,6 +159,7 @@ export const POST = withAuth(async (req: Request, user, ...args: unknown[]) => {
       .from("contracts")
       .update({
         terms: JSON.stringify(termsObj),
+        contract_doc_markdown: buildContractMarkdownFromTerms(termsObj as unknown as SmartTerms, null),
         negotiation_status: "LOCKED",
         ...(isCustomer ? { agreed_by_customer_at: nowIso } : { agreed_by_provider_at: nowIso }),
       })
@@ -188,7 +191,11 @@ export const POST = withAuth(async (req: Request, user, ...args: unknown[]) => {
         termsObj = c.terms ? (JSON.parse(c.terms) as Record<string, unknown>) : {};
       } catch { /* 同上 */ }
       termsObj.arbitrationAgreement = true;
-      termsUpdate = { terms: JSON.stringify(termsObj), negotiation_status: "LOCKED" };
+      termsUpdate = {
+        terms: JSON.stringify(termsObj),
+        contract_doc_markdown: buildContractMarkdownFromTerms(termsObj as unknown as SmartTerms, null),
+        negotiation_status: "LOCKED",
+      };
     }
     const { data: updated, error: updErr } = await svc
       .from("contracts")

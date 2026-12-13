@@ -60,6 +60,8 @@ export interface SmartTerms {
   generatedBy: "llm" | "structured-fallback";
   ammoId: string | null;
   protocolDefId: string;
+  /** 模块3 合同来源模式：A1_DIRECT 快接 / A2_QUOTE 报价接单 / B_SELECTED_QUOTE 多人选标。 */
+  sourceMode?: string;
 }
 
 export interface SmartAgreementResult {
@@ -173,6 +175,37 @@ function renderRefundLines(rules: unknown[], amountYuan?: number): string {
   return renderRefundMarkdown(rules, amountYuan);
 }
 
+/**
+ * 模块3 正文实时重生成：协商/确认后以最新 terms 确定性重建 Markdown 全文，
+ * 杜绝"卡片新价、全文旧价"。走模板路径（数字逐字来自 terms，不再调 LLM）。
+ */
+export function buildContractMarkdownFromTerms(terms: SmartTerms, description?: string | null): string {
+  // 缺字段旧数据/测试替身归一化：重生成永不因条款残缺抛错
+  const safe: SmartTerms = {
+    ...terms,
+    title: terms.title || "服务订单",
+    amountYuan: typeof terms.amountYuan === "number" ? terms.amountYuan : 0,
+    stages: Array.isArray(terms.stages) ? terms.stages : [],
+    refundRules: Array.isArray(terms.refundRules) ? terms.refundRules : [],
+    evidence: Array.isArray(terms.evidence) ? terms.evidence : [],
+    commission: terms.commission ?? { platform: 0.15, satisfactionHold: 0 },
+    customNotes: terms.customNotes ?? null,
+  };
+  return buildFallbackMarkdown(
+    {
+      demandTitle: safe.title,
+      description: description ?? null,
+      category: safe.category,
+      bizParams: safe.bizParams,
+      startsAt: safe.startsAt,
+      amountYuan: safe.amountYuan,
+      stages: safe.stages,
+      ammoId: safe.ammoId,
+    },
+    safe,
+  );
+}
+
 function buildFallbackMarkdown(input: SmartAgreementInput, terms: SmartTerms): string {
   const stageLines = terms.stages
     .map((s, i) => `${i + 1}. ${s.title}（¥${s.amountYuan}，验收标准：${s.acceptance}）`)
@@ -186,7 +219,7 @@ function buildFallbackMarkdown(input: SmartAgreementInput, terms: SmartTerms): s
 
 ## 交付与验收
 ${stageLines}
-
+${terms.customNotes ? `\n## 特别约定\n${terms.customNotes}\n` : ""}
 ## 款项托管与结算
 全款先行托管至平台，验收通过后按阶段放款至服务方；平台抽佣 ${Math.round(terms.commission.platform * 100)}%。
 

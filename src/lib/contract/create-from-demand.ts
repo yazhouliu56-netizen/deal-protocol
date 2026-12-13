@@ -1,4 +1,5 @@
 import { getServiceClient } from "@/lib/supabase-client";
+import { computePaymentDeadlineIso } from "@/lib/contract/payment-deadline";
 
 /**
  * 模块2 合同创建助手：接单瞬间双保险生成《智能协议》并建正式合同+分期行。
@@ -19,6 +20,12 @@ export interface CreateContractOptions {
   negotiationStatus?: string;
   modifiedBy?: string | null;
   termsDiff?: unknown[] | null;
+  /** 模块3 合同来源模式：A1_DIRECT / A2_QUOTE / B_SELECTED_QUOTE（写入 terms.sourceMode 供页头版本标签）。 */
+  sourceMode?: string;
+  /** 模块3 协商轮次（A2 报价待确认即占第 1 轮）。 */
+  negotiationRound?: number;
+  /** 模块3 修改/报价理由（落 modify_reason 供买家决策展示）。 */
+  modifyReason?: string | null;
 }
 
 export async function createContractForDemand(
@@ -75,6 +82,9 @@ export async function createContractForDemand(
     providerName: (provProf as { name?: string } | null)?.name ?? null,
   });
 
+  if (opts.sourceMode) agreement.terms.sourceMode = opts.sourceMode;
+  const startsAtMs = typeof catFields.startsAt === "string" ? Date.parse(catFields.startsAt) : null;
+
   const { data: contractRow, error: contractErr } = await svc
     .from("contracts")
     .insert({
@@ -85,13 +95,19 @@ export async function createContractForDemand(
       ammo_id: agreement.terms.ammoId,
       fund_status: "PENDING_HELD",
       negotiation_status: opts.negotiationStatus ?? "DRAFT",
-      negotiation_round: 0,
+      negotiation_round: opts.negotiationRound ?? 0,
       ...(opts.modifiedBy ? { modified_by: opts.modifiedBy } : {}),
+      ...(opts.modifyReason ? { modify_reason: opts.modifyReason } : {}),
       ...(opts.termsDiff ? { terms_diff: opts.termsDiff } : {}),
       amount: agreement.terms.amountYuan,
       terms: JSON.stringify(agreement.terms),
       contract_doc_markdown: agreement.markdown,
-      payment_deadline: new Date(Date.now() + deadlineHours * 3_600_000).toISOString(),
+      // 模块3 自适应付款截止：结合约定开始时间收紧急单窗口（见 payment-deadline）
+      payment_deadline: computePaymentDeadlineIso({
+        nowMs: Date.now(),
+        startsAtMs: startsAtMs != null && Number.isFinite(startsAtMs) ? startsAtMs : null,
+        configHours: deadlineHours,
+      }),
     })
     .select("id")
     .single();

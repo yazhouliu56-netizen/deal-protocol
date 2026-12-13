@@ -345,9 +345,11 @@ describe("POST assign · 模块2 双模报价", () => {
     expect(crow.negotiation_status).toBe("PENDING_COUNTERPARTY_CONFIRM");
     expect(crow.modified_by).toBe("provider-1");
     const diff = crow.terms_diff as Array<{ field: string; before: unknown; after: unknown }>;
-    expect(diff[0].field).toBe("amount");
+    // 模块3 P0：字段名统一 amountYuan（与协商 diff/保持原约还原同口径），且报价即占第 1 轮
+    expect(diff[0].field).toBe("amountYuan");
     expect(diff[0].before).toBe(200);
     expect(diff[0].after).toBe(150);
+    expect(crow.negotiation_round).toBe(1);
   });
 
   it("非法报价金额 → 400 QUOTE_INVALID", async () => {

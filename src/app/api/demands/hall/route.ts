@@ -6,6 +6,7 @@ import { maskPublicArea, scrubSensitiveText } from "@/lib/demand/public-area";
 import { distanceKm, geoFromName } from "@/base/geo/geo";
 import { isPrivacySensitiveText } from "@/base/safe/content-compliance";
 import { BOOKED_ACTIVE_STATUSES } from "@/lib/demand/booking";
+import { getProtocol } from "@/base/order/protocol-definitions";
 
 /**
  * 模块2 服务方大厅数据面：GET /api/demands/hall
@@ -37,6 +38,7 @@ export interface HallDemandOut {
   publicLng: number;
   riskHigh: boolean;
   matchLabel: string | null;
+  commissionRate: number;
   demander: {
     id: string;
     displayName: string;
@@ -141,6 +143,8 @@ export const GET = withAuth(async (_req, user) => {
     lat: number | null;
     lng: number | null;
     category: string;
+    /** 模块3 接单前试算：平台抽佣比例（协议定义口径，缺省 15% 与建约兜底一致）。 */
+    commissionRate: number;
   };
   const protoById = new Map<string, ProtoInfo>();
   if (pids.length > 0) {
@@ -156,6 +160,8 @@ export const GET = withAuth(async (_req, user) => {
         if (privacySensitive) focus.thumbs = [];
       }
       const rawMode = bp.quoteMode === "B" || bp.quoteMode === "A2" ? bp.quoteMode : "A1";
+      const def = getProtocol(typeof cf.ammoId === "string" ? cf.ammoId : "") ?? getProtocol(category);
+      const commissionRate = def?.funding?.fees?.platform_commission ?? 0.15;
       protoById.set(String(p.id), {
         focus,
         publicArea: bp.onlineOnly === true
@@ -167,6 +173,7 @@ export const GET = withAuth(async (_req, user) => {
         lat: typeof cf.latitude === "number" ? cf.latitude : null,
         lng: typeof cf.longitude === "number" ? cf.longitude : null,
         category,
+        commissionRate,
       });
     }
   }
@@ -243,6 +250,7 @@ export const GET = withAuth(async (_req, user) => {
       publicLng: pubPoint.lng,
       riskHigh: !!proto?.riskHigh,
       matchLabel,
+      commissionRate: proto?.commissionRate ?? 0.15,
       demander: d.demander_id ? (demanderById.get(String(d.demander_id)) ?? null) : null,
     };
   });

@@ -58,17 +58,23 @@ export async function voidContractAndReleaseDemand(
       .in("status", ["ASSIGNED", "BOOKED"]);
   }
   await notifyParties(svc, contract, reasonTitle, reasonContent);
+  // 模块3：作废同步进 IM 时间轴（失败不阻断作废结论）
+  try {
+    const { writeSystemEvent } = await import("@/lib/chat/system-event");
+    await writeSystemEvent(contract.id, reasonContent.slice(0, 120), svc);
+  } catch {
+    /* 系统事件失败不阻塞作废 */
+  }
   return true;
 }
 
-/** 惰性过期：逾期未付（仍 PENDING_HELD 且未 LOCKED）→ 作废+释放+通知。 */
+/** 惰性过期：逾期未付（仍 PENDING_HELD，含已 LOCKED 未托管）→ 作废+释放+通知。模块3 堵 LOCKED 永不过期悬挂。 */
 export async function expireContractIfOverdue(
   svc: SupabaseClient,
   contract: ExpirableContract,
   nowMs: number = Date.now(),
 ): Promise<boolean> {
   if (contract.fund_status !== "PENDING_HELD") return false;
-  if (contract.negotiation_status === "LOCKED") return false;
   if (!isPaymentOverdue(contract.payment_deadline, nowMs)) return false;
   return voidContractAndReleaseDemand(
     svc,

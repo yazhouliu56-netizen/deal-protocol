@@ -141,11 +141,15 @@ export const POST = withAuth(async (req: Request, user, ...args: unknown[]) => {
   };
 
   const nowIso = new Date().toISOString();
+  // 模块3 P0：全文与最新 terms 同步重生成（消灭"卡片新价、全文旧价"）
+  const { buildContractMarkdownFromTerms } = await import("@/lib/contract-builder");
+  const regeneratedMarkdown = buildContractMarkdownFromTerms(newTerms as unknown as import("@/lib/contract-builder").SmartTerms, null);
   const { data: updated, error: updErr } = await svc
     .from("contracts")
     .update({
       terms: JSON.stringify(newTerms),
       amount: newAmountYuan,
+      contract_doc_markdown: regeneratedMarkdown,
       terms_diff: diff,
       modify_reason: typeof body.reason === "string" ? body.reason.slice(0, 500) : null,
       modified_by: user.id,
