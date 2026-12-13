@@ -90,6 +90,9 @@ async function publishViaApi(page, payload) {
 }
 async function grabViaUi(page) {
   await page.getByRole("button", { name: /立即接单/ }).first().click();
+  // 模块3：接单前确认摘要弹窗，点确认才真正建约
+  await page.getByRole("button", { name: /确认接单并生成协议/ }).first().waitFor({ state: "visible", timeout: 15000 }).catch(() => {});
+  await page.getByRole("button", { name: /确认接单并生成协议/ }).first().click().catch(() => {});
   await page.waitForTimeout(6000);
 }
 
@@ -170,6 +173,11 @@ try {
     }, title).catch(() => false);
   }
   const grabbed1 = await grabByTitle(B.page, "8B验收单-多期履约");
+  if (grabbed1) {
+    await B.page.getByRole("button", { name: /确认接单并生成协议/ }).first().waitFor({ state: "visible", timeout: 15000 }).catch(() => {});
+    await B.page.getByRole("button", { name: /确认接单并生成协议/ }).first().click().catch(() => {});
+    await B.page.waitForTimeout(3000);
+  }
   if (!grabbed1) await grabViaUi(B.page);
   const onContract = await waitText(B.page, "接单确认与服务约定", 45000);
   step("接单落地确认页（源自要约）", onContract);
@@ -310,6 +318,11 @@ try {
   await B.page.waitForTimeout(3000);
   const grabbed2 = await grabByTitle(B.page, "8B验收单-整单").catch(() => false);
   console.log("GRAB_SINGLE_CLICKED=" + grabbed2);
+  if (grabbed2) {
+    await B.page.getByRole("button", { name: /确认接单并生成协议/ }).first().waitFor({ state: "visible", timeout: 15000 }).catch(() => {});
+    await B.page.getByRole("button", { name: /确认接单并生成协议/ }).first().click().catch(() => {});
+    await B.page.waitForTimeout(3000);
+  }
   await waitText(B.page, "接单确认与服务约定", 25000).catch(() => false);
   await B.page.waitForTimeout(2000);
   const contract2Url = B.page.url();
@@ -721,7 +734,7 @@ try {
     await B.page.getByTestId("quote-submit").click().catch(() => {});
     await B.page.waitForFunction(() => location.pathname.includes("/workspace/contracts/"), null, { timeout: 45000 }).catch(() => {});
     step("模块2 A2 带报价接单直入待确认合同页", B.page.url().includes("/workspace/contracts/"), B.page.url());
-    await B.page.waitForTimeout(2500);
+    await B.page.waitForFunction(() => (document.querySelector('[data-testid="contract-exact-address"]')?.textContent ?? "").includes("802"), null, { timeout: 30000 }).catch(() => {});
     const exactVisible = await B.page.getByTestId("contract-exact-address").textContent().catch(() => "");
     step("模块2 建约后合同页解锁精确履约地址（仅双方可见）", String(exactVisible).includes("幸福家园3号楼2单元802室"), String(exactVisible).slice(0, 80));
 
@@ -813,6 +826,128 @@ try {
   // 本段地图瓦片/估价预期噪音不计入页面错误断言（段内断言已逐项硬核）
   errorsA.length = m2ErrMarkA;
   errorsB.length = m2ErrMarkB;
+
+  // ── 模块3 接单确认摘要 / 修改约定增删分期 / 全文一致 / A2 决策 / 锁后过期 / 撤回接单 ──
+  const m3ErrMarkA = errorsA.length;
+  const m3ErrMarkB = errorsB.length;
+  try {
+    const m3a = await publishViaApi(A.page, {
+      title: "8B验收单-模块3摘要单",
+      budget: 200,
+      category: "日常保洁",
+      ammoId: "housekeeping-v1",
+      bizParams: { area: "望京" },
+      stages: [
+        { title: "上门服务", weightPct: 40, acceptance: "到场完成约定服务" },
+        { title: "完工交付", weightPct: 60, acceptance: "验收通过" },
+      ],
+    });
+    const m3aId = await demandIdByTitle("8B验收单-模块3摘要单");
+    step("模块3 摘要单发布落库", m3a.status === 201 && !!m3aId, `status=${m3a.status}`);
+
+    await B.page.goto(BASE + "/?view=provider", { waitUntil: "networkidle", timeout: 90000 });
+    await B.page.locator(`#hall-card-${m3aId}`).waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    await B.page.locator(`#hall-card-${m3aId}`).getByTestId("hall-grab-btn").click().catch(() => {});
+    await B.page.getByTestId("grab-summary").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    const summaryText = await B.page.getByTestId("grab-summary").textContent().catch(() => "");
+    step("模块3 接单前确认摘要含抽佣与预计净得试算", summaryText.includes("平台抽佣") && summaryText.includes("预计净得"), summaryText.replace(/\s+/g, " ").slice(0, 160));
+    await B.page.getByRole("button", { name: /确认接单并生成协议/ }).click().catch(() => {});
+    await B.page.waitForFunction(() => location.pathname.includes("/workspace/contracts/"), null, { timeout: 45000 }).catch(() => {});
+    const m3ContractId = B.page.url().split("/workspace/contracts/")[1]?.split(/[?#/]/)[0] ?? "";
+    step("模块3 确认摘要后真实建约落地合同页", !!m3ContractId, B.page.url());
+    await B.page.waitForTimeout(2500);
+    const versionText = await B.page.getByTestId("contract-version-label").textContent().catch(() => "");
+    const stampsText = await B.page.getByTestId("contract-stamps").textContent().catch(() => "");
+    step("模块3 合同页版本标签与双方确认戳展示", versionText.includes("v1 初稿") && stampsText.includes("电子协议存证编号") && stampsText.includes("服务方确认"), `v=${versionText} stamps=${stampsText.slice(0, 80)}`);
+
+    // 修改约定：改价 200→180、分期改权重并新增一期 → 逐期红绿 + 全文同步
+    await B.page.getByRole("button", { name: /发起修改约定/ }).click().catch(() => {});
+    await B.page.waitForTimeout(800);
+    await B.page.locator('input[type="number"]').first().fill("180").catch(() => {});
+    const weightInputs = B.page.getByPlaceholder("权重%");
+    await weightInputs.nth(0).fill("60").catch(() => {});
+    await weightInputs.nth(1).fill("30").catch(() => {});
+    await B.page.getByTestId("neg-stage-add").click().catch(() => {});
+    await B.page.waitForTimeout(500);
+    await B.page.getByPlaceholder("权重%").nth(2).fill("10").catch(() => {});
+    await B.page.getByRole("button", { name: /提交修改/ }).click().catch(() => {});
+    await B.page.waitForTimeout(3000);
+    const diffVisible = await B.page.getByTestId("diff-stages").isVisible().catch(() => false);
+    const diffText = await B.page.getByTestId("diff-stages").textContent().catch(() => "");
+    step("模块3 分期逐期红绿对比清晰（改权重+新增期）", diffVisible && diffText.includes("第1期") && diffText.includes("新增"), diffText.replace(/\s+/g, " ").slice(0, 180));
+    await B.page.reload({ waitUntil: "networkidle" }).catch(() => {});
+    await B.page.waitForTimeout(2000);
+    await B.page.getByRole("button", { name: /查看完整法律约束全文/ }).click().catch(() => {});
+    await B.page.waitForTimeout(1200);
+    const fullText1 = await text(B.page);
+    step("模块3 修改后折叠全文与卡片金额 100% 一致（¥180/¥108）", fullText1.includes("订单金额：¥180") && fullText1.includes("¥108") && !fullText1.includes("订单金额：¥200"), fullText1.slice(fullText1.indexOf("订单金额"), fullText1.indexOf("订单金额") + 60));
+
+    // 保持原约：全文同步还原 ¥200
+    await A.page.goto(BASE + "/workspace/contracts/" + m3ContractId, { waitUntil: "networkidle", timeout: 90000 });
+    await A.page.waitForTimeout(2500);
+    await A.page.getByRole("button", { name: /保持原约/ }).click().catch(() => {});
+    await A.page.waitForTimeout(3000);
+    await A.page.getByRole("button", { name: /查看完整法律约束全文/ }).click().catch(() => {});
+    await A.page.waitForTimeout(1200);
+    const fullText2 = await text(A.page);
+    step("模块3 保持原约后全文同步还原 ¥200", fullText2.includes("订单金额：¥200"), fullText2.slice(fullText2.indexOf("订单金额"), fullText2.indexOf("订单金额") + 60));
+
+    // A2 报价决策按钮（复用模块2 的 A2 待确认合同）
+    const m2aIdAgain = await demandIdByTitle("8B验收单-模块2隐私单");
+    const { data: a2Contract } = await svc.from("contracts").select("id").eq("demand_id", m2aIdAgain).maybeSingle();
+    if (a2Contract?.id) {
+      await A.page.goto(BASE + "/workspace/contracts/" + a2Contract.id, { waitUntil: "networkidle", timeout: 90000 });
+      await A.page.waitForTimeout(2500);
+      const a2Line = await A.page.getByTestId("a2-quote-decision").textContent().catch(() => "");
+      const a2Btn = await A.page.getByTestId("a2-confirm-quote").textContent().catch(() => "");
+      step("模块3 A2 买家见清晰报价决策（金额对比+同意付款钮）", a2Line.includes("原预算") && a2Btn.includes("同意报价并去付款"), `line=${a2Line.slice(0, 80)} btn=${a2Btn}`);
+      await A.page.getByTestId("a2-confirm-quote").click().catch(() => {});
+      await A.page.waitForTimeout(2500);
+      const lockedLabel = await A.page.getByTestId("contract-version-label").textContent().catch(() => "");
+      step("模块3 A2 同意报价后进入已签署锁定版", lockedLabel.includes("已签署锁定"), lockedLabel);
+
+      // LOCKED 未付超期自动作废（惰性过期在协商入口触发）
+      await svc.from("contracts").update({ payment_deadline: new Date(Date.now() - 60000).toISOString() }).eq("id", a2Contract.id);
+      const expireStatus = await B.page.evaluate(async (cid) => {
+        await fetch(`/api/contracts/${cid}/negotiate`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ amount: 151 }) });
+        return fetch(`/api/contracts/${cid}/negotiate`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ amount: 152 }) }).then((r) => r.status).catch(() => 0);
+      }, a2Contract.id).catch(() => 0);
+      const { data: expiredContract } = await svc.from("contracts").select("fund_status").eq("id", a2Contract.id).maybeSingle();
+      const { data: releasedDemand } = await svc.from("demands").select("status").eq("id", m2aIdAgain).maybeSingle();
+      step("模块3 LOCKED 未付超期自动作废并释放回大厅", expiredContract?.fund_status === "CANCELLED" && releasedDemand?.status === "OPEN", `negotiateStatus=${expireStatus} fund=${expiredContract?.fund_status} demand=${releasedDemand?.status}`);
+    } else {
+      step("模块3 A2 合同定位", false, "未找到模块2 A2 合同");
+    }
+
+    // 服务方待付款撤回接单 → 合同作废、需求回大厅
+    const m3b = await publishViaApi(A.page, {
+      title: "8B验收单-模块3撤单单",
+      budget: 220,
+      category: "日常保洁",
+      ammoId: "housekeeping-v1",
+      bizParams: { area: "望京" },
+      stages: [{ title: "整单一次交付", weightPct: 100, acceptance: "整体完工确认" }],
+    });
+    const m3bId = await demandIdByTitle("8B验收单-模块3撤单单");
+    step("模块3 撤单目标单发布落库", m3b.status === 201 && !!m3bId, `status=${m3b.status}`);
+    await B.page.goto(BASE + "/?view=provider", { waitUntil: "networkidle", timeout: 90000 });
+    await B.page.locator(`#hall-card-${m3bId}`).waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    await B.page.locator(`#hall-card-${m3bId}`).getByTestId("hall-grab-btn").click().catch(() => {});
+    await B.page.getByRole("button", { name: /确认接单并生成协议/ }).click().catch(() => {});
+    await B.page.waitForFunction(() => location.pathname.includes("/workspace/contracts/"), null, { timeout: 45000 }).catch(() => {});
+    await B.page.waitForTimeout(2000);
+    await B.page.getByTestId("provider-withdraw-btn").click().catch(() => {});
+    await B.page.getByRole("button", { name: /确认撤回接单/ }).waitFor({ state: "visible", timeout: 20000 }).catch(() => {});
+    await B.page.getByRole("button", { name: /确认撤回接单/ }).click().catch(() => {});
+    await B.page.waitForTimeout(2500);
+    const { data: withdrawnDemand } = await svc.from("demands").select("status, matched_provider_id").eq("id", m3bId).maybeSingle();
+    const { data: withdrawnContract } = await svc.from("contracts").select("fund_status").eq("demand_id", m3bId).maybeSingle();
+    step("模块3 服务方撤回接单后合同作废且需求回大厅", withdrawnDemand?.status === "OPEN" && !withdrawnDemand?.matched_provider_id && withdrawnContract?.fund_status === "CANCELLED", `demand=${withdrawnDemand?.status} fund=${withdrawnContract?.fund_status}`);
+  } catch (e) {
+    step("模块3 段执行异常", false, String(e?.stack ?? e).slice(0, 240));
+  }
+  errorsA.length = m3ErrMarkA;
+  errorsB.length = m3ErrMarkB;
 
   // 375px 合同页
   await B.page.setViewportSize({ width: 375, height: 812 });
