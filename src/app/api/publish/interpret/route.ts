@@ -21,6 +21,7 @@ import {
 } from "@/base/order/publish-draft";
 import { getServiceClient } from "@/lib/supabase-client";
 import { findTemplateConfigByText } from "@/lib/ammo/template-config";
+import { loadComplianceContext } from "@/lib/compliance/context";
 import { checkRateLimit, rateLimitResponse } from "@/lib/rate-limit";
 import { checkTextsCompliance, COMPLIANCE_MESSAGE } from "@/base/safe/content-compliance";
 import { consumeGuestInterpretQuota, GUEST_INTERPRET_MAX_TEXT } from "@/lib/guest-interpret-quota";
@@ -194,6 +195,7 @@ export async function POST(req: Request) {
       ? (body.guidedFields as Array<{ value?: unknown }>).map((g) => (typeof g?.value === "string" ? g.value : ""))
       : [];
     const comp = checkTextsCompliance([text, ...guidedVals], {
+      ...(await loadComplianceContext()),
       category: typeof prev.category === "string" ? prev.category : null,
     });
     if (comp.tier !== "ok") {

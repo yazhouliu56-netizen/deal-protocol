@@ -10,6 +10,7 @@ import { getServiceClient } from "@/lib/supabase-client";
 import { findTemplateConfigByText, pricingConfigToBase } from "@/lib/ammo/template-config";
 import { fetchMarketCalibration } from "@/lib/pricing/market-calibration";
 import { completeText } from "@/adapters/ai/gateway/engine";
+import { loadComplianceContext } from "@/lib/compliance/context";
 
 export const runtime = "nodejs";
 
@@ -49,7 +50,7 @@ export const POST = withAuth(async (req: Request, user) => {
   const category = typeof body.category === "string" ? body.category.slice(0, 80) : "";
   const note = typeof body.note === "string" ? body.note.slice(0, 800) : "";
 
-  const comp = checkTextsCompliance([category, note, ...Object.values(guidedValues), ...extras], { category });
+  const comp = checkTextsCompliance([category, note, ...Object.values(guidedValues), ...extras], { ...(await loadComplianceContext()), category });
   if (comp.tier !== "ok") {
     const { logComplianceHit } = await import("@/lib/compliance/audit-log");
     await logComplianceHit({

@@ -5,6 +5,7 @@ import { getRouteClient } from "@/lib/supabase-route-client"
 import { getServiceClient } from "@/lib/supabase-client"
 import { checkRateLimit, rateLimitResponse, RULE_DEFAULT } from "@/lib/rate-limit"
 import { checkTextsCompliance, collectStrings, COMPLIANCE_MESSAGE } from "@/base/safe/content-compliance"
+import { loadComplianceContext } from "@/lib/compliance/context"
 import type { SupabaseClient } from "@supabase/supabase-js"
 
 // P0-01: 统一代码路径 — demands 路由转写至 protocols/contracts 核心数据源
@@ -388,6 +389,7 @@ export const POST = withAuth(async (req, user) => {  const userResult = checkRat
     // 12 批三级合规（落库前全量扫描）：🔴违法红线 400 拒绝落库；🟠场景偏好放行（卡上已温和提醒，审计留痕）。
     {
       const comp = checkTextsCompliance(collectStrings(body), {
+        ...(await loadComplianceContext()),
         category: typeof body.category === "string" ? body.category : null,
       })
       if (comp.tier !== "ok") {

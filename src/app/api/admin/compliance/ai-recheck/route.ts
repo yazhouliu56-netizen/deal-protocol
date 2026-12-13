@@ -1,0 +1,72 @@
+import { NextResponse } from "next/server";
+import { withAuth } from "@/lib/api-auth";
+import { getServiceClient } from "@/lib/supabase-client";
+import { isAdminProfile } from "@/lib/role";
+import { completeText } from "@/adapters/ai/gateway/engine";
+
+/**
+ * 模块10 AI 合规二审助手（管理员台）：对某条审计命中做上下文复核，
+ * 给出"建议加入场景白名单"或"维持提示"的确定性 JSON 建议（仅供管理员一键采纳，不自动生效）。
+ */
+export const POST = withAuth(async (req: Request, user) => {
+  const svc = getServiceClient();
+  const { data: profile } = await svc.from("profiles").select("role, roles").eq("id", user.id).maybeSingle();
+  if (!isAdminProfile(profile as { role?: string; roles?: unknown } | null)) {
+    return NextResponse.json({ error: "仅管理员可访问" }, { status: 403 });
+  }
+  const body = (await req.json().catch(() => ({}))) as { id?: unknown; excerpt?: unknown; reasons?: unknown; categoryKey?: unknown };
+  const id = typeof body.id === "string" ? body.id : "";
+  let excerpt = typeof body.excerpt === "string" ? body.excerpt : "";
+  let reasons: string[] = Array.isArray(body.reasons) ? (body.reasons as string[]) : [];
+  let categoryKey = typeof body.categoryKey === "string" ? body.categoryKey : "";
+  if (id) {
+    const { data: row } = await svc
+      .from("compliance_audit_logs")
+      .select("masked_excerpt, reasons, category_key")
+      .eq("id", id)
+      .maybeSingle();
+    const r = row as { masked_excerpt?: string; reasons?: string[]; category_key?: string } | null;
+    if (r) {
+      excerpt = excerpt || r.masked_excerpt || "";
+      if (reasons.length === 0 && Array.isArray(r.reasons)) reasons = r.reasons;
+      categoryKey = categoryKey || r.category_key || "";
+    }
+  }
+  if (!excerpt.trim()) {
+    return NextResponse.json({ error: "缺少待复核文本" }, { status: 400 });
+  }
+  try {
+    const raw = await Promise.race([
+      completeText({
+        task: "decompose",
+        messages: [
+          {
+            role: "system",
+            content:
+              "你是内容合规复核员。平台三级合规可能误伤正常行业用语（如按摩/陪诊/摄影等合法商业表达）。只回 JSON：{\"verdict\":\"whitelist\"|\"keep\",\"reason\":\"一句话理由\",\"pattern\":\"建议加白的词条（没有则空）\"}。明确违法内容（性交易/涉毒/诈骗/未成年/无证行医/偷拍）必须 keep。",
+          },
+          {
+            role: "user",
+            content: `命中理由：${reasons.join("、") || "（无）"}\n场景类目：${categoryKey}\n文本摘录：${excerpt.slice(0, 300)}`,
+          },
+        ],
+        temperature: 0.1,
+        maxTokens: 200,
+        timeoutMs: 6000,
+      }) as Promise<{ content?: string } | string>,
+      new Promise((_, reject) => setTimeout(() => reject(new Error("AI_RECHECK_TIMEOUT")), 7000)),
+    ]) as { content?: string } | string;
+    const text = typeof raw === "string" ? raw : (raw?.content ?? "");
+    const m = text.match(/\{[\s\S]*\}/);
+    if (!m) throw new Error("unparseable");
+    const parsed = JSON.parse(m[0]) as { verdict?: unknown; reason?: unknown; pattern?: unknown };
+    const verdict = parsed.verdict === "whitelist" ? "whitelist" : "keep";
+    return NextResponse.json({
+      verdict,
+      reason: typeof parsed.reason === "string" ? parsed.reason.slice(0, 160) : "",
+      pattern: typeof parsed.pattern === "string" ? parsed.pattern.slice(0, 60) : "",
+    });
+  } catch {
+    return NextResponse.json({ available: false, verdict: "keep", reason: "AI 二审暂不可用，可人工判断后加白", pattern: "" });
+  }
+});

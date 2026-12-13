@@ -4,6 +4,7 @@ import { getServiceClient } from "@/lib/supabase-client";
 import { expireContractIfOverdue } from "@/lib/contract/expire";
 import { computeTermsDiff } from "@/base/order/negotiation-diff";
 import { checkTextsCompliance, collectStrings, COMPLIANCE_MESSAGE } from "@/base/safe/content-compliance";
+import { loadComplianceContext } from "@/lib/compliance/context";
 import { stageAmounts, validateStagePlan, type StagePlanItem } from "@/base/stages/plan";
 
 /**
@@ -49,7 +50,7 @@ export const POST = withAuth(async (req: Request, user, ...args: unknown[]) => {
 
   // 12 批三级合规：协商文本（备注/理由/阶段验收）🔴违法红线 400 不写入合同；🟠偏好放行（前端已提醒）。
   {
-    const comp = checkTextsCompliance(collectStrings(body));
+    const comp = checkTextsCompliance(collectStrings(body), await loadComplianceContext());
     if (comp.tier !== "ok") {
       const { logComplianceHit } = await import("@/lib/compliance/audit-log");
       await logComplianceHit({

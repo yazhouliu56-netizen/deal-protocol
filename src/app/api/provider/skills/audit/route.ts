@@ -10,6 +10,7 @@ import {
   type SkillsRiskTier,
 } from "@/base/safe/skills-audit";
 import { checkContentCompliance, COMPLIANCE_MESSAGE } from "@/base/safe/content-compliance";
+import { loadComplianceContext } from "@/lib/compliance/context";
 import { logComplianceHit } from "@/lib/compliance/audit-log";
 
 /**
@@ -61,7 +62,7 @@ export const POST = withAuth(async (req: Request, user) => {
 
   // 12 批三级合规（技能自述全链覆盖）：🔴违法红线拦截不走预审落库；🟠偏好放行 + 审计留痕。
   {
-    const comp = checkContentCompliance(text);
+    const comp = checkContentCompliance(text, await loadComplianceContext());
     if (comp.tier !== "ok") {
       await logComplianceHit({ userId: user.id, source: "skills.audit", tier: comp.tier, reasons: comp.reasons, text });
     }

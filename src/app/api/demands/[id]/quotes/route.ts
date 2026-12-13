@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/api-auth";
 import { getServiceClient } from "@/lib/supabase-client";
 import { checkContentCompliance, COMPLIANCE_MESSAGE } from "@/base/safe/content-compliance";
+import { loadComplianceContext } from "@/lib/compliance/context";
 
 /**
  * 模块2 模式 B 多人报价：提交/更新本人报价 + 需求方读取名下全部报价。
@@ -99,7 +100,12 @@ export const POST = withAuth(async (req, user, ...args: unknown[]) => {
     return NextResponse.json({ reason: "报价金额不合法", code: "QUOTE_INVALID" }, { status: 400 });
   }
   const message = typeof body.message === "string" ? body.message.trim().slice(0, 500) : "";
-  const comp = checkContentCompliance(message, { category: "服务报价" });
+  const comp = checkContentCompliance(message, { ...(await loadComplianceContext()), category: "服务报价" });
+  // 模块10 补齐审计：报价说明命中合规（含 soft）落 compliance_audit_logs
+  if (comp.tier !== "ok") {
+    const { logComplianceHit } = await import("@/lib/compliance/audit-log");
+    await logComplianceHit({ userId: user.id, source: "demands.quotes", tier: comp.tier, reasons: comp.reasons, text: message, categoryKey: "服务报价" });
+  }
   if (comp.tier === "hard") {
     return NextResponse.json({ error: COMPLIANCE_MESSAGE, code: "COMPLIANCE_BLOCKED" }, { status: 400 });
   }

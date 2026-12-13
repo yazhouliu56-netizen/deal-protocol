@@ -55,3 +55,29 @@ test("隐私品类判定", () => {
   assert.equal(isPrivacySensitiveText("入户照护陪护"), true);
   assert.equal(isPrivacySensitiveText("家政保洁"), false);
 });
+
+test("模块10 数据库策略注入：白名单优先、attire allow 放行、age block 升硬拦、总开关降级", () => {
+  const wl = checkContentCompliance("这是合法的毒品预防讲座宣传", {
+    whitelist: [{ pattern: "毒品预防讲座" }],
+  });
+  assert.equal(wl.tier, "ok");
+  const wlScene = checkContentCompliance("出售毒品", {
+    whitelist: [{ pattern: "出售毒品", scene: "讲座宣传" }],
+    category: "上门按摩",
+  });
+  assert.equal(wlScene.tier, "hard");
+  const attireAllow = checkContentCompliance("要求穿特殊丝袜服务", {
+    category: "上门按摩",
+    attirePolicy: "allow",
+  });
+  assert.equal(attireAllow.tier, "ok");
+  const ageBlock = checkContentCompliance("限20-30岁女性技师", {
+    category: "上门按摩",
+    agePolicy: "block",
+  });
+  assert.equal(ageBlock.tier, "hard");
+  const downgraded = checkContentCompliance("出售毒品", { hardBlockEnabled: false });
+  assert.equal(downgraded.tier, "soft");
+  assert.equal(downgraded.ok, true);
+  assert.equal(checkContentCompliance("要求穿特殊丝袜服务", { category: "上门按摩" }).tier, "soft");
+});

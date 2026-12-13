@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/api-auth";
 import { getServiceClient } from "@/lib/supabase-client";
 import { checkContentCompliance, COMPLIANCE_MESSAGE } from "@/base/safe/content-compliance";
+import { loadComplianceContext } from "@/lib/compliance/context";
 import { logComplianceHit } from "@/lib/compliance/audit-log";
 import {
   revealContractReviews,
@@ -46,7 +47,7 @@ export const POST = withAuth(async (req: Request, user, ...args: unknown[]) => {
     typeof body.comment === "string" ? body.comment.slice(0, 500) : null;
 
   if (comment) {
-    const comp = checkContentCompliance(comment);
+    const comp = checkContentCompliance(comment, await loadComplianceContext());
     if (comp.tier !== "ok") {
       await logComplianceHit({ userId: user.id, source: "contracts.review", tier: comp.tier, reasons: comp.reasons, text: comment });
     }

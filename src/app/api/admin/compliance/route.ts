@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/api-auth";
 import { getServiceClient } from "@/lib/supabase-client";
 import { isAdminProfile } from "@/lib/role";
+import { bustComplianceContextCache } from "@/lib/compliance/context";
 
 /**
  * 13A 合规审计与地区配置台 API（管理员）：
@@ -35,7 +36,41 @@ export const GET = withAuth(async (req: Request, user) => {
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
   const { data: profiles } = await svc.from("compliance_profiles").select("*").order("region_code");
-  return NextResponse.json({ logs: logs ?? [], profiles: profiles ?? [] });
+  const { data: whitelist } = await svc
+    .from("compliance_whitelist")
+    .select("id, pattern, scene, reason, source, enabled, ai_reviewed, created_at")
+    .order("created_at", { ascending: false })
+    .limit(100);
+  return NextResponse.json({ logs: logs ?? [], profiles: profiles ?? [], whitelist: whitelist ?? [] });
+});
+
+/** 模块10 加白放行：管理员（或采纳 AI 二审建议）写入豁免条目，判定端白名单优先。 */
+export const POST = withAuth(async (req: Request, user) => {
+  const svc = getServiceClient();
+  if (!(await requireAdmin(svc, user.id))) {
+    return NextResponse.json({ error: "仅管理员可访问" }, { status: 403 });
+  }
+  const body = (await req.json().catch(() => ({}))) as {
+    pattern?: unknown; scene?: unknown; reason?: unknown; source?: unknown; aiReviewed?: unknown;
+  };
+  const pattern = typeof body.pattern === "string" ? body.pattern.trim().slice(0, 120) : "";
+  if (!pattern) return NextResponse.json({ error: "白名单词条不能为空" }, { status: 400 });
+  const { data, error } = await svc
+    .from("compliance_whitelist")
+    .insert({
+      pattern,
+      scene: typeof body.scene === "string" ? body.scene.trim().slice(0, 60) : "",
+      reason: typeof body.reason === "string" ? body.reason.trim().slice(0, 200) : "",
+      source: typeof body.source === "string" ? body.source.slice(0, 30) : "admin",
+      ai_reviewed: body.aiReviewed === true,
+      enabled: true,
+      created_by: user.id,
+    })
+    .select("id, pattern, scene, reason, source, enabled, ai_reviewed, created_at")
+    .single();
+  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  bustComplianceContextCache();
+  return NextResponse.json({ entry: data }, { status: 201 });
 });
 
 const POLICY_VALUES = new Set(["allow", "warn", "block"]);
@@ -72,5 +107,6 @@ export const PATCH = withAuth(async (req: Request, user) => {
     .select("*")
     .single();
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  bustComplianceContextCache();
   return NextResponse.json({ profile: data });
 });

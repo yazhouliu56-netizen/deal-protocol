@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/api-auth";
 import { getServiceClient } from "@/lib/supabase-client";
 import { checkContentCompliance, COMPLIANCE_MESSAGE } from "@/base/safe/content-compliance";
+import { logComplianceHit } from "@/lib/compliance/audit-log";
+import { loadComplianceContext } from "@/lib/compliance/context";
 import { revealContractReviews } from "@/lib/review/reveal";
 
 /**
@@ -16,7 +18,10 @@ export const POST = withAuth(async (req: Request, user, ...args: unknown[]) => {
   if (!reply) {
     return NextResponse.json({ error: "请填写回复内容" }, { status: 400 });
   }
-  const comp = checkContentCompliance(reply);
+  const comp = checkContentCompliance(reply, await loadComplianceContext());
+  if (comp.tier !== "ok") {
+    await logComplianceHit({ userId: user.id, source: "contracts.review_reply", tier: comp.tier, reasons: comp.reasons, text: reply, categoryKey: contractId });
+  }
   if (comp.tier === "hard") {
     return NextResponse.json({ error: COMPLIANCE_MESSAGE, code: "COMPLIANCE_BLOCKED" }, { status: 400 });
   }

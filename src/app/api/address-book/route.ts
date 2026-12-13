@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/api-auth";
 import { getServiceClient } from "@/lib/supabase-client";
+import { checkContentCompliance, COMPLIANCE_MESSAGE } from "@/base/safe/content-compliance";
+import { logComplianceHit } from "@/lib/compliance/audit-log";
+import { loadComplianceContext } from "@/lib/compliance/context";
 
 /**
  * 模块2 常用地址簿：仅本人读写（RLS 之外服务端再强制 user_id=登录态）。
@@ -29,6 +32,14 @@ export const POST = withAuth(async (req, user) => {
   const exactAddress = typeof body.exactAddress === "string" ? body.exactAddress.trim().slice(0, 200) : "";
   if (!publicArea && !exactAddress) {
     return NextResponse.json({ error: "地址不能为空" }, { status: 400 });
+  }
+  // 模块10 补齐合规：地址名称/商圈/门牌文本同样过三级判定并落审计（堵裸奔入口）
+  const comp = checkContentCompliance([label, publicArea, exactAddress].join(" "), await loadComplianceContext());
+  if (comp.tier !== "ok") {
+    await logComplianceHit({ userId: user.id, source: "address_book", tier: comp.tier, reasons: comp.reasons, text: [label, publicArea, exactAddress].join(" "), categoryKey: "常用地址" });
+  }
+  if (comp.tier === "hard") {
+    return NextResponse.json({ error: COMPLIANCE_MESSAGE, code: "COMPLIANCE_BLOCKED" }, { status: 400 });
   }
   const lat = typeof body.latitude === "number" && Number.isFinite(body.latitude) ? body.latitude : null;
   const lng = typeof body.longitude === "number" && Number.isFinite(body.longitude) ? body.longitude : null;

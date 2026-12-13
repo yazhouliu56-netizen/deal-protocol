@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/api-auth";
 import { getServiceClient } from "@/lib/supabase-client";
 import { checkContentCompliance, COMPLIANCE_MESSAGE } from "@/base/safe/content-compliance";
+import { loadComplianceContext } from "@/lib/compliance/context";
 
 /**
  * 13A 收款账号管理（provider_payout_accounts）：仅本人读写（service 层二次校验 provider_id）。
@@ -64,7 +65,7 @@ export const POST = withAuth(async (req: Request, user) => {
   if (!holderName || holderName.length > 30) return bad("收款人姓名必填且不超过 30 字");
   if (!accountNo || accountNo.length < 6 || accountNo.length > 40) return bad("收款账号格式非法（6–40 位）");
   if (channel === "BANK" && !bankName) return bad("银行卡提现需填写开户行");
-  const comp = checkContentCompliance(`${holderName} ${bankName ?? ""}`);
+  const comp = checkContentCompliance(`${holderName} ${bankName ?? ""}`, await loadComplianceContext());
   if (comp.tier === "hard") return NextResponse.json({ error: COMPLIANCE_MESSAGE, code: "COMPLIANCE_BLOCKED" }, { status: 400 });
 
   const svc = getServiceClient();
@@ -132,7 +133,7 @@ export const PATCH = withAuth(async (req: Request, user) => {
   }
   if (typeof body.holderName === "string" && body.holderName.trim()) {
     const holderName = body.holderName.trim().slice(0, 30);
-    if (checkContentCompliance(holderName).tier === "hard") {
+    if (checkContentCompliance(holderName, await loadComplianceContext()).tier === "hard") {
       return NextResponse.json({ error: COMPLIANCE_MESSAGE, code: "COMPLIANCE_BLOCKED" }, { status: 400 });
     }
     const { data, error } = await svc

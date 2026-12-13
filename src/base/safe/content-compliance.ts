@@ -22,10 +22,20 @@ export interface ComplianceResult {
   softReasons: string[];
 }
 
+export type CompliancePolicy = "allow" | "warn" | "block";
+
 export interface ComplianceContext {
   category?: string | null;
   scene?: string | null;
   region?: string | null;
+  /** 模块10 数据库策略注入（compliance_profiles）：着装偏好策略。 */
+  attirePolicy?: CompliancePolicy;
+  /** 模块10 数据库策略注入：年龄/外貌筛选策略。 */
+  agePolicy?: CompliancePolicy;
+  /** 模块10 数据库策略注入：硬拦截总开关（false 时红线降级为强提醒留痕）。 */
+  hardBlockEnabled?: boolean;
+  /** 模块10 场景白名单（管理员/AI 复核加白，命中优先放行）。 */
+  whitelist?: Array<{ pattern: string; scene?: string }>;
 }
 
 const HARD_RULES: Array<{ reason: string; re: RegExp }> = [
@@ -71,25 +81,55 @@ function normalizeForScan(t: string): string {
 
 function evalText(text: string, ctx: ComplianceContext, corpus: string): ComplianceResult {
   const t = String(text ?? "");
-  const hardReasons: string[] = [];
   const normalized = normalizeForScan(t);
+
+  // 模块10 白名单优先：命中豁免条目（模式匹配且场景相符）直接放行，压过一切判定
+  for (const w of ctx.whitelist ?? []) {
+    const pat = String(w.pattern ?? "").trim();
+    if (!pat) continue;
+    if (w.scene && !corpus.includes(w.scene)) continue;
+    const patNorm = normalizeForScan(pat);
+    if (t.includes(pat) || (patNorm && normalized.includes(patNorm))) {
+      return { ok: true, tier: "ok", reasons: [], hardReasons: [], softReasons: [] };
+    }
+  }
+
+  const hardReasons: string[] = [];
   for (const r of HARD_RULES) {
     if ((r.re.test(t) || matchNormalized(r.re, normalized)) && !hardReasons.includes(r.reason)) {
       hardReasons.push(r.reason);
     }
   }
+
+  // 模块10 地区策略分流：着装走 attirePolicy、年龄/外貌走 agePolicy（缺省 warn 与存量行为一致）
+  const attirePolicy: CompliancePolicy = ctx.attirePolicy ?? "warn";
+  const agePolicy: CompliancePolicy = ctx.agePolicy ?? "warn";
+  const attireHit = SOFT_PATTERNS[0].test(t);
+  const ageHit = SOFT_PATTERNS.slice(1).some((re) => re.test(t));
+  const publicScene = isPublicCommercialText(corpus);
   const softReasons: string[] = [];
-  if (isSoftPreferenceText(t)) {
-    // 公开商业场景（语料含摄影/礼仪/活动等）→ 偏好合法，直接放行，不产 soft。
-    if (!isPublicCommercialText(corpus)) {
-      softReasons.push(
-        /丝袜|情趣|女仆|兔女郎|性感着装|着装|服装|cosplay|超短裙|低胸/i.test(t)
-          ? "着装偏好提示"
-          : "筛选条件提示",
-      );
+  const applyPolicy = (hit: boolean, policy: CompliancePolicy, softLabel: string, hardLabel: string) => {
+    if (!hit || policy === "allow") return;
+    if (policy === "block") {
+      if (!hardReasons.includes(hardLabel)) hardReasons.push(hardLabel);
+      return;
     }
+    // warn：公开商业场景放行（存量语义），其余产 soft 提醒
+    if (!publicScene && !softReasons.includes(softLabel)) softReasons.push(softLabel);
+  };
+  applyPolicy(attireHit, attirePolicy, "着装偏好提示", "着装偏好阻断（地区策略）");
+  applyPolicy(ageHit, agePolicy, "筛选条件提示", "筛选条件阻断（地区策略）");
+
+  // 硬拦截总开关关闭时：红线降级为强提醒（tier=soft、ok=true），仍留痕可审计
+  if (ctx.hardBlockEnabled === false && hardReasons.length > 0) {
+    return {
+      ok: true,
+      tier: "soft",
+      reasons: [...hardReasons, ...softReasons],
+      hardReasons: [],
+      softReasons: [...hardReasons, ...softReasons],
+    };
   }
-  void ctx;
   const tier: ComplianceTier = hardReasons.length > 0 ? "hard" : softReasons.length > 0 ? "soft" : "ok";
   return {
     ok: tier !== "hard",

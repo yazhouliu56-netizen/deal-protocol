@@ -3,6 +3,8 @@ import { withAuth } from "@/lib/api-auth";
 import { getServiceClient } from "@/lib/supabase-client";
 import { MilestoneRowError, requestRevisionRow } from "@/lib/milestone/rows";
 import { checkContentCompliance, COMPLIANCE_MESSAGE } from "@/base/safe/content-compliance";
+import { logComplianceHit } from "@/lib/compliance/audit-log";
+import { loadComplianceContext } from "@/lib/compliance/context";
 
 /**
  * 模块5 退回整改（Request Revision）：需求方对已交验期填写修改意见 →
@@ -15,7 +17,10 @@ export const POST = withAuth(async (req, user, ...args: unknown[]) => {
   if (!comment) {
     return NextResponse.json({ error: "请填写具体修改意见" }, { status: 400 });
   }
-  const comp = checkContentCompliance(comment, { category: "验收整改" });
+  const comp = checkContentCompliance(comment, { ...(await loadComplianceContext()), category: "验收整改" });
+  if (comp.tier !== "ok") {
+    await logComplianceHit({ userId: user.id, source: "milestones.revision", tier: comp.tier, reasons: comp.reasons, text: comment, categoryKey: "验收整改" });
+  }
   if (comp.tier === "hard") {
     return NextResponse.json({ error: COMPLIANCE_MESSAGE, code: "COMPLIANCE_BLOCKED" }, { status: 400 });
   }

@@ -4,6 +4,7 @@ import { withAuth } from "@/lib/api-auth";
 import { getServiceClient } from "@/lib/supabase-client";
 import { checkRateLimit, rateLimitResponse } from "@/lib/rate-limit";
 import { checkContentCompliance, COMPLIANCE_MESSAGE } from "@/base/safe/content-compliance";
+import { loadComplianceContext } from "@/lib/compliance/context";
 import { detectBypassRisk, ANTI_BYPASS_NOTICE } from "@/lib/chat/anti-bypass";
 import { logComplianceHit } from "@/lib/compliance/audit-log";
 import { isAdminProfile } from "@/lib/role";
@@ -148,7 +149,7 @@ export const POST = withAuth(async (req: Request, user, ...rest: unknown[]) => {
   }
 
   // 三级合规：违法红线拦截（文本与图片说明都查）；场景偏好仅记录审计不阻断。
-  const comp = checkContentCompliance(content, { category: "合同沟通" });
+  const comp = checkContentCompliance(content, { ...(await loadComplianceContext()), category: "合同沟通" });
   if (comp.tier !== "ok") {
     await logComplianceHit({ userId: user.id, source: "contract_im", tier: comp.tier, reasons: comp.reasons, text: content, categoryKey: contractId });
   }

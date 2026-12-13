@@ -5,6 +5,7 @@ import { withAuth } from "@/lib/api-auth";
 import { compileAmmoPrompt } from "@/base/ai/prompt-compiler";
 import { getServiceClient } from "@/lib/supabase-client";
 import { checkTextsCompliance, COMPLIANCE_MESSAGE } from "@/base/safe/content-compliance";
+import { loadComplianceContext } from "@/lib/compliance/context";
 import { logComplianceHit } from "@/lib/compliance/audit-log";
 
 /**
@@ -25,7 +26,7 @@ export const POST = withAuth(async (req: Request, user) => {
     typeof body.categoryHint === "string" ? body.categoryHint : undefined;
   // 12 批三级合规（模板生成全链覆盖）：🔴红线拦截不生成弹药；🟠偏好放行 + 审计留痕。
   {
-    const comp = checkTextsCompliance([body.sentence, categoryHint ?? ""], { category: categoryHint });
+    const comp = checkTextsCompliance([body.sentence, categoryHint ?? ""], { ...(await loadComplianceContext()), category: categoryHint });
     if (comp.tier !== "ok") {
       await logComplianceHit({
         userId: user.id,
