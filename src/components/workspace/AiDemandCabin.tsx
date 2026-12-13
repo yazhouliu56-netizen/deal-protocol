@@ -14,6 +14,7 @@ import {
   type TalkDraft,
 } from "@/base/order/publish-draft";
 import { suggestPrice, classifyBudget, type PriceSuggestion } from "@/base/pricing/suggest-price";
+import { cityTierFromText } from "@/lib/pricing/city-tier";
 import {
   checkContentCompliance,
   checkTextsCompliance,
@@ -204,6 +205,8 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
   const [patchSuggestion, setPatchSuggestion] = useState<{ field: string; label: string; valueText: string } | null>(null);
   // 模块8：文字模式三态等待反馈
   const [busyStage, setBusyStage] = useState(0);
+  // 模块10 合规申诉：被拦截文本暂存，点【申诉复核】直达合规台审计队列
+  const [appealText, setAppealText] = useState<string | null>(null);
   const publishingRef = useRef(false);
   const publishReqIdRef = useRef<string | null>(null);
   const prevStagesRef = useRef<SuggestedStage[]>([]);
@@ -560,6 +563,7 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
       const compNow = text ? checkContentCompliance(text, { category: draftRef.current.category }) : null;
       if (compNow?.tier === "hard") {
         appendMsg("assistant", COMPLIANCE_MESSAGE);
+        setAppealText(text);
         return;
       }
       busyRef.current = true;
@@ -594,6 +598,7 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
             "assistant",
             code === "COMPLIANCE_BLOCKED" ? COMPLIANCE_MESSAGE : "刚才连接有点不稳，我没听清——请再说一遍或直接打字补充。",
           );
+          if (code === "COMPLIANCE_BLOCKED") setAppealText(text);
           return;
         }
         // 8A 手改优先：用户改过的字段不被本轮服务端结果覆盖。
@@ -669,6 +674,7 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
         const c = checkContentCompliance(value, { category: draftRef.current.category });
         if (c.tier === "hard") {
           appendMsg("assistant", COMPLIANCE_MESSAGE);
+          setAppealText(value);
           return;
         }
         if (c.tier === "soft") appendMsg("assistant", SOFT_COMPLIANCE_MESSAGE);
@@ -789,13 +795,15 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
       extras: pricingExtras,
       isNight: /凌晨|深夜|半夜|夜里两点|夜里11|夜里12|晚上11点后|22[:：]|23[:：]|0[0-6]点|两点多/.test(timeText),
       isWeekendOrHoliday: /周末|节假日|五一|国庆|春节|元旦|中秋|清明|端午/.test(timeText),
+      // 模块10：城市能级从地点文本反查（定位商圈/常用地址/地图选点地名）；无城市语境不臆测
+      cityTier: cityTierFromText(`${draft.area} ${exactAddress}`),
       valueType: /按摩|推拿|理疗|陪伴|组局/.test(draft.category)
         ? "experiential"
         : /看护|陪诊|照护/.test(draft.category)
           ? "hybrid"
           : "functional",
     };
-  }, [draft.category, draft.note, draft.time, displayGuided, pricingExtras]);
+  }, [draft.category, draft.note, draft.time, draft.area, exactAddress, displayGuided, pricingExtras]);
   const localPriceSuggestion = useMemo(() => suggestPrice(pricingCtx), [pricingCtx]);
   const [serverPrice, setServerPrice] = useState<{ key: string; suggestion: PriceSuggestion } | null>(null);
   const pricingCtxKey = JSON.stringify(pricingCtx);
@@ -1475,6 +1483,45 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
           </p>
         )}
 
+        {/* 模块10 合规申诉入口（被拦截后可一键提交复核） */}
+        {appealText && (
+          <div className="mb-2 flex flex-wrap items-center gap-2 rounded-2xl bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900" data-testid="compliance-appeal" role="status">
+            <span>如果是正常行业用语被误拦，可以提交复核：</span>
+            <button
+              type="button"
+              data-testid="compliance-appeal-btn"
+              onClick={() => {
+                void (async () => {
+                  try {
+                    const r = await fetch("/api/compliance/appeal", {
+                      method: "POST",
+                      headers: { "content-type": "application/json" },
+                      body: JSON.stringify({ text: appealText }),
+                    });
+                    if (r.ok) {
+                      appendMsg("assistant", "✅ 申诉已提交，管理员会在合规台复核，确认误判后会自动放行同类表述。");
+                      setAppealText(null);
+                    }
+                  } catch {
+                    /* 网络异常静默，保留入口可再点 */
+                  }
+                })();
+              }}
+              className="inline-flex min-h-[32px] items-center rounded-full bg-amber-600 px-3 font-bold text-white"
+            >
+              提交申诉复核
+            </button>
+            <button
+              type="button"
+              aria-label="关闭申诉入口"
+              onClick={() => setAppealText(null)}
+              className="inline-flex min-h-[32px] items-center rounded-full px-2 font-bold text-amber-700 underline"
+            >
+              不用了
+            </button>
+          </div>
+        )}
+
         {/* 模块8 AI 修改建议条（手改锁挡下时展示，可一键采纳） */}
         {patchSuggestion && (
           <div className="mb-2 flex flex-wrap items-center gap-2 rounded-2xl bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900" data-testid="patch-suggestion" role="status">
@@ -1542,6 +1589,7 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
           </button>
           <input
             ref={chatInputRef}
+            data-testid="chat-input"
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {

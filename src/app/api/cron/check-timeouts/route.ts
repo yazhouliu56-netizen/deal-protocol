@@ -134,10 +134,37 @@ export async function GET(request: NextRequest) {
       results.push(`satisfaction_batch SKIP: ${msg}`);
     }
 
-    // 3. 双盲揭晓（P4 收归批量 · 用户裁决 2026-09-18：评价随资金同步解密）。
-    // 时间到期/双方互评不再自动揭晓（会泄露评价↔资金对应）；揭晓只发生在
-    // settleSatisfactionBatch 内（按批次合同解密）。旧逻辑整段删除。
-    results.push("blind_reveal: 已收归批量（本步零操作）");
+    // 3. 双盲到期批量揭晓（模块10 收官补齐）：扫 reveal_at 已到期的单方盲评，
+    // 复用统一揭晓助手（翻转 + 幂等信用应用，credit_applied 防重复加分）。
+    // 双方齐评的立即揭晓由提交/读时路径负责；本段只兜底"到期无人打开合同页"的尾巴。
+    try {
+      const { data: expiredRows } = await supabase
+        .from("order_reviews")
+        .select("id, contract_id")
+        .eq("blind_state", "blind")
+        .lte("reveal_at", now.toISOString())
+        .limit(200);
+      const expired = (expiredRows ?? []) as Array<{ id: string; contract_id: string }>;
+      if (expired.length === 0) {
+        results.push("blind_reveal: 0 条到期");
+      } else {
+        const { revealContractReviews } = await import("@/lib/review/reveal");
+        const byContract = new Map<string, Set<string>>();
+        for (const r of expired) {
+          if (!byContract.has(r.contract_id)) byContract.set(r.contract_id, new Set());
+          byContract.get(r.contract_id)!.add(r.id);
+        }
+        let revealedCount = 0;
+        for (const cid of byContract.keys()) {
+          const rows = await revealContractReviews(supabase, cid, now);
+          revealedCount += rows.filter((r) => byContract.get(cid)!.has(r.id) && r.blind_state === "revealed").length;
+        }
+        results.push(`blind_reveal: 到期批量揭晓 ${revealedCount} 条（合同 ${byContract.size} 份）`);
+      }
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : String(e);
+      results.push(`blind_reveal SKIP: ${msg}`);
+    }
 
     // 4. SLA 违约扫描（D-5 Phase D：自 sla-enforcer 进程内 setInterval 轮询迁入，60s→cron 权威节拍）
     try {
