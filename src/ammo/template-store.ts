@@ -13,6 +13,35 @@ import type {
   IAmmoDefinition,
   IHolographicAmmoConfig,
 } from "../types/ammo-schema.ts";
+import { findReusableTemplate, type AmmoTemplateConfig } from "../lib/ammo/template-config.ts";
+
+export { findReusableTemplate };
+export type { AmmoTemplateConfig };
+
+/** 模块9 由弹药配置派生结构化定价配置（生成落库时写入，后续后台可改）。 */
+function derivePricingConfig(config: IHolographicAmmoConfig): Record<string, unknown> {
+  const pm = (config.pricingModel ?? {}) as { kind?: string; amountYuan?: number; rateYuan?: number; minHours?: number; perSeatYuan?: number; minSeats?: number };
+  const r5 = (n: number) => Math.round(n);
+  if (pm.kind === "HOURLY" && pm.rateYuan) {
+    const base = pm.rateYuan * (pm.minHours ?? 1);
+    return { minYuan: base, maxYuan: base * 2, recYuan: r5(base * 1.5), floorYuan: r5(pm.rateYuan * 0.5), unitMinutes: 60, kind: "HOURLY" };
+  }
+  if (pm.kind === "PER_SEAT" && pm.perSeatYuan) {
+    const base = pm.perSeatYuan * (pm.minSeats ?? 1);
+    return { minYuan: base, maxYuan: base * 3, recYuan: base * 2, floorYuan: r5(base * 0.5), kind: "PER_SEAT" };
+  }
+  const amt = pm.amountYuan ?? config.minFloorPrice ? Number(pm.amountYuan ?? 0) : 0;
+  if (amt > 0) {
+    return { minYuan: r5(amt * 0.8), maxYuan: r5(amt * 1.3), recYuan: amt, floorYuan: r5(amt * 0.5), kind: "FIXED" };
+  }
+  return {};
+}
+
+function deriveValueType(category: string): string {
+  if (/按摩|推拿|理疗|陪伴|约会|组局|社交/.test(category)) return "experiential";
+  if (/看护|陪诊|照护/.test(category)) return "hybrid";
+  return "functional";
+}
 
 export async function persistAmmoTemplate(
   config: IHolographicAmmoConfig,
@@ -28,6 +57,12 @@ export async function persistAmmoTemplate(
           definition: config,
           source: "dynamic",
           enabled: true,
+          // 模块9：新类目一律 trial 试运行入库；结构化定价/别名由配置派生（后台可再改）
+          value_type: deriveValueType(config.category),
+          pricing_config: derivePricingConfig(config),
+          guide_questions: [],
+          aliases: (config as { aliases?: string[] }).aliases ?? [config.category],
+          lifecycle_status: "trial",
           updated_at: new Date().toISOString(),
         },
         { onConflict: "ammo_id" },

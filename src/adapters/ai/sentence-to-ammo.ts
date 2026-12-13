@@ -267,6 +267,27 @@ export async function generateAmmoFromSentence(
     return finish({ ok: true, ammoId: templateHit.ammoId, ammo: templateHit.ammo });
   }
 
+  // 模块9 同义防杂草：生成前先查数据库模板（别名/类目近义，含 merged 跳转），命中直接复用绝不重生成
+  try {
+    const { findReusableTemplate, loadAmmoTemplate } = await import("../../ammo/template-store.ts");
+    const { getServiceClient } = await import("../../lib/supabase-client.ts");
+    const found = await findReusableTemplate(getServiceClient() as never, sentence, opts?.categoryHint).catch(() => null);
+    if (found) {
+      const ammo = await loadAmmoTemplate(found.ammoId).catch(() => null);
+      if (ammo) {
+        provider = "template-db";
+        return finish({
+          ok: true,
+          ammoId: found.ammoId,
+          ammo,
+          config: (found.definition ?? undefined) as IHolographicAmmoConfig | undefined,
+        });
+      }
+    }
+  } catch {
+    /* 库查询不可用回落生成主链 */
+  }
+
   const compiled = compileAmmoPrompt(sentence, {
     categoryHint: opts?.categoryHint,
   });
