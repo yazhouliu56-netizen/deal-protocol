@@ -1245,6 +1245,135 @@ try {
   errorsA.length = m5ErrMarkA;
   errorsB.length = m5ErrMarkB;
 
+  // ── 模块6 Realtime 秒达 / 智能贴底 / 灯箱 / 快捷短语 / 跨页未读 / 铃铛深链 ──
+  const m6ErrMarkA = errorsA.length;
+  const m6ErrMarkB = errorsB.length;
+  try {
+    const m6Url = BASE + "/workspace/contracts/" + contract1Id;
+    await A.page.goto(m6Url, { waitUntil: "networkidle", timeout: 90000 });
+    await B.page.goto(m6Url, { waitUntil: "networkidle", timeout: 90000 });
+    await A.page.getByTestId("chat-scroll").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    await B.page.getByTestId("chat-scroll").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    await A.page.waitForTimeout(1500);
+    await B.page.waitForTimeout(1500);
+
+    // 秒达铁证：B 窗口在 2.5s 内（早于 6s 轮询）通过 Realtime 出现气泡
+    const uniq1 = "秒达验证" + Date.now();
+    const t0 = Date.now();
+    await A.page.getByTestId("chat-input").fill(uniq1).catch(() => {});
+    await A.page.getByTestId("chat-send").click().catch(() => {});
+    let m6Elapsed = -1;
+    try {
+      await B.page.waitForFunction(
+        (u) => (document.querySelector('[data-testid="chat-scroll"]')?.textContent ?? "").includes(u),
+        uniq1,
+        { timeout: 2500, polling: 100 },
+      );
+      m6Elapsed = Date.now() - t0;
+    } catch {}
+    step("模块6 Realtime 秒达（<2.5s 远早于 6s 轮询）", m6Elapsed >= 0 && m6Elapsed < 2500, `elapsed=${m6Elapsed}ms`);
+
+    // 智能贴底：B 上翻阅读时 A 再发消息 → 不拽底且浮出新消息胶囊
+    await B.page.evaluate(() => {
+      const el = document.querySelector('[data-testid="chat-scroll"]');
+      if (el) {
+        el.style.maxHeight = "120px";
+        el.scrollTop = 0;
+        el.dispatchEvent(new Event("scroll", { bubbles: true }));
+      }
+    });
+    await B.page.waitForTimeout(600);
+    const uniq2 = "上翻不打扰" + Date.now();
+    await A.page.getByTestId("chat-input").fill(uniq2).catch(() => {});
+    await A.page.getByTestId("chat-send").click().catch(() => {});
+    let pillOk = false;
+    let notYanked = false;
+    try {
+      await B.page.getByTestId("chat-new-pill").waitFor({ state: "visible", timeout: 9000 });
+      pillOk = true;
+      const st = await B.page.evaluate(() => {
+        const el = document.querySelector('[data-testid="chat-scroll"]');
+        return el ? Math.round(el.scrollTop) : -1;
+      });
+      notYanked = st >= 0 && st < 80;
+    } catch {}
+    step("模块6 上翻时新消息不拽底且浮出新消息胶囊", pillOk && notYanked, `pill=${pillOk} notYanked=${notYanked}`);
+    await B.page.getByTestId("chat-new-pill").click().catch(() => {});
+    await B.page.waitForTimeout(800);
+    const atBottom = await B.page
+      .evaluate(() => {
+        const el = document.querySelector('[data-testid="chat-scroll"]');
+        return el ? el.scrollHeight - el.scrollTop - el.clientHeight < 80 : false;
+      })
+      .catch(() => false);
+    step("模块6 点击胶囊回到底部最新", atBottom);
+
+    // 快捷短语追加（与语音追加共用 appendText 路径）：半句在框内时点击短语应拼接不覆盖
+    await B.page.getByTestId("chat-input").fill("前半句").catch(() => {});
+    await B.page.getByTestId("chat-quick-phrase").first().click().catch(() => {});
+    const phraseVal = await B.page.getByTestId("chat-input").inputValue().catch(() => "");
+    step("模块6 快捷短语追加进输入框不覆盖已打文字", phraseVal.includes("前半句") && phraseVal.length > 3, phraseVal.slice(0, 60));
+    await B.page.getByTestId("chat-input").fill("").catch(() => {});
+
+    // 图片灯箱：A 发图 → B 点击气泡图 → 灯箱出现
+    await A.page
+      .locator('[data-testid="contract-chat"] input[type="file"]')
+      .setInputFiles({ name: "chat6.png", mimeType: "image/png", buffer: PNG_1x1 })
+      .catch(() => {});
+    await A.page.waitForTimeout(1200);
+    await A.page.getByTestId("chat-send").click().catch(() => {});
+    await A.page.waitForTimeout(1500);
+    let lightboxOk = false;
+    try {
+      await B.page.locator('[data-testid="chat-msg-theirs"] img').last().waitFor({ state: "visible", timeout: 9000 });
+      await B.page.locator('[data-testid="chat-msg-theirs"] img').last().click();
+      await B.page.getByTestId("chat-lightbox").waitFor({ state: "visible", timeout: 5000 });
+      lightboxOk = true;
+      await B.page.getByTestId("chat-lightbox").click();
+    } catch {}
+    step("模块6 聊天图片点击灯箱放大", lightboxOk);
+
+    // 跨页未读：B 在服务方列表页时 A 发消息 → B 卡片出现未读角标（无需进合同）
+    await B.page.goto(BASE + "/?view=provider", { waitUntil: "networkidle", timeout: 90000 });
+    await B.page.waitForTimeout(2500);
+    const uniq3 = "列表角标" + Date.now();
+    await A.page.getByTestId("chat-input").fill(uniq3).catch(() => {});
+    await A.page.getByTestId("chat-send").click().catch(() => {});
+    let badgeOk = false;
+    let badgeTxt = "";
+    try {
+      await B.page.getByTestId("provider-unread-badge").first().waitFor({ state: "visible", timeout: 20000 });
+      badgeTxt = await B.page.getByTestId("provider-unread-badge").first().textContent().catch(() => "");
+      badgeOk = (badgeTxt ?? "").includes("未读");
+    } catch {}
+    step("模块6 跨页合同卡未读角标（服务方列表）", badgeOk, badgeTxt ?? "");
+
+    // 铃铛分类 + 深链：切聊天分类，点通知直达合同聊天室
+    let bellOk = false;
+    try {
+      await B.page.getByRole("button", { name: /通知/ }).first().click();
+      await B.page.getByTestId("bell-cat-chat").waitFor({ state: "visible", timeout: 15000 });
+      await B.page.getByTestId("bell-cat-chat").click();
+      await B.page.waitForTimeout(800);
+      const notifBtn = B.page.locator("button", { hasText: "合同新消息" }).first();
+      await notifBtn.waitFor({ state: "visible", timeout: 15000 });
+      await notifBtn.click();
+      await B.page.waitForFunction(
+        () => location.pathname.includes("/workspace/contracts/") && location.search.includes("chat=open"),
+        null,
+        { timeout: 20000 },
+      );
+      bellOk = true;
+    } catch (e) {
+      console.log("M6_BELL_ERR=" + String(e).slice(0, 160));
+    }
+    step("模块6 铃铛聊天分类点击通知直达合同聊天室", bellOk);
+  } catch (e) {
+    step("模块6 段执行异常", false, String(e?.stack ?? e).slice(0, 240));
+  }
+  errorsA.length = m6ErrMarkA;
+  errorsB.length = m6ErrMarkB;
+
   // 375px 合同页
   await B.page.setViewportSize({ width: 375, height: 812 });
   await B.page.goto(BASE + "/workspace/contracts/" + contract1Id, { waitUntil: "networkidle", timeout: 90000 }).catch(() => {});
