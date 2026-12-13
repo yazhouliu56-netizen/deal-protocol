@@ -779,15 +779,23 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
     const base = respBaseline ?? [];
     return all.filter((x) => !base.includes(x));
   }, [result, respBaseline]);
-  const pricingCtx = useMemo(
-    () => ({
+  const pricingCtx = useMemo(() => {
+    // 模块9 时空锚点（本地近似采集，服务端另有模板/校准注入）：时段文本判夜间/周末，品类词判价值类型
+    const timeText = `${draft.time} ${draft.note}`;
+    return {
       category: draft.category,
       guidedValues: Object.fromEntries(displayGuided.filter((g) => g.value).map((g) => [g.key, g.value])),
       note: draft.note,
       extras: pricingExtras,
-    }),
-    [draft.category, draft.note, displayGuided, pricingExtras],
-  );
+      isNight: /凌晨|深夜|半夜|夜里两点|夜里11|夜里12|晚上11点后|22[:：]|23[:：]|0[0-6]点|两点多/.test(timeText),
+      isWeekendOrHoliday: /周末|节假日|五一|国庆|春节|元旦|中秋|清明|端午/.test(timeText),
+      valueType: /按摩|推拿|理疗|陪伴|组局/.test(draft.category)
+        ? "experiential"
+        : /看护|陪诊|照护/.test(draft.category)
+          ? "hybrid"
+          : "functional",
+    };
+  }, [draft.category, draft.note, draft.time, displayGuided, pricingExtras]);
   const localPriceSuggestion = useMemo(() => suggestPrice(pricingCtx), [pricingCtx]);
   const [serverPrice, setServerPrice] = useState<{ key: string; suggestion: PriceSuggestion } | null>(null);
   const pricingCtxKey = JSON.stringify(pricingCtx);

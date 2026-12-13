@@ -533,6 +533,45 @@ export default function ProtocolPreviewCard({
                     您的预算较充裕，建议在备注里注明更高交付标准或急迫程度，以匹配更资深的服务方。
                   </p>
                 )}
+                {/* 模块9 情绪/体验型三档参考价：点选即采用为预算（鼓励开启服务方报价看口碑选人） */}
+                {priceSuggestion.experientialTiers && (
+                  <div className="mt-2" data-testid="experiential-tiers">
+                    <p className="text-xs font-bold text-[var(--color-duo-eel)]">按期望选一档体验预算：</p>
+                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      {(
+                        [
+                          ["标准舒适档", priceSuggestion.experientialTiers.comfort],
+                          ["资深口碑档", priceSuggestion.experientialTiers.premium],
+                          ["专属定制档", priceSuggestion.experientialTiers.bespoke],
+                        ] as Array<[string, number]>
+                      ).map(([label, amount]) => (
+                        <button
+                          key={label}
+                          type="button"
+                          data-testid={`tier-${label}`}
+                          onClick={() => onDraftChange?.({ budgetYuan: amount })}
+                          className="inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-blue)] bg-white px-3 text-xs font-bold text-[var(--color-duo-blue-ink)] shadow-sm"
+                        >
+                          {label} ¥{amount}
+                        </button>
+                      ))}
+                    </div>
+                    {onToggleAllowProviderQuote && !allowProviderQuote && (
+                      <button
+                        type="button"
+                        onClick={() => onToggleAllowProviderQuote(true)}
+                        className="mt-1.5 inline-flex min-h-[36px] items-center rounded-full bg-[var(--color-duo-blue-mist)] px-3 text-xs font-bold text-[var(--color-duo-blue-ink)]"
+                      >
+                        开启允许服务方报价，凭口碑选人
+                      </button>
+                    )}
+                  </div>
+                )}
+                {priceSuggestion.marketNote && (
+                  <p className="mt-1.5 text-[11px] font-bold text-[var(--color-duo-blue-ink)]" data-testid="market-note">
+                    📈 {priceSuggestion.marketNote}
+                  </p>
+                )}
               </div>
             )}
             {onToggleStaged && (
