@@ -7,6 +7,7 @@
  * 浏览器永不上报 gpsEnabled:false（权限拒绝 ≠ 关 GPS，不造 TAMPER 误报）。
  */
 import { useCallback, useEffect, useRef, useState } from "react";
+import { pushGeoPoint } from "@/adapters/device/geo-tracker";
 
 export interface GuardSideState {
   state: "LIVE" | "DEGRADED" | "LOST" | "TAMPER";
@@ -92,6 +93,10 @@ export function useGuardWatch(demandId: string | null): GuardWatch {
     async (p: { lat?: number; lng?: number; accuracyM?: number; checkin?: boolean }) => {
       const id = demandRef.current;
       if (!id) return;
+      // 模块5：同步喂 SOS 轨迹采样器（触发 SOS 时可取近期尾点作快照）
+      if (typeof p.lat === "number" && typeof p.lng === "number") {
+        pushGeoPoint({ lat: p.lat, lng: p.lng, accuracy: p.accuracyM ?? 0, timestamp: Date.now() });
+      }
       try {
         const res = await fetch("/api/guard/breadcrumb", {
           method: "POST",

@@ -31,6 +31,23 @@ export default function AdminDisputesWorkspace() {
     active: false,
     type: null,
   })
+  // 模块5 管理员只读安全视图（SOS 事件 + 守护轨迹摘要，坐标已脱敏）
+  const [sosEvents, setSosEvents] = useState<Array<{ id: string; protocolId: string | null; triggeredBy: string | null; lat: number | null; lng: number | null; createdAt: string | null }>>([])
+  const [sosTrails, setSosTrails] = useState<Array<{ demandId: string; points: number; lastAt: string | null; lastLat: number | null; lastLng: number | null }>>([])
+  useEffect(() => {
+    let cancelled = false
+    void fetch("/api/admin/sos")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        if (cancelled || !j) return
+        if (Array.isArray(j.events)) setSosEvents(j.events)
+        if (Array.isArray(j.trails)) setSosTrails(j.trails)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   const fetchDisputes = useCallback(async () => {
     setIsLoading(true)
@@ -117,6 +134,40 @@ export default function AdminDisputesWorkspace() {
           <RefreshCw className="w-3.5 h-3.5" /> 刷新队列
         </button>
       </div>
+
+      {/* 模块5 安全告警只读区：SOS 事件与守护轨迹摘要（坐标脱敏至 3 位小数） */}
+      <section className="rounded-2xl border border-red-200 bg-red-50/60 p-4" data-testid="admin-sos-section">
+        <h2 className="flex items-center gap-2 text-sm font-bold text-red-800">
+          <ShieldAlert className="size-4" /> 安全告警（SOS）与守护轨迹摘要
+        </h2>
+        {sosEvents.length === 0 ? (
+          <p className="mt-2 text-xs text-[var(--color-duo-wolf)]">暂无 SOS 事件记录</p>
+        ) : (
+          <ul className="mt-2 space-y-1.5 text-xs leading-5 text-[var(--color-duo-eel)]">
+            {sosEvents.slice(0, 10).map((e) => (
+              <li key={e.id} className="flex flex-wrap items-baseline gap-x-2 border-b border-red-100 pb-1">
+                <b className="text-red-700">SOS</b>
+                <span>触发方 {e.triggeredBy ? `${e.triggeredBy.slice(0, 8)}…` : "—"}</span>
+                {e.lat != null && e.lng != null && <span>位置约 ({e.lat}, {e.lng})</span>}
+                <span className="text-[var(--color-duo-hare)]">{e.createdAt ? new Date(e.createdAt).toLocaleString() : ""}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+        {sosTrails.length > 0 && (
+          <div className="mt-3">
+            <p className="text-xs font-bold text-[var(--color-duo-eel)]">守护轨迹摘要（最新更新在前）</p>
+            <ul className="mt-1 space-y-1 text-xs leading-5 text-[var(--color-duo-wolf)]">
+              {sosTrails.slice(0, 8).map((t) => (
+                <li key={t.demandId}>
+                  需求 {t.demandId.slice(0, 8)}… · {t.points} 个面包屑点 · 最新 {t.lastAt ? new Date(t.lastAt).toLocaleString() : "—"}
+                  {t.lastLat != null && t.lastLng != null ? ` · 约 (${t.lastLat}, ${t.lastLng})` : ""}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </section>
 
       <div className="block lg:flex lg:gap-6">
         <div className="w-full lg:w-7/12 mb-6 lg:mb-0">

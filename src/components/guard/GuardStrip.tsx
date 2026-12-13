@@ -6,6 +6,8 @@
  */
 import { useGuardWatch, type GuardSideState } from "@/hooks/useGuardWatch";
 import { useRecording } from "@/hooks/useRecording";
+import { useEffect } from "react";
+import { startGeoTracker, stopGeoTracker } from "@/adapters/device/geo-tracker";
 
 export interface GuardDescription {
   tone: "standby" | "live" | "warn" | "lost" | "tamper";
@@ -85,6 +87,12 @@ const TONE_CLASS: Record<GuardDescription["tone"], string> = {
 
 export default function GuardStrip({ demandId }: { demandId: string | null }) {
   const w = useGuardWatch(demandId);
+  // 模块5：守护条挂载即开启前台轨迹采样（SOS 快照取尾点），卸载停止（不常驻耗电）
+  useEffect(() => {
+    if (!demandId) return;
+    startGeoTracker(true);
+    return () => stopGeoTracker();
+  }, [demandId]);
   // B 档自保录音（R-0928-08；A 档自动触发由后端节点流驱动，C 档钩子内拒收）。
   const r = useRecording({ tier: "B", demandId });
   if (!demandId) return null;

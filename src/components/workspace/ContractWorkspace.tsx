@@ -27,6 +27,10 @@ import LiveCallDock from "./LiveCallDock";
 import DisputeCenter from "./DisputeCenter";
 import ContractChatPanel from "./ContractChatPanel";
 import TrustProfileModal from "./TrustProfileModal";
+import GuardStrip from "@/components/guard/GuardStrip";
+import { WebGeoSrc } from "@/adapters/geo/geoAdapter";
+import { snapshotGeoTrail } from "@/adapters/device/geo-tracker";
+import { audioVaultCount } from "@/adapters/device/audio-recorder";
 import { useRealtimeSync } from "@/lib/realtime/useRealtimeSync";
 import { ContractSkeleton } from "./Skeletons";
 
@@ -59,6 +63,10 @@ interface MilestoneRow {
   amount: number;
   step_number: number;
   status: string;
+  auto_confirm_at?: string | null;
+  submitted_at?: string | null;
+  revision_count?: number | null;
+  revision_comment?: string | null;
 }
 interface ReviewRow {
   id: string;
@@ -191,6 +199,16 @@ export default function ContractWorkspace() {
   const [onlineOnlyShow, setOnlineOnlyShow] = useState(false);
   // 模块4 托管电子凭证 + 可用通道
   const [escrowReceipt, setEscrowReceipt] = useState<{ channel: string | null; amount: number | null; provider_payment_id: string | null; created_at: string } | null>(null);
+  // 模块5 到场核验 + 原图画廊 + 退回整改
+  const [arrivalConfirmedAt, setArrivalConfirmedAt] = useState<string | null>(null);
+  const [arrivalCodeShow, setArrivalCodeShow] = useState<string | null>(null);
+  const [arrivalDistanceM, setArrivalDistanceM] = useState<number | null>(null);
+  const [arrivalCodeInput, setArrivalCodeInput] = useState("");
+  const [proofGallery, setProofGallery] = useState<Record<string, { images: string[]; description: string }>>({});
+  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  const [revisionTarget, setRevisionTarget] = useState<MilestoneRow | null>(null);
+  const [revisionText, setRevisionText] = useState("");
+  const [revisionBusy, setRevisionBusy] = useState(false);
   const [payChannels, setPayChannels] = useState<Array<{ channel: string; label: string }>>([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState("");
@@ -339,17 +357,21 @@ export default function ContractWorkspace() {
     if (crow.demand_id) {
       const { data: d } = await sb
         .from("demands")
-        .select("status, title, protocol_id")
+        .select("status, title, protocol_id, arrival_confirmed_at, arrival_code, arrival_distance_m")
         .eq("id", crow.demand_id)
         .maybeSingle();
       if (d) {
         setDemandStatus((d as { status: string }).status);
         setDemandTitle((d as { title: string }).title);
         setDemandProtocolId((d as { protocol_id?: string | null }).protocol_id ?? null);
+        const dd = d as { arrival_confirmed_at?: string | null; arrival_code?: string | null; arrival_distance_m?: number | null };
+        setArrivalConfirmedAt(dd.arrival_confirmed_at ?? null);
+        setArrivalCodeShow(dd.arrival_code ?? null);
+        setArrivalDistanceM(typeof dd.arrival_distance_m === "number" ? dd.arrival_distance_m : null);
       }
     }
     const [{ data: ms }, { data: rev }, { data: sp }] = await Promise.all([
-      sb.from("milestone_schedules").select("id, title, amount, step_number, status").eq("contract_id", contractId).order("step_number", { ascending: true }),
+      sb.from("milestone_schedules").select("id, title, amount, step_number, status, auto_confirm_at, submitted_at, revision_count, revision_comment").eq("contract_id", contractId).order("step_number", { ascending: true }),
       sb.from("contract_reviews").select("id, reviewer_id, reviewee_id, rating, comment, created_at").eq("contract_id", contractId).order("created_at", { ascending: true }),
       sb.from("split_records").select("id, receiver_type, split_amount, status").eq("order_no", contractId),
     ]);
@@ -379,7 +401,32 @@ export default function ContractWorkspace() {
     }
     setLoading(false);
     // setter 均为 useState 稳定引用，列全以满足 React Compiler 手工记忆校验（值不变）。
-  }, [contractId, setContract, setDemandStatus, setDemandTitle, setDemandProtocolId, setErr, setLoading, setMilestones, setNames, setReviews, setSplits, setExactAddressShow, setOnlineOnlyShow, setEscrowReceipt]);
+  }, [contractId, setContract, setDemandStatus, setDemandTitle, setDemandProtocolId, setErr, setLoading, setMilestones, setNames, setReviews, setSplits, setExactAddressShow, setOnlineOnlyShow, setEscrowReceipt, setArrivalConfirmedAt, setArrivalCodeShow, setArrivalDistanceM]);
+
+  // 模块5 原图画廊：已交验期拉存证真图与说明（买家核对凭证第一现场）
+  useEffect(() => {
+    const submitted = milestones.filter((m) => m.status === "SUBMITTED" || m.status === "RELEASED");
+    if (submitted.length === 0) return;
+    let cancelled = false;
+    void (async () => {
+      for (const m of submitted) {
+        if (m.id.startsWith("__")) continue;
+        try {
+          const r = await fetch(`/api/contracts/${contractId}/inspect-proof?milestoneId=${encodeURIComponent(m.id)}`);
+          if (!r.ok) continue;
+          const j = (await r.json().catch(() => null)) as { images?: string[]; description?: string } | null;
+          if (!cancelled && j?.images?.length) {
+            setProofGallery((prev) => ({ ...prev, [m.id]: { images: j.images ?? [], description: j.description ?? "" } }));
+          }
+        } catch {
+          /* 画廊读取失败不阻断验收主链 */
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [milestones, contractId]);
 
   useEffect(() => {
     loadAllRef.current = loadAll;
@@ -593,7 +640,20 @@ export default function ContractWorkspace() {
   const advance = (nextStatus: string) =>
     act(`advance-${nextStatus}`, async () => {
       if (!contract?.demand_id) return { ok: false, msg: "合同未关联需求。" };
-      const r = await postJson(`/api/demands/${contract.demand_id}/status`, { nextStatus }, "PATCH");
+      const body: Record<string, unknown> = { nextStatus };
+      // 模块5 到场核验：ARRIVED 附当前定位；STARTED 附核销码（无则靠客户确认/近距定位门禁）
+      if (nextStatus === "ARRIVED") {
+        const p = await new WebGeoSrc().current().catch(() => null);
+        if (p) {
+          body.latitude = p.lat;
+          body.longitude = p.lng;
+        }
+      }
+      if (nextStatus === "STARTED" && arrivalCodeInput.trim()) {
+        body.arrivalCode = arrivalCodeInput.trim();
+      }
+      const r = await postJson(`/api/demands/${contract.demand_id}/status`, body, "PATCH");
+      if (r.ok && nextStatus === "ARRIVED") await loadAll();
       return r.ok
         ? { ok: true, msg: "" }
         : { ok: false, msg: `推进失败：${r.json.message || r.json.error || `状态码 ${r.status}`}` };
@@ -672,6 +732,30 @@ export default function ContractWorkspace() {
     }
     if (picked.length > 0) {
       setProofImages((prev) => ({ ...prev, [rowId]: [...(prev[rowId] ?? []), ...picked].slice(0, 3) }));
+    }
+  };
+
+  // 模块5 退回整改提交（需求方对已交验期填写意见 → 回待重交并清倒计时）
+  const submitRevision = async () => {
+    if (!revisionTarget) return;
+    if (!revisionText.trim()) {
+      setErr("请填写具体修改意见");
+      return;
+    }
+    setRevisionBusy(true);
+    try {
+      const r = await postJson(`/api/contracts/${contractId}/milestones/${revisionTarget.id}/revision`, { comment: revisionText.trim() });
+      if (!r.ok) {
+        setErr(`退回失败：${r.json.message || r.json.error || `状态码 ${r.status}`}`);
+        return;
+      }
+      setRevisionTarget(null);
+      setRevisionText("");
+      await loadAll();
+    } catch {
+      setErr("退回失败：网络异常，请稍后再试");
+    } finally {
+      setRevisionBusy(false);
     }
   };
 
@@ -841,6 +925,16 @@ export default function ContractWorkspace() {
       confirmLabel: "确认撤回接单",
       action: () => void doWithdraw(),
     });
+  // 模块5 客户确认到达（旧页双确认接回新合同页，幂等）
+  const doConfirmArrival = () =>
+    act("confirm-arrival", async () => {
+      if (!contract?.demand_id) return { ok: false, msg: "合同未关联需求。" };
+      const r = await postJson(`/api/demands/${contract.demand_id}/confirm-arrival`, {});
+      if (r.ok) await loadAll();
+      return r.ok
+        ? { ok: true, msg: "" }
+        : { ok: false, msg: `确认失败：${r.json.message || r.json.error || `状态码 ${r.status}`}` };
+    });
   const askDispute = () =>
     setConfirmState({
       title: "发起争议",
@@ -853,11 +947,23 @@ export default function ContractWorkspace() {
   const doSos = () =>
     act("sos", async () => {
       if (!contract?.demand_id) return { ok: false, msg: "合同未关联需求。" };
+      // 模块5 真实快照：当前定位 + 守护轨迹尾点 + 录音存证摘要（不再对 {0,0} 算空哈希）
+      const geo = await new WebGeoSrc().current().catch(() => null);
+      const trail = snapshotGeoTrail();
       const r = await postJson("/api/sos/trigger", {
         protocolId: demandProtocolId || undefined,
         waveId: contract.demand_id,
         note: "合同履约紧急求助（合同页安全守护区）",
         level: 3,
+        latitude: geo?.lat,
+        longitude: geo?.lng,
+        snapshot: {
+          snapshotId: `cw-${Date.now()}`,
+          level: 3,
+          timestamp: Date.now(),
+          trajectoryPayload: { pointCount: trail.length, points: trail.slice(-10) },
+          audioEvidenceSummary: { chunkCount: audioVaultCount() },
+        },
       });
       if (r.ok) setSosSent(true);
       return r.ok
@@ -884,16 +990,22 @@ export default function ContractWorkspace() {
   const neg = contract.negotiation_status ?? "NONE";
   const diffs = contract.terms_diff ?? [];
   const myReview = user ? reviews.find((r) => r.reviewer_id === user.id) : undefined;
-  const nextAdvance: Record<string, string> = {
-    ASSIGNED: "DEPARTED",
-    DEPARTED: "ARRIVED",
-    ARRIVED: "STARTED",
-    STARTED: "COMPLETED",
-  };
+  // 模块5：纯线上单免出发/到场，直接 ASSIGNED→STARTED 办理
+  const nextAdvance: Record<string, string> = onlineOnlyShow
+    ? {
+        ASSIGNED: "STARTED",
+        STARTED: "COMPLETED",
+      }
+    : {
+        ASSIGNED: "DEPARTED",
+        DEPARTED: "ARRIVED",
+        ARRIVED: "STARTED",
+        STARTED: "COMPLETED",
+      };
   const advanceLabel: Record<string, string> = {
     DEPARTED: "我已出发",
     ARRIVED: "我已到达现场",
-    STARTED: "开始服务",
+    STARTED: onlineOnlyShow ? "开始办理" : "开始服务",
     COMPLETED: "申报完工",
   };
   const nextStatus = demandStatus ? nextAdvance[demandStatus] : undefined;
@@ -1518,12 +1630,16 @@ export default function ContractWorkspace() {
       {isParty && fund === "HELD" && (
         <section className="space-y-4 rounded-3xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm">
           <h2 className="font-bold text-[var(--color-duo-eel)]">履约进度与分期验收</h2>
-          {/* 8A 单轨时间线：出发→到场→开工在条上推进，最后交验在下方分期卡完成（同一套凭证规则）。 */}
+          {/* 模块5 完整守护条接回现役合同页：双向信号/报平安/录音封存（线下重点，线上单同样可用） */}
+          {contract.demand_id && <GuardStrip demandId={contract.demand_id} />}
+          {/* 8A 单轨时间线：出发→到场→开工在条上推进，最后交验在下方分期卡完成（同一套凭证规则）。
+              模块5：纯线上单分流为 已托管待办理→开始办理→提交交付成果，不渲染出发/到场。 */}
           <div className="rounded-xl bg-[var(--color-duo-polar)] p-4" data-testid="fulfill-strip">
             <ol className="flex flex-wrap items-center gap-2" aria-label="履约进度">
-              {["出发", "到场", "开工", "交验"].map((label, i) => {
-                const done = fulfillRank > i;
-                const current = fulfillRank === i;
+              {(onlineOnlyShow ? ["已托管待办理", "开始办理", "提交交付成果并交验"] : ["出发", "到场", "开工", "交验"]).map((label, i) => {
+                const rank = onlineOnlyShow ? (demandStatus === "COMPLETED" ? 2 : demandStatus === "STARTED" ? 1 : 0) : fulfillRank;
+                const done = rank > i;
+                const current = rank === i;
                 return (
                   <li key={label} aria-current={current ? "step" : undefined} className="flex items-center gap-2">
                     <span
@@ -1536,7 +1652,7 @@ export default function ContractWorkspace() {
                     <span className={`text-sm ${current ? "font-bold text-[var(--color-duo-eel)]" : done ? "text-[var(--color-duo-blue-ink)]" : "text-[var(--color-duo-hare)]"}`}>
                       {label}
                     </span>
-                    {i < 3 && <span aria-hidden className="text-[var(--color-duo-hare)]">→</span>}
+                    {i < (onlineOnlyShow ? 2 : 3) && <span aria-hidden className="text-[var(--color-duo-hare)]">→</span>}
                   </li>
                 );
               })}
@@ -1548,6 +1664,48 @@ export default function ContractWorkspace() {
               <button onClick={() => void advance(nextStatus)} disabled={busy === `advance-${nextStatus}`} className={`${primaryBtn} mt-3`}>
                 {busy === `advance-${nextStatus}` ? "提交中…" : advanceLabel[nextStatus] ?? `推进到 ${nextStatus}`}
               </button>
+            )}
+            {/* 模块5 开工核销：未确认到场时可输入买家告知的 4 位码，或等买家点确认到达 */}
+            {isProvider && nextStatus === "STARTED" && !onlineOnlyShow && !arrivalConfirmedAt && (
+              <div className="mt-2 flex flex-wrap items-center gap-2" data-testid="arrival-code-row">
+                <input
+                  aria-label="到场核销码"
+                  data-testid="arrival-code-input"
+                  value={arrivalCodeInput}
+                  onChange={(e) => setArrivalCodeInput(e.target.value.replace(/[^\d]/g, "").slice(0, 4))}
+                  placeholder="4 位到场核销码（问买家要）"
+                  inputMode="numeric"
+                  className="min-h-[44px] w-44 rounded-xl border border-[var(--color-duo-swan)] bg-white px-3 text-base text-[var(--color-duo-eel)] outline-none focus:border-[var(--color-duo-blue)]"
+                />
+                <span className="text-[11px] text-[var(--color-duo-wolf)]">或等买家在合同页点「确认到达」/ 在订单附近定位后直接开工</span>
+              </div>
+            )}
+            {/* 模块5 客户确认到达（旧页双确认第二票接回新合同页） */}
+            {isCustomer && demandStatus === "ARRIVED" && !arrivalConfirmedAt && contract.demand_id && (
+              <div className="mt-3 rounded-xl bg-white px-3.5 py-3 shadow-sm" data-testid="confirm-arrival-card">
+                <p className="text-sm font-bold text-[var(--color-duo-eel)]">
+                  📍 服务方已到场{arrivalDistanceM != null ? `（定位距离约 ${arrivalDistanceM} 米）` : "（定位未核验）"}
+                </p>
+                {arrivalCodeShow && (
+                  <p className="mt-1 text-sm text-[var(--color-duo-wolf)]">
+                    到场核销码 <b className="text-base tracking-widest text-[var(--color-duo-blue-ink)]">{arrivalCodeShow}</b>（当面告诉师傅让他输入开工，或直接点下方确认）
+                  </p>
+                )}
+                <button
+                  type="button"
+                  data-testid="confirm-arrival-btn"
+                  disabled={busy === "confirm-arrival"}
+                  onClick={() => void doConfirmArrival()}
+                  className={`${primaryBtn} mt-2`}
+                >
+                  {busy === "confirm-arrival" ? "确认中…" : "确认师傅已到达"}
+                </button>
+              </div>
+            )}
+            {arrivalConfirmedAt && (
+              <p className="mt-2 text-xs font-bold text-[var(--color-duo-green-ink)]" data-testid="arrival-confirmed-note">
+                ✅ 已确认师傅到达{arrivalDistanceM != null ? `（定位距离约 ${arrivalDistanceM} 米）` : ""}
+              </p>
             )}
             {isProvider && nextStatus === "COMPLETED" && (
               <p className="mt-2 text-sm text-[var(--color-duo-blue-ink)]">
@@ -1567,6 +1725,46 @@ export default function ContractWorkspace() {
                   <span className="text-[var(--color-duo-wolf)]">¥{m.amount}</span>
                   <span className="rounded-full bg-[var(--color-duo-polar)] px-2 py-0.5 text-xs text-[var(--color-duo-wolf)]">{MILESTONE_LABELS[m.status] ?? UNKNOWN_STATUS_LABEL}</span>
                 </div>
+                {/* 模块5 整改意见条（退回后对双方可见，驳回后重交也保留历史） */}
+                {(m.revision_count ?? 0) > 0 && m.revision_comment && (
+                  <p className="mt-2 rounded-xl bg-amber-50 px-3 py-2 text-sm leading-6 text-amber-900" data-testid="revision-bar" role="alert">
+                    <b>整改意见（第{m.revision_count}次退回）：</b>{m.revision_comment}
+                    {m.status === "SUBMITTED" ? " · 已按意见重新提交，待验收" : ""}
+                  </p>
+                )}
+                {/* 模块5 到期自动放款倒计时（submitted 后方显示） */}
+                {m.status === "SUBMITTED" && m.auto_confirm_at && (
+                  <p className="mt-1.5 text-xs font-bold text-[var(--color-duo-blue-ink)]" data-testid="auto-release-countdown">
+                    {(() => {
+                      const left = Date.parse(m.auto_confirm_at) - (nowMs || Date.now());
+                      return left > 0
+                        ? `无异议自动放款倒计时：还剩 ${formatCountdown(left)}（到期系统自动确认放款）`
+                        : "已到期，系统即将自动确认放款";
+                    })()}
+                  </p>
+                )}
+                {/* 模块5 原图画廊：已交验真图 + 说明原文（买卖双方直览核对） */}
+                {proofGallery[m.id] && proofGallery[m.id].images.length > 0 && (
+                  <div className="mt-2" data-testid="proof-gallery">
+                    <div className="flex flex-wrap gap-2">
+                      {proofGallery[m.id].images.map((u, i) => (
+                        <button
+                          key={i}
+                          type="button"
+                          aria-label={`查看完工照片 ${i + 1}`}
+                          onClick={() => setLightboxUrl(u)}
+                          className="overflow-hidden rounded-xl shadow-sm"
+                        >
+                          {/* eslint-disable-next-line @next/next/no-img-element -- 存证真图 dataURL */}
+                          <img src={u} alt={`完工照片 ${i + 1}`} className="h-24 w-24 object-cover" />
+                        </button>
+                      ))}
+                    </div>
+                    {proofGallery[m.id].description && (
+                      <p className="mt-1.5 text-xs leading-5 text-[var(--color-duo-wolf)]">交付说明：{proofGallery[m.id].description}</p>
+                    )}
+                  </div>
+                )}
                 {isProvider && (m.status === "PENDING" || m.status === "HELD") && (
                   <div className="mt-2">
                     <div className="flex flex-wrap gap-2">
@@ -1641,6 +1839,14 @@ export default function ContractWorkspace() {
                       >
                         {inspectBusyId === m.id ? "AI 初检中…" : "✨ AI 帮我看一眼凭证"}
                       </button>
+                      <button
+                        onClick={() => { setRevisionTarget(m); setRevisionText(""); }}
+                        disabled={revisionBusy}
+                        data-testid="revision-btn"
+                        className="inline-flex min-h-[44px] items-center rounded-full border border-amber-400 bg-white px-4 py-1.5 text-sm font-bold text-amber-800 hover:bg-amber-50 disabled:opacity-50"
+                      >
+                        退回补充 / 要求整改
+                      </button>
                     </div>
                     {inspectResults[m.id] && (
                       <div className="duo-rise mt-2 rounded-2xl bg-[var(--color-duo-blue-mist)] px-4 py-3 text-sm leading-6 text-[var(--color-duo-blue-ink)]" data-testid="inspect-panel">
@@ -1700,6 +1906,20 @@ export default function ContractWorkspace() {
             >
               {sosSent ? "SOS 已发出 · 平台处理中" : busy === "sos" ? "发送中…" : "紧急 SOS 求助"}
             </button>
+            {sosSent && (
+              <button
+                type="button"
+                data-testid="sos-resolve-btn"
+                onClick={() => void act("sos-resolve", async () => {
+                  const r = await postJson("/api/sos/resolve", { protocolId: demandProtocolId || undefined });
+                  if (r.ok) setSosSent(false);
+                  return r.ok ? { ok: true, msg: "警报已解除，订单流转恢复" } : { ok: false, msg: `解除失败：${r.json.message || r.json.error || `状态码 ${r.status}`}` };
+                })}
+                className="mt-2 inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-swan)] bg-white px-4 py-1.5 text-sm font-bold text-[var(--color-duo-eel)] hover:bg-[var(--color-duo-polar)]"
+              >
+                我已确认安全 · 解除警报
+              </button>
+            )}
           </div>
 
           <div className="rounded-xl bg-[var(--color-duo-polar)] p-4">
@@ -1735,6 +1955,42 @@ export default function ContractWorkspace() {
             onChanged={() => void loadAll()}
           />
           <ContractChatPanel contractId={contractId} />
+          {/* 模块5 退回整改确认（填写具体意见后提交） */}
+          <ConfirmDialog
+            open={revisionTarget !== null}
+            title="退回补充 / 要求整改"
+            confirmLabel="确认退回整改"
+            busy={revisionBusy}
+            onCancel={() => setRevisionTarget(null)}
+            onConfirm={() => void submitRevision()}
+            body={
+              <div className="space-y-2">
+                <p>把小瑕疵写清楚退回给师傅修改（不用升级争议）：本期将回到待重交、自动放款倒计时暂停清除，师傅修改后重新提交验收。</p>
+                <textarea
+                  aria-label="整改意见"
+                  data-testid="revision-comment-input"
+                  value={revisionText}
+                  onChange={(e) => setRevisionText(e.target.value)}
+                  placeholder="例如：厨房水槽下方接口还有渗水，请重新缠生料带并拍照确认"
+                  rows={3}
+                  className="w-full rounded-xl border border-[var(--color-duo-swan)] bg-white px-3 py-2 text-base text-[var(--color-duo-eel)] outline-none focus:border-[var(--color-duo-blue)]"
+                />
+              </div>
+            }
+          />
+          {/* 模块5 原图灯箱 */}
+          {lightboxUrl && (
+            <div
+              className="fixed inset-0 z-[90] flex items-center justify-center bg-black/70 p-4"
+              role="dialog"
+              aria-label="完工照片大图"
+              data-testid="proof-lightbox"
+              onClick={() => setLightboxUrl(null)}
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element -- 存证真图 dataURL */}
+              <img src={lightboxUrl} alt="完工照片大图" className="max-h-[88dvh] max-w-full rounded-2xl object-contain shadow-2xl" />
+            </div>
+          )}
           <TrustProfileModal userId={trustUserId} onClose={() => setTrustUserId(null)} />
         </>
       )}
