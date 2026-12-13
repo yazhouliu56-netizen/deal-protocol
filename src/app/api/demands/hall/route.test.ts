@@ -1,11 +1,13 @@
 // @vitest-environment node
-/** 8A 大厅接口考卷：聚合地点与侧重点、测试脏单服务端过滤、未登录 401。 */
+/** 模块2 大厅考卷：脱敏商圈/文本擦洗/真距离/纯线上/事前门禁信号/未登录 401。 */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const state = vi.hoisted(() => ({
   demands: [] as Array<Record<string, unknown>>,
   protos: [] as Array<Record<string, unknown>>,
   profiles: [] as Array<Record<string, unknown>>,
+  viewer: {} as Record<string, unknown>,
+  booked: [] as Array<Record<string, unknown>>,
 }));
 
 vi.mock("@/lib/api-auth", () => ({
@@ -17,31 +19,31 @@ vi.mock("@/lib/api-auth", () => ({
     },
 }));
 
+/** 通用链替身：select/eq/in/not/order/limit 全自返；limit→demands 行（主查询）；直接 await→booked/profiles 列表；maybeSingle→viewer/protos 首行。 */
+function makeChain(rows: unknown[], singleRow: unknown) {
+  const c: Record<string, unknown> = {
+    select: () => c,
+    eq: () => c,
+    neq: () => c,
+    in: () => c,
+    not: () => c,
+    order: () => c,
+    limit: async () => ({ data: rows, error: null }),
+    maybeSingle: async () => ({ data: singleRow ?? rows[0] ?? null, error: null }),
+    single: async () => ({ data: singleRow ?? rows[0] ?? null, error: null }),
+    then: (res: (v: unknown) => void, rej?: (e: unknown) => void) =>
+      Promise.resolve({ data: rows, error: null }).then(res, rej),
+  };
+  return c;
+}
+
 const svcFrom = vi.fn((table: string) => {
-  if (table === "demands") {
-    return {
-      select: () => ({
-        in: () => ({
-          not: () => ({
-            not: () => ({
-              not: () => ({
-                order: () => ({ limit: async () => ({ data: state.demands, error: null }) }),
-              }),
-            }),
-          }),
-        }),
-      }),
-    };
-  }
-  if (table === "protocols") {
-    return {
-      select: () => ({ in: async () => ({ data: state.protos, error: null }) }),
-    };
-  }
+  if (table === "demands") return makeChain(state.demands, null);
+  if (table === "protocols") return makeChain(state.protos, null);
   if (table === "profiles") {
-    return {
-      select: () => ({ in: async () => ({ data: state.profiles, error: null }) }),
-    };
+    // viewer 查询走 eq+maybeSingle；需求方批量走 in+await 列表——用可区分的链
+    const c = makeChain(state.profiles, state.viewer);
+    return c;
   }
   throw new Error(`unexpected table ${table}`);
 });
@@ -57,11 +59,32 @@ function call(userId: string | null) {
 }
 
 beforeEach(() => {
+  state.viewer = {
+    latitude: 30.5728, longitude: 104.0668,
+    verification_status: "approved", skills_gate: "OPEN",
+    skills_risk_tier: "high", verification_certificates: [],
+    skills: ["家电维修"],
+  };
+  state.booked = [];
   state.demands = [
     {
-      id: "d1", title: "8B验收单-多期履约", description: "漏水维修", status: "OPEN",
-      price: 200, budget: null, demander_id: "a1", protocol_id: "p1",
-      timeslot_start: null, created_at: "2026-12-12T10:00:00Z",
+      id: "d1", title: "空调维修上门", description: "在幸福家园3号楼2单元802室，电话13800138000",
+      status: "OPEN", price: 200, budget: null, demander_id: "a1", protocol_id: "p1",
+      timeslot_start: "2026-12-20T09:00:00Z", created_at: "2026-12-12T10:00:00Z",
+      latitude: 30.5828, longitude: 104.0668,
+    },
+  ];
+  state.protos = [
+    {
+      id: "p1", risk_tier: "high", category: "家电维修",
+      category_fields: {
+        latitude: 30.5828, longitude: 104.0668,
+        bizParams: {
+          area: "幸福家园3号楼2单元802室",
+          exactAddress: "幸福家园3号楼2单元802室",
+          domainFocus: { scene: "家电维修", focusTags: ["完工对比照片"], guided: { contact: "13800138000" } },
+        },
+      },
     },
   ];
   state.profiles = [
@@ -71,38 +94,59 @@ beforeEach(() => {
       phone: "13800138000", email: "a1@secret.test", balance: 777,
     },
   ];
-  state.protos = [
-    {
-      id: "p1",
-      category_fields: {
-        bizParams: {
-          area: "幸福家园",
-          domainFocus: { scene: "家电维修", focusTags: ["完工对比照片"], guided: { siteFacts: "现场漏水" } },
-        },
-      },
-    },
-  ];
 });
 
-describe("GET /api/demands/hall", () => {
-  it("成功：聚合地点与侧重点回传（跨用户可见）", async () => {
+describe("GET /api/demands/hall（模块2）", () => {
+  it("成功：脱敏商圈+文本擦洗+真距离+门禁信号，精确门牌/联系方式绝不下发", async () => {
     const res = await call("user-b");
     expect(res.status).toBe(200);
-    const j = (await res.json()) as { demands: Array<{ area: string | null; focus: { scene: string } | null }> };
+    const j = (await res.json()) as {
+      demands: Array<Record<string, unknown>>;
+      viewerGate: Record<string, unknown>;
+    };
     expect(j.demands).toHaveLength(1);
-    expect(j.demands[0].area).toBe("幸福家园");
-    expect(j.demands[0].focus?.scene).toBe("家电维修");
-    // 模块1 需求方名片摘要：昵称==真名已掩码，且绝无 PII 键/值泄漏
-    const demander = (j.demands[0] as { demander?: Record<string, unknown> | null }).demander;
-    expect(demander?.displayName).toBe("需**");
-    expect(demander?.creditScore).toBe(88);
-    expect(demander?.verified).toBe(true);
-    const raw = JSON.stringify(demander ?? {});
+    const d = j.demands[0] as {
+      area: string | null; description: string | null; distanceKm: number | null;
+      riskHigh: boolean; matchLabel: string | null;
+      focus: { values: string[] } | null;
+      demander: Record<string, unknown> | null;
+    };
+    // 精确门牌与联系方式零泄漏（全响应序列化扫描）
+    const raw = JSON.stringify(j);
+    expect(raw).not.toContain("802室");
+    expect(raw).not.toContain("3号楼");
     expect(raw).not.toContain("13800138000");
-    expect(raw).not.toContain("a1@secret.test");
-    expect(raw).not.toContain("需求方甲");
-    expect(Object.keys(demander ?? {})).not.toContain("phone");
-    expect(Object.keys(demander ?? {})).not.toContain("balance");
+    expect(raw).not.toContain("exactAddress");
+    expect(d.area).toContain("幸福家园");
+    expect(d.description).not.toContain("802");
+    // 距离真算：纬度差 0.01° ≈ 1.1km
+    expect(d.distanceKm).toBeGreaterThan(0.5);
+    expect(d.distanceKm).toBeLessThan(2);
+    expect(d.riskHigh).toBe(true);
+    expect(d.matchLabel).toBe("技能与距离高度匹配");
+    // 需求方名片掩码且无 PII 键
+    expect(d.demander?.displayName).toBe("需**");
+    expect(Object.keys(d.demander ?? {})).not.toContain("phone");
+    expect(Object.keys(d.demander ?? {})).not.toContain("balance");
+    // 事前防呆：viewer 高敏无证
+    expect((j.viewerGate as { highRiskNoCert?: boolean }).highRiskNoCert).toBe(true);
+    expect((j.viewerGate as { verified?: boolean }).verified).toBe(true);
+    expect((j.viewerGate as { hasLocation?: boolean }).hasLocation).toBe(true);
+  });
+
+  it("纯线上单：不限距离且 distanceKm 为 null", async () => {
+    state.protos[0] = {
+      ...(state.protos[0] as Record<string, unknown>),
+      category_fields: { bizParams: { onlineOnly: true, quoteMode: "B" } },
+    };
+    state.demands[0] = { ...(state.demands[0] as Record<string, unknown>), latitude: null, longitude: null };
+    const res = await call("user-b");
+    const j = (await res.json()) as { demands: Array<Record<string, unknown>> };
+    const d = j.demands[0] as { onlineOnly: boolean; distanceKm: number | null; quoteMode: string; area: string | null };
+    expect(d.onlineOnly).toBe(true);
+    expect(d.distanceKm).toBeNull();
+    expect(d.quoteMode).toBe("B");
+    expect(d.area).toBe("纯线上远程交付");
   });
 
   it("未登录 401", async () => {

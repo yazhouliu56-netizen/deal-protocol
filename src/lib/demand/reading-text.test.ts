@@ -6,7 +6,7 @@ describe("buildDemandReadingText", () => {
   it("装修单：场景/标签/关注点/预算/高风险提示齐全", () => {
     const t = buildDemandReadingText(
       { title: "厨房水电改造", description: "涉及高压电工", price: 5000, budget: null, timeslot_start: null },
-      { scene: "装修维修", tags: ["包工包料确认", "质保尾款"], values: ["包工包料", "涉及高压电工"] },
+      { scene: "装修维修", tags: ["包工包料确认", "质保尾款"], values: ["包工包料", "涉及高压电工"], photoFacts: [], thumbs: [] },
     );
     expect(t).toContain("厨房水电改造");
     expect(t).toContain("装修维修");

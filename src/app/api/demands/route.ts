@@ -135,6 +135,9 @@ async function createProtocolWithDemand(
     // P5b：应收落行（实收在 escrow 支付时并入；列缺席的老库由迁移补）。
     publish_fee_due: dues?.publishFeeDue ?? 0,
     custom_platform_due: dues?.customPlatformDue ?? 0,
+    // 模块2：需求坐标直存列（前端传了才写；老库未迁移时由下方 fallback 400 守卫剥离重试）
+    ...(typeof body.latitude === "number" ? { latitude: body.latitude } : {}),
+    ...(typeof body.longitude === "number" ? { longitude: body.longitude } : {}),
     // R-0928-12 预约时段（即时单不带键，老库字节等价；缺列老库走下方 fallback）。
     ...(withSlot ? { timeslot_start: booking.timeslotStart, timeslot_end: booking.timeslotEnd } : {}),
   }
@@ -146,7 +149,7 @@ async function createProtocolWithDemand(
       throw new Error("预约建单需先应用 timeslot 迁移（20260928_demand_timeslots）")
     }
     // 列缺席兼容：老库无迁移时退化为无应收建单（费收在 P8 通道落地后统一对账）。
-    const missingColumn = /publish_fee_due|custom_platform_due|fee_status/.test(demandError.message)
+    const missingColumn = /publish_fee_due|custom_platform_due|fee_status|latitude|longitude/.test(demandError.message)
     if (missingColumn) {
       if (withSlot) {
         await svc.from('protocols').delete().eq('id', protocol.id)

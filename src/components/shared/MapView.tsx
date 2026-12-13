@@ -52,6 +52,7 @@ export default function MapView({
   ambient = [],
   className = "",
   onDotClick,
+  onMapClick,
   focus,
 }: {
   dots: MapDot[];
@@ -60,6 +61,8 @@ export default function MapView({
   className?: string;
   /** Fired when an active-wave glow dot is clicked (id = wave id). */
   onDotClick?: (id: string) => void;
+  /** 模块2 选点：地图任意处点击回调（发单选址/接单位置微调）。 */
+  onMapClick?: (p: GeoPoint) => void;
   /** 目标点锚定：初始相机直达该点并拉高到 15 级（缺省 = MAP_CENTER 全城视角）。 */
   focus?: GeoPoint;
 }) {
@@ -68,6 +71,7 @@ export default function MapView({
   const dotsRef = useRef<MapDot[]>(dots);
   const ambientRef = useRef<GeoPoint[]>(ambient);
   const onDotClickRef = useRef(onDotClick);
+  const onMapClickRef = useRef(onMapClick);
   const focusRef = useRef<GeoPoint | undefined>(focus);
   useEffect(() => {
     dotsRef.current = dots;
@@ -146,6 +150,9 @@ export default function MapView({
         const src = map!.getSource("wave-dots") as GeoJSONSource;
         src.setData(toFeatureCollection(dotsRef.current));
       });
+      map.on("click", (e) => {
+        if (onMapClickRef.current) onMapClickRef.current({ lat: e.lngLat.lat, lng: e.lngLat.lng });
+      });
       map.on("click", "wave-glow", (e: MapLayerMouseEvent) => {
         const id = e.features?.[0]?.properties?.id;
         const g = e.features?.[0]?.geometry;
@@ -174,6 +181,10 @@ export default function MapView({
   }, []);
 
   // Push live dot updates (map survives; only the data layer refreshes)
+  useEffect(() => {
+    onMapClickRef.current = onMapClick;
+  }, [onMapClick]);
+
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !map.getSource("wave-dots")) return;

@@ -85,7 +85,11 @@ export default function OrderFulfillmentClient({
   const isMissingCertificates = demand.status === "STARTED" && uploadedImages.length < 2
 
   // D8 地图栈归一（Batch 4 C15）：Leaflet MapComponent 出清 → MapLibre MapView 单点锚定
-  const targetPoint: GeoPoint = { lat: demand.latitude, lng: demand.longitude }
+  // 模块2： demands.latitude/longitude 为直存列（20261213 迁移补齐）；缺失时回落成都市中心防止 NaN 点位
+  const targetPoint: GeoPoint =
+    typeof demand.latitude === "number" && typeof demand.longitude === "number" && Number.isFinite(demand.latitude) && Number.isFinite(demand.longitude)
+      ? { lat: demand.latitude, lng: demand.longitude }
+      : { lat: 30.5728, lng: 104.0668 }
   const targetDots: MapDot[] = [
     { id: `target-${demand.id}`, position: targetPoint, hot: 1, category: "履约目标" },
   ]
@@ -222,7 +226,7 @@ export default function OrderFulfillmentClient({
               </span>
             )}
             <button
-              onClick={() => alert(`唤起导航至: [${demand.latitude}, ${demand.longitude}]`)}
+              onClick={() => alert(`唤起导航至: [${targetPoint.lat}, ${targetPoint.lng}]`)}
               className="touch-target flex items-center justify-center gap-2 border border-zinc-200 py-3 rounded-xl text-xs font-medium bg-zinc-50 hover:bg-zinc-100 active:scale-95 transition-transform"
             >
               开启导航

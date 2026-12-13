@@ -23,6 +23,9 @@ export function buildDemandReadingText(d: DemandReadingLike, focus: DomainFocusS
   if (focus && focus.values.length > 0) {
     parts.push(`买家已确认的关注点：${focus.values.join("，")}。`);
   }
+  if (focus && focus.photoFacts.length > 0) {
+    parts.push(`现场照片识图结论：${focus.photoFacts.join("；")}。`);
+  }
   if (d.price != null) parts.push(`预算约 ${d.price} 元。`);
   else if (d.budget != null) parts.push(`参考报价约 ${d.budget} 元。`);
   if (d.timeslot_start) {

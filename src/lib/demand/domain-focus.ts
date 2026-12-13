@@ -6,6 +6,10 @@ export interface DomainFocusSummary {
   scene: string | null;
   tags: string[];
   values: string[];
+  /** 模块2：拍照识图结论（接单前可见的现场文字摘要）。 */
+  photoFacts: string[];
+  /** 模块2：现场缩略图（非隐私类目才下发 dataURL，隐私类目恒空）。 */
+  thumbs: string[];
 }
 
 function strList(v: unknown, max = 4): string[] {
@@ -31,6 +35,9 @@ export function extractDomainFocus(categoryFields: unknown): DomainFocusSummary 
     .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
     .map((v) => v.trim())
     .slice(0, 4);
-  if (!scene && tags.length === 0 && values.length === 0) return null;
-  return { scene, tags, values };
+  // 模块2：识图事实进大厅摘要；缩略图只在上行已按隐私类目过滤后才落库（见 draft-to-demand），此处只透传已存项
+  const photoFacts = strList(df.photoFacts, 3).map((f) => f.slice(0, 60));
+  const thumbs = strList(bp.photoThumbs, 2).filter((u) => u.startsWith("data:image/") || u.startsWith("http"));
+  if (!scene && tags.length === 0 && values.length === 0 && photoFacts.length === 0 && thumbs.length === 0) return null;
+  return { scene, tags, values, photoFacts, thumbs };
 }
