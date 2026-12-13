@@ -48,6 +48,20 @@ export const PATCH = withAuth(async (req, user, ...args) => {
     const body = await req.json();
     const { action } = body;
 
+    // 模块9：动态模板行（ammo_templates）启停真落库；静态官方行仍不可变更（下方逻辑）
+    if (typeof body.enabled === "boolean") {
+      const { data: tpl } = await svc.from('ammo_templates').select('ammo_id').eq('ammo_id', (await (args[0] as { params: Promise<{ id: string }> }).params).id).maybeSingle();
+      if (tpl) {
+        const { error } = await svc.from('ammo_templates').update({
+          enabled: body.enabled,
+          ...(body.enabled ? {} : { lifecycle_status: 'disabled' }),
+          updated_at: new Date().toISOString(),
+        }).eq('ammo_id', (tpl as { ammo_id: string }).ammo_id);
+        if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+        return NextResponse.json({ success: true });
+      }
+    }
+
     if (action === 'reload') {
       // 静态资产无需重载：保留成功响应以兼容管理台「同步」按钮语义
       return NextResponse.json({ success: true });

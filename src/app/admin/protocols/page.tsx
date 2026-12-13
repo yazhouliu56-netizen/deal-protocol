@@ -34,6 +34,8 @@ interface Protocol {
   enabled: boolean;
   created_at: string;
   versions: ProtocolVersion[];
+  source?: string;
+  lifecycle_status?: string;
 }
 
 export default function AdminProtocolsPage() {
@@ -135,14 +137,23 @@ export default function AdminProtocolsPage() {
                       </Badge>
                     </TableCell>
                     <TableCell>
-                      <Button
-                        variant={p.enabled ? "outline" : "default"}
-                        size="sm"
-                        onClick={() => toggleProtocol(p.id, p.enabled)}
-                        disabled={toggling === p.id}
-                      >
-                        {p.enabled ? "禁用" : "启用"}
-                      </Button>
+                      {p.source === "ammo-template" ? (
+                        <Button
+                          variant={p.enabled ? "outline" : "default"}
+                          size="sm"
+                          onClick={() => toggleProtocol(p.id, p.enabled)}
+                          disabled={toggling === p.id}
+                        >
+                          {p.enabled ? "禁用" : "启用"}
+                        </Button>
+                      ) : (
+                        <span className="text-xs text-slate-400">静态资产（不可启停）</span>
+                      )}
+                      {p.lifecycle_status ? (
+                        <span className="ml-2 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">
+                          {p.lifecycle_status === "trial" ? "试运行" : p.lifecycle_status === "disabled" ? "已停用" : "官方标准"}
+                        </span>
+                      ) : null}
                     </TableCell>
                   </TableRow>
                 );
