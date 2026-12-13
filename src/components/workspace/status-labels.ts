@@ -94,6 +94,42 @@ export function formatCountdown(msLeft: number): string {
   return h > 0 ? `${pad(h)}:${pad(mi)}:${pad(s)}` : `${pad(mi)}:${pad(s)}`;
 }
 
+export interface StageDiffRow {
+  index: number;
+  status: "added" | "removed" | "changed" | "same";
+  before?: { title: string; weightPct?: number; amountYuan?: number };
+  after?: { title: string; weightPct?: number; amountYuan?: number };
+}
+
+function stageLite(s: unknown): StageDiffRow["before"] {
+  if (!s || typeof s !== "object") return undefined;
+  const o = s as Record<string, unknown>;
+  return {
+    title: String(o.title ?? ""),
+    weightPct: typeof o.weightPct === "number" ? o.weightPct : undefined,
+    amountYuan: typeof o.amountYuan === "number" ? o.amountYuan : undefined,
+  };
+}
+
+/** 模块3 分期逐期对齐：按索引对齐新旧计划，标出新增/删除/调整。 */
+export function diffStageRows(before: unknown, after: unknown): StageDiffRow[] {
+  const b = Array.isArray(before) ? before.map(stageLite) : [];
+  const a = Array.isArray(after) ? after.map(stageLite) : [];
+  const max = Math.max(b.length, a.length);
+  const rows: StageDiffRow[] = [];
+  for (let i = 0; i < max; i++) {
+    const bv = b[i];
+    const av = a[i];
+    if (bv && !av) rows.push({ index: i, status: "removed", before: bv });
+    else if (!bv && av) rows.push({ index: i, status: "added", after: av });
+    else if (bv && av) {
+      const changed = bv.title !== av.title || bv.weightPct !== av.weightPct || bv.amountYuan !== av.amountYuan;
+      rows.push({ index: i, status: changed ? "changed" : "same", before: bv, after: av });
+    }
+  }
+  return rows;
+}
+
 /** 变更对比值格式化：对象（分期计划等）摘要化，标量直示。 */
 export function formatDiffValue(v: unknown): string {
   if (v === null || v === undefined) return "（空）";

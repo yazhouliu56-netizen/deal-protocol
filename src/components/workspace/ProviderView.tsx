@@ -14,6 +14,7 @@ import type { DomainFocusSummary } from "@/lib/demand/domain-focus";
 import { buildDemandReadingText } from "@/lib/demand/reading-text";
 import { speak, stopSpeaking } from "@/lib/speak";
 import TrustProfileModal from "./TrustProfileModal";
+import ConfirmDialog from "./ConfirmDialog";
 import AvatarPreset from "@/components/shared/AvatarPreset";
 import dynamic from "next/dynamic";
 import { useVoiceConversation } from "@/adapters/ai/voice/useVoiceConversation";
@@ -53,6 +54,8 @@ interface DemandRow {
   matchLabel?: string | null;
   publicLat?: number;
   publicLng?: number;
+  commissionRate?: number;
+  area?: string | null;
 }
 
 interface ViewerGate {
@@ -121,6 +124,7 @@ export default function ProviderView() {
   const [quoteBusy, setQuoteBusy] = useState(false);
   const [myQuoteStatus, setMyQuoteStatus] = useState<string | null>(null);
   const [locMsg, setLocMsg] = useState("");
+  const [grabConfirmFor, setGrabConfirmFor] = useState<DemandRow | null>(null);
   const voice = useVoiceConversation();
 
   const toggleSpeak = (d: DemandRow, focus: DomainFocusSummary | null) => {
@@ -772,7 +776,8 @@ export default function ProviderView() {
                     <button
                       disabled={mine || !!blocked || grabbingId === d.id}
                       title={blocked ?? undefined}
-                      onClick={() => void grab(d)}
+                      onClick={() => setGrabConfirmFor(d)}
+                      data-testid="hall-grab-btn"
                       className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-eel)] px-4 py-1.5 text-sm font-medium text-white hover:bg-[var(--color-duo-wolf)] disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       {mine ? "不可接自己单" : blocked ? blocked : grabbingId === d.id ? "AI 正在生成智能协议…" : "立即接单（AI 生成智能协议）"}
@@ -789,6 +794,11 @@ export default function ProviderView() {
                         placeholder="报价金额（元）"
                         className="min-h-[44px] w-full rounded-xl border border-[var(--color-duo-swan)] bg-white px-3 text-base text-[var(--color-duo-eel)] outline-none focus:border-[var(--color-duo-blue)]"
                       />
+                      {Number(quoteAmountText) > 0 && (
+                        <p className="text-xs font-bold text-[var(--color-duo-green-ink)]" data-testid="quote-net-preview">
+                          扣除平台服务费 {Math.round((d.commissionRate ?? 0.15) * 100)}% 后，您预计实得 ¥{(Number(quoteAmountText) * (1 - (d.commissionRate ?? 0.15))).toFixed(2)}
+                        </p>
+                      )}
                       <input
                         aria-label="报价说明"
                         data-testid="quote-message-input"
@@ -878,6 +888,38 @@ export default function ProviderView() {
           ))}
         </div>
       </section>
+
+      {/* 模块3 接单前确认摘要：抽佣与预计净得透明后再建约 */}
+      <ConfirmDialog
+        open={grabConfirmFor !== null}
+        title="确认接单并生成协议"
+        confirmLabel="确认接单并生成协议"
+        busy={grabbingId === grabConfirmFor?.id}
+        onCancel={() => setGrabConfirmFor(null)}
+        onConfirm={() => {
+          const d = grabConfirmFor;
+          setGrabConfirmFor(null);
+          if (d) void grab(d);
+        }}
+        body={
+          grabConfirmFor ? (
+            <div className="space-y-1.5 text-sm leading-6" data-testid="grab-summary">
+              <p><span className="font-bold text-[var(--color-duo-eel)]">交付概要：</span>{grabConfirmFor.title}{grabConfirmFor.description ? ` — ${grabConfirmFor.description.slice(0, 60)}` : ""}</p>
+              <p><span className="font-bold text-[var(--color-duo-eel)]">区域：</span>{grabConfirmFor.area ?? "见详情（接单后解锁精确门牌）"}</p>
+              <p><span className="font-bold text-[var(--color-duo-eel)]">时间：</span>{grabConfirmFor.timeslot_start ? friendlyTime(grabConfirmFor.timeslot_start) : "待双方约定"}</p>
+              <p><span className="font-bold text-[var(--color-duo-eel)]">订单总价：</span>¥{Number(grabConfirmFor.price ?? grabConfirmFor.budget ?? 0)}</p>
+              <p data-testid="grab-net-preview">
+                <span className="font-bold text-[var(--color-duo-eel)]">平台抽佣：</span>{Math.round((grabConfirmFor.commissionRate ?? 0.15) * 100)}%
+                {` · 扣除抽佣后预计净得 `}
+                <span className="font-black text-[var(--color-duo-green-ink)]">
+                  ¥{(Number(grabConfirmFor.price ?? grabConfirmFor.budget ?? 0) * (1 - (grabConfirmFor.commissionRate ?? 0.15))).toFixed(2)}
+                </span>
+              </p>
+              <p className="text-xs text-[var(--color-duo-wolf)]">违约责任按智能协议退款规则执行；确认后立即生成协议并锁定本单，买家付款托管后开始履约。</p>
+            </div>
+          ) : undefined
+        }
+      />
 
       <TrustProfileModal userId={trustUserId} onClose={() => setTrustUserId(null)} />
     </div>
