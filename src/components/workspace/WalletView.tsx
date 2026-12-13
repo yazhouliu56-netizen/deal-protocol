@@ -26,6 +26,17 @@ interface WithdrawalItem {
   status: string;
   created_at: string;
 }
+interface BuyerFlowItem {
+  id: string;
+  kind: string;
+  label: string;
+  signedAmount: number;
+  ref: string | null;
+  channel: string | null;
+  created_at: string;
+  contractId: string | null;
+  title: string | null;
+}
 interface OverviewData {
   availableBalance: number;
   inEscrowAmount: number;
@@ -33,6 +44,12 @@ interface OverviewData {
   pendingWithdrawAmount: number;
   flows: FlowItem[];
   withdrawals: WithdrawalItem[];
+  buyer?: {
+    escrowPaidTotal: number;
+    escrowLockedAmount: number;
+    refundedTotal: number;
+    flows: BuyerFlowItem[];
+  };
 }
 interface PayoutAccount {
   id: string;
@@ -413,6 +430,50 @@ export default function WalletView() {
           ))}
           {overview && overview.flows.length === 0 && overview.withdrawals.length === 0 && (
             <li className="py-3 text-center text-[var(--color-duo-hare)]">暂无收支记录，完成一单后这里会显示明细</li>
+          )}
+        </ul>
+      </section>
+
+      {/* 模块4 买家账单：托管支出 / 担保锁款 / 退款到账 + 诚意金逐笔（需求方视角） */}
+      <section className={cardCls} data-testid="buyer-bill">
+        <h3 className="text-base font-bold text-[var(--color-duo-eel)]">消费与退款账单（需求方视角）</h3>
+        <div className="mt-2 grid gap-2 sm:grid-cols-3">
+          <div className="rounded-2xl bg-[var(--color-duo-polar)] px-3 py-2.5">
+            <p className="text-[11px] text-[var(--color-duo-wolf)]">累计托管支出</p>
+            <p className="mt-0.5 text-lg font-bold text-[var(--color-duo-eel)]" data-testid="buyer-paid-total">
+              ¥{overview?.buyer ? overview.buyer.escrowPaidTotal.toFixed(2) : "—"}
+            </p>
+          </div>
+          <div className="rounded-2xl bg-[var(--color-duo-polar)] px-3 py-2.5">
+            <p className="text-[11px] text-[var(--color-duo-wolf)]">当前担保锁款中</p>
+            <p className="mt-0.5 text-lg font-bold text-[var(--color-duo-eel)]" data-testid="buyer-locked">
+              ¥{overview?.buyer ? overview.buyer.escrowLockedAmount.toFixed(2) : "—"}
+            </p>
+          </div>
+          <div className="rounded-2xl bg-[var(--color-duo-polar)] px-3 py-2.5">
+            <p className="text-[11px] text-[var(--color-duo-wolf)]">累计已收到退款</p>
+            <p className="mt-0.5 text-lg font-bold text-[var(--color-duo-green-ink)]" data-testid="buyer-refunded">
+              ¥{overview?.buyer ? overview.buyer.refundedTotal.toFixed(2) : "—"}
+            </p>
+          </div>
+        </div>
+        <ul className="mt-3 space-y-1.5 text-sm leading-6 text-[var(--color-duo-wolf)]" data-testid="buyer-flows">
+          {(overview?.buyer?.flows ?? []).map((f) => (
+            <li key={f.id} className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--color-duo-polar)] pb-1.5">
+              <span>
+                <b className={f.signedAmount >= 0 ? "text-[var(--color-duo-green-ink)]" : "text-red-600"}>
+                  {f.signedAmount >= 0 ? "+" : ""}¥{f.signedAmount.toFixed(2)}
+                </b>{" "}
+                {f.label}
+                {f.title ? ` · ${f.title}` : ""}
+                {f.channel ? ` · ${CHANNEL_LABEL[f.channel.toUpperCase()] ?? f.channel}` : ""}
+                {f.ref ? ` · 流水 ${f.ref}` : ""}
+              </span>
+              <span className="text-[11px] text-[var(--color-duo-hare)]">{f.created_at.slice(0, 10)}</span>
+            </li>
+          ))}
+          {overview && (overview.buyer?.flows.length ?? 0) === 0 && (
+            <li className="py-3 text-center text-[var(--color-duo-hare)]">暂无消费记录，付款托管后这里会逐笔显示</li>
           )}
         </ul>
       </section>

@@ -189,6 +189,9 @@ export default function ContractWorkspace() {
   // 模块2 履约地址（精确门牌仅合同双方可见，大厅永不下发）
   const [exactAddressShow, setExactAddressShow] = useState<string | null>(null);
   const [onlineOnlyShow, setOnlineOnlyShow] = useState(false);
+  // 模块4 托管电子凭证 + 可用通道
+  const [escrowReceipt, setEscrowReceipt] = useState<{ channel: string | null; amount: number | null; provider_payment_id: string | null; created_at: string } | null>(null);
+  const [payChannels, setPayChannels] = useState<Array<{ channel: string; label: string }>>([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState("");
@@ -320,6 +323,19 @@ export default function ContractWorkspace() {
       setExactAddressShow(typeof bp.exactAddress === "string" && bp.exactAddress ? bp.exactAddress : null);
       setOnlineOnlyShow(bp.onlineOnly === true);
     }
+    // 模块4 托管凭证：已托管后拉支付状态读口取首笔成功流水
+    if (crow.fund_status && crow.fund_status !== "PENDING_HELD" && crow.fund_status !== "PENDING") {
+      try {
+        const rr = await fetch(`/api/payment/status/${contractId}`);
+        if (rr.ok) {
+          const jj = (await rr.json().catch(() => null)) as { payments?: Array<{ channel: string | null; amount: number | null; status: string; provider_payment_id: string | null; created_at: string }> } | null;
+          const okRow = (jj?.payments ?? []).find((p) => p.status === "SUCCEEDED");
+          setEscrowReceipt(okRow ?? null);
+        }
+      } catch {
+        /* 凭证读取失败不阻断合同页 */
+      }
+    }
     if (crow.demand_id) {
       const { data: d } = await sb
         .from("demands")
@@ -363,7 +379,7 @@ export default function ContractWorkspace() {
     }
     setLoading(false);
     // setter 均为 useState 稳定引用，列全以满足 React Compiler 手工记忆校验（值不变）。
-  }, [contractId, setContract, setDemandStatus, setDemandTitle, setDemandProtocolId, setErr, setLoading, setMilestones, setNames, setReviews, setSplits, setExactAddressShow, setOnlineOnlyShow]);
+  }, [contractId, setContract, setDemandStatus, setDemandTitle, setDemandProtocolId, setErr, setLoading, setMilestones, setNames, setReviews, setSplits, setExactAddressShow, setOnlineOnlyShow, setEscrowReceipt]);
 
   useEffect(() => {
     loadAllRef.current = loadAll;
@@ -730,22 +746,43 @@ export default function ContractWorkspace() {
     });
 
   // 4A 二次确认发起器：不可逆动作先弹站内确认（含金额与后果复述），确认后才真正执行。
-  const askPay = () =>
+  const askPay = () => {
+    // 模块4 收银台透明：费用明细（合同价即实付、无附加费）+ 三大担保承诺 + 截止时间 + 可用通道
+    void fetch("/api/payment/channels")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        if (j?.channels) setPayChannels(j.channels);
+      })
+      .catch(() => {});
     setConfirmState({
       title: "全款担保托管付款",
       body: (
-        <div className="space-y-1">
+        <div className="space-y-1.5 text-sm leading-6">
           <p>
             合同《{terms.title || demandTitle || "服务订单"}》全款{" "}
             <span className="font-bold text-[var(--color-duo-eel)]">¥{amountLabel}</span>
           </p>
-          <p>资金由平台担保保管，服务方履约后按期验收放款；托管成功后合同即进入履约状态。</p>
+          <p className="rounded-xl bg-[var(--color-duo-blue-mist)] px-3 py-2 text-[var(--color-duo-blue-ink)]">
+            费用明细：合同全款 ¥{amountLabel} · 无平台附加费（所见即所得，平台抽佣只在验收结算分配环节处理）
+          </p>
+          <ul className="list-disc pl-5 text-[var(--color-duo-eel)]">
+            <li>全款锁存平台担保账户，服务方单独不可支取</li>
+            <li>验收确认后才逐期放款，未达标款项不会自动打给服务方</li>
+            <li>未履约按合同退款规则原路退回（取消/争议退款均生成退款流水可查）</li>
+          </ul>
+          {contract?.payment_deadline && (
+            <p>请在 <b>{new Date(contract.payment_deadline).toLocaleString("zh-CN", { hour12: false })}</b> 前完成付款，超时合同将自动作废并释放需求。</p>
+          )}
+          {payChannels.length > 0 && (
+            <p className="text-xs text-[var(--color-duo-wolf)]">当前可用通道：{payChannels.map((c) => c.label).join(" / ")}</p>
+          )}
           {isMockPay && <p className="text-amber-700">当前为本地测试通道（模拟托管），不会真实扣款。</p>}
         </div>
       ),
       confirmLabel: isMockPay ? "确认模拟托管付款" : "确认全款担保托管",
       action: () => void doPay(),
     });
+  };
   const askRelease = (m: MilestoneRow) =>
     setConfirmState({
       title: `确认验收并放款第${m.step_number}期`,
@@ -1462,6 +1499,19 @@ export default function ContractWorkspace() {
           <button onClick={askPay} disabled={busy === "pay"} className={`${primaryBtn} mt-3`}>
             {busy === "pay" ? "托管中…" : payActionLabel(isMockPay, amountLabel)}
           </button>
+        </section>
+      )}
+
+      {isParty && fund === "HELD" && escrowReceipt && (
+        <section className="rounded-3xl border border-[var(--color-duo-green)]/40 bg-[var(--color-duo-green)]/5 p-5 shadow-sm" data-testid="escrow-receipt">
+          <h2 className="font-bold text-[var(--color-duo-eel)]">《平台资金担保电子凭证》</h2>
+          <div className="mt-2 grid gap-1.5 text-sm leading-6 sm:grid-cols-2">
+            <p><span className="font-medium text-[var(--color-duo-wolf)]">托管流水号：</span>{escrowReceipt.provider_payment_id ?? "—"}</p>
+            <p><span className="font-medium text-[var(--color-duo-wolf)]">实付金额：</span><b className="text-[var(--color-duo-eel)]">¥{Number(escrowReceipt.amount ?? 0).toFixed(2)}</b>（与合同全款一致）</p>
+            <p><span className="font-medium text-[var(--color-duo-wolf)]">支付渠道：</span>{escrowReceipt.channel === "mock" ? "本地测试通道（模拟托管）" : (escrowReceipt.channel ?? "—")}</p>
+            <p><span className="font-medium text-[var(--color-duo-wolf)]">托管时间：</span>{escrowReceipt.created_at ? new Date(escrowReceipt.created_at).toLocaleString("zh-CN", { hour12: false }) : "—"}</p>
+          </div>
+          <p className="mt-1.5 text-[11px] text-[var(--color-duo-hare)]">本凭证由平台支付台账生成，流水号可在「我的钱包 · 消费与退款账单」中核对。</p>
         </section>
       )}
 

@@ -84,6 +84,28 @@ export default function DemanderView() {
   const [quotesDemand, setQuotesDemand] = useState<DemandRow | null>(null);
   const [quotesList, setQuotesList] = useState<Array<{ id: string; providerId: string; amount: number; message: string; status: string; provider: { displayName: string; creditScore: number; verified: boolean } | null }>>([]);
   const [quotesBusy, setQuotesBusy] = useState("");
+  // 模块4 ¥1 诚意金发布前确认（Promise 化确认框）
+  const [depositOpen, setDepositOpen] = useState(false);
+  const depositResolverRef = useRef<((v: boolean) => void) | null>(null);
+  const ensurePublishDeposit = async (): Promise<{ depositId: string | null; error?: string }> => {
+    try {
+      const r = await fetch("/api/demands/publish-quota");
+      if (!r.ok) return { depositId: null };
+      const q = (await r.json().catch(() => null)) as { depositRequired?: boolean } | null;
+      if (!q?.depositRequired) return { depositId: null };
+      const confirmed = await new Promise<boolean>((res) => {
+        depositResolverRef.current = res;
+        setDepositOpen(true);
+      });
+      if (!confirmed) return { depositId: null, error: "已取消发布（未支付诚意发布金）" };
+      const pr = await fetch("/api/demands/publish-deposit", { method: "POST" });
+      const pj = (await pr.json().catch(() => null)) as { deposit?: { id?: string }; reason?: string } | null;
+      if (!pr.ok || !pj?.deposit?.id) return { depositId: null, error: pj?.reason || "诚意金缴纳失败，请稍后再试" };
+      return { depositId: pj.deposit.id };
+    } catch {
+      return { depositId: null };
+    }
+  };
 
   const loadTemplates = useCallback(async () => {
     const sb = getBrowserSupabase();
@@ -268,6 +290,13 @@ export default function DemanderView() {
     }
     setSubmitting(true);
     try {
+      const dep = await ensurePublishDeposit();
+      if (dep.error) {
+        publishLockRef.current = false;
+        setSubmitting(false);
+        setFeedback(dep.error);
+        return;
+      }
       const notes = notesText.split("\n").map((s) => s.trim()).filter(Boolean);
       const res = await fetch("/api/demands", {
         method: "POST",
@@ -288,6 +317,7 @@ export default function DemanderView() {
             ...(legacyQuoteMode !== "A1" ? { allowProviderQuote: true } : {}),
           },
           ...(legacyGeo && !legacyOnline ? { latitude: legacyGeo.lat, longitude: legacyGeo.lng } : {}),
+          ...(dep.depositId ? { publishDepositId: dep.depositId } : {}),
           ...(startsAt ? { startsAt: new Date(startsAt).toISOString() } : {}),
           ...(stageMode === "multi" ? { stages } : {}),
         }),
@@ -317,10 +347,14 @@ export default function DemanderView() {
     publishLockRef.current = true;
     setNeedVerif(false);
     try {
+      const dep = await ensurePublishDeposit();
+      if (dep.error) {
+        return { ok: false, message: dep.error };
+      }
       const res = await fetch("/api/demands", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
+        body: JSON.stringify(dep.depositId ? { ...body, publishDepositId: dep.depositId } : body),
       });
       const j = (await res.json().catch(() => ({}))) as { error?: string; message?: string; reason?: string; code?: string };
       if (!res.ok) {
@@ -750,6 +784,25 @@ export default function DemanderView() {
           </div>
         </div>
       )}
+
+      {/* 模块4 ¥1 诚意发布金确认（周免费额度用尽时发单前置） */}
+      <ConfirmDialog
+        open={depositOpen}
+        title="支付 ¥1 防刷诚意发布金"
+        confirmLabel="支付 ¥1 并发布"
+        cancelLabel="取消发布"
+        onCancel={() => {
+          setDepositOpen(false);
+          depositResolverRef.current?.(false);
+          depositResolverRef.current = null;
+        }}
+        onConfirm={() => {
+          setDepositOpen(false);
+          depositResolverRef.current?.(true);
+          depositResolverRef.current = null;
+        }}
+        body="本周 3 次免费发单额度已用完。本单需单独预付 ¥1 诚意发布金（独立于合同款）：成交托管后自动原路退回 ¥1；无人接单过期或主动撤单不予退还，防止免费刷广告。"
+      />
 
       <TrustProfileModal userId={trustUserId} onClose={() => setTrustUserId(null)} />
     </div>

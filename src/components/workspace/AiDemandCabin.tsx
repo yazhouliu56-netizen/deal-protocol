@@ -11,7 +11,7 @@ import {
   type SuggestedStage,
   type TalkDraft,
 } from "@/base/order/publish-draft";
-import { suggestPrice, type PriceSuggestion } from "@/base/pricing/suggest-price";
+import { suggestPrice, classifyBudget, type PriceSuggestion } from "@/base/pricing/suggest-price";
 import {
   checkContentCompliance,
   checkTextsCompliance,
@@ -720,6 +720,23 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
     return () => clearTimeout(t);
   }, [pricingCtx, pricingCtxKey]);
   const priceSuggestion = serverPrice && serverPrice.key === pricingCtxKey ? serverPrice.suggestion : localPriceSuggestion;
+
+  // 模块4：预算落在 [floor, min) 区间时自动建议开启报价协商（每组定价上下文只自动切一次，不覆盖手切）
+  const autoQuoteKeyRef = useRef("");
+  useEffect(() => {
+    if (!priceSuggestion || !draft.budgetYuan) return;
+    const gap = classifyBudget(draft.budgetYuan, priceSuggestion);
+    if (gap.kind !== "belowRange") return;
+    if (autoQuoteKeyRef.current === pricingCtxKey) return;
+    autoQuoteKeyRef.current = pricingCtxKey;
+    setQuoteMode((prev) => {
+      if (prev === "A1") {
+        setAllowProviderQuote(true);
+        return "A2";
+      }
+      return prev;
+    });
+  }, [draft.budgetYuan, priceSuggestion, pricingCtxKey]);
 
   // 8A 统一缺项清单：主字段 + 必填引导未答，点击定位补齐（发布门禁与清单同源）。
   const missingItems = useMemo(
