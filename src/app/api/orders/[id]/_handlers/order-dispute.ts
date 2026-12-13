@@ -60,6 +60,26 @@ export async function applyDisputeOpen(
     }
   }
 
+  // 模块10 争议触发即自动生成 AI 调解建议（确定性规则小法官；失败不阻断开争议，双方可在中心一键采纳走和解结算）
+  let aiSuggestedRatio: number | null = null;
+  let aiRationale: string | null = null;
+  try {
+    const { ruleJudge } = await import("@/base/ai/judge");
+    const { mapReasonEnum } = await import("@/lib/dispute/proposal-settle");
+    const reasonText = ctx.reason || (action === "open_dispute_after_complete" ? "质保争议" : action === "report_no_show" ? "对方未到" : "服务争议");
+    const verdict = ruleJudge({
+      reason: mapReasonEnum(reasonText),
+      evidence: typeof ctx.evidence === "string" ? ctx.evidence : JSON.stringify(ctx.evidence ?? ""),
+      responderText: "",
+      amountYuan: Number(ctx.contract.amount ?? 0),
+      promiseHints: [],
+    });
+    aiSuggestedRatio = verdict.refundPct;
+    aiRationale = verdict.rationale;
+  } catch {
+    /* AI 建议缺席不阻断开争议 */
+  }
+
   const svc = getServiceClient();
   const { error: disputeCreateError } = await svc
     .from('disputes')
@@ -70,6 +90,8 @@ export async function applyDisputeOpen(
       channel,
       reason: ctx.reason || (action === "open_dispute_after_complete" ? "质保争议" : action === "report_no_show" ? "对方未到" : "服务争议"),
       evidence: ctx.evidence || null,
+      ai_suggested_ratio: aiSuggestedRatio,
+      ai_rationale: aiRationale,
     });
 
   if (disputeCreateError) {

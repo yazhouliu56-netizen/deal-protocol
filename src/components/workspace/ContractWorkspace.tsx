@@ -786,8 +786,11 @@ export default function ContractWorkspace() {
   const inspectMilestone = async (row: MilestoneRow) => {
     setInspectBusyId(row.id);
     try {
+      // 模块10 交验前预检复用同一接口：带上待传照片与说明（未提交也可检；买家侧无本地图时回落存证）
       const r = await postJson(`/api/contracts/${contractId}/inspect-proof`, {
         milestoneId: row.id.startsWith("__") ? undefined : row.id,
+        images: (proofImages[row.id] ?? []).slice(0, 3),
+        description: submitNotes[row.id] ?? "",
       });
       if (r.ok) {
         setInspectResults((prev) => ({ ...prev, [row.id]: r.json as InspectHint }));
@@ -1803,6 +1806,16 @@ export default function ContractWorkspace() {
                       <button onClick={() => void submitMilestone(m)} disabled={busy === `submit-${m.id}`} className={ghostBtn}>
                         {busy === `submit-${m.id}` ? "提交中…" : "提交交付验收"}
                       </button>
+                      {/* 模块10 防退回预检：提交前只读自检（不落验收状态） */}
+                      <button
+                        type="button"
+                        data-testid="proof-precheck-btn"
+                        disabled={inspectBusyId === m.id}
+                        onClick={() => void inspectMilestone(m)}
+                        className="inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-blue)] bg-[var(--color-duo-blue-mist)] px-4 text-sm font-bold text-[var(--color-duo-blue-ink)] disabled:opacity-50"
+                      >
+                        {inspectBusyId === m.id ? "AI 预检中…" : "✨ AI 交验前预检（防被退回）"}
+                      </button>
                     </div>
                     {/* 7B 交验真图：拍照/选图（自动压缩），提交后存证供买家 AI 初检真图比对 */}
                     <div className="mt-2" data-testid="proof-upload">
@@ -1848,6 +1861,29 @@ export default function ContractWorkspace() {
                         <p className="mt-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">
                           {fulfillErrs[m.id]}
                         </p>
+                      )}
+                      {/* 模块10 交验前预检结果（只读自检，不落正式验收状态） */}
+                      {inspectResults[m.id] && (
+                        <div className="mt-2 rounded-xl bg-[var(--color-duo-blue-mist)] px-3 py-2.5 text-xs leading-5 text-[var(--color-duo-blue-ink)]" data-testid="proof-precheck-result">
+                          <p className="font-bold">预检结论：{inspectResults[m.id].verdictHint}</p>
+                          {(inspectResults[m.id].riskPoints ?? []).length > 0 && (
+                            <ul className="mt-1 space-y-0.5 font-bold text-amber-800">
+                              {(inspectResults[m.id].riskPoints ?? []).map((r, i) => (
+                                <li key={i}>⚠️ {r}</li>
+                              ))}
+                            </ul>
+                          )}
+                          {(inspectResults[m.id].matchedPoints ?? []).length > 0 && (
+                            <ul className="mt-1 space-y-0.5">
+                              {(inspectResults[m.id].matchedPoints ?? []).map((r, i) => (
+                                <li key={i}>✓ {r}</li>
+                              ))}
+                            </ul>
+                          )}
+                          {inspectResults[m.id].degraded && (
+                            <p className="mt-1 text-[var(--color-duo-wolf)]">AI 预检降级：请对照上方凭证规则（至少 2 条、照片清晰）自查后再提交。</p>
+                          )}
+                        </div>
                       )}
                     </div>
                   </div>

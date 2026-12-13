@@ -12,11 +12,26 @@ interface WithdrawalItem {
   account_info: string
   status: "pending" | "approved" | "rejected"
   created_at: string
+  credit_score?: number | null
+  openDisputeCount?: number
   profiles?: {
     full_name?: string
     name?: string
     email: string
+    credit_score?: number
   }
+}
+
+/** 模块10 提现智能风控标记（确定性规则：金额门槛/信用分/未决争议）。 */
+function withdrawRiskOf(w: WithdrawalItem): { level: "low" | "high"; label: string; reasons: string[] } {
+  const reasons: string[] = []
+  if (w.amount >= 1000) reasons.push(`金额 ¥${w.amount.toFixed(2)} 达大额门槛`)
+  const credit = w.credit_score ?? w.profiles?.credit_score ?? null
+  if (credit != null && credit < 60) reasons.push(`信用分 ${credit} 偏低`)
+  if ((w.openDisputeCount ?? 0) > 0) reasons.push(`名下 ${w.openDisputeCount} 笔未决争议`)
+  return reasons.length > 0
+    ? { level: "high", label: "高额/异常单（建议仔细复核）", reasons }
+    : { level: "low", label: "低风险常规单（可一键快捷批）", reasons }
 }
 
 export default function AdminWithdrawalsWorkspace() {
@@ -58,6 +73,24 @@ export default function AdminWithdrawalsWorkspace() {
     }
     init()
   }, [fetchRequests])
+
+  // 模块10 低风险一键快捷批（仍走同一审核接口真实落库；高风险行不渲染此入口）
+  const quickApprove = async (item: WithdrawalItem) => {
+    try {
+      const response = await fetch("/api/admin/withdraw/review", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ requestId: item.id, action: "approve" }),
+      })
+      const result = await response.json().catch(() => ({}))
+      if (!response.ok) throw new Error(result.error || "快捷批失败")
+      toast("低风险单已快捷批准打款", "success")
+      setRequests((prev) => prev.filter((x) => x.id !== item.id))
+      if (selectedItem?.id === item.id) setSelectedItem(null)
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "快捷批失败", "error")
+    }
+  }
 
   const handleReviewAction = async (action: "approve" | "reject") => {
     if (!selectedItem) return
@@ -174,6 +207,27 @@ export default function AdminWithdrawalsWorkspace() {
                     {(item.profiles?.name || item.profiles?.full_name) || "未知服务商"}
                     <span className="text-xs text-[var(--color-duo-wolf)] ml-2">({item.profiles?.email})</span>
                   </div>
+                  {(() => {
+                    const risk = withdrawRiskOf(item)
+                    return (
+                      <p className="mt-1.5 flex flex-wrap items-center gap-1.5" data-testid="withdraw-risk-tag">
+                        <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-bold ${risk.level === "low" ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}>
+                          {risk.level === "low" ? "🟢" : "🟠"} {risk.label}
+                        </span>
+                        {risk.reasons.length > 0 && <span className="text-[11px] text-[var(--color-duo-wolf)]">{risk.reasons.join(" · ")}</span>}
+                        {risk.level === "low" && (
+                          <button
+                            type="button"
+                            data-testid="withdraw-quick-approve"
+                            onClick={(e) => { e.stopPropagation(); void quickApprove(item) }}
+                            className="inline-flex min-h-[32px] items-center rounded-full bg-emerald-600 px-2.5 text-[11px] font-bold text-white"
+                          >
+                            一键快捷批
+                          </button>
+                        )}
+                      </p>
+                    )
+                  })()}
                   <div className="mt-3 pt-3 border-t border-[var(--color-duo-swan)] flex items-center justify-between text-xs text-[var(--color-duo-wolf)]">
                     <span className="flex items-center gap-1">
                       <Landmark className="w-3 h-3 text-[var(--color-duo-wolf)]" /> {item.channel}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useSession } from "@/components/SessionProvider";
@@ -18,6 +18,7 @@ import ConfirmDialog from "./ConfirmDialog";
 import AvatarPreset from "@/components/shared/AvatarPreset";
 import dynamic from "next/dynamic";
 import { useVoiceConversation } from "@/adapters/ai/voice/useVoiceConversation";
+import { parseHallVoiceIntent } from "@/lib/provider/voice-intent";
 import { WebGeoSrc } from "@/adapters/geo/geoAdapter";
 import { geoFromName } from "@/base/geo/geo";
 
@@ -56,6 +57,7 @@ interface DemandRow {
   publicLng?: number;
   commissionRate?: number;
   area?: string | null;
+  focus?: { scene?: string | null; tags?: string[] } | null;
 }
 
 interface ViewerGate {
@@ -102,6 +104,9 @@ export default function ProviderView() {
   // 8A 大厅筛选/搜索/排序 + 服务地点（协议 bizParams.area）
   const [areaByProtocol, setAreaByProtocol] = useState<Record<string, string>>({});
   const [hallQuery, setHallQuery] = useState("");
+  // 模块10 语音/文本复杂意图解析后的价格区间（与类目/距离筛选叠加）
+  const [hallMinPrice, setHallMinPrice] = useState<number | null>(null);
+  const [hallMaxPrice, setHallMaxPrice] = useState<number | null>(null);
   const [hallCat, setHallCat] = useState("all");
   const [hallSort, setHallSort] = useState<"new" | "budget" | "time" | "distance">("new");
   const [hallLoading, setHallLoading] = useState(true);
@@ -122,6 +127,39 @@ export default function ProviderView() {
   const [quoteAmountText, setQuoteAmountText] = useState("");
   const [quoteMsgText, setQuoteMsgText] = useState("");
   const [quoteBusy, setQuoteBusy] = useState(false);
+  // 模块10 AI 报价智囊：展开报价窗时按类目/距离取服务端估价区间
+  const [quoteAdvice, setQuoteAdvice] = useState<{ minYuan: number; maxYuan: number; recommendedYuan: number; floorYuan: number } | null>(null);
+  const [quoteWriteBusy, setQuoteWriteBusy] = useState(false);
+  const quoteAdviceForRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!quoteForId || quoteAdviceForRef.current === quoteForId) return;
+    const demand = hall.find((x) => x.id === quoteForId);
+    if (!demand) return;
+    quoteAdviceForRef.current = quoteForId;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const r = await fetch("/api/pricing/estimate", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            category: demand.focus?.scene ?? demand.title,
+            note: demand.description ?? "",
+            distanceKm: demand.distanceKm ?? undefined,
+            guidedValues: {},
+            extras: [],
+          }),
+        });
+        const j = (await r.json().catch(() => null)) as { suggestion?: { minYuan: number; maxYuan: number; recommendedYuan: number; floorYuan: number } } | null;
+        if (!cancelled && r.ok && j?.suggestion) setQuoteAdvice(j.suggestion);
+      } catch {
+        /* 智囊不可用不阻断手填报价 */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [quoteForId, hall]);
   const [myQuoteStatus, setMyQuoteStatus] = useState<string | null>(null);
   const [locMsg, setLocMsg] = useState("");
   // 模块6 跨页未读：按合同聚合的聊天未读数（已接单列表角标）
@@ -423,6 +461,9 @@ export default function ProviderView() {
         if (d.distanceKm == null || d.distanceKm > maxKm) return false;
       }
       if (hallCat !== "all" && focus?.scene !== hallCat) return false;
+      const priceVal = Number(d.price ?? d.budget ?? 0);
+      if (hallMinPrice != null && priceVal < hallMinPrice) return false;
+      if (hallMaxPrice != null && priceVal > hallMaxPrice) return false;
       if (!q) return true;
       const area = d.protocol_id ? (areaByProtocol[d.protocol_id] ?? "") : "";
       const hay = `${d.title} ${d.description ?? ""} ${area} ${focus?.scene ?? ""} ${(focus?.tags ?? []).join(" ")}`.toLowerCase();
@@ -444,7 +485,26 @@ export default function ProviderView() {
       });
     }
     return rows;
-  }, [hall, hallCat, hallDist, hallQuery, hallSort, focusByProtocol, areaByProtocol]);
+  }, [hall, hallCat, hallDist, hallQuery, hallSort, hallMinPrice, hallMaxPrice, focusByProtocol, areaByProtocol]);
+
+  // 模块10 意图应用：解析结果同时落类目/价格/距离/排序/纯线上；无结构化命中回落纯关键词
+  const applyHallIntent = useCallback(
+    (text: string) => {
+      const intent = parseHallVoiceIntent(text, hallCats);
+      if (intent.category) setHallCat(intent.category);
+      if (intent.minPrice != null) setHallMinPrice(intent.minPrice);
+      if (intent.maxPrice != null) setHallMaxPrice(intent.maxPrice);
+      if (intent.onlineOnly) setHallDist("online");
+      else if (intent.distanceKm != null) {
+        const pick = (["3", "5", "10"] as const).find((v) => Number(v) >= (intent.distanceKm ?? 0));
+        if (pick) setHallDist(pick);
+      }
+      if (intent.sortByDistance) setHallSort("distance");
+      setHallQuery(intent.query || (intent.category || intent.minPrice != null || intent.onlineOnly || intent.distanceKm != null ? "" : text));
+      return intent;
+    },
+    [hallCats],
+  );
 
   return (
     <div className="space-y-8">
@@ -528,6 +588,7 @@ export default function ProviderView() {
             <input
               value={hallQuery}
               onChange={(e) => setHallQuery(e.target.value)}
+              onBlur={() => { if (hallQuery.trim()) applyHallIntent(hallQuery); }}
               placeholder="搜标题 / 地点 / 关键词"
               aria-label="搜索大厅需求"
               className="min-h-[44px] min-w-0 flex-1 rounded-full border border-[var(--color-duo-swan)] bg-white px-3.5 text-base text-[var(--color-duo-eel)] shadow-sm focus:border-[var(--color-duo-blue)] focus:outline-none sm:max-w-56"
@@ -546,8 +607,7 @@ export default function ProviderView() {
                 voice.stopSpeaking();
                 void voice.startListening({
                   onText: (t) => {
-                    setHallQuery(t);
-                    if (/附近|最近|离我/.test(t)) setHallSort("distance");
+                    applyHallIntent(t);
                   },
                   onError: (m) => setErrorMsg(m),
                 });
@@ -613,7 +673,7 @@ export default function ProviderView() {
         {hall.length > 0 && filteredHall.length === 0 && (
           <p className="mt-3 text-sm text-[var(--color-duo-wolf)]">
             没有符合筛选条件的需求，换个关键词或类目试试。
-            <button type="button" onClick={() => { setHallQuery(""); setHallCat("all"); }} className="ml-1 font-medium text-[var(--color-duo-blue-ink)] underline">
+            <button type="button" onClick={() => { setHallQuery(""); setHallCat("all"); setHallMinPrice(null); setHallMaxPrice(null); setHallDist("all"); setHallSort("new"); }} className="ml-1 font-medium text-[var(--color-duo-blue-ink)] underline">
               清除筛选
             </button>
           </p>
@@ -810,9 +870,24 @@ export default function ProviderView() {
                         placeholder="报价金额（元）"
                         className="min-h-[44px] w-full rounded-xl border border-[var(--color-duo-swan)] bg-white px-3 text-base text-[var(--color-duo-eel)] outline-none focus:border-[var(--color-duo-blue)]"
                       />
+                      {quoteAdvice && (
+                        <div className="rounded-xl bg-[var(--color-duo-blue-mist)] px-3 py-2 text-xs leading-5 text-[var(--color-duo-blue-ink)]" data-testid="quote-ai-advice">
+                          <span>
+                            🤖 AI 建议报价区间 ¥{quoteAdvice.minYuan}–¥{quoteAdvice.maxYuan}（建议价 ¥{quoteAdvice.recommendedYuan} · 平台地板 ¥{quoteAdvice.floorYuan}）
+                          </span>
+                          <button
+                            type="button"
+                            data-testid="quote-ai-adopt"
+                            onClick={() => setQuoteAmountText(String(quoteAdvice.recommendedYuan))}
+                            className="ml-1.5 inline-flex min-h-[32px] items-center rounded-full bg-[var(--color-duo-blue)] px-3 font-bold text-white"
+                          >
+                            一键采用
+                          </button>
+                        </div>
+                      )}
                       {Number(quoteAmountText) > 0 && (
                         <p className="text-xs font-bold text-[var(--color-duo-green-ink)]" data-testid="quote-net-preview">
-                          扣除平台服务费 {Math.round((d.commissionRate ?? 0.15) * 100)}% 后，您预计实得 ¥{(Number(quoteAmountText) * (1 - (d.commissionRate ?? 0.15))).toFixed(2)}
+                          扣除平台服务费 {Math.round((d.commissionRate ?? 0) * 100)}% 后，您预计实得 ¥{(Number(quoteAmountText) * (1 - (d.commissionRate ?? 0))).toFixed(2)}
                         </p>
                       )}
                       <input
@@ -823,6 +898,33 @@ export default function ProviderView() {
                         placeholder="方案说明（工期/材料/优势）"
                         className="min-h-[44px] w-full rounded-xl border border-[var(--color-duo-swan)] bg-white px-3 text-base text-[var(--color-duo-eel)] outline-none focus:border-[var(--color-duo-blue)]"
                       />
+                      <button
+                        type="button"
+                        data-testid="quote-ai-write"
+                        disabled={quoteWriteBusy}
+                        onClick={() => {
+                          setQuoteWriteBusy(true);
+                          void (async () => {
+                            try {
+                              const r = await fetch("/api/provider/quote-advice", {
+                                method: "POST",
+                                headers: { "content-type": "application/json" },
+                                body: JSON.stringify({ demandId: d.id, distanceKm: d.distanceKm ?? undefined }),
+                              });
+                              const j = (await r.json().catch(() => null)) as { message?: string } | null;
+                              if (r.ok && j?.message) setQuoteMsgText(j.message);
+                              else setErrorMsg("AI 帮写失败，请手填方案说明");
+                            } catch {
+                              setErrorMsg("AI 帮写失败，请手填方案说明");
+                            } finally {
+                              setQuoteWriteBusy(false);
+                            }
+                          })();
+                        }}
+                        className="inline-flex min-h-[36px] items-center rounded-full bg-[var(--color-duo-blue-mist)] px-3 text-xs font-bold text-[var(--color-duo-blue-ink)] disabled:opacity-50"
+                      >
+                        {quoteWriteBusy ? "AI 撰写中…" : "✨ AI 帮写专业接单方案"}
+                      </button>
                       <div className="flex flex-wrap gap-1.5">
                         <button
                           type="button"
@@ -930,10 +1032,10 @@ export default function ProviderView() {
               <p><span className="font-bold text-[var(--color-duo-eel)]">时间：</span>{grabConfirmFor.timeslot_start ? friendlyTime(grabConfirmFor.timeslot_start) : "待双方约定"}</p>
               <p><span className="font-bold text-[var(--color-duo-eel)]">订单总价：</span>¥{Number(grabConfirmFor.price ?? grabConfirmFor.budget ?? 0)}</p>
               <p data-testid="grab-net-preview">
-                <span className="font-bold text-[var(--color-duo-eel)]">平台抽佣：</span>{Math.round((grabConfirmFor.commissionRate ?? 0.15) * 100)}%
+                <span className="font-bold text-[var(--color-duo-eel)]">平台抽佣：</span>{Math.round((grabConfirmFor.commissionRate ?? 0) * 100)}%
                 {` · 扣除抽佣后预计净得 `}
                 <span className="font-black text-[var(--color-duo-green-ink)]">
-                  ¥{(Number(grabConfirmFor.price ?? grabConfirmFor.budget ?? 0) * (1 - (grabConfirmFor.commissionRate ?? 0.15))).toFixed(2)}
+                  ¥{(Number(grabConfirmFor.price ?? grabConfirmFor.budget ?? 0) * (1 - (grabConfirmFor.commissionRate ?? 0))).toFixed(2)}
                 </span>
               </p>
               <p className="text-xs text-[var(--color-duo-wolf)]">违约责任按智能协议退款规则执行；确认后立即生成协议并锁定本单，买家付款托管后开始履约。</p>

@@ -45,6 +45,28 @@ export default function AdminReviewPage() {
   const [actionType, setActionType] = useState<"approve" | "reject">("approve")
   const [reason, setReason] = useState("")
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null)
+  // 模块10 AI 初审官：逐项意见 + 低风险自动通过开关（服务端护栏：法定高危永不自动过）
+  const [aiAdvice, setAiAdvice] = useState<Record<string, { available?: boolean; clear?: boolean; consistent?: boolean; advice?: string; statutoryHigh?: boolean; autoApproved?: boolean }>>({})
+  const [aiBusyId, setAiBusyId] = useState("")
+  const [aiAuto, setAiAuto] = useState(false)
+
+  const runAiCheck = async (itemId: string) => {
+    setAiBusyId(itemId)
+    try {
+      const res = await fetch("/api/admin/review/ai-check", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ profileId: itemId, autoApprove: aiAuto }),
+      })
+      const j = (await res.json().catch(() => null)) as { clear?: boolean; consistent?: boolean; advice?: string; available?: boolean; statutoryHigh?: boolean; autoApproved?: boolean } | null
+      if (j) setAiAdvice((prev) => ({ ...prev, [itemId]: j }))
+      if (j?.autoApproved) toast("AI 初审通过，资质已自动开通", "success")
+    } catch {
+      setAiAdvice((prev) => ({ ...prev, [itemId]: { available: false, advice: "AI 初审调用失败，请人工审核" } }))
+    } finally {
+      setAiBusyId("")
+    }
+  }
   const [submitting, setSubmitting] = useState(false)
 
   const fetchItems = async () => {
@@ -123,6 +145,17 @@ export default function AdminReviewPage() {
           <div>
             <h1 className="text-2xl font-bold text-slate-900">技能证照与协议审核台</h1>
             <p className="mt-1 text-sm text-slate-500">高敏技能预审（CERT_REQUIRED）开通/驳回、待确认协议与资质认证</p>
+            <label className="mt-2 flex min-h-[36px] items-center gap-2 text-xs font-bold text-slate-600">
+              <input
+                type="checkbox"
+                aria-label="低风险资质 AI 自动初审通过"
+                data-testid="cert-ai-auto-toggle"
+                checked={aiAuto}
+                onChange={(e) => setAiAuto(e.target.checked)}
+                className="size-4"
+              />
+              低风险资质 AI 自动初审通过（法定高危类永不自动过，服务端护栏）
+            </label>
           </div>
           <Button variant="outline" onClick={() => { setLoading(true); fetchItems() }} disabled={loading} className="rounded-xl">
             刷新
@@ -187,6 +220,32 @@ export default function AdminReviewPage() {
                           )}
                           {(item.certNotes?.length ?? 0) > 0 && (
                             <p className="mt-1.5 text-xs leading-5 text-slate-500">资质说明：{item.certNotes!.join("；")}</p>
+                          )}
+                          {/* 模块10 AI 视觉初审官 */}
+                          {(item.certImages?.length ?? 0) > 0 && (
+                            <div className="mt-2" data-testid="cert-ai-check">
+                              <button
+                                type="button"
+                                disabled={aiBusyId === item.id}
+                                onClick={() => void runAiCheck(item.id)}
+                                className="inline-flex min-h-[36px] items-center rounded-full bg-sky-600 px-3 text-xs font-bold text-white disabled:opacity-50"
+                              >
+                                {aiBusyId === item.id ? "AI 初审中…" : "🤖 AI 视觉初审"}
+                              </button>
+                              {aiAdvice[item.id] && (
+                                <p className="mt-1.5 rounded-lg bg-sky-50 px-2.5 py-1.5 text-xs leading-5 text-sky-900" data-testid="cert-ai-advice">
+                                  初审意见：{aiAdvice[item.id].advice || "—"}
+                                  {" · "}
+                                  {aiAdvice[item.id].available === false
+                                    ? "AI 不可用，请人工审核"
+                                    : aiAdvice[item.id].autoApproved
+                                      ? "已自动通过并开通资质"
+                                      : aiAdvice[item.id].statutoryHigh
+                                        ? "法定高危类保留人工终审"
+                                        : "请结合上方原图人工终审"}
+                                </p>
+                              )}
+                            </div>
                           )}
                         </div>
                       )}

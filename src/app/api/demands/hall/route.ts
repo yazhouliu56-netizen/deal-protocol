@@ -6,7 +6,7 @@ import { maskPublicArea, scrubSensitiveText } from "@/lib/demand/public-area";
 import { distanceKm, geoFromName } from "@/base/geo/geo";
 import { isPrivacySensitiveText } from "@/base/safe/content-compliance";
 import { BOOKED_ACTIVE_STATUSES } from "@/lib/demand/booking";
-import { getProtocol } from "@/base/order/protocol-definitions";
+import { getConfig } from "@/lib/platform/config";
 
 /**
  * 模块2 服务方大厅数据面：GET /api/demands/hall
@@ -147,6 +147,27 @@ export const GET = withAuth(async (_req, user) => {
     commissionRate: number;
   };
   const protoById = new Map<string, ProtoInfo>();
+  // 模块10 真实佣金口径：全站配置费率 + 行业模板覆盖（与结算 getConfig 同源，消灭前端写死 0.15 打架）
+  let cfgCommissionRate = 0;
+  const templateCommissionByCategory = new Map<string, number>();
+  try {
+    const cfg = await getConfig();
+    const cr = Number(cfg?.fees?.commissionRate);
+    if (Number.isFinite(cr) && cr >= 0 && cr <= 1) cfgCommissionRate = cr;
+    const { data: tpls } = await svc
+      .from("ammo_templates")
+      .select("category, pricing_config")
+      .eq("enabled", true)
+      .limit(300);
+    for (const r of (tpls ?? []) as Array<{ category?: string; pricing_config?: { commissionRateOverride?: unknown } }>) {
+      const ov = Number(r.pricing_config?.commissionRateOverride);
+      if (r.category && Number.isFinite(ov) && ov >= 0 && ov <= 1) {
+        templateCommissionByCategory.set(String(r.category), ov);
+      }
+    }
+  } catch {
+    /* 配置读取失败回落 0（与结算 fail-safe 同口径） */
+  }
   if (pids.length > 0) {
     const { data: protos } = await svc.from("protocols").select("id, category_fields, risk_tier, category").in("id", pids);
     for (const p of (protos ?? []) as Array<Record<string, unknown>>) {
@@ -160,8 +181,7 @@ export const GET = withAuth(async (_req, user) => {
         if (privacySensitive) focus.thumbs = [];
       }
       const rawMode = bp.quoteMode === "B" || bp.quoteMode === "A2" ? bp.quoteMode : "A1";
-      const def = getProtocol(typeof cf.ammoId === "string" ? cf.ammoId : "") ?? getProtocol(category);
-      const commissionRate = def?.funding?.fees?.platform_commission ?? 0.15;
+      const commissionRate = templateCommissionByCategory.get(category) ?? cfgCommissionRate;
       protoById.set(String(p.id), {
         focus,
         publicArea: bp.onlineOnly === true
@@ -250,7 +270,7 @@ export const GET = withAuth(async (_req, user) => {
       publicLng: pubPoint.lng,
       riskHigh: !!proto?.riskHigh,
       matchLabel,
-      commissionRate: proto?.commissionRate ?? 0.15,
+      commissionRate: proto?.commissionRate ?? cfgCommissionRate,
       demander: d.demander_id ? (demanderById.get(String(d.demander_id)) ?? null) : null,
     };
   });

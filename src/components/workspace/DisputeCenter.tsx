@@ -152,16 +152,17 @@ export default function DisputeCenter({
         : { ok: false, msg: j?.error ?? "反证提交失败，请重试" };
     });
 
-  const submitProposal = () =>
+  const submitProposal = (ratioOverride?: number) =>
     wrap(async () => {
+      const useRatio = ratioOverride ?? ratioNum;
       const res = await fetch(`/api/disputes/${dispute.id}/propose`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ ratioPct: ratioNum, reason: proposalReason || undefined }),
+        body: JSON.stringify({ ratioPct: useRatio, reason: proposalReason || undefined }),
       });
       const j = (await res.json().catch(() => null)) as { error?: string; ratioPct?: number } | null;
       return res.ok
-        ? { ok: true, msg: `和解方案已发出：退 ${j?.ratioPct ?? ratioNum}%，等待对方在 48 小时内回应。` }
+        ? { ok: true, msg: `和解方案已发出：退 ${j?.ratioPct ?? useRatio}%，等待对方在 48 小时内回应。` }
         : { ok: false, msg: j?.error ?? "提议提交失败，请重试" };
     });
 
@@ -307,8 +308,20 @@ export default function DisputeCenter({
                   {judgeBusy ? "AI 思考中…" : "✨ 问问 AI 小法官"}
                 </button>
                 {dispute.aiSuggestion?.ratio != null && (
-                  <span className="text-xs text-[var(--color-duo-blue-ink)]">
-                    规则建议退款约 {dispute.aiSuggestion.ratio}%{dispute.aiSuggestion.rationale ? `：${dispute.aiSuggestion.rationale}` : ""}
+                  <span className="flex flex-wrap items-center gap-1.5 text-xs text-[var(--color-duo-blue-ink)]">
+                    <span>
+                      规则建议退款约 {dispute.aiSuggestion.ratio}%{dispute.aiSuggestion.rationale ? `：${dispute.aiSuggestion.rationale}` : ""}
+                    </span>
+                    {/* 模块10 采纳 AI 调解方案：直接以建议比例发提议，对方同意即自动按和解结算结案 */}
+                    <button
+                      type="button"
+                      data-testid="dispute-ai-adopt"
+                      disabled={busy}
+                      onClick={() => void submitProposal(dispute.aiSuggestion?.ratio ?? undefined)}
+                      className="inline-flex min-h-[32px] items-center rounded-full bg-[var(--color-duo-blue)] px-3 font-bold text-white disabled:opacity-50"
+                    >
+                      ✨ 采纳 AI 调解方案（退 {dispute.aiSuggestion.ratio}%）
+                    </button>
                   </span>
                 )}
               </div>
