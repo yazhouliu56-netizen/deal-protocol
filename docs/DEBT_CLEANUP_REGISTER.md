@@ -446,6 +446,16 @@
 
 > **Batch 1-3 物理出清执行记录（Commit: 本次提交 `40b253e..`）**：创始人裁决后执行，git rm 删除 47 个文件（Batch 1: 20 项 / Batch 2: 21 项 / Batch 3: 2 项 + 4 项测试同步）。`A14 disputes/[id]` 经核实从未存在于文件系统（审计正则误记，无文件可删，销项状态：无需操作）；`A21 telecom/privacy-number` 与 `L4 agent-gateway` 按免死金牌保留。**测试同步清理（17 项断言/文件）**：`tests/m09-audit.test.ts`、`tests/m09-flydan.test.ts` 整文件删除（m09 已删）；`frontier-2026.test.ts` 删 AINegotiator 块（ai-negotiator 已删）；`global-mechanisms.test.ts` 删 tryFastWithdrawal 2 用例（m13 已删）；`p0-deviations.test.ts` 删 demands/create 断言（保留 demands/route 断言）；`world-class-fusion.test.ts` 删 tip/profile-delete 路由断言（保留纯逻辑断言）；`e2e-integration.test.ts` 移除 m13 资金段（hold/complete/settle→credit 链收敛至 escrow 引擎，标题同步更新）。全量门禁：`tsc 0 错` / `vitest 469 + node:test 573 = 1042/1042 全绿`（1061 - 19 失效测试） / `check:convergence exit 0` / 工作区无未追踪垃圾。
 
+## 2026-12-13 第 10 站（最终收官）刷新 —— 仅剩发版期工作
+
+推土机第 1–10 站 + 原创三模块全部落地（`feat/core-realignment` 未推送、未合并 master）。收官扫雷结论：客户端零 `console.log`、TODO 仅剩 vendor 两处、死链接零存量。以下为明确移交发版窗口的债务，不在本批内执行：
+
+1. **遗留 `orders` 双轨彻底退役（单独立项）**：`src/lib/sla-enforcer.ts`、`src/app/api/orders/publish/route.ts`、`src/app/api/orders/[id]/transition/route.ts` 仍直查遗留 `orders` 表并与现行 `demands/contracts` 主干并行（合同页仍有跃迁调用）；退役须先完成跃迁/SLA 两条链切换至现行账本并跑全量回归，不得顺手删。
+2. **84 份历史迁移合并基线（发版窗口）**：增量文件（含 20261213 module8/9/10 三份）保留在 `supabase/migrations/`，合并唯一基线须绑定发版/云端同步窗口执行（pg_dump 基线 + 云端对齐 + 本地重建经批准）。
+3. **云端 DDL 同步（发版窗口）**：20261210–20261213 全系列仅本地增量执行，云端须按文件名顺序在 SQL Editor 补齐（含 `live_usage_quotas`、`ammo_templates` 结构化列、`compliance_whitelist`），补齐后重跑 `npm run db:seed:local` 同步种子模板配置。
+4. **第三方真渠道 vendor 对接（商务窗口）**：实名三要素/人脸核身（`src/base/platform/realname-verify.ts` 两处 TODO）、短信网关、保险持牌机构、支付宝/微信退款适配器实现——均为商务对接项，代码钩子位已备齐。
+5. **依赖大版本卫生（顺手批）**：`zod` → v4、`vitest` → v4（登记已久，全量跑绿为准）。
+
 ## Batch 4：结构级收敛（触发：单独立项，非垃圾清运）
 - [x] P1-P3 垂直协议 `lib/protocol/protocols/*` 收敛重定向至 `src/ammo/`（爆炸半径：registry + engine + 7 个业务方；须走宪法收敛门禁）✅ **2026-08-17（P1 攻坚战役步骤二）**：registry.ts 重构为 ammo 投影适配器（三枚官方弹药 → protocol_housekeeping / protocol_meetup / protocol_dating，旧 id 语义等价），3 个旧协议文件 `git rm` 物理删除（535 行出清）+ 空目录清理，PROTOCOLS/getProtocol 契约增补导出，7 业务方零改动
 - [x] C15 履约页地图从 Leaflet `MapComponent` 迁移至 MapLibre `MapView` 后废弃 Leaflet 轨（✅ 2026-08-17：迁移 + `git rm` + 三依赖出清，P1 攻坚战役步骤一）
