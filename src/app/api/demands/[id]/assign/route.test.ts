@@ -132,6 +132,7 @@ function mockAll() {
     }
     if (table === "protocols") {
       return {
+        update: () => ({ eq: () => Promise.resolve({ error: null }) }),
         select: () => ({
           eq: () => ({
             maybeSingle: async () => ({

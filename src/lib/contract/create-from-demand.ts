@@ -121,6 +121,9 @@ export async function createContractForDemand(
     console.warn("[create-from-demand] service_stage init failed (non-blocking):", stageErr);
   }
 
+  // 模块5：验收窗口 SLA 落行（默认 48h，环境变量可调），交验时据此立自动放款死线
+  const slaEnv = Number(process.env.MILESTONE_SLA_HOURS);
+  const slaHours = Number.isFinite(slaEnv) && slaEnv > 0 ? slaEnv : 48;
   const { error: msErr } = await svc.from("milestone_schedules").insert(
     agreement.terms.stages.map((s, i) => ({
       contract_id: contractId,
@@ -128,6 +131,7 @@ export async function createContractForDemand(
       amount: s.amountYuan,
       step_number: i + 1,
       status: "PENDING",
+      sla_hours: slaHours,
     })),
   );
   if (msErr) throw msErr;

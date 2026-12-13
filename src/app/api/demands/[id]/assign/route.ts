@@ -209,6 +209,15 @@ export const POST = withAuth(async (req, user, ...args) => {
     )
   }
 
+  // 模块5：回填协议行服务方（此前恒空→服务方按 RLS 读不到协议行，线上标记/精确地址对其不可见）
+  if (demand?.protocol_id) {
+    await svc
+      .from("protocols")
+      .update({ provider_id: providerId })
+      .eq("id", demand.protocol_id)
+      .then(() => {}, () => {});
+  }
+
   // P6 ETA 快照锁定（平台预估，不可操纵；失败不阻断接单，取消时回落档默认）。
   try {
     const { getConfig } = await import("@/lib/platform/config")

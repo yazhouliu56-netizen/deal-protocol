@@ -80,6 +80,15 @@ export const POST = withAuth(async (req, user, ...args: unknown[]) => {
     return NextResponse.json({ reason: "该单已被接走，选定失败", code: "DEMAND_TAKEN" }, { status: 409 });
   }
 
+  // 模块5：回填协议行服务方（同 assign 口径，服务方 RLS 读协议行所需）
+  if (demand.protocol_id) {
+    await svc
+      .from("protocols")
+      .update({ provider_id: quote.provider_id })
+      .eq("id", demand.protocol_id)
+      .then(() => {}, () => {});
+  }
+
   // 3) 其余待选报价全部拒绝
   await svc
     .from("demand_quotes")

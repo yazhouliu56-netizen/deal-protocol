@@ -140,6 +140,7 @@ export const POST = withAuth(async (req: Request, user, ...args: unknown[]) => {
                 amount: amounts[i] ?? 0,
                 step_number: i + 1,
                 status: "PENDING",
+                sla_hours: 48,
               })),
             );
           }

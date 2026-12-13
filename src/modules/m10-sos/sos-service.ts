@@ -3,7 +3,6 @@
 
 import { getServiceClient } from '@/lib/supabase-client'
 import { appendEvidence } from '@/modules/m11-evidence-log/evidence-chain'
-import { updateCredit } from '@/modules/m07-credit/credit-engine'
 
 interface SOSInput {
   userId: string
@@ -61,15 +60,8 @@ export async function triggerSOS(input: SOSInput): Promise<SOSResult> {
       .update({ is_online: false })
       .eq('user_id', protocol.provider_id)
 
-    if (evidence) {
-      await updateCredit({
-        userId: protocol.provider_id,
-        category: protocol.category as string,
-        eventType: 'sos',
-        evidenceId: evidence.id,
-        description: `SOS triggered on protocol ${input.protocolId}`,
-      })
-    }
+    // 模块5：误触不误扣——SOS 不再自动扣服务方信用分；定责交管理员复核（evidence 已记 triggered_by）
+    void evidence;
   }
 
   return {
@@ -91,7 +83,7 @@ async function notifySecurityTeam(input: SOSInput, level: string): Promise<void>
       await getServiceClient().from('notifications').insert({
         user_id: admin.id,
         title: 'SOS Alert',
-        body: message,
+        content: message,
         type: 'sos_alert',
       })
     }

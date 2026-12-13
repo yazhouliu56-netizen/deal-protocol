@@ -46,6 +46,10 @@ interface StageRow {
   step_number: number;
   status: string;
   sla_hours?: number | null;
+  auto_confirm_at?: string | null;
+  revision_count?: number | null;
+  revision_comment?: string | null;
+  revision_at?: string | null;
 }
 
 interface StageContract {
@@ -85,7 +89,7 @@ async function loadRowAndContract(
 ): Promise<{ row: StageRow; contract: StageContract }> {
   const { data: row } = await svc
     .from("milestone_schedules")
-    .select("id, contract_id, title, amount, step_number, status, sla_hours")
+    .select("id, contract_id, title, amount, step_number, status, sla_hours, auto_confirm_at, revision_count, revision_comment, revision_at")
     .eq("id", rowId)
     .single();
   const r = row as StageRow | null;
@@ -165,6 +169,62 @@ export async function submitStageRow(
   }
   await writeSystemEvent(row.contract_id, `服务方已提交交付验收（第${row.step_number}期「${row.title}」）。`, svc);
   return { submitted: true, stepNumber: row.step_number, autoConfirmAt };
+}
+
+/**
+ * 模块5 退回整改（Request Revision）：需求方对已交验期提出具体修改意见 →
+ * 行回 PENDING 待重交、清自动放款倒计时、revision_count+1 留痕、通知服务方 + IM 气泡。
+ * 仅 SUBMITTED 可退；争议冻结/未托管同交验口径拦截。
+ */
+export async function requestRevisionRow(
+  svc: Svc,
+  rowId: string,
+  callerId: string,
+  comment: string,
+  nowIso: string = new Date().toISOString(),
+): Promise<{ revisionCount: number; stepNumber: number }> {
+  const trimmed = String(comment ?? "").trim().slice(0, 500);
+  if (!trimmed) {
+    throw new MilestoneRowError("REVISION_COMMENT_REQUIRED", 400, "请填写具体修改意见");
+  }
+  const { row, contract } = await loadRowAndContract(svc, rowId);
+  assertNoOpenDispute(contract);
+  assertEscrowed(contract);
+  if (callerId !== contract.customer_id) {
+    throw new MilestoneRowError("FORBIDDEN", 403, "仅需求方可退回整改");
+  }
+  if (row.status !== "SUBMITTED") {
+    throw new MilestoneRowError("INVALID_STATE", 409, `行状态 ${row.status} 不可退回整改（须已提交待验收）`);
+  }
+  const nextCount = (row.revision_count ?? 0) + 1;
+  const { data: flipped, error } = await svc
+    .from("milestone_schedules")
+    .update({
+      status: "PENDING",
+      submitted_at: null,
+      auto_confirm_at: null,
+      revision_count: nextCount,
+      revision_comment: trimmed,
+      revision_at: nowIso,
+    })
+    .eq("id", rowId)
+    .eq("status", "SUBMITTED")
+    .select("id");
+  if (error || !flipped || (flipped as unknown[]).length === 0) {
+    throw new MilestoneRowError("CONFLICT", 409, "阶段行已被并发变更，请刷新重试");
+  }
+  await writeSystemEvent(row.contract_id, `需求方退回第${row.step_number}期「${row.title}」要求整改：${trimmed.slice(0, 80)}`, svc);
+  try {
+    await svc.from("notifications").insert({
+      user_id: contract.provider_id,
+      title: `第${row.step_number}期被退回整改`,
+      content: `买家对本期交付提出修改意见：${trimmed.slice(0, 120)}。请按意见修改后重新提交验收。`,
+      type: "order",
+    }).then(() => {}, () => {});
+  } catch {
+    /* 通知失败不阻断退回结论 */
+  }
+  return { revisionCount: nextCount, stepNumber: row.step_number };
 }
 
 /**

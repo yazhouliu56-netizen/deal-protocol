@@ -35,17 +35,26 @@ export const POST = withAuth(async (request: Request, user) => {
     }
     const userId = user.id;
 
-    // 有单场景再验当事方：协议行 demander/provider 与会话不一致 → 403。
-    // 查询异常（老库无 provider_id 列等）不阻断报警本身（宪法 #10），冻结链自有校验。
+    // 有单场景再验当事方：协议行 demander 或需求行 matched_provider 与会话不一致 → 403。
+    // 注：protocols.provider_id 现行建约不写（恒空），服务方身份以需求行 matched_provider_id 为准；
+    // 查询异常不阻断报警本身（宪法 #10）。
     if (protocolId) {
       try {
-        const { data: proto } = await getServiceClient()
+        const svc0 = getServiceClient();
+        const { data: proto } = await svc0
           .from("protocols")
           .select("demander_id, provider_id")
           .eq("id", protocolId)
           .maybeSingle();
         const p = proto as { demander_id?: string | null; provider_id?: string | null } | null;
-        if (p && p.demander_id !== user.id && p.provider_id !== user.id) {
+        const { data: dem } = await svc0
+          .from("demands")
+          .select("demander_id, matched_provider_id")
+          .eq("protocol_id", protocolId)
+          .maybeSingle();
+        const d = dem as { demander_id?: string | null; matched_provider_id?: string | null } | null;
+        const parties = [p?.demander_id, p?.provider_id, d?.demander_id, d?.matched_provider_id].filter(Boolean);
+        if (parties.length > 0 && !parties.includes(user.id)) {
           return NextResponse.json({ error: "forbidden-not-party" }, { status: 403 });
         }
       } catch {

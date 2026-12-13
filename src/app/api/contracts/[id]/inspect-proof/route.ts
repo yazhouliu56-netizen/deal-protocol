@@ -79,6 +79,48 @@ async function visionInspect(args: {
   }
 }
 
+/** 模块5 原图画廊：从存证记录取该期真实完工图（有界）与说明，供买卖双方直览核对。 */
+async function loadStoredProofs(
+  svc: ReturnType<typeof getServiceClient>,
+  contractId: string,
+  milestoneId: string,
+): Promise<{ images: string[]; description: string }> {
+  const { data: proofs } = await svc
+    .from("evidence_log")
+    .select("payload")
+    .eq("order_id", contractId)
+    .eq("event_type", "proof_upload")
+    .order("created_at", { ascending: false })
+    .limit(5);
+  const rows = (proofs ?? []) as Array<{ payload?: Record<string, unknown> }>;
+  const pick =
+    rows.find((r) => r.payload?.milestoneId === milestoneId && Array.isArray(r.payload?.images)) ??
+    rows.find((r) => Array.isArray(r.payload?.images));
+  const images = sanitizeStoredProofImages(pick?.payload?.images);
+  const description = sanitizeInspectDescription(
+    typeof pick?.payload?.description === "string" ? pick.payload.description : null,
+  );
+  return { images, description };
+}
+
+export const GET = withAuth(async (req: Request, user, ...args: unknown[]) => {
+  const { id: contractId } = await (args[0] as { params: Promise<{ id: string }> }).params;
+  const svc = getServiceClient();
+  const { data: contract } = await svc
+    .from("contracts")
+    .select("id, customer_id, provider_id")
+    .eq("id", contractId)
+    .single();
+  if (!contract) return NextResponse.json({ error: "合同不存在" }, { status: 404 });
+  const c = contract as { customer_id?: string | null; provider_id?: string | null };
+  if (c.customer_id !== user.id && c.provider_id !== user.id) {
+    return NextResponse.json({ error: "仅合同当事双方可查看交验凭证" }, { status: 403 });
+  }
+  const milestoneId = new URL(req.url).searchParams.get("milestoneId") ?? "";
+  const { images, description } = await loadStoredProofs(svc, contractId, milestoneId);
+  return NextResponse.json({ images, description });
+});
+
 export const POST = withAuth(async (req: Request, user, ...args: unknown[]) => {
   const { id: contractId } = await (args[0] as { params: Promise<{ id: string }> }).params;
 
@@ -88,7 +130,7 @@ export const POST = withAuth(async (req: Request, user, ...args: unknown[]) => {
   const svc = getServiceClient();
   const { data: contract } = await svc
     .from("contracts")
-    .select("id, customer_id, provider_id, protocol_id, terms")
+    .select("id, customer_id, provider_id, protocol_id, terms, demand_id")
     .eq("id", contractId)
     .single();
   if (!contract) return NextResponse.json({ error: "合同不存在" }, { status: 404 });
@@ -98,6 +140,7 @@ export const POST = withAuth(async (req: Request, user, ...args: unknown[]) => {
     provider_id?: string | null;
     protocol_id?: string | null;
     terms?: string | null;
+    demand_id?: string | null;
   };
   if (c.customer_id !== user.id && c.provider_id !== user.id) {
     return NextResponse.json({ error: "仅合同当事双方可使用 AI 初检" }, { status: 403 });
@@ -135,31 +178,25 @@ export const POST = withAuth(async (req: Request, user, ...args: unknown[]) => {
       ? `${stage.title}：${stage.acceptance ?? "验收确认"}`
       : (row?.title ?? stages[0]?.title ?? "");
   }
-  if (c.protocol_id) {
-    const { data: proto } = await svc
-      .from("protocols")
-      .select("category_fields")
-      .eq("id", c.protocol_id)
-      .maybeSingle();
-    sceneFacts = sceneFactsOf((proto as { category_fields?: unknown } | null)?.category_fields);
+  // 场景事实经需求行找协议行（contracts.protocol_id 是定义 id，非协议行 UUID）
+  if (c.demand_id) {
+    const { data: demRow } = await svc.from("demands").select("protocol_id").eq("id", c.demand_id).maybeSingle();
+    const protoUuid = (demRow as { protocol_id?: string | null } | null)?.protocol_id;
+    if (protoUuid) {
+      const { data: proto } = await svc
+        .from("protocols")
+        .select("category_fields")
+        .eq("id", protoUuid)
+        .maybeSingle();
+      sceneFacts = sceneFactsOf((proto as { category_fields?: unknown } | null)?.category_fields);
+    }
   }
 
   // 7B 真图联动：请求未带图时，从存证记录取该期真实完工图（有界压缩图）做多模态比对。
   let usedStoredImages = false;
   let effectiveImages = images;
   if (effectiveImages.length === 0 && milestoneId) {
-    const { data: proofs } = await svc
-      .from("evidence_log")
-      .select("payload")
-      .eq("order_id", contractId)
-      .eq("event_type", "proof_upload")
-      .order("created_at", { ascending: false })
-      .limit(5);
-    const rows = (proofs ?? []) as Array<{ payload?: Record<string, unknown> }>;
-    const pick =
-      rows.find((r) => r.payload?.milestoneId === milestoneId && Array.isArray(r.payload?.images)) ??
-      rows.find((r) => Array.isArray(r.payload?.images));
-    const stored = sanitizeStoredProofImages(pick?.payload?.images);
+    const { images: stored } = await loadStoredProofs(svc, contractId, milestoneId);
     if (stored.length > 0) {
       effectiveImages = stored;
       usedStoredImages = true;

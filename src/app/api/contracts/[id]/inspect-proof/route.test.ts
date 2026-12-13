@@ -31,6 +31,13 @@ const svcFrom = vi.fn((table: string) => {
       }),
     };
   }
+  if (table === "demands") {
+    return {
+      select: () => ({
+        eq: () => ({ maybeSingle: async () => ({ data: { protocol_id: "p1" }, error: null }) }),
+      }),
+    };
+  }
   if (table === "milestone_schedules") {
     return {
       select: () => ({
@@ -92,6 +99,7 @@ beforeEach(() => {
     customer_id: "buyer-1",
     provider_id: "seller-1",
     protocol_id: "p1",
+    demand_id: "d1",
     terms: JSON.stringify({
       stages: [
         { title: "隐蔽验收", weightPct: 40, acceptance: "隐蔽工程完工对比照片" },
