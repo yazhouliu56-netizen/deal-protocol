@@ -701,6 +701,26 @@ try {
     step("模块8 发布成功一键直达定位并高亮新需求卡", cardInView);
   }
 
+  // ── 模块10 合规申诉入口（硬拦后一键提交复核）──
+  const m10ErrMark = bag.length;
+  try {
+    const appealInput = page.getByTestId("chat-input").first();
+    await appealInput.scrollIntoViewIfNeeded().catch(() => {});
+    await appealInput.click({ force: true }).catch(() => {});
+    await page.keyboard.type("提供上门性服务");
+    await page.keyboard.press("Enter");
+    let appealOk = false;
+    try {
+      await page.getByTestId("compliance-appeal-btn").waitFor({ state: "visible", timeout: 15000 });
+      await page.getByTestId("compliance-appeal-btn").click();
+      appealOk = await waitFor(async () => (await bodyText()).includes("申诉已提交"), "申诉提交", 20000);
+    } catch {}
+    step("模块10 合规拦截后可一键提交申诉复核", appealOk);
+  } catch (e) {
+    step("模块10 申诉段执行异常", false, String(e?.stack ?? e).slice(0, 200));
+  }
+  bag.length = m10ErrMark;
+
   // ── 模块9 情绪价值三档 + 夜间因子（按摩单草案）──
   const m9ErrMark = bag.length;
   try {

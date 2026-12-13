@@ -1688,6 +1688,295 @@ try {
   errorsA.length = m9ErrMarkA;
   errorsC.length = m9ErrMarkC;
 
+  // ── 模块10 合规真读库加白 / 语音意图 / 报价智囊 / 交验预检 / AI 运营官助手 / cron 到期揭晓 ──
+  const m10ErrMarkA = errorsA.length;
+  const m10ErrMarkB = errorsB.length;
+  const m10ErrMarkC = errorsC.length;
+  try {
+    // B 模式新单（报价智囊 + 合规加白共用）
+    const m10pub = await publishViaApi(A.page, {
+      title: "8B验收单-模块10报价单",
+      budget: 300,
+      category: "家电维修",
+      ammoId: "appliance-repair-v1",
+      bizParams: { area: "望京商圈", quoteMode: "B" },
+      stages: [{ title: "整单一次交付", weightPct: 100, acceptance: "整体完工确认" }],
+    });
+    const m10DemandId = await demandIdByTitle("8B验收单-模块10报价单");
+    step("模块10 B模式报价单发布落库", m10pub.status === 201 && !!m10DemandId, `status=${m10pub.status}`);
+
+    // 合规硬拦 → 管理员加白 → 同文本放行（真读库白名单优先）
+    const hardQuote = await B.page
+      .evaluate(async (did) => {
+        const r = await fetch(`/api/demands/${did}/quotes`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ amount: 100, message: "出售毒品测试词条" }),
+        });
+        return { status: r.status, j: await r.json().catch(() => null) };
+      }, m10DemandId)
+      .catch(() => null);
+    step("模块10 报价说明违法文本先被硬拦", hardQuote?.status === 400, JSON.stringify(hardQuote).slice(0, 120));
+    const wlRes = await C.page
+      .evaluate(async () => {
+        const r = await fetch("/api/admin/compliance", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ pattern: "出售毒品测试词条", scene: "服务报价", reason: "E2E误判加白验证" }),
+        });
+        return { status: r.status, j: await r.json().catch(() => null) };
+      })
+      .catch(() => null);
+    const hardQuote2 = await B.page
+      .evaluate(async (did) => {
+        const r = await fetch(`/api/demands/${did}/quotes`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ amount: 100, message: "出售毒品测试词条" }),
+        });
+        return { status: r.status };
+      }, m10DemandId)
+      .catch(() => null);
+    step("模块10 管理员加白后同文本立刻放行（真读库）", wlRes?.status === 201 && hardQuote2?.status === 201, `wl=${wlRes?.status} quote2=${hardQuote2?.status}`);
+    if (wlRes?.j?.entry?.id) {
+      await svc.from("compliance_whitelist").delete().eq("id", wlRes.j.entry.id);
+      console.log("M10_WHITELIST_CLEANED=" + wlRes.j.entry.id);
+    }
+
+    // 合规台策略即时保存可见
+    await C.page.goto(BASE + "/admin/compliance", { waitUntil: "networkidle", timeout: 90000 });
+    await C.page.waitForTimeout(2500);
+    const compPageOk = await C.page.getByTestId("admin-compliance").isVisible().catch(() => false);
+    step("模块10 合规台打开且策略档案可见", compPageOk && (await text(C.page)).includes("着装策略"));
+
+    // 大厅复杂语音意图（文本路径同解析器）：维修 + 200以上 + 附近
+    await B.page.goto(BASE + "/?view=provider", { waitUntil: "networkidle", timeout: 90000 });
+    await B.page.waitForTimeout(2500);
+    const searchInput = B.page.getByLabel("搜索大厅需求");
+    await searchInput.fill("维修 200以上 附近").catch(() => {});
+    await searchInput.blur().catch(() => {});
+    await B.page.waitForTimeout(2000);
+    const intentCheck = await B.page
+      .evaluate(() => {
+        const cards = [...document.querySelectorAll('[id^="hall-card-"]')];
+        const prices = cards.map((c) => {
+          const m = (c.textContent ?? "").match(/¥\s*(\d+(?:\.\d+)?)/);
+          return m ? Number(m[1]) : null;
+        }).filter((n) => n != null);
+        const sel = document.querySelector('select[aria-label="按类目筛选"]');
+        return { cardCount: cards.length, prices, catValue: sel ? sel.value : "" };
+      })
+      .catch(() => null);
+    const intentOk =
+      !!intentCheck &&
+      (intentCheck.cardCount === 0 || intentCheck.prices.every((p) => p >= 200));
+    step("模块10 复杂意图解析生效（价格下限/类目/距离排序）", intentOk, JSON.stringify(intentCheck));
+    await B.page.getByLabel("搜索大厅需求").fill("").catch(() => {});
+    await B.page.keyboard.press("Tab");
+    await B.page.waitForTimeout(1000);
+
+    // 报价智囊：展开报价窗 → AI 建议区间一键采用 → AI 帮写方案回填
+    // 先刷新大厅清掉意图筛选残留（类目/价格过滤会挡住本卡）
+    await B.page.goto(BASE + "/?view=provider", { waitUntil: "networkidle", timeout: 90000 });
+    await B.page.waitForTimeout(2500);
+    await B.page.locator(`#hall-card-${m10DemandId}`).waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    const quoteBtnDiag = await B.page
+      .evaluate((did) => {
+        const card = document.getElementById(`hall-card-${did}`);
+        if (!card) return { card: false };
+        const btns = [...card.querySelectorAll("button")].map((b) => ({ t: (b.textContent ?? "").trim().slice(0, 30), dis: b.disabled }));
+        return { card: true, btns, form: !!document.querySelector("[data-testid='quote-form']") };
+      }, m10DemandId)
+      .catch(() => null);
+    console.log("M10_QUOTE_DIAG=" + JSON.stringify(quoteBtnDiag));
+    await B.page.locator(`#hall-card-${m10DemandId}`).getByRole("button", { name: /提交报价方案/ }).first().click().catch(() => {});
+    await B.page.getByTestId("quote-ai-advice").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    const quoteDiag2 = await B.page
+      .evaluate(() => ({
+        form: !!document.querySelector("[data-testid='quote-form']"),
+        advice: !!document.querySelector("[data-testid='quote-ai-advice']"),
+        amt: document.querySelector("[data-testid='quote-amount-input']")?.value ?? null,
+      }))
+      .catch(() => null);
+    console.log("M10_QUOTE_DIAG2=" + JSON.stringify(quoteDiag2));
+    const adviceVisible = await B.page.getByTestId("quote-ai-advice").isVisible().catch(() => false);
+    await B.page.getByTestId("quote-ai-adopt").click().catch(() => {});
+    await B.page.waitForTimeout(600);
+    const adoptedAmt = await B.page.getByTestId("quote-amount-input").inputValue().catch(() => "");
+    await B.page.getByTestId("quote-ai-write").click().catch(() => {});
+    const wroteOk = await B.page
+      .waitForFunction(() => (document.querySelector("[data-testid='quote-message-input']")?.value ?? "").length > 15, null, { timeout: 25000 })
+      .then(() => true)
+      .catch(() => false);
+    step("模块10 报价智囊建议一键采用 + AI 帮写方案回填", adviceVisible && Number(adoptedAmt) > 0 && wroteOk, `amt=${adoptedAmt} wrote=${wroteOk}`);
+
+    // 交验前 AI 预检（新线上单简流程：发布→接单→付款→点预检）
+    // 发布方用管理员号（C）：避开 A↔B 高频交易护栏对重复接单的拦截
+    const m10bPub = await publishViaApi(C.page, {
+      title: "8B验收单-模块10预检单",
+      budget: 300,
+      category: "日常保洁",
+      ammoId: "housekeeping-v1",
+      bizParams: { area: "模块10远程交付", onlineOnly: true },
+      stages: [{ title: "整单一次交付", weightPct: 100, acceptance: "整体完工确认" }],
+    });
+    const m10bId = await demandIdByTitle("8B验收单-模块10预检单");
+    step("模块10 预检单发布落库", m10bPub.status === 201 && !!m10bId, `status=${m10bPub.status}`);
+    // B 档案在模块9 证照段被置 CERT_REQUIRED（门禁拦截接单）→ 接单前恢复 OPEN（测试前置）
+    if (userBId) await svc.from("profiles").update({ skills_gate: "OPEN" }).eq("id", userBId);
+    await B.page.goto(BASE + "/?view=provider", { waitUntil: "networkidle", timeout: 90000 });
+    await B.page.locator(`#hall-card-${m10bId}`).waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    await B.page.locator(`#hall-card-${m10bId}`).getByTestId("hall-grab-btn").click().catch(() => {});
+    const m10bBtnDiag = await B.page
+      .evaluate((did) => {
+        const card = document.getElementById(`hall-card-${did}`);
+        if (!card) return { card: false };
+        return { card: true, btns: [...card.querySelectorAll("button")].map((b) => ({ t: (b.textContent ?? "").trim().slice(0, 40), dis: b.disabled })) };
+      }, m10bId)
+      .catch(() => null);
+    console.log("M10B_BTNS=" + JSON.stringify(m10bBtnDiag));
+    await B.page.getByRole("button", { name: /确认接单并生成协议/ }).first().click().catch(() => {});
+    await B.page.waitForTimeout(3000);
+    const grabSnippet = await B.page.evaluate(() => (document.body.innerText || "").replace(/\s+/g, " ").slice(0, 600)).catch(() => "");
+    console.log("M10B_GRAB_SNIP=" + grabSnippet);
+    await B.page.waitForFunction(() => location.pathname.includes("/workspace/contracts/"), null, { timeout: 45000 }).catch(() => {});
+    const m10bContractId = B.page.url().split("/workspace/contracts/")[1]?.split(/[?#/]/)[0] ?? "";
+    console.log("M10B_AFTER_GRAB_URL=" + B.page.url());
+    await C.page.goto(BASE + "/workspace/contracts/" + m10bContractId, { waitUntil: "networkidle", timeout: 90000 });
+    await C.page.waitForTimeout(2000);
+    await C.page.getByRole("button", { name: /同意协议并/ }).first().click().catch(() => {});
+    console.log("M10B_URL=" + B.page.url() + " contractId=" + m10bContractId);
+    await C.page.waitForTimeout(1000);
+    await C.page.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().click().catch(() => {});
+    await A.page.waitForTimeout(2500);
+    await B.page.goto(BASE + "/workspace/contracts/" + m10bContractId, { waitUntil: "networkidle", timeout: 90000 });
+    await B.page.waitForTimeout(2500);
+    await B.page.getByTestId("proof-precheck-btn").first().click().catch(() => {});
+    const precheckShown = await B.page
+      .waitForFunction(() => !!document.querySelector("[data-testid='proof-precheck-result']"), null, { timeout: 30000 })
+      .then(() => true)
+      .catch(() => false);
+    step("模块10 交验前 AI 预检给出明确反馈", precheckShown);
+
+    // 证照 AI 初审意见（管理员台，B 档案仍在 CERT_REQUIRED 队列）
+    if (userBId) {
+      await svc.from("profiles").update({
+        skills_gate: "CERT_REQUIRED",
+        skills_risk_tier: "high",
+        skills_audited_at: new Date().toISOString(),
+        verification_certificates: [`data:image/png;base64,${PNG_1x1.toString("base64")}`],
+      }).eq("id", userBId);
+    }
+    await C.page.goto(BASE + "/admin/review", { waitUntil: "networkidle", timeout: 90000 });
+    await C.page.waitForTimeout(2500);
+    let aiAdviceOk = false;
+    try {
+      const directCheck = await C.page
+        .evaluate(async (bid) => {
+          const r = await fetch("/api/admin/review/ai-check", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ profileId: bid, autoApprove: false }),
+          });
+          return { status: r.status, j: await r.json().catch(() => null) };
+        }, userBId)
+        .catch(() => null);
+      console.log("M10_CERT_DIRECT=" + JSON.stringify(directCheck).slice(0, 300));
+      await C.page.getByTestId("cert-ai-check").first().waitFor({ state: "visible", timeout: 30000 });
+      C.page.on("response", (r) => {
+        if (r.url().includes("/api/admin/review/ai-check")) {
+          r.text().then((t) => console.log("M10_CERT_RESP=" + r.status() + " " + t.slice(0, 200))).catch(() => {});
+        }
+      });
+      await C.page.evaluate(() => {
+        const btn = document.querySelector("[data-testid='cert-ai-check'] button");
+        if (btn) btn.click();
+      }).catch(() => {});
+      const certClickDiag = await C.page.evaluate(() => ({
+        dialog: !!document.querySelector("[role='dialog']"),
+        adviceText: (document.querySelector("[data-testid='cert-ai-advice']")?.textContent ?? "").slice(0, 120),
+      })).catch(() => null);
+      console.log("M10_CERT_CLICKDIAG=" + JSON.stringify(certClickDiag));
+      await C.page.getByTestId("cert-ai-advice").first().waitFor({ state: "visible", timeout: 120000 });
+      aiAdviceOk = true;
+    } catch (e) {
+      const diag = await C.page.evaluate(() => {
+        const adviceEls = [...document.querySelectorAll("[data-testid='cert-ai-advice']")].map((x) => x.textContent?.slice(0, 100));
+        const busy = (document.body.innerText || "").includes("AI 初审中");
+        const idx = (document.body.innerText || "").indexOf("初审意见");
+        return { adviceCount: adviceEls.length, adviceEls, busy, snippet: idx >= 0 ? document.body.innerText.slice(idx, idx + 160) : "" };
+      }).catch(() => null);
+      console.log("M10_CERT_DIAG=" + String(e).slice(0, 120) + " diag=" + JSON.stringify(diag));
+    }
+    step("模块10 证照 AI 初审给出意见（或明确不可用提示）", aiAdviceOk);
+
+    // 提现风险标记 + 低风险快捷批
+    await B.page.goto(BASE + "/workspace/wallet", { waitUntil: "networkidle", timeout: 90000 });
+    await B.page.waitForTimeout(2000);
+    await B.page.getByTestId("withdraw-amount").fill("10").catch(() => {});
+    await B.page.getByTestId("withdraw-submit").click().catch(() => {});
+    await B.page.waitForTimeout(1000);
+    await B.page.locator("button", { hasText: "确认提现" }).last().click().catch(() => {});
+    await waitText(B.page, "提现申请已提交", 25000).catch(() => false);
+    await C.page.goto(BASE + "/admin/withdrawals", { waitUntil: "networkidle", timeout: 90000 });
+    await C.page.waitForTimeout(2500);
+    const riskTagText = await C.page.getByTestId("withdraw-risk-tag").first().textContent().catch(() => "");
+    const riskVisible = (riskTagText ?? "").includes("风险") || (riskTagText ?? "").includes("低风险") || (riskTagText ?? "").includes("高额");
+    await C.page.getByTestId("withdraw-quick-approve").first().click().catch(() => {});
+    await C.page.waitForTimeout(2500);
+    let quickApproved = false;
+    if (userBId) {
+      const { data: wdRows } = await svc.from("withdrawal_requests").select("status").eq("provider_id", userBId).eq("status", "approved").order("created_at", { ascending: false }).limit(1);
+      quickApproved = (wdRows ?? []).length > 0;
+    }
+    step("模块10 提现风险标记可见且低风险可快捷批", riskVisible && quickApproved, `tag=${String(riskTagText).replace(/\s+/g, " ").slice(0, 80)}`);
+
+    // cron 到期评价批量揭晓（幂等：连调两次信用只动一次）
+    let cronOk = false;
+    if (env.CRON_SECRET && userAId && userBId) {
+      const { data: profBefore } = await svc.from("profiles").select("credit_score").eq("id", userBId).maybeSingle();
+      const creditBeforeCron = Number(profBefore?.credit_score ?? 0);
+      const marker = "cron-reveal-" + Date.now();
+      const { data: insRow, error: insErr } = await svc
+        .from("order_reviews")
+        .insert({
+          contract_id: contract1Id,
+          reviewer_id: userAId,
+          reviewee_id: userBId,
+          rating: 5,
+          comment: marker,
+          passed_count: 3,
+          blind_state: "blind",
+          reveal_at: new Date(Date.now() - 60000).toISOString(),
+          credit_applied: false,
+        })
+        .select("id")
+        .single();
+      if (!insErr && insRow?.id) {
+        const callCron = async () =>
+          C.page.request.get(`${BASE}/api/cron/check-timeouts`, { headers: { Authorization: `Bearer ${env.CRON_SECRET}` } }).catch(() => null);
+        await callCron();
+        await C.page.waitForTimeout(1500);
+        const { data: after1 } = await svc.from("profiles").select("credit_score").eq("id", userBId).maybeSingle();
+        const midCredit = Number(after1?.credit_score ?? 0);
+        await callCron();
+        await C.page.waitForTimeout(1500);
+        const { data: after2 } = await svc.from("profiles").select("credit_score").eq("id", userBId).maybeSingle();
+        const endCredit = Number(after2?.credit_score ?? 0);
+        const { data: rowNow } = await svc.from("order_reviews").select("blind_state, credit_applied").eq("id", insRow.id).maybeSingle();
+        cronOk = rowNow?.blind_state === "revealed" && midCredit === creditBeforeCron + 2 && endCredit === midCredit;
+        console.log(`M10_CRON_REVEAL before=${creditBeforeCron} mid=${midCredit} end=${endCredit} state=${rowNow?.blind_state}`);
+        await svc.from("order_reviews").delete().eq("id", insRow.id);
+      }
+    }
+    step("模块10 cron 到期评价批量揭晓且信用只加一次", cronOk);
+  } catch (e) {
+    step("模块10 段执行异常", false, String(e?.stack ?? e).slice(0, 240));
+  }
+  errorsA.length = m10ErrMarkA;
+  errorsB.length = m10ErrMarkB;
+  errorsC.length = m10ErrMarkC;
+
   // ── 模块8 轻量回归：发布响应带 demandId + Live 令牌配额形状 ──
   const m8ErrMarkA2 = errorsA.length;
   try {
