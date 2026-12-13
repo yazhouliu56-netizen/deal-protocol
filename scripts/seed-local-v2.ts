@@ -305,7 +305,86 @@ async function main(): Promise<void> {
       aliases: ["按摩", "推拿", "理疗"],
     },
   ];
+  // 模块9 结构化配置（全站规则/引导/定价唯一权威源；与静态词表初始同口径，后台改库即生效）
+  const TEMPLATE_CONFIGS: Record<string, { value_type: string; pricing_config: Record<string, unknown>; guide_questions: unknown[]; aliases: string[] }> = {
+    "housekeeping-v1": {
+      value_type: "functional",
+      pricing_config: { minYuan: 120, maxYuan: 300, recYuan: 180, floorYuan: 60, unitMinutes: 120 },
+      aliases: ["家政", "保洁", "清洁", "收纳", "做饭", "阿姨"],
+      guide_questions: [
+        { key: "scope", question: "保洁范围是哪里？", options: ["厨房深度保洁", "全屋保洁", "收纳整理"], required: true, widget: "chips", step: 1 },
+        { key: "tools", question: "工具药剂谁准备？", options: ["自带工具", "对方提供"], required: false, widget: "toggle", step: 5 },
+      ],
+    },
+    "meetup-social-v1": {
+      value_type: "experiential",
+      pricing_config: { minYuan: 80, maxYuan: 300, recYuan: 160, floorYuan: 40, experientialTiers: { comfort: 160, premium: 220, bespoke: 320 } },
+      aliases: ["组局", "社交", "约局", "拼桌"],
+      guide_questions: [
+        { key: "activityType", question: "想组什么局？", options: ["桌游", "剧本杀", "观影", "饭局"], required: true, widget: "chips", step: 1 },
+        { key: "peopleCount", question: "大概几个人？", options: [], required: true, step: 2 },
+      ],
+    },
+    "appliance-repair-v1": {
+      value_type: "functional",
+      pricing_config: { minYuan: 120, maxYuan: 400, recYuan: 180, floorYuan: 60 },
+      aliases: ["维修", "空调", "洗衣机", "冰箱", "热水器", "故障"],
+      guide_questions: [
+        { key: "fault", question: "是什么故障现象？", options: [], required: true, step: 1 },
+        { key: "parts", question: "配件谁负责？", options: ["师傅带配件", "对方购配件"], required: false, widget: "chips", step: 2 },
+      ],
+    },
+    "errand-v1": {
+      value_type: "functional",
+      pricing_config: { minYuan: 30, maxYuan: 80, recYuan: 45, floorYuan: 15 },
+      aliases: ["跑腿", "代买", "取送", "帮取", "同城配送"],
+      guide_questions: [
+        { key: "pickupAddress", question: "从哪里取件？", options: [], required: true, step: 3 },
+        { key: "deliveryAddress", question: "送到哪里？", options: [], required: true, step: 3 },
+        { key: "itemInfo", question: "是什么物品？贵重或易碎吗？", options: ["普通物品", "一般贵重", "易碎品"], required: true, widget: "chips", step: 2 },
+        { key: "contactMethod", question: "取件联系谁、怎么交接？", options: ["当面交接", "放驿站/前台", "电话联系我"], required: true, widget: "chips", step: 2 },
+        { key: "deadline", question: "希望多久送到？", options: ["1小时内", "半天内", "当天内"], required: false, widget: "time_slot", step: 3 },
+      ],
+    },
+    "care-companion-v1": {
+      value_type: "hybrid",
+      pricing_config: { minYuan: 180, maxYuan: 380, recYuan: 240, floorYuan: 90, unitMinutes: 240 },
+      aliases: ["陪诊", "护工", "看护", "照护", "陪护"],
+      guide_questions: [
+        { key: "careType", question: "是日常照护、病人陪护还是术后康复？", options: ["日常照护", "病人陪护", "术后康复护理"], required: true, widget: "chips", step: 1 },
+        { key: "patientInfo", question: "被照护人是什么情况？", options: [], required: true, step: 2 },
+        { key: "hospital", question: "去哪家医院或哪个地址？", options: [], required: true, step: 3 },
+        { key: "companionTime", question: "需要陪同的时段？", options: ["半天", "一天", "连续几天"], required: true, widget: "time_slot", step: 3 },
+        { key: "preference", question: "对护工有什么偏好？", options: ["不限性别", "同性别优先", "有经验优先"], required: false, widget: "chips", step: 2 },
+      ],
+    },
+    "renovation-v1": {
+      value_type: "functional",
+      pricing_config: { minYuan: 800, maxYuan: 20000, recYuan: 3000, floorYuan: 400 },
+      aliases: ["装修", "施工", "水电改造", "刷墙", "吊顶"],
+      guide_questions: [
+        { key: "workArea", question: "施工部位和面积大概多大？", options: [], required: true, step: 2 },
+        { key: "materials", question: "包工包料还是只做人工？", options: ["包工包料", "自带材料只人工", "现场商量"], required: true, widget: "chips", step: 2 },
+        { key: "highRiskWork", question: "是否涉及高压电工或高空作业？", options: ["不涉及", "涉及高压电工", "涉及高空作业"], required: true, widget: "chips", step: 2 },
+        { key: "warranty", question: "期望工期和质保怎么约？", options: ["一周内完工", "质保1年", "质保2年以上"], required: false, widget: "time_slot", step: 5 },
+      ],
+    },
+    "massage-v1": {
+      value_type: "experiential",
+      pricing_config: { minYuan: 120, maxYuan: 240, recYuan: 160, floorYuan: 60, unitMinutes: 60, experientialTiers: { comfort: 160, premium: 220, bespoke: 320 } },
+      aliases: ["按摩", "推拿", "理疗"],
+      guide_questions: [
+        { key: "serviceItem", question: "想做哪个项目？", options: ["肩颈调理", "全身推拿", "运动放松", "全身SPA"], required: true, widget: "chips", step: 1 },
+        { key: "duration", question: "服务时长多久？", options: ["45分钟", "60分钟", "90分钟", "120分钟"], required: true, widget: "chips", step: 1 },
+        { key: "contraindication", question: "有伤病或禁忌部位吗？", options: ["没有", "腰部不适", "颈部不适"], required: false, step: 2 },
+        { key: "therapistPref", question: "对技师有什么偏好？", options: ["不限", "女性技师优先", "男性技师优先"], required: false, widget: "chips", step: 2 },
+        { key: "supplies", question: "耗材谁准备？", options: ["技师自带耗材", "自己准备"], required: false, widget: "toggle", step: 5 },
+      ],
+    },
+  };
+
   for (const t of templates) {
+    const cfg = TEMPLATE_CONFIGS[t.ammoId];
     const { error } = await supabase.from("ammo_templates").upsert(
       {
         ammo_id: t.ammoId,
@@ -314,6 +393,7 @@ async function main(): Promise<void> {
         definition: t,
         source: "seed",
         enabled: true,
+        ...(cfg ? { value_type: cfg.value_type, pricing_config: cfg.pricing_config, guide_questions: cfg.guide_questions, aliases: cfg.aliases, lifecycle_status: "official" } : {}),
         updated_at: nowIso,
       },
       { onConflict: "ammo_id" },

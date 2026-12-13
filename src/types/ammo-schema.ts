@@ -317,6 +317,8 @@ export interface IHolographicAmmoConfig {
   /* ===== D4 传感降级（零信任物理感知 · 宪法 #10） ===== */
   /** 履约所需物理传感器清单（缺省 = 纯软件履约）。 */
   requiredSensors?: SensorKind[];
+  /** 模块9：显式删减的静态证据类型（仅对静态条目 allowDrop=true 者生效，如隐私类照片证据）。 */
+  droppedEvidenceTypes?: string[];
   /** 主传感器失效时的逐级回退阶梯。 */
   sensorFallbackLadder?: SensorFallbackLadder;
 

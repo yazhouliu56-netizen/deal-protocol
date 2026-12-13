@@ -304,6 +304,8 @@ export interface EvidenceDef {
   required: boolean
   maxCount?: number                  // 最多上传几张
   description?: string
+  /** 模块9：模板可通过 droppedEvidenceTypes 显式删减（仅 allowDrop 条目，静态必填门禁不被弱化） */
+  allowDrop?: boolean
 }
 
 // ── 争议 ──

@@ -8,13 +8,19 @@ import {
   interpretSystemPrompt,
 } from "@/base/ai/publish-interpret";
 import {
+  dedupeGuidedFields,
   detectIntentSwitch,
   emptyDraft,
+  extractGuidedValue,
   matchIndustryInText,
   MAX_PHOTO_FACTS,
   normalizeDraft,
   normalizeGuidedFields,
+  normalizeGuidedWidget,
+  type GuidedField,
 } from "@/base/order/publish-draft";
+import { getServiceClient } from "@/lib/supabase-client";
+import { findTemplateConfigByText } from "@/lib/ammo/template-config";
 import { checkRateLimit, rateLimitResponse } from "@/lib/rate-limit";
 import { checkTextsCompliance, COMPLIANCE_MESSAGE } from "@/base/safe/content-compliance";
 import { consumeGuestInterpretQuota, GUEST_INTERPRET_MAX_TEXT } from "@/lib/guest-interpret-quota";
@@ -110,6 +116,46 @@ async function resolveOptionalUser(): Promise<boolean> {
   }
 }
 
+/**
+ * 模块9 模板引导注入：命中数据库模板时以其 guide_questions 为准（值从已答状态/语料提取），
+ * 与静态引导结果按槽位归一合并（模板优先、已答值保留）；无模板/读失败回原结果（静态兜底）。
+ */
+async function applyTemplateGuides<T extends { draft: { category?: string }; guidedFields?: GuidedField[] }>(
+  result: T,
+  corpus: string,
+): Promise<T> {
+  try {
+    const svc = getServiceClient();
+    const tpl = await findTemplateConfigByText(svc, result.draft?.category || corpus).catch(() => null);
+    if (!tpl || tpl.guideQuestions.length === 0) return result;
+    const byKey = new Map((result.guidedFields ?? []).map((g) => [g.key, g] as const));
+    const tplFields: GuidedField[] = [];
+    for (const raw of tpl.guideQuestions.slice(0, 8)) {
+      const key = typeof raw.key === "string" ? raw.key.trim().slice(0, 32) : "";
+      const question = typeof raw.question === "string" ? raw.question.trim().slice(0, 120) : "";
+      if (!key || !question) continue;
+      const options = Array.isArray(raw.options)
+        ? (raw.options as unknown[]).filter((o): o is string => typeof o === "string").map((o) => o.slice(0, 40)).slice(0, 8)
+        : [];
+      const existing = byKey.get(key);
+      const value = existing?.value || extractGuidedValue(options, corpus);
+      tplFields.push({
+        key,
+        question,
+        options,
+        required: raw.required === true || existing?.required === true,
+        value,
+        widget: normalizeGuidedWidget(raw.widget) ?? existing?.widget,
+        ...(typeof raw.step === "number" ? { step: raw.step } : {}),
+      });
+    }
+    if (tplFields.length === 0) return result;
+    return { ...result, guidedFields: dedupeGuidedFields([...tplFields, ...(result.guidedFields ?? [])]) };
+  } catch {
+    return result;
+  }
+}
+
 export async function POST(req: Request) {
   const lim = checkRateLimit(`publish:interpret:${clientIp(req)}`, RULE_INTERPRET);
   if (!lim.allowed) return rateLimitResponse(lim.resetAt);
@@ -177,8 +223,9 @@ export async function POST(req: Request) {
       const guidedStatus0 = normalizeGuidedFields(body.guidedFields);
       const lastAssistant0 = [...history].reverse().find((h) => h.startsWith("AI："));
       const local = assembleInterpret(prev, null, [], null, guidedStatus0, lastAssistant0 ? lastAssistant0.slice(3).trim() : null, null);
+      const localMerged = await applyTemplateGuides(local, text);
       return NextResponse.json({
-        ...local,
+        ...localMerged,
         photoFacts: [],
         guestQuotaExceeded: true,
         guestRemaining: 0,
@@ -218,7 +265,8 @@ export async function POST(req: Request) {
           rawText: text,
         }
       : null;
-  const result = assembleInterpret(prev, patchPack.patch, facts, patchPack.json, guidedStatus, lastAskedText, switchInfo);
+  const assembled = assembleInterpret(prev, patchPack.patch, facts, patchPack.json, guidedStatus, lastAskedText, switchInfo);
+  const result = await applyTemplateGuides(assembled, `${text} ${assembled.draft?.category ?? ""} ${assembled.draft?.note ?? ""}`);
   return NextResponse.json({
     ...result,
     photoFacts: facts,

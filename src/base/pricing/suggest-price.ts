@@ -21,6 +21,24 @@ export interface PricingContext {
   extras?: string[];
   /** 11 批：显式服务时长（分钟），优先于文本解析。 */
   durationMinutes?: number;
+  /** 模块9 时空锚点：城市能级（tier1/tier2/tier3 或含"一线/二线/三四线"文本）。 */
+  cityTier?: string | null;
+  /** 模块9：夜间服务（22:00–06:00）。 */
+  isNight?: boolean;
+  /** 模块9：周末/节假日服务。 */
+  isWeekendOrHoliday?: boolean;
+  /** 模块9：上门距离公里数（纯线上为 0）。 */
+  distanceKm?: number | null;
+  /** 模块9：真实高敏风险档（模板 transferPolicy.riskTier，如 R3/R2 或 high）。 */
+  riskTier?: string | null;
+  /** 模块9：双价值模式（functional 功能刚需 / experiential 情绪体验 / hybrid 混合）。 */
+  valueType?: string | null;
+  /** 模块9 服务端注入：数据库模板定价基准（优先于静态词表）。 */
+  templateBase?: { min: number; max: number; rec: number; label: string; floorYuan?: number; unitMinutes?: number } | null;
+  /** 模块9 服务端注入：模板三档体验基准（pricing_config.experientialTiers）。 */
+  templateTiers?: { comfort?: number; premium?: number; bespoke?: number } | null;
+  /** 模块9 服务端注入：历史真实成交分位校准（样本达标才有）。 */
+  marketCalibration?: { p25: number; p50: number; p75: number; n: number } | null;
 }
 
 export interface PriceSuggestion {
@@ -31,6 +49,10 @@ export interface PriceSuggestion {
   floorYuan: number;
   /** 逐条可解释计价依据（首条为基础价）。 */
   basis: string[];
+  /** 模块9 情绪/体验型三档参考价（标准舒适 / 资深口碑 / 专属定制），地板价之上。 */
+  experientialTiers?: { comfort: number; premium: number; bespoke: number };
+  /** 模块9 历史成交参考文案（如"近期同类成交参考 ¥240~¥320（样本 12 单）"）。 */
+  marketNote?: string;
 }
 
 interface BaseRange {
@@ -101,7 +123,16 @@ const EXTRA_RULES: ExtraRule[] = [
 
 export function suggestPrice(ctx: PricingContext): PriceSuggestion {
   const corpus = `${ctx.category ?? ""} ${ctx.note ?? ""} ${Object.values(ctx.guidedValues ?? {}).join(" ")}`;
-  const base = BASES.find((b) => b.test.test(corpus))?.range ?? GENERIC_BASE;
+  // 模块9 模板优先：服务端注入 templateBase 时以数据库模板为准，静态词表仅兜底
+  const base: BaseRange = ctx.templateBase
+    ? {
+        min: ctx.templateBase.min,
+        max: ctx.templateBase.max,
+        rec: ctx.templateBase.rec,
+        label: ctx.templateBase.label,
+        ...(ctx.templateBase.unitMinutes ? { unitMinutes: ctx.templateBase.unitMinutes } : {}),
+      }
+    : (BASES.find((b) => b.test.test(corpus))?.range ?? GENERIC_BASE);
   let factor = 1;
   let flat = 0;
   const basis: string[] = [`基础${base.label} ¥${base.rec}`];
@@ -136,8 +167,10 @@ export function suggestPrice(ctx: PricingContext): PriceSuggestion {
   // 时长越长地板价等比抬升（360 分钟单的地板必须显著高于 60 分钟，禁止长时低价蒙混）。
   const durationMinutes = resolveDurationMinutes(ctx);
   const unitMinutes = base.unitMinutes ?? 120;
+  let durationRatio = 1;
   if (durationMinutes !== null && durationMinutes > 0) {
     const ratio = Math.max(0.5, durationMinutes / unitMinutes);
+    durationRatio = ratio;
     if (Math.abs(ratio - 1) > 0.01) {
       factor *= ratio;
       basis.push(`含 ${formatDurationMinutes(durationMinutes)}服务时长（基准 ${unitMinutes} 分钟等比）`);
@@ -173,11 +206,67 @@ export function suggestPrice(ctx: PricingContext): PriceSuggestion {
   if (/对比照|对比照片/.test(corpus) || /对比照/.test(joined)) basis.push("完工对比照留痕（无额外计价）");
   if (/持证|证书|资质/.test(corpus)) basis.push("持证服务溢价已含");
 
-  const recommendedYuan = round5(base.rec * factor + flat);
-  const minYuan = Math.max(5, round5((base.min * factor + flat) * 0.9));
+  // 模块9 时空与风险锚点（显式入参才计价，缺省不臆测）
+  const city = String(ctx.cityTier ?? "");
+  if (/tier1|一线/.test(city)) add("一线城市消费系数 +20%", 1.2);
+  else if (/tier2|二线/.test(city)) add("二线城市消费系数 +5%", 1.05);
+  else if (/tier3|三四线|三线/.test(city)) add("三四线城市消费系数 -10%", 0.9);
+  if (ctx.isNight) add("夜间服务（22:00–06:00）+25%", 1.25);
+  if (ctx.isWeekendOrHoliday) add("周末/节假日服务 +15%", 1.15);
+  const risk = String(ctx.riskTier ?? "").toUpperCase();
+  // 模板 transferPolicy 档位序：R3（高敏，如看护/装修）> R2（按摩）> R1（跑腿低敏，不加价）
+  if (risk === "HIGH" || risk === "R3") add("高敏持证门槛溢价 +15%", 1.15);
+  else if (risk === "R2") add("持证门槛溢价 +8%", 1.08);
+  const distKm = typeof ctx.distanceKm === "number" && Number.isFinite(ctx.distanceKm) ? Math.min(200, Math.max(0, ctx.distanceKm)) : 0;
+  if (distKm > 5) {
+    const travelFlat = Math.round((distKm - 5) * 10);
+    flat += travelFlat;
+    basis.push(`跨区上门约 ${distKm} 公里，返程成本 +¥${travelFlat}`);
+  }
+
+  let recommendedYuan = round5(base.rec * factor + flat);
+  let minYuan = Math.max(5, round5((base.min * factor + flat) * 0.9));
   const maxYuan = round5((base.max * factor + flat) * 1.1);
-  const floorYuan = Math.max(5, round5(minYuan * 0.5));
-  return { minYuan, maxYuan: Math.max(maxYuan, recommendedYuan), recommendedYuan, floorYuan, basis };
+
+  // 模块9 历史真实成交校准：样本达标时把建议价向真实中位靠拢并扩大下限参考（地板价仍由规则/模板决定）
+  let marketNote: string | undefined;
+  const calib = ctx.marketCalibration;
+  if (calib && calib.n >= 5 && calib.p50 > 0) {
+    marketNote = `近期同类成交参考 ¥${calib.p25}~¥${calib.p75}（样本 ${calib.n} 单）`;
+    basis.push(marketNote);
+    // 有模板基准时模板即权威价（校准只展示不移动）；无模板时建议价向真实中位靠拢
+    if (!ctx.templateBase && calib.p50 >= recommendedYuan * 0.5 && calib.p50 <= recommendedYuan * 2) {
+      recommendedYuan = round5((recommendedYuan + calib.p50) / 2);
+    }
+    minYuan = Math.min(minYuan, Math.max(5, round5(calib.p25)));
+  }
+
+  // 模板地板价（按时长等比缩放后与引擎地板取高，永不跌破）
+  const templateFloor = ctx.templateBase?.floorYuan;
+  const templateFloorScaled = templateFloor ? round5(templateFloor * durationRatio) : 0;
+  const floorYuan = Math.max(5, round5(minYuan * 0.5), templateFloorScaled);
+
+  // 模块9 情绪/混合价值三档体验价（模板三档按整体因子缩放；最低不低于地板价）
+  let experientialTiers: PriceSuggestion["experientialTiers"];
+  if (ctx.valueType === "experiential" || ctx.valueType === "hybrid") {
+    const tt = ctx.templateTiers;
+    const scaleBase = tt?.comfort && tt.comfort > 0 ? tt.comfort : base.rec;
+    const scale = scaleBase > 0 ? recommendedYuan / scaleBase : 1;
+    const comfort = Math.max(floorYuan, round5((tt?.comfort ?? recommendedYuan) * (tt?.comfort ? scale : 1)));
+    const premium = Math.max(comfort, round5((tt?.premium ?? recommendedYuan * 1.4) * (tt?.premium ? scale : 1)));
+    const bespoke = Math.max(premium, round5((tt?.bespoke ?? recommendedYuan * 2) * (tt?.bespoke ? scale : 1)));
+    experientialTiers = { comfort, premium, bespoke };
+  }
+
+  return {
+    minYuan,
+    maxYuan: Math.max(maxYuan, recommendedYuan),
+    recommendedYuan,
+    floorYuan,
+    basis,
+    ...(experientialTiers ? { experientialTiers } : {}),
+    ...(marketNote ? { marketNote } : {}),
+  };
 }
 
 export type BudgetGap =

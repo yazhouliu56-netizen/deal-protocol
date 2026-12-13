@@ -251,22 +251,27 @@ type EvidenceEntry = ProtocolDef["evidence"][number]
 /**
  * 3A Task3 去静态覆盖：证据契约按 type 并集合并——静态 meta 条目（含
  * required/maxCount 固定语义）为底，holographic 传感投影新增的证据类型追加。
- * 投影条目对 meta 已有类型不覆盖（不弱化必填门禁；删类型类收敛留待后续）。
+ * 投影条目对 meta 已有类型不覆盖（不弱化必填门禁）。
+ * 模块9 可控覆盖：模板显式声明 droppedEvidenceTypes 时，仅删减静态条目中
+ * allowDrop=true 的类型（如隐私类照片证据）；未标记 allowDrop 的必填门禁永不删减。
  */
-function mergeEvidence(
+export function mergeEvidence(
   projected: ProtocolDef["evidence"],
   metaEvidence: ProtocolDef["evidence"],
+  droppedTypes: string[] = [],
 ): ProtocolDef["evidence"] {
-  if (!projected || projected.length === 0) return metaEvidence
-  if (!metaEvidence || metaEvidence.length === 0) return projected
-  const types = new Set(metaEvidence.map((e: EvidenceEntry) => e.type))
+  const dropSet = new Set(droppedTypes)
+  const metaBase = metaEvidence.filter((e: EvidenceEntry) => !(e.allowDrop && dropSet.has(e.type)))
+  if (!projected || projected.length === 0) return metaBase
+  if (!metaBase || metaBase.length === 0) return projected
+  const types = new Set(metaBase.map((e: EvidenceEntry) => e.type))
   // WATERMARK_CAMERA 投影出的通用 "photo" 与 meta 的 before/after_photo 同族：
   // 已有 _photo 条目时不重复追加（避免证据清单出现语义重复项）。
-  const photoCovered = metaEvidence.some(
+  const photoCovered = metaBase.some(
     (e: EvidenceEntry) => e.type === "photo" || e.type.endsWith("_photo"),
   )
   return [
-    ...metaEvidence,
+    ...metaBase,
     ...projected.filter(
       (e: EvidenceEntry) => !types.has(e.type) && !(e.type === "photo" && photoCovered),
     ),
@@ -351,7 +356,7 @@ function projectAmmoToProtocol(
     },
     default: meta.default,
     review: meta.review,
-    evidence: mergeEvidence(projectSensorsToEvidence(ammo), meta.evidence),
+    evidence: mergeEvidence(projectSensorsToEvidence(ammo), meta.evidence, ammo.holographic?.droppedEvidenceTypes ?? []),
     // ADR-0021 · 宪法 #5 引信跟弹药走：弹药 holographic.arbitrationPolicy
     // 投影为协议争议签发策略；未声明 = undefined → resolver 回落全局默认。
     dispute: {
@@ -557,12 +562,14 @@ const HOUSEKEEPING_PROTO_META: Parameters<typeof projectAmmoToProtocol>[1] = {
           label: HOUSEKEEPING_EVIDENCE.beforePhoto.label,
           required: HOUSEKEEPING_EVIDENCE.beforePhoto.required,
           maxCount: HOUSEKEEPING_EVIDENCE.beforePhoto.maxCount,
+          allowDrop: true,
         },
         {
           type: "after_photo",
           label: HOUSEKEEPING_EVIDENCE.afterPhoto.label,
           required: HOUSEKEEPING_EVIDENCE.afterPhoto.required,
           maxCount: HOUSEKEEPING_EVIDENCE.afterPhoto.maxCount,
+          allowDrop: true,
         },
         { type: "chat_log", label: "聊天记录", required: false },
         { type: "gps_track", label: "轨迹记录", required: false },
@@ -744,7 +751,7 @@ const MEETUP_PROTO_META: Parameters<typeof projectAmmoToProtocol>[1] = {
           required: MEETUP_EVIDENCE.arrivalGps.required,
         },
         { type: "scan_check", label: "双方扫码确认到场", required: false, maxCount: 1 },
-        { type: "photo", label: "活动现场照片", required: false, maxCount: 3 },
+        { type: "photo", label: "活动现场照片", required: false, maxCount: 3, allowDrop: true },
       ],
 
       review: {
@@ -923,7 +930,7 @@ const DATING_PROTO_META: Parameters<typeof projectAmmoToProtocol>[1] = {
       evidence: [
         ...projectSensorsToEvidence(OFFICIAL_AMMO.dating),
         { type: "chat_log", label: "聊天记录", required: false },
-        { type: "photo", label: "现场照片", required: false, maxCount: 3 },
+        { type: "photo", label: "现场照片", required: false, maxCount: 3, allowDrop: true },
       ],
 
       review: {

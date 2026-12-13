@@ -6,6 +6,10 @@ import {
   checkTextsCompliance,
   COMPLIANCE_MESSAGE,
 } from "@/base/safe/content-compliance";
+import { getServiceClient } from "@/lib/supabase-client";
+import { findTemplateConfigByText, pricingConfigToBase } from "@/lib/ammo/template-config";
+import { fetchMarketCalibration } from "@/lib/pricing/market-calibration";
+import { completeText } from "@/adapters/ai/gateway/engine";
 
 export const runtime = "nodejs";
 
@@ -26,6 +30,11 @@ export const POST = withAuth(async (req: Request, user) => {
     note?: unknown;
     extras?: unknown;
     durationMinutes?: unknown;
+    cityTier?: unknown;
+    isNight?: unknown;
+    isWeekendOrHoliday?: unknown;
+    distanceKm?: unknown;
+    riskTier?: unknown;
   };
 
   const guidedValues: Record<string, string> = {};
@@ -60,6 +69,13 @@ export const POST = withAuth(async (req: Request, user) => {
   }
   // 🟠 soft 场景偏好照常返回估价（偏好类条目在引擎内不加价），仅审计留痕。
 
+  // 模块9 真实锚点注入：数据库模板基准 + 历史真实成交分位 + 模板风险档（失败一律回落静态词表）
+  const svc = getServiceClient();
+  const tpl = await findTemplateConfigByText(svc, category).catch(() => null);
+  const templateBase = tpl ? pricingConfigToBase(tpl.pricingConfig, tpl.category) : null;
+  const tplRiskTier = (tpl?.definition as { transferPolicy?: { riskTier?: string } } | null)?.transferPolicy?.riskTier;
+  const calibration = await fetchMarketCalibration(svc, tpl?.category ?? category).catch(() => null);
+
   const ctx: PricingContext = {
     category,
     guidedValues,
@@ -69,6 +85,69 @@ export const POST = withAuth(async (req: Request, user) => {
       typeof body.durationMinutes === "number" && body.durationMinutes > 0
         ? Math.round(body.durationMinutes)
         : undefined,
+    cityTier: typeof body.cityTier === "string" ? body.cityTier.slice(0, 20) : undefined,
+    isNight: body.isNight === true,
+    isWeekendOrHoliday: body.isWeekendOrHoliday === true,
+    distanceKm: typeof body.distanceKm === "number" && Number.isFinite(body.distanceKm) ? body.distanceKm : undefined,
+    riskTier: typeof body.riskTier === "string" ? body.riskTier.slice(0, 10) : tplRiskTier,
+    valueType: tpl?.valueType,
+    templateBase,
+    templateTiers: tpl?.pricingConfig.experientialTiers ?? null,
+    marketCalibration: calibration,
   };
-  return NextResponse.json({ suggestion: suggestPrice(ctx) });
+  let suggestion = suggestPrice(ctx);
+
+  // 模块9 轻量 AI 精算（仅陌生行业/未知附加要求时触发）：短超时 + 地板钳制，失败纯规则兜底
+  const hasUnknownExtras = suggestion.basis.some((b) => b.startsWith("额外交付要求"));
+  // 仅无模板基准的陌生行业启用 AI 精算；有模板时库配置即权威（未知附加走规则计价，保确定性）
+  if (!templateBase && (!tpl || hasUnknownExtras)) {
+    try {
+      const promptCtx = [
+        `类目：${category || "未识别"}`,
+        note ? `备注：${note}` : "",
+        Object.entries(guidedValues).map(([k, v]) => `${k}=${v}`).join("；"),
+        extras.length ? `附加要求：${extras.join("；")}` : "",
+        `规则引擎参考价：¥${suggestion.recommendedYuan}，平台地板价：¥${suggestion.floorYuan}`,
+      ].filter(Boolean).join("\n");
+      const raw = await Promise.race([
+        completeText({
+          task: "decompose",
+          messages: [
+            {
+              role: "system",
+              content:
+                "你是本地生活服务行情估价助手。基于中国本地服务市场常识与给定规则参考价，对陌生行业或生僻附加要求给出合理成交参考价。只回 JSON：{\"recYuan\":数字,\"reason\":\"一句话计价理由\"}，不要解释过程。",
+            },
+            { role: "user", content: promptCtx },
+          ],
+          temperature: 0.2,
+          maxTokens: 200,
+          timeoutMs: 4000,
+        }),
+        new Promise((_, reject) => setTimeout(() => reject(new Error("AI_ESTIMATE_TIMEOUT")), 4500)),
+      ]) as { content?: string } | string;
+      const text = typeof raw === "string" ? raw : (raw?.content ?? "");
+      const m = text.match(/\{[\s\S]*\}/);
+      if (m) {
+        const parsed = JSON.parse(m[0]) as { recYuan?: unknown; reason?: unknown };
+        const aiRec = Number(parsed.recYuan);
+        const reason = typeof parsed.reason === "string" ? parsed.reason.trim().slice(0, 80) : "";
+        if (Number.isFinite(aiRec) && aiRec >= suggestion.floorYuan && aiRec <= Math.max(suggestion.recommendedYuan * 2.5, suggestion.floorYuan * 3)) {
+          const blended = Math.max(
+            suggestion.floorYuan,
+            Math.round(((suggestion.recommendedYuan + aiRec) / 2) / 5) * 5,
+          );
+          suggestion = {
+            ...suggestion,
+            recommendedYuan: blended,
+            maxYuan: Math.max(suggestion.maxYuan, blended),
+            basis: [...suggestion.basis, `AI 行情精算参考 ¥${Math.round(aiRec)}${reason ? `：${reason}` : ""}（已与规则价融合，不破地板价 ¥${suggestion.floorYuan}）`],
+          };
+        }
+      }
+    } catch {
+      /* AI 精算失败/超时：纯规则结果照常（地板权威不依赖 AI） */
+    }
+  }
+  return NextResponse.json({ suggestion });
 });

@@ -75,6 +75,56 @@ test("违规附加要求不参与计价（绝不为违规内容上浮价格）",
   assert.ok(!bad.basis.some((b) => b.includes("额外交付要求")));
 });
 
+test("模块9 模板基准优先：数据库改价后建议价与地板同步（配置即生效）", () => {
+  const s = suggestPrice({
+    category: "同城跑腿",
+    templateBase: { min: 90, max: 160, rec: 100, floorYuan: 48, label: "同城跑腿" },
+  });
+  assert.equal(s.recommendedYuan, 100);
+  assert.equal(s.floorYuan, 50); // 模板地板 48 经 round5 只上不下，永不跌破
+  assert.ok(s.basis.some((b) => b.includes("基础同城跑腿 ¥100")));
+});
+
+test("模块9 时空因子：夜间/周末/城市/距离/风险逐项涨价且依据透明", () => {
+  const base = suggestPrice({ category: "上门按摩", guidedValues: { duration: "60分钟" } });
+  const night = suggestPrice({ category: "上门按摩", guidedValues: { duration: "60分钟" }, isNight: true, isWeekendOrHoliday: true });
+  assert.ok(night.recommendedYuan > base.recommendedYuan);
+  assert.ok(night.basis.some((b) => b.includes("夜间服务")));
+  const city = suggestPrice({ category: "上门按摩", guidedValues: { duration: "60分钟" }, cityTier: "tier1" });
+  assert.ok(city.recommendedYuan > base.recommendedYuan);
+  const dist = suggestPrice({ category: "上门按摩", guidedValues: { duration: "60分钟" }, distanceKm: 25 });
+  assert.ok(dist.recommendedYuan > base.recommendedYuan && dist.basis.some((b) => b.includes("25 公里")));
+  const risk = suggestPrice({ category: "上门按摩", guidedValues: { duration: "60分钟" }, riskTier: "R3" });
+  assert.ok(risk.recommendedYuan > base.recommendedYuan && risk.basis.some((b) => b.includes("高敏")));
+  const online = suggestPrice({ category: "上门按摩", guidedValues: { duration: "60分钟" }, distanceKm: 0 });
+  assert.equal(online.recommendedYuan, base.recommendedYuan);
+});
+
+test("模块9 情绪价值三档：标准舒适/资深口碑/专属定制在地板之上递增", () => {
+  const s = suggestPrice({
+    category: "上门按摩",
+    valueType: "experiential",
+    guidedValues: { duration: "60分钟" },
+    templateTiers: { comfort: 160, premium: 220, bespoke: 320 },
+  });
+  assert.ok(s.experientialTiers);
+  assert.ok(s.experientialTiers!.comfort >= s.floorYuan);
+  assert.ok(s.experientialTiers!.premium > s.experientialTiers!.comfort);
+  assert.ok(s.experientialTiers!.bespoke > s.experientialTiers!.premium);
+  const fn = suggestPrice({ category: "同城跑腿" });
+  assert.equal(fn.experientialTiers, undefined);
+});
+
+test("模块9 历史成交校准：样本达标时建议价向中位靠拢并给出参考文案", () => {
+  const s = suggestPrice({
+    category: "上门按摩",
+    marketCalibration: { p25: 240, p50: 300, p75: 360, n: 12 },
+  });
+  assert.ok(s.marketNote?.includes("240"));
+  assert.ok(s.marketNote?.includes("12 单"));
+  assert.ok(s.basis.some((b) => b.includes("同类成交参考")));
+});
+
 test("低预算分级：地板下拦截、地板上低价预警、充裕柔和提示", () => {
   const s = suggestPrice({ category: "看护陪诊", guidedValues: {} });
   assert.equal(classifyBudget(s.floorYuan - 1, s).kind, "belowFloor");
