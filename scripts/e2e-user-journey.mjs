@@ -1619,6 +1619,31 @@ try {
   errorsB.length = m7ErrMarkB;
   errorsC.length = m7ErrMarkC;
 
+  // ── 模块8 轻量回归：发布响应带 demandId + Live 令牌配额形状 ──
+  const m8ErrMarkA2 = errorsA.length;
+  try {
+    step("模块8 发布响应带 demandId（直达定位凭据）", !!d1res?.demandId, `demandId=${d1res?.demandId ?? "null"}`);
+    const tokenRes = await A.page
+      .evaluate(async () => {
+        const r = await fetch("/api/live/token", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ mode: "demander", draftSnapshot: { category: "日常保洁" } }),
+        });
+        const j = await r.json().catch(() => ({}));
+        return { status: r.status, hasToken: typeof j.token === "string" && j.token.length > 10, code: j.code ?? j.error ?? null, quota: j.quota ?? null };
+      })
+      .catch(() => null);
+    step(
+      "模块8 Live 令牌铸发或配额超额结构化返回",
+      !!tokenRes && ((tokenRes.status === 200 && tokenRes.hasToken) || (tokenRes.status === 429 && tokenRes.code === "LIVE_QUOTA_EXCEEDED")),
+      JSON.stringify(tokenRes).slice(0, 160),
+    );
+  } catch (e) {
+    step("模块8 轻量段执行异常", false, String(e?.stack ?? e).slice(0, 200));
+  }
+  errorsA.length = m8ErrMarkA2;
+
   // 375px 合同页
   await B.page.setViewportSize({ width: 375, height: 812 });
   await B.page.goto(BASE + "/workspace/contracts/" + contract1Id, { waitUntil: "networkidle", timeout: 90000 }).catch(() => {});

@@ -576,6 +576,63 @@ try {
   t = await bodyText();
   step("刷新后草稿保留（sessionStorage）", t.includes("明天下午三点") && t.includes("5kg以内"));
 
+  // ── 模块8 Live 桥确定性验证（非生产测试桥触发同一 onPatch/冻结回调）──
+  const m8ErrMark = bag.length;
+  try {
+    const bridgeOk = await page.evaluate(() => !!window.__otoCabinLive).catch(() => false);
+    step("模块8 测试桥就绪（dev）", bridgeOk);
+    if (bridgeOk) {
+      // 手改锁：预算已手改 ¥45，Live patch 999 不得覆盖且给出建议条
+      await page.evaluate(() => window.__otoCabinLive.patch({ budgetYuan: 999 })).catch(() => {});
+      await page.waitForTimeout(1200);
+      t = await bodyText();
+      const suggVisible = await page.getByTestId("patch-suggestion").isVisible().catch(() => false);
+      step("模块8 Live patch 不覆盖手改预算并给保留提示", t.includes("¥45") && suggVisible, `sugg=${suggVisible}`);
+      await page.getByTestId("patch-suggestion-apply").click().catch(() => {});
+      await page.waitForTimeout(800);
+      t = await bodyText();
+      step("模块8 点采纳后预算变为 AI 建议值", t.includes("¥999"), t.slice(t.indexOf("预算"), t.indexOf("预算") + 40));
+
+      // 新字段：线上/模式/商圈/精确地址/360 分钟时长 → 参考价联动
+      const priceBefore = await page.evaluate(() => document.querySelector("[data-testid='price-suggestion']")?.textContent ?? "").catch(() => "");
+      await page.evaluate(() =>
+        window.__otoCabinLive.patch({
+          onlineOnly: true,
+          quoteMode: "B",
+          publicArea: "望京商圈",
+          exactAddress: "望京SOHO T2 1508",
+          durationMinutes: 360,
+        }),
+      ).catch(() => {});
+      await page.waitForTimeout(1800);
+      const exactVal = await page.getByTestId("exact-address-input").inputValue().catch(() => "");
+      const onlineChecked = await page.getByTestId("online-only-toggle").getAttribute("aria-checked").catch(() => "");
+      const priceAfter = await page.evaluate(() => document.querySelector("[data-testid='price-suggestion']")?.textContent ?? "").catch(() => "");
+      step(
+        "模块8 Live 新字段落位（线上开关/时长参考价联动；精确地址落库在发布后核）",
+        onlineChecked === "true" && priceBefore !== priceAfter,
+        `exactHiddenWhenOnline=${exactVal} online=${onlineChecked} priceChanged=${priceBefore !== priceAfter}`,
+      );
+
+      // 合规入口：违法口述被剔除不进草案
+      await page.evaluate(() => window.__otoCabinLive.patch({ specialNotes: "出售毒品" })).catch(() => {});
+      await page.waitForTimeout(900);
+      t = await bodyText();
+      step("模块8 Live 合规硬拦：违法口述不进草案", !t.includes("出售毒品"));
+
+      // 定格留存：冻结帧进舱 photos 并提示随单展示
+      const imgsBefore = await page.evaluate(() => [...document.querySelectorAll("img")].filter((i) => (i.getAttribute("src") || "").startsWith("data:image/")).length).catch(() => 0);
+      await page.evaluate((u) => window.__otoCabinLive.freeze(u), "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=").catch(() => {});
+      await page.waitForTimeout(1200);
+      const imgsAfter = await page.evaluate(() => [...document.querySelectorAll("img")].filter((i) => (i.getAttribute("src") || "").startsWith("data:image/")).length).catch(() => 0);
+      t = await bodyText();
+      step("模块8 定格留存现场照进舱并提示随单展示", imgsAfter > imgsBefore && (t.includes("保存 1 张现场照") || t.includes("定格成功")), `imgs=${imgsBefore}->${imgsAfter}`);
+    }
+  } catch (e) {
+    step("模块8 段执行异常", false, String(e?.stack ?? e).slice(0, 240));
+  }
+  bag.length = m8ErrMark;
+
   // 7) DOM 守卫（首页登录态）
   const v1 = await scanPage(page, "cabin-home");
   step("DOM 守卫 首页零违规", v1.length === 0, v1.join(" | ").slice(0, 400));
@@ -597,6 +654,9 @@ try {
   }
   step("补齐后发布按钮启用", enabled);
   // 双击发布防重：同 tick 连点两次，只应落库一条
+  // 模块8：发布前重新定格留存（上方 reload 后 photos 已重置，此刻留存随单进 photoThumbs）
+  await page.evaluate((u) => window.__otoCabinLive?.freeze(u), "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=").catch(() => {});
+  await page.waitForTimeout(800);
   await page.evaluate(() => {
     const b = [...document.querySelectorAll("button")].find((x) => (x.textContent || "").includes("确认协议草案并发布匹配"));
     if (b) { b.click(); b.click(); }
@@ -612,6 +672,33 @@ try {
     const { data } = await svc.from("demands").select("id").eq("title", "同城跑腿").gte("created_at", startedAt).order("created_at", { ascending: false }).limit(1);
     publishedDemandId = data?.[0]?.id ?? null;
     step("DB 可查本次单", !!publishedDemandId, String(publishedDemandId));
+    // 模块8 发布直达与落库字段：成功卡按钮定位高亮新卡 + bizParams 含线上/模式/留存缩略图
+    try {
+      const { data: demRow } = await svc.from("demands").select("protocol_id").eq("id", publishedDemandId).maybeSingle();
+      const { data: protoRow } = demRow?.protocol_id
+        ? await svc.from("protocols").select("category_fields").eq("id", demRow.protocol_id).maybeSingle()
+        : { data: null };
+      const bp = (protoRow?.category_fields ?? {}).bizParams;
+      step(
+        "模块8 发布落库含 onlineOnly/quoteMode/photoThumbs（纯线上按设计不落精确门牌）",
+        bp?.onlineOnly === true && (bp?.quoteMode === "B" || bp?.quoteMode === "A2") && bp?.exactAddress === undefined && Array.isArray(bp?.photoThumbs) && bp.photoThumbs.length > 0,
+        JSON.stringify({ onlineOnly: bp?.onlineOnly, quoteMode: bp?.quoteMode, exact: bp?.exactAddress ?? null, thumbs: Array.isArray(bp?.photoThumbs) ? bp.photoThumbs.length : -1 }),
+      );
+    } catch (e) {
+      step("模块8 发布落库字段核查异常", false, String(e).slice(0, 160));
+    }
+    await page.getByTestId("published-view-btn").waitFor({ state: "visible", timeout: 20000 }).catch(() => {});
+    await page.getByTestId("published-view-btn").click().catch(() => {});
+    await page.waitForTimeout(1800);
+    const cardInView = await page
+      .evaluate((id) => {
+        const el = document.querySelector(`[data-demand-card="${id}"]`);
+        if (!el) return false;
+        const r = el.getBoundingClientRect();
+        return r.top < window.innerHeight && r.bottom > 0;
+      }, publishedDemandId)
+      .catch(() => false);
+    step("模块8 发布成功一键直达定位并高亮新需求卡", cardInView);
   }
 
   // 375px 首页
