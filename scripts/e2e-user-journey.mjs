@@ -329,7 +329,7 @@ try {
   await B.page.getByRole("button", { name: "提交评价" }).click().catch(() => {});
   await B.page.waitForTimeout(3000);
   ta = await text(A.page);
-  step("双评已提交", ta.includes("已评价过本合同"));
+  step("双评已提交", ta.includes("您已评价"));
   if (userBId && creditBefore != null) {
     const { data: after } = await svc.from("profiles").select("credit_score").eq("id", userBId).maybeSingle();
     step("B 信用分真实变化", after?.credit_score !== creditBefore, `before=${creditBefore} after=${after?.credit_score}`);
@@ -1062,6 +1062,7 @@ try {
     step("模块4 取消已托管单生成真实退款流水", cancelRes.ok && (refundRows ?? []).length > 0, `cancel=${JSON.stringify(cancelRes)} refunds=${(refundRows ?? []).length}`);
 
     await A.page.goto(BASE + "/workspace/wallet", { waitUntil: "networkidle", timeout: 90000 });
+    await A.page.getByTestId("wallet-tab-spend").click().catch(() => {}); // 模块7 双视图：买家账单在消费视图
     await A.page.getByTestId("buyer-bill").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     await A.page.waitForTimeout(1500);
     const buyerText = await A.page.getByTestId("buyer-bill").textContent().catch(() => "");
@@ -1373,6 +1374,250 @@ try {
   }
   errorsA.length = m6ErrMarkA;
   errorsB.length = m6ErrMarkB;
+
+  // ── 模块7 钱包双视图/对账闭环 / 双盲互评+名片联动 / 管理员全证据裁决 / 证照原图 / 后台收敛 ──
+  const m7ErrMarkA = errorsA.length;
+  const m7ErrMarkB = errorsB.length;
+  const m7ErrMarkC = errorsC.length;
+  try {
+    // 钱包双视图切换：消费账独立视图（纯买家免长滚）
+    await B.page.goto(BASE + "/workspace/wallet", { waitUntil: "networkidle", timeout: 90000 });
+    await B.page.getByTestId("wallet-tab-spend").click().catch(() => {});
+    await B.page.waitForTimeout(1200);
+    const spendVisible = await B.page.getByTestId("buyer-bill").isVisible().catch(() => false);
+    await B.page.getByTestId("wallet-tab-earn").click().catch(() => {});
+    await B.page.waitForTimeout(1200);
+    const earnVisible = await B.page.getByTestId("wallet-cards").isVisible().catch(() => false);
+    step("模块7 钱包双视图切换（咨询/消费独立页签）", spendVisible && earnVisible, `spend=${spendVisible} earn=${earnVisible}`);
+
+    // < ¥10 提现被拦
+    await B.page.getByTestId("withdraw-amount").fill("5").catch(() => {});
+    await B.page.getByTestId("withdraw-submit").click().catch(() => {});
+    await B.page.waitForTimeout(1000);
+    await B.page.locator("button", { hasText: "确认提现" }).last().click().catch(() => {});
+    const minBlocked = await waitText(B.page, "最低 ¥10", 20000);
+    step("模块7 <¥10 提现被风控拦截", minBlocked);
+
+    // 重复绑卡被拒（13A 段已绑 13800138000）
+    await B.page.getByLabel("收款人姓名").fill("测试师傅阿强").catch(() => {});
+    await B.page.getByLabel("收款账号").fill("13800138000").catch(() => {});
+    await B.page.getByTestId("bind-account-submit").click().catch(() => {});
+    const dupBlocked = await waitText(B.page, "已绑定", 20000);
+    step("模块7 重复绑定同一收款账号被拒", dupBlocked);
+
+    // 新提现 ¥10 → 管理员填流水号批准 → 服务方钱包时间线见流水号
+    await B.page.getByTestId("withdraw-amount").fill("10").catch(() => {});
+    await B.page.getByTestId("withdraw-submit").click().catch(() => {});
+    await B.page.waitForTimeout(1000);
+    await B.page.locator("button", { hasText: "确认提现" }).last().click().catch(() => {});
+    const wd2Ok = await waitText(B.page, "提现申请已提交", 25000);
+    const payoutRef = "M7PAY" + Date.now();
+    await C.page.goto(BASE + "/admin/withdrawals", { waitUntil: "networkidle", timeout: 90000 });
+    await C.page.getByText("¥10.00").first().waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    await C.page.getByText("¥10.00").first().click().catch(() => {});
+    await C.page.waitForTimeout(1500);
+    await C.page.getByTestId("withdraw-payout-ref").fill(payoutRef).catch(() => {});
+    await C.page.getByRole("button", { name: /确认打款已核销/ }).first().click().catch(() => {});
+    await C.page.waitForTimeout(3000);
+    await B.page.goto(BASE + "/workspace/wallet", { waitUntil: "networkidle", timeout: 90000 });
+    await B.page.waitForTimeout(2500);
+    const refShown = await waitText(B.page, payoutRef, 25000);
+    step("模块7 提现批准流水号回传并在钱包时间线可见", wd2Ok && refShown, payoutRef);
+
+    // 驳回须填理由：先无理由被拦，再带理由驳回，服务方时间线见理由
+    await B.page.getByTestId("withdraw-amount").fill("10").catch(() => {});
+    await B.page.getByTestId("withdraw-submit").click().catch(() => {});
+    await B.page.waitForTimeout(1000);
+    await B.page.locator("button", { hasText: "确认提现" }).last().click().catch(() => {});
+    await waitText(B.page, "提现申请已提交", 25000).catch(() => false);
+    const rejectReason = "M7驳回理由" + Date.now();
+    await C.page.goto(BASE + "/admin/withdrawals", { waitUntil: "networkidle", timeout: 90000 });
+    await C.page.getByText("¥10.00").first().waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    await C.page.getByText("¥10.00").first().click().catch(() => {});
+    await C.page.waitForTimeout(1500);
+    await C.page.getByRole("button", { name: /拒绝提现并退款/ }).first().click().catch(() => {});
+    await C.page.waitForTimeout(1500);
+    const noReasonBlocked = await C.page.evaluate(() => document.body.innerText.includes("必须填写具体理由")).catch(() => false);
+    await C.page.getByTestId("withdraw-reject-reason").fill(rejectReason).catch(() => {});
+    await C.page.getByRole("button", { name: /拒绝提现并退款/ }).first().click().catch(() => {});
+    await C.page.waitForTimeout(3000);
+    await B.page.goto(BASE + "/workspace/wallet", { waitUntil: "networkidle", timeout: 90000 });
+    const reasonShown = await waitText(B.page, rejectReason, 25000);
+    step("模块7 提现驳回须填理由且理由在钱包时间线可见", noReasonBlocked && reasonShown, rejectReason);
+
+    // ── 双盲仲裁全链：线上单 → 交验 → 争议 → 反证 → 提议 → 管理员全证据台按 30% 裁决 ──
+    const m7pub = await publishViaApi(A.page, {
+      title: "8B验收单-模块7仲裁单",
+      budget: 300,
+      category: "日常保洁",
+      ammoId: "housekeeping-v1",
+      bizParams: { area: "模块7远程交付", onlineOnly: true },
+      stages: [{ title: "整单一次交付", weightPct: 100, acceptance: "整体完工确认" }],
+    });
+    const m7DemandId = await demandIdByTitle("8B验收单-模块7仲裁单");
+    step("模块7 仲裁单发布落库", m7pub.status === 201 && !!m7DemandId, `status=${m7pub.status}`);
+    await B.page.goto(BASE + "/?view=provider", { waitUntil: "networkidle", timeout: 90000 });
+    await B.page.locator(`#hall-card-${m7DemandId}`).waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    await B.page.locator(`#hall-card-${m7DemandId}`).getByTestId("hall-grab-btn").click().catch(() => {});
+    await B.page.getByRole("button", { name: /确认接单并生成协议/ }).click().catch(() => {});
+    await B.page.waitForFunction(() => location.pathname.includes("/workspace/contracts/"), null, { timeout: 45000 }).catch(() => {});
+    const m7ContractId = B.page.url().split("/workspace/contracts/")[1]?.split(/[?#/]/)[0] ?? "";
+    await A.page.goto(BASE + "/workspace/contracts/" + m7ContractId, { waitUntil: "networkidle", timeout: 90000 });
+    await A.page.waitForTimeout(2000);
+    await A.page.getByRole("button", { name: /同意协议并/ }).first().click().catch(() => {});
+    await A.page.waitForTimeout(1000);
+    await A.page.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().click().catch(() => {});
+    await A.page.waitForTimeout(2500);
+    await B.page.reload({ waitUntil: "networkidle" }).catch(() => {});
+    await B.page.waitForTimeout(2500);
+    await B.page.getByRole("button", { name: "开始办理" }).click().catch(() => {});
+    await B.page.waitForTimeout(2000);
+    // 留一条唯一聊天（管理员 IM 证据断言用）+ 交验留图
+    const chatUniq = "证据聊天M7" + Date.now();
+    await A.page.getByTestId("chat-input").fill(chatUniq).catch(() => {});
+    await A.page.getByTestId("chat-send").click().catch(() => {});
+    await B.page.locator('input[placeholder*="交付说明"]').first().fill("模块7交付完成").catch(() => {});
+    await B.page.locator('input[type="file"][aria-label*="完工照片"]').first().setInputFiles({ name: "proof7.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
+    await B.page.waitForTimeout(1800);
+    await B.page.getByRole("button", { name: "提交交付验收" }).first().click().catch(() => {});
+    await B.page.waitForTimeout(3000);
+    // A 发起争议 → B 反证(文字+图) → A 提议退 30%（写 AI 建议）
+    await A.page.goto(BASE + "/workspace/contracts/" + m7ContractId, { waitUntil: "networkidle", timeout: 90000 });
+    await A.page.waitForTimeout(2000);
+    await A.page.getByPlaceholder("争议原因（可选）").fill("迟到二十分钟影响使用").catch(() => {});
+    await A.page.getByRole("button", { name: "发起争议" }).first().click().catch(() => {});
+    await A.page.waitForTimeout(1200);
+    await A.page.locator("button", { hasText: "确认发起争议" }).last().click().catch(() => {});
+    await A.page.waitForTimeout(2000);
+    await B.page.goto(BASE + "/workspace/contracts/" + m7ContractId, { waitUntil: "networkidle", timeout: 90000 });
+    await B.page.getByTestId("dispute-center").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    await B.page.getByLabel("反证文字").fill("已按时交付，迟到是地址变更，附图为证").catch(() => {});
+    await B.page.locator('[data-testid="dispute-center"] input[type="file"]').first().setInputFiles({ name: "counter7.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
+    await B.page.waitForTimeout(1500);
+    await B.page.getByTestId("counter-submit").click().catch(() => {});
+    await waitText(B.page, "反证已提交", 25000).catch(() => false);
+    await A.page.reload({ waitUntil: "networkidle" }).catch(() => {});
+    await A.page.getByTestId("dispute-center").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    await A.page.getByLabel("和解退款比例").fill("30").catch(() => {});
+    await A.page.getByTestId("proposal-submit").click().catch(() => {});
+    await waitText(A.page, "和解方案已发出", 25000).catch(() => false);
+
+    // 管理员全证据台：IM/完工图/反证图/AI 建议可见，按 30% 裁决
+    await C.page.goto(BASE + "/admin/disputes", { waitUntil: "networkidle", timeout: 90000 });
+    await C.page.waitForTimeout(2500);
+    await C.page.getByText("8B验收单-模块7仲裁单").first().click().catch(() => {});
+    await C.page.waitForTimeout(2000);
+    const imOk = await C.page
+      .waitForFunction(
+        (u) => (document.querySelector('[data-testid="admin-evidence-im"]')?.textContent ?? "").includes(u),
+        chatUniq,
+        { timeout: 20000 },
+      )
+      .then(() => true)
+      .catch(() => false);
+    const photoCount = await C.page.locator('[data-testid="admin-evidence-photos"] img').count().catch(() => 0);
+    const counterImgs = await C.page.locator('[data-testid="admin-evidence-counter"] img').count().catch(() => 0);
+    const aiVisible = await C.page.getByTestId("admin-evidence-ai").isVisible().catch(() => false);
+    step("模块7 管理员争议台见 IM/完工图/反证图/AI 建议", imOk && photoCount >= 1 && counterImgs >= 1 && aiVisible, `im=${imOk} photos=${photoCount} counter=${counterImgs} ai=${aiVisible}`);
+    await C.page.getByTestId("arb-ai-fill").click().catch(() => {});
+    await C.page.getByTestId("arb-ratio-input").fill("30").catch(() => {});
+    await C.page.waitForTimeout(600);
+    const previewTxt = await C.page.getByTestId("arb-preview").textContent().catch(() => "");
+    const previewOk = (previewTxt ?? "").includes("90.00");
+    await C.page.getByRole("button", { name: /按退 30% 裁决结案/ }).click().catch(() => {});
+    await C.page.waitForTimeout(1000);
+    await C.page.locator("button", { hasText: "签署最高判决指令" }).last().click().catch(() => {});
+    await C.page.waitForTimeout(3500);
+    const { data: m7DisputeRow } = await svc.from("disputes").select("status, resolution").eq("contract_id", m7ContractId).maybeSingle();
+    step("模块7 管理员按 30% 比例裁决精确预览与落库", previewOk && m7DisputeRow?.status === "RESOLVED", `preview=${String(previewTxt).replace(/\s+/g, " ").slice(0, 80)} res=${String(m7DisputeRow?.resolution ?? "").slice(0, 80)}`);
+    await A.page.goto(BASE + "/workspace/disputes", { waitUntil: "networkidle", timeout: 90000 });
+    const userResShown = await waitText(A.page, "最终裁决", 25000);
+    step("模块7 用户端争议列表见最终裁决与金额", userResShown);
+
+    // ── 双盲互评：A 先评 → B 看不到 → B 评完同时揭晓 → B 回复 → 名片均分联动 ──
+    await A.page.goto(BASE + "/workspace/contracts/" + m7ContractId, { waitUntil: "networkidle", timeout: 90000 });
+    await A.page.waitForTimeout(2500);
+    await A.page.getByRole("button", { name: "5★" }).click().catch(() => {});
+    await A.page.getByPlaceholder("评价一句话（可选）").fill("M7好评A文本").catch(() => {});
+    await A.page.getByRole("button", { name: "提交评价" }).click().catch(() => {});
+    await A.page.getByTestId("review-blind-note").waitFor({ state: "visible", timeout: 20000 }).catch(() => {});
+    const blindNoteShown = await A.page.getByTestId("review-blind-note").isVisible().catch(() => false);
+    await B.page.goto(BASE + "/workspace/contracts/" + m7ContractId, { waitUntil: "networkidle", timeout: 90000 });
+    await B.page.waitForTimeout(2500);
+    const bTxtBlind = await text(B.page);
+    step("模块7 双盲：A 先评后 B 看不到 A 的星级与评语", blindNoteShown && !bTxtBlind.includes("M7好评A文本"), `blindNote=${blindNoteShown}`);
+    await B.page.getByRole("button", { name: "4★" }).click().catch(() => {});
+    await B.page.getByPlaceholder("评价一句话（可选）").fill("M7中评B文本").catch(() => {});
+    await B.page.getByRole("button", { name: "提交评价" }).click().catch(() => {});
+    await B.page.waitForTimeout(2500);
+    await A.page.reload({ waitUntil: "networkidle" }).catch(() => {});
+    const aTxtRevealed = await text(A.page);
+    step("模块7 双评齐后同时揭晓（A 见 B 评语）", aTxtRevealed.includes("M7中评B文本") && aTxtRevealed.includes("M7好评A文本"));
+    // 被评方回复一次（A 回 B 的评价）
+    await A.page.getByTestId("review-reply-input").fill("M7回复感谢理解").catch(() => {});
+    await A.page.getByTestId("review-reply-submit").click().catch(() => {});
+    await A.page.getByTestId("review-reply-shown").first().waitFor({ state: "visible", timeout: 20000 }).catch(() => {});
+    await B.page.reload({ waitUntil: "networkidle" }).catch(() => {});
+    const replyShown = await waitText(B.page, "M7回复感谢理解", 25000);
+    step("模块7 被评方公开回复一次并对双方可见", replyShown);
+    // 公开信任名片均分联动（order_reviews 唯一源）
+    const trust = await A.page
+      .evaluate(async (bid) => {
+        const r = await fetch(`/api/users/${bid}/trust-profile`);
+        return r.ok ? r.json().catch(() => null) : null;
+      }, userBId)
+      .catch(() => null);
+    const tp = trust?.trustProfile ?? trust ?? {};
+    step(
+      "模块7 公开信任名片评分与现役互评同源联动",
+      Number(tp.avgRating ?? 0) >= 4 && Number(tp.reviewCount ?? 0) >= 2,
+      `avg=${tp.avgRating} count=${tp.reviewCount}`,
+    );
+
+    // ── 证照原图：给 B 档案塞高敏门禁态 + 证书图（存证 URL 形态）→ 管理员可见缩略图并放大 ──
+    await svc
+      .from("profiles")
+      .update({
+        skills_gate: "CERT_REQUIRED",
+        skills_risk_tier: "high",
+        skills_audited_at: new Date().toISOString(),
+        verification_certificates: [`data:image/png;base64,${PNG_1x1.toString("base64")}`],
+      })
+      .eq("id", userBId);
+    await C.page.goto(BASE + "/admin/review", { waitUntil: "networkidle", timeout: 90000 });
+    await C.page.waitForTimeout(2500);
+    let certLightboxOk = false;
+    try {
+      await C.page.locator('[data-testid="cert-thumbs"] img').first().waitFor({ state: "visible", timeout: 30000 });
+      await C.page.locator('[data-testid="cert-thumbs"] img').first().click();
+      await C.page.getByTestId("cert-lightbox").waitFor({ state: "visible", timeout: 10000 });
+      certLightboxOk = true;
+      await C.page.getByTestId("cert-lightbox").click();
+    } catch {}
+    step("模块7 管理员审核台可见并放大证书原图", certLightboxOk);
+
+    // 后台移动端侧边栏折叠（tranzinc 拼写修复回归）
+    await C.page.setViewportSize({ width: 375, height: 700 }).catch(() => {});
+    await C.page.goto(BASE + "/admin", { waitUntil: "networkidle", timeout: 90000 });
+    await C.page.waitForTimeout(1500);
+    const closedX = await C.page.evaluate(() => {
+      const el = document.querySelector('[data-testid="admin-sidebar"]');
+      return el ? Math.round(el.getBoundingClientRect().x) : 999;
+    }).catch(() => 999);
+    await C.page.getByRole("button", { name: /打开侧边栏/ }).click().catch(() => {});
+    await C.page.waitForTimeout(800);
+    const openX = await C.page.evaluate(() => {
+      const el = document.querySelector('[data-testid="admin-sidebar"]');
+      return el ? Math.round(el.getBoundingClientRect().x) : 999;
+    }).catch(() => 999);
+    step("模块7 375px 管理员侧边栏折叠开关恢复正常", closedX < 0 && openX >= 0, `closedX=${closedX} openX=${openX}`);
+    await C.page.setViewportSize({ width: 1280, height: 800 }).catch(() => {});
+  } catch (e) {
+    step("模块7 段执行异常", false, String(e?.stack ?? e).slice(0, 240));
+  }
+  errorsA.length = m7ErrMarkA;
+  errorsB.length = m7ErrMarkB;
+  errorsC.length = m7ErrMarkC;
 
   // 375px 合同页
   await B.page.setViewportSize({ width: 375, height: 812 });
