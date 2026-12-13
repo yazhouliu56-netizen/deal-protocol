@@ -46,23 +46,54 @@ export const GET = withAuth(async (req: Request, user, ...rest: unknown[]) => {
   const side = await callerSide(svc, user.id, contract);
   if (!side) return NextResponse.json({ error: "仅合同当事双方可查看沟通室" }, { status: 403 });
 
-  const after = new URL(req.url).searchParams.get("after");
+  const sp = new URL(req.url).searchParams;
+  const after = sp.get("after");
+  const before = sp.get("before");
   const afterDate = after ? new Date(after) : null;
+  const beforeDate = before ? new Date(before) : null;
   if (after !== null && (!afterDate || Number.isNaN(afterDate.getTime()))) {
     return NextResponse.json({ error: "after 须为 ISO 时间戳" }, { status: 400 });
   }
+  if (before !== null && (!beforeDate || Number.isNaN(beforeDate.getTime()))) {
+    return NextResponse.json({ error: "before 须为 ISO 时间戳" }, { status: 400 });
+  }
 
-  let q = svc
-    .from("contract_messages")
-    .select("*")
-    .eq("contract_id", contractId)
-    .order("created_at", { ascending: true })
-    .limit(100);
-  if (afterDate) q = q.gt("created_at", afterDate.toISOString());
-  const { data, error } = await q;
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-
-  const messages = (data ?? []) as Array<Record<string, unknown>>;
+  // 模块6 游标口径：
+  // - 首屏（无游标）：取最新 100 条后正序返回（不再是最初 100 条颠倒）；
+  // - ?before=：取 before 之前最新 100 条后正序返回，供向上翻历史；
+  // - ?after=：用 >= 增量（前端按 id 去重），消除同毫秒消息被严格 > 漏掉的边界。
+  let rawRows: Array<Record<string, unknown>> = [];
+  if (beforeDate) {
+    const { data, error } = await svc
+      .from("contract_messages")
+      .select("*")
+      .eq("contract_id", contractId)
+      .lt("created_at", beforeDate.toISOString())
+      .order("created_at", { ascending: false })
+      .limit(100);
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    rawRows = [...((data ?? []) as Array<Record<string, unknown>>)].reverse();
+  } else if (afterDate) {
+    const { data, error } = await svc
+      .from("contract_messages")
+      .select("*")
+      .eq("contract_id", contractId)
+      .gte("created_at", afterDate.toISOString())
+      .order("created_at", { ascending: true })
+      .limit(200);
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    rawRows = (data ?? []) as Array<Record<string, unknown>>;
+  } else {
+    const { data, error } = await svc
+      .from("contract_messages")
+      .select("*")
+      .eq("contract_id", contractId)
+      .order("created_at", { ascending: false })
+      .limit(100);
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    rawRows = [...((data ?? []) as Array<Record<string, unknown>>)].reverse();
+  }
+  const messages = rawRows;
   const readCol = side === "provider" ? "read_by_provider_at" : "read_by_customer_at";
   let unread = 0;
   if (side !== "admin") {
@@ -163,6 +194,9 @@ export const POST = withAuth(async (req: Request, user, ...rest: unknown[]) => {
       title: "合同新消息",
       content: msgType === "image" ? "对方发来一张图片，请在合同沟通室查看。" : content.slice(0, 60),
       type: "order",
+      // 模块6 深链：铃铛点击直达该合同聊天室；category=chat 供分类筛选与正盯屏抑制判断
+      link_url: `/workspace/contracts/${contractId}?chat=open`,
+      metadata: { contractId, category: "chat" },
     })
     .then(() => {}, () => {});
 

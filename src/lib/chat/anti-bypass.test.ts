@@ -13,6 +13,9 @@ describe("detectBypassRisk（防逃单温柔检测）", () => {
     expect(detectBypassRisk("我电话13800138000，到了打给我，门牌号在合同里").flagged).toBe(false);
     expect(detectBypassRisk("师傅您好，我在幸福家园3号楼，慢点没关系").flagged).toBe(false);
     expect(detectBypassRisk("").flagged).toBe(false);
+    // 模块6：「联系我」移出意图词后，正常联系表达零误伤
+    expect(detectBypassRisk("留个电话联系我确认门牌，到了打给我").flagged).toBe(false);
+    expect(detectBypassRisk("电话联系我一下，我把停车位告诉你").flagged).toBe(false);
   });
 });
 

@@ -476,9 +476,11 @@ export interface Database {
           user_id: string
           title: string
           content: string
-          type: 'system' | 'order' | 'finance' | 'arbitration'
+          type: 'system' | 'order' | 'finance' | 'arbitration' | (string & {})
           is_read: boolean
           created_at: string
+          link_url: string | null
+          metadata: Json
         }
         Insert: Omit<Database['public']['Tables']['notifications']['Row'], 'created_at'> & {
           created_at?: string

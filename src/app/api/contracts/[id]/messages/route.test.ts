@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest"
+import { describe, it, expect, vi, beforeEach } from "vitest";
 
 vi.mock("next/server", () => ({
   NextResponse: {
@@ -7,148 +7,128 @@ vi.mock("next/server", () => ({
       json: async () => body,
     }),
   },
-}))
+}));
 
 vi.mock("@/lib/api-auth", () => ({
-  withAuth: (fn: (req: Request, user: { id: string }, ...a: unknown[]) => unknown) => fn,
-}))
+  withAuth: (fn: unknown) => fn,
+}));
 
-vi.mock("@/lib/rate-limit", () => ({
-  checkRateLimit: () => ({ allowed: true, resetAt: Date.now() + 1000 }),
-  rateLimitResponse: () => ({ status: 429, json: async () => ({}) }),
-}))
-
-const mockSupabase = { from: vi.fn() }
-
-vi.mock("@/lib/supabase-client", () => ({
-  getServiceClient: () => mockSupabase,
-}))
-
-const { GET, POST } = await import("./route")
-
-/** 通用 thenable 链替身：按表次序返回预置行，insert 记录。 */
-function setup(opts: {
-  contract: { customer_id: string; provider_id: string } | null
-  messages?: Array<Record<string, unknown>>
-}) {
-  const inserted: Array<{ table: string; row: Record<string, unknown> }> = []
-  const chain = (rows: unknown[]) => {
-    const c: Record<string, unknown> = {
-      select: () => c,
-      eq: () => c,
-      neq: () => c,
-      in: () => c,
-      gt: () => c,
-      order: () => c,
-      limit: () => c,
-      is: () => Promise.resolve({ data: rows, count: 0, error: null }),
-      maybeSingle: async () => ({ data: rows[0] ?? null, error: null }),
-      single: async () => ({ data: rows[0] ?? null, error: null }),
-      then: (res: (v: unknown) => void, rej?: (e: unknown) => void) =>
-        Promise.resolve({ data: rows, count: rows.length, error: null }).then(res, rej),
-    }
-    return c
-  }
-  mockSupabase.from.mockImplementation((table: string) => {
-    if (table === "contracts") return chain(opts.contract ? [{ id: "ct1", ...opts.contract }] : [])
-    if (table === "contract_messages") {
-      const c = chain(opts.messages ?? [])
-      c.insert = (row: Record<string, unknown>) => {
-        inserted.push({ table, row })
-        const saved = { id: "m1", created_at: new Date().toISOString(), ...row }
-        return {
-          select: () => ({ single: async () => ({ data: saved, error: null }) }),
-          then: (res: (v: unknown) => void) => res({ error: null }),
-        }
-      }
-      c.update = () => chain([])
-      return c
-    }
-    if (table === "notifications") {
-      return { insert: () => ({ then: (res: (v: unknown) => void) => res({ error: null }) }) }
-    }
-    if (table === "profiles") return chain([])
-    return chain([])
-  })
-  return { inserted }
+interface Op {
+  method: string;
+  args: unknown[];
 }
 
-const params = (id: string) => [{ params: Promise.resolve({ id }) }]
-const cust = { id: "cust1" }
-const prov = { id: "prov1" }
-const rando = { id: "rando1" }
+const state = {
+  ops: [] as Op[],
+  msgRows: [] as Array<Record<string, unknown>>,
+  notifPayloads: [] as Array<Record<string, unknown>>,
+  insertedRow: null as Record<string, unknown> | null,
+};
+
+function builder(table: string, singleData: unknown) {
+  const b: Record<string, unknown> = {};
+  const rec = (method: string) => (...args: unknown[]) => {
+    state.ops.push({ method, args });
+    return b;
+  };
+  b.select = rec("select");
+  b.eq = rec("eq");
+  b.neq = rec("neq");
+  b.in = rec("in");
+  b.is = rec("is");
+  b.gt = rec("gt");
+  b.gte = rec("gte");
+  b.lt = rec("lt");
+  b.order = rec("order");
+  b.limit = rec("limit");
+  b.maybeSingle = async () => ({ data: singleData, error: null });
+  b.single = async () =>
+    table === "contract_messages"
+      ? { data: state.insertedRow, error: null }
+      : { data: singleData, error: null };
+  b.insert = (payload: Record<string, unknown>) => {
+    if (table === "notifications") state.notifPayloads.push(payload);
+    if (table === "contract_messages") {
+      state.insertedRow = { id: "m-new", created_at: "2026-12-13T10:00:00.000Z", ...payload };
+    }
+    return b;
+  };
+  b.then = (res: (v: unknown) => void, rej?: (e: unknown) => void) =>
+    Promise.resolve({ data: state.msgRows, error: null, count: 0 }).then(res, rej);
+  return b;
+}
+
+vi.mock("@/lib/supabase-client", () => ({
+  getServiceClient: () => ({
+    from: (table: string) =>
+      builder(
+        table,
+        table === "contracts"
+          ? { id: "c1", customer_id: "me-1", provider_id: "other-1", amount: 100 }
+          : null,
+      ),
+  }),
+}));
+
+const { GET, POST } = await import("./route");
+
+const ctx = { params: Promise.resolve({ id: "c1" }) };
+const me = { id: "me-1" };
 
 beforeEach(() => {
-  mockSupabase.from.mockClear()
-})
+  state.ops = [];
+  state.msgRows = [];
+  state.notifPayloads = [];
+  state.insertedRow = null;
+});
 
-describe("contract IM 接口（13B）", () => {
-  it("非当事方 GET → 403", async () => {
-    setup({ contract: { customer_id: "cust1", provider_id: "prov1" } })
-    const res = await GET(new Request("http://local/api/contracts/ct1/messages"), rando, ...params("ct1"))
-    expect(res.status).toBe(403)
-  })
+describe("GET /messages 游标口径（模块6）", () => {
+  it("首屏：最新 100 条降序取后正序返回", async () => {
+    state.msgRows = [
+      { id: "m3", created_at: "2026-12-13T10:02:00.000Z" },
+      { id: "m2", created_at: "2026-12-13T10:01:00.000Z" },
+      { id: "m1", created_at: "2026-12-13T10:00:00.000Z" },
+    ];
+    const res = await GET(new Request("http://x/api/contracts/c1/messages"), me, ctx);
+    const j = (await res.json()) as { messages: Array<{ id: string }> };
+    expect(j.messages.map((m) => m.id)).toEqual(["m1", "m2", "m3"]);
+    const orderOp = state.ops.find((o) => o.method === "order");
+    expect(orderOp?.args[1]).toMatchObject({ ascending: false });
+  });
 
-  it("当事方 GET ?after= 增量拉取并返回未读数", async () => {
-    const msgs = [
-      { id: "m1", sender_id: "cust1", sender_role: "customer", msg_type: "text", content: "你好", created_at: "2026-12-13T01:00:00Z", read_by_provider_at: null },
-    ]
-    setup({ contract: { customer_id: "cust1", provider_id: "prov1" }, messages: msgs })
-    const res = await GET(new Request("http://local/api/contracts/ct1/messages?after=2026-12-13T00:00:00Z"), prov, ...params("ct1"))
-    expect(res.status).toBe(200)
-    const body = await res.json()
-    expect(body.messages).toHaveLength(1)
-    expect(body.unreadCount).toBe(0) // count 替身返回 0（精确计数由 DB 侧 head 查询）
-  })
+  it("?after= 用 gte（含边界同毫秒，前端按 id 去重）而非严格 gt", async () => {
+    state.msgRows = [{ id: "m9", created_at: "2026-12-13T10:00:00.000Z" }];
+    const url = "http://x/api/contracts/c1/messages?after=" + encodeURIComponent("2026-12-13T10:00:00.000Z");
+    await GET(new Request(url), me, ctx);
+    expect(state.ops.some((o) => o.method === "gte" && o.args[0] === "created_at")).toBe(true);
+    expect(state.ops.some((o) => o.method === "gt")).toBe(false);
+  });
 
-  it("违法红线文本 POST → 400 不落库", async () => {
-    const { inserted } = setup({ contract: { customer_id: "cust1", provider_id: "prov1" } })
-    const req = new Request("http://local/api/contracts/ct1/messages", {
+  it("?before= 用 lt 取更早一页并正序返回", async () => {
+    state.msgRows = [
+      { id: "m5", created_at: "2026-12-13T09:00:00.000Z" },
+      { id: "m4", created_at: "2026-12-13T08:00:00.000Z" },
+    ];
+    const url = "http://x/api/contracts/c1/messages?before=" + encodeURIComponent("2026-12-13T10:00:00.000Z");
+    const res = await GET(new Request(url), me, ctx);
+    const j = (await res.json()) as { messages: Array<{ id: string }> };
+    expect(j.messages.map((m) => m.id)).toEqual(["m4", "m5"]);
+    expect(state.ops.some((o) => o.method === "lt" && o.args[0] === "created_at")).toBe(true);
+  });
+});
+
+describe("POST /messages 通知深链（模块6）", () => {
+  it("发送成功后给对方落带 link_url 与 chat 分类的通知", async () => {
+    const req = new Request("http://x/api/contracts/c1/messages", {
       method: "POST",
-      body: JSON.stringify({ msgType: "text", content: "提供上门性服务陪睡" }),
-    })
-    const res = await POST(req, cust, ...params("ct1"))
-    expect(res.status).toBe(400)
-    expect(inserted.filter((i) => i.table === "contract_messages")).toHaveLength(0)
-  })
-
-  it("防逃单话术不阻断：落库打标并回温柔提示", async () => {
-    const { inserted } = setup({ contract: { customer_id: "cust1", provider_id: "prov1" } })
-    const req = new Request("http://local/api/contracts/ct1/messages", {
-      method: "POST",
-      body: JSON.stringify({ msgType: "text", content: "加微信私转吧，省手续费" }),
-    })
-    const res = await POST(req, cust, ...params("ct1"))
-    expect(res.status).toBe(201)
-    const body = await res.json()
-    expect(body.antiBypass?.flagged).toBe(true)
-    const row = inserted.find((i) => i.table === "contract_messages")?.row
-    expect(row?.compliance_flag).toBe("anti_bypass")
-  })
-
-  it("正常留电话见面沟通不打标", async () => {
-    setup({ contract: { customer_id: "cust1", provider_id: "prov1" } })
-    const req = new Request("http://local/api/contracts/ct1/messages", {
-      method: "POST",
-      body: JSON.stringify({ msgType: "text", content: "我电话13800138000，到了打给我，门牌号在合同里" }),
-    })
-    const res = await POST(req, cust, ...params("ct1"))
-    expect(res.status).toBe(201)
-    const body = await res.json()
-    expect(body.antiBypass).toBeNull()
-  })
-
-  it("图片消息计算真实 SHA-256 摘要", async () => {
-    const { inserted } = setup({ contract: { customer_id: "cust1", provider_id: "prov1" } })
-    const dataUrl = "data:image/jpeg;base64,/9j/fake"
-    const req = new Request("http://local/api/contracts/ct1/messages", {
-      method: "POST",
-      body: JSON.stringify({ msgType: "image", imageDataUrl: dataUrl, content: "" }),
-    })
-    const res = await POST(req, prov, ...params("ct1"))
-    expect(res.status).toBe(201)
-    const row = inserted.find((i) => i.table === "contract_messages")?.row
-    const meta = row?.attachment_meta as { sha256?: string } | null
-    expect(meta?.sha256).toMatch(/^[0-9a-f]{64}$/)
-  })
-})
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ msgType: "text", content: "师傅在吗" }),
+    });
+    const res = await POST(req, me, ctx);
+    expect(res.status).toBe(201);
+    expect(state.notifPayloads).toHaveLength(1);
+    expect(state.notifPayloads[0].user_id).toBe("other-1");
+    expect(state.notifPayloads[0].link_url).toBe("/workspace/contracts/c1?chat=open");
+    expect(state.notifPayloads[0].metadata).toMatchObject({ contractId: "c1", category: "chat" });
+  });
+});

@@ -4,15 +4,34 @@ import { useEffect, useRef } from "react";
 import { getBrowserSupabase } from "@/lib/supabase-browser";
 
 /**
- * 13B 统一Realtime同步基线：
- * - 订阅一组表的 postgres_changes（INSERT/UPDATE/DELETE），事件到达后防抖回调调用方刷新；
- * - 频道重连成功（SUBSCRIBED 且非首次）自动补拉一次；
- * - 切回前台（visibilitychange → visible）与网络恢复（online）时自动静默补拉；
- * 调用方以服务端时间戳游标做增量拉取即可无缝衔接（聊天面板 ?after= / 列表全量刷新均可）。
+ * 模块6 实时同步基线（修复 P0 死 Bug）：
+ * - 订阅描述为结构化对象 { table, filter?, event? }，逐条原样绑定 postgres_changes；
+ *   旧版用 `table:filter` 拼接后又以 `::` 解码，table 实际变成整串而恒不匹配事件——已废除该编码。
+ * - event 可精确区分 INSERT/UPDATE/DELETE（缺省 "*"），避免标已读等 UPDATE 触发多余重载；
+ * - 事件到达后 300ms 防抖回调；重连成功（非首次 SUBSCRIBED）、切回前台、网络恢复时补拉；
+ * - 显式注入用户令牌（SSR cookie 会话下 realtime 默认可能以 anon 身份被 RLS 静默过滤）。
  */
 export interface RealtimeSub {
   table: string;
   filter?: string;
+  event?: "INSERT" | "UPDATE" | "DELETE" | "*";
+}
+
+export interface RealtimeBinding {
+  event: "INSERT" | "UPDATE" | "DELETE" | "*";
+  schema: "public";
+  table: string;
+  filter?: string;
+}
+
+/** 纯函数：把订阅描述原样转成绑定参数（单测可直接断言 table/filter/event 精确透传）。 */
+export function realtimeBindings(subs: readonly RealtimeSub[]): RealtimeBinding[] {
+  return subs.map((s) => ({
+    event: s.event ?? "*",
+    schema: "public" as const,
+    table: s.table,
+    ...(s.filter ? { filter: s.filter } : {}),
+  }));
 }
 
 export function useRealtimeSync(opts: {
@@ -26,8 +45,15 @@ export function useRealtimeSync(opts: {
   useEffect(() => {
     onChangeRef.current = onChange;
   });
+  const subsRef = useRef(subscriptions);
+  useEffect(() => {
+    subsRef.current = subscriptions;
+  });
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const subsKey = subscriptions.map((s) => `${s.table}:${s.filter ?? ""}`).join("|");
+  // 仅作 effect 依赖键（内容变化才重订阅），不再用于解码绑定参数。
+  const subsKey = subscriptions
+    .map((s) => `${s.event ?? "*"}|${s.table}|${s.filter ?? ""}`)
+    .join(";");
 
   useEffect(() => {
     if (!enabled) return;
@@ -40,13 +66,8 @@ export function useRealtimeSync(opts: {
     };
 
     let channel = supabase.channel(channelName);
-    for (const sub of subsKey.split("|").filter(Boolean)) {
-      const [table, filter] = sub.split("::");
-      channel = channel.on(
-        "postgres_changes",
-        { event: "*", schema: "public", table, ...(filter ? { filter } : {}) },
-        fire,
-      );
+    for (const binding of realtimeBindings(subsRef.current)) {
+      channel = channel.on("postgres_changes", binding, fire);
     }
 
     // 显式注入用户令牌：SSR cookie 会话下 realtime 默认可能以 anon 身份订阅，
