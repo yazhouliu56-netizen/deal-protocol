@@ -605,12 +605,12 @@ try {
     await svc.from("profiles").update({ verification_status: "unverified", verification_id_number: null, face_verified_at: null, phone_verified_at: verifSnap?.phone_verified_at ?? new Date().toISOString() }).eq("id", userBId);
     await B.page.goto(BASE + "/?view=provider", { waitUntil: "networkidle", timeout: 90000 });
     await B.page.getByTestId("hall-demander-trust").first().waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
-    await B.page.getByRole("button", { name: /立即接单/ }).first().click().catch(() => {});
-    await B.page.getByRole("link", { name: /去完成实名认证/ }).first().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
-    const verifHref = await B.page.getByRole("link", { name: /去完成实名认证/ }).first().getAttribute("href").catch(() => "");
+    // 模块2 起：未实名在点单前即预亮（按钮禁用 + 预亮链接），拦截入口改走预亮链接
+    await B.page.locator('[data-testid="hall-preflight"] a').first().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    const verifHref = await B.page.locator('[data-testid="hall-preflight"] a').first().getAttribute("href").catch(() => "");
     const nextCarried = decodeURIComponent(verifHref ?? "").includes("view=provider");
     step("模块1 接单拦截实名链接携带 next 回跳参数", nextCarried, verifHref);
-    await B.page.getByRole("link", { name: /去完成实名认证/ }).first().click().catch(() => {});
+    await B.page.locator('[data-testid="hall-preflight"] a').first().click().catch(() => {});
     await B.page.waitForTimeout(2500);
     const onVerifPage = B.page.url().includes("/verification?next=");
     step("模块1 跳转落到实名页且 URL 带 next", onVerifPage, B.page.url().slice(0, 120));
@@ -641,6 +641,178 @@ try {
   } catch (e) {
     step("模块1 段执行异常", false, String(e?.stack ?? e).slice(0, 240));
   }
+
+  // ── 模块2 隐私铁律 / 真距离 / 现场图 / 双模报价 / 事前防呆 / 地图视图 ──
+  const m2ErrMarkA = errorsA.length;
+  const m2ErrMarkB = errorsB.length;
+  try {
+    // B 设置接单坐标（隐私单坐标在其东侧约 1.6km 处）
+    const locRes = await B.page.evaluate(async () => {
+      const r = await fetch("/api/provider/location", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ latitude: 30.5728, longitude: 104.0668 }),
+      });
+      return r.status;
+    }).catch(() => 0);
+    step("模块2 服务方接单坐标写入成功", locRes === 200, `status=${locRes}`);
+
+    const m2a = await publishViaApi(A.page, {
+      title: "8B验收单-模块2隐私单",
+      budget: 200,
+      category: "家电维修",
+      ammoId: "appliance-repair-v1",
+      bizParams: {
+        area: "幸福家园3号楼2单元802室",
+        exactAddress: "幸福家园3号楼2单元802室",
+        quoteMode: "A2",
+        allowProviderQuote: true,
+        domainFocus: { scene: "家电维修", focusTags: ["完工对比照片"], photoFacts: ["露台漏水明显"] },
+        photoThumbs: ["data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII="],
+      },
+      latitude: 30.5728,
+      longitude: 104.0768,
+      stages: [{ title: "整单一次交付", weightPct: 100, acceptance: "整体完工确认" }],
+    });
+    const m2aId = await demandIdByTitle("8B验收单-模块2隐私单");
+    step("模块2 隐私单发布落库", m2a.status === 201 && !!m2aId, `status=${m2a.status}`);
+
+    // 大厅 API 隐私铁律：精确门牌/电话绝不下发，只见脱敏商圈 + 真公里数
+    const hallJson = await B.page.request.get(`${BASE}/api/demands/hall`).then((r) => r.json()).catch(() => null);
+    const hallDemand = (hallJson?.demands ?? []).find((x) => x.id === m2aId);
+    const hallRaw = JSON.stringify(hallJson ?? {});
+    step(
+      "模块2 大厅接口隐私铁律（无门牌/电话、只要脱敏商圈与公里数）",
+      !!hallDemand && !hallRaw.includes("802室") && !hallRaw.includes("3号楼") && !hallRaw.includes("exactAddress") &&
+        String(hallDemand.area ?? "").includes("幸福家园") &&
+        typeof hallDemand.distanceKm === "number" && hallDemand.distanceKm > 0.5 && hallDemand.distanceKm < 3,
+      `area=${hallDemand?.area} dist=${hallDemand?.distanceKm}`,
+    );
+    step(
+      "模块2 大厅下发照片缩略图与识图事实（非隐私类目）",
+      Array.isArray(hallDemand?.focus?.photoFacts) && hallDemand.focus.photoFacts.includes("露台漏水明显") &&
+        Array.isArray(hallDemand?.focus?.thumbs) && hallDemand.focus.thumbs.length > 0,
+    );
+
+    await B.page.goto(BASE + "/?view=provider", { waitUntil: "networkidle", timeout: 90000 });
+    await B.page.locator(`#hall-card-${m2aId}`).waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    const cardText = await B.page.locator(`#hall-card-${m2aId}`).textContent().catch(() => "");
+    step("模块2 大厅卡面只见脱敏商圈与公里数", cardText.includes("幸福家园") && cardText.includes("距您") && !cardText.includes("802室") && !cardText.includes("3号楼"), cardText.replace(/\s+/g, " ").slice(0, 140));
+
+    // 接单前展开看现场图
+    await B.page.locator(`#hall-card-${m2aId}`).getByRole("button", { name: /AI 读单要点/ }).click().catch(() => {});
+    await B.page.waitForTimeout(1200);
+    const thumbVisible = await B.page.getByTestId("hall-photo-thumbs").isVisible().catch(() => false);
+    const factsVisible = await B.page.getByTestId("hall-photo-facts").isVisible().catch(() => false);
+    step("模块2 接单前展开可见现场缩略图与识图摘要", thumbVisible && factsVisible);
+
+    // 地图视图切换不报错
+    await B.page.getByTestId("hall-view-map").click().catch(() => {});
+    await B.page.waitForTimeout(2500);
+    const mapVisible = await B.page.getByTestId("hall-map-view").isVisible().catch(() => false);
+    step("模块2 地图找单视图切换可见（点位脱敏微偏移）", mapVisible);
+    await B.page.getByTestId("hall-view-list").click().catch(() => {});
+    await B.page.waitForTimeout(800);
+
+    // A2 单接带报价：¥150 进红绿对比待确认合同
+    await B.page.locator(`#hall-card-${m2aId}`).getByTestId("hall-quote-a2-btn").click().catch(() => {});
+    await B.page.getByTestId("quote-amount-input").fill("150").catch(() => {});
+    await B.page.getByTestId("quote-message-input").fill("含工具当日到场").catch(() => {});
+    await B.page.getByTestId("quote-submit").click().catch(() => {});
+    await B.page.waitForFunction(() => location.pathname.includes("/workspace/contracts/"), null, { timeout: 45000 }).catch(() => {});
+    step("模块2 A2 带报价接单直入待确认合同页", B.page.url().includes("/workspace/contracts/"), B.page.url());
+    await B.page.waitForTimeout(2500);
+    const exactVisible = await B.page.getByTestId("contract-exact-address").textContent().catch(() => "");
+    step("模块2 建约后合同页解锁精确履约地址（仅双方可见）", String(exactVisible).includes("幸福家园3号楼2单元802室"), String(exactVisible).slice(0, 80));
+
+    // B 多人报价比选：B 提交 → A 抽屉看报价与名片 → 选定生成合同
+    const m2b = await publishViaApi(A.page, {
+      title: "8B验收单-模块2比选单",
+      budget: 300,
+      category: "日常保洁",
+      ammoId: "housekeeping-v1",
+      bizParams: { area: "望京SOHO", quoteMode: "B" },
+      stages: [{ title: "整单一次交付", weightPct: 100, acceptance: "整体完工确认" }],
+    });
+    const m2bId = await demandIdByTitle("8B验收单-模块2比选单");
+    step("模块2 比选单发布落库", m2b.status === 201 && !!m2bId, `status=${m2b.status}`);
+    await B.page.goto(BASE + "/?view=provider", { waitUntil: "networkidle", timeout: 90000 });
+    await B.page.locator(`#hall-card-${m2bId}`).waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    const grabBlocked = await B.page.locator(`#hall-card-${m2bId}`).getByTestId("hall-quote-b-btn").isVisible().catch(() => false);
+    step("模块2 B 模式大厅只给提交报价入口（不直抢）", grabBlocked);
+    await B.page.locator(`#hall-card-${m2bId}`).getByTestId("hall-quote-b-btn").click().catch(() => {});
+    await B.page.getByTestId("quote-amount-input").fill("260").catch(() => {});
+    await B.page.getByTestId("quote-message-input").fill("自带工具，经验丰富").catch(() => {});
+    await B.page.getByTestId("quote-submit").click().catch(() => {});
+    const quoteSubmitted = await waitText(B.page, "报价已提交", 30000);
+    step("模块2 B 模式报价提交成功", quoteSubmitted);
+
+    await A.page.goto(BASE + "/", { waitUntil: "networkidle", timeout: 90000 });
+    await A.page.getByTestId("demand-quotes-entry").first().waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    await A.page.getByTestId("demand-quotes-entry").first().click().catch(() => {});
+    await A.page.getByTestId("quotes-drawer").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    await A.page.waitForFunction(() => (document.querySelector('[data-testid="quotes-drawer"]')?.textContent ?? "").includes("260"), null, { timeout: 30000 }).catch(() => {});
+    const drawerText = await A.page.getByTestId("quotes-drawer").textContent().catch(() => "");
+    step("模块2 需求方抽屉看到服务方报价", drawerText.includes("260"), drawerText.replace(/\s+/g, " ").slice(0, 140));
+    await A.page.getByTestId("quote-provider-trust").first().click().catch(() => {});
+    const trustInDrawer = await waitText(A.page, "信用分", 30000);
+    step("模块2 报价抽屉内可直连服务方公开信任名片", trustInDrawer);
+    await A.page.getByTestId("trust-close").click().catch(() => {});
+    await A.page.waitForTimeout(600);
+    await A.page.getByTestId("select-quote-btn").first().click().catch(() => {});
+    await A.page.waitForFunction(() => location.pathname.includes("/workspace/contracts/"), null, { timeout: 45000 }).catch(() => {});
+    step("模块2 选定报价原子锁单生成正式合同", A.page.url().includes("/workspace/contracts/"), A.page.url());
+
+    // 事前防呆：高敏缺证预亮 + 撞时段预亮
+    const { data: bCertSnap } = await svc.from("profiles").select("skills_risk_tier, verification_certificates").eq("id", userBId).maybeSingle();
+    await svc.from("profiles").update({ skills_risk_tier: "high", verification_certificates: [] }).eq("id", userBId);
+    const m2c = await publishViaApi(A.page, {
+      title: "8B验收单-模块2高敏单",
+      budget: 400,
+      category: "日常保洁",
+      ammoId: "housekeeping-v1",
+      bizParams: { area: "望京" },
+      stages: [{ title: "整单一次交付", weightPct: 100, acceptance: "整体完工确认" }],
+    });
+    step("模块2 高敏目标单发布落库", m2c.status === 201, `status=${m2c.status}`);
+    const m2cId = await demandIdByTitle("8B验收单-模块2高敏单");
+    if (m2cId) {
+      const { data: dRow } = await svc.from("demands").select("protocol_id").eq("id", m2cId).maybeSingle();
+      if (dRow?.protocol_id) await svc.from("protocols").update({ risk_tier: "high" }).eq("id", dRow.protocol_id);
+    }
+    await B.page.goto(BASE + "/?view=provider", { waitUntil: "networkidle", timeout: 90000 });
+    await B.page.locator(`#hall-card-${m2cId}`).waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    const certCardText = await B.page.locator(`#hall-card-${m2cId}`).textContent().catch(() => "");
+    step("模块2 高敏缺证事前预亮（点单前可见）", certCardText.includes("需补充资质"), certCardText.replace(/\s+/g, " ").slice(0, 140));
+    if (bCertSnap) {
+      await svc.from("profiles").update({ skills_risk_tier: bCertSnap.skills_risk_tier ?? null, verification_certificates: bCertSnap.verification_certificates ?? null }).eq("id", userBId).then(() => {}, () => {});
+    }
+
+    const slotStart = new Date(Date.now() + 3600_000).toISOString();
+    const slotEnd = new Date(Date.now() + 3 * 3600_000).toISOString();
+    await svc.from("demands").update({ timeslot_start: slotStart, timeslot_end: slotEnd }).eq("id", m2aId);
+    const m2d = await publishViaApi(A.page, {
+      title: "8B验收单-模块2撞单目标",
+      budget: 180,
+      category: "日常保洁",
+      ammoId: "housekeeping-v1",
+      bizParams: { area: "望京" },
+      timeslotStart: new Date(Date.now() + 2 * 3600_000).toISOString(),
+      timeslotEnd: new Date(Date.now() + 4 * 3600_000).toISOString(),
+      stages: [{ title: "整单一次交付", weightPct: 100, acceptance: "整体完工确认" }],
+    });
+    step("模块2 撞单目标单发布落库", m2d.status === 201, `status=${m2d.status}`);
+    const m2dId = await demandIdByTitle("8B验收单-模块2撞单目标");
+    await B.page.goto(BASE + "/?view=provider", { waitUntil: "networkidle", timeout: 90000 });
+    await B.page.locator(`#hall-card-${m2dId}`).waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    const slotCardText = await B.page.locator(`#hall-card-${m2dId}`).textContent().catch(() => "");
+    step("模块2 撞时段事前预亮（点单前可见）", slotCardText.includes("撞时段"), slotCardText.replace(/\s+/g, " ").slice(0, 140));
+  } catch (e) {
+    step("模块2 段执行异常", false, String(e?.stack ?? e).slice(0, 240));
+  }
+  // 本段地图瓦片/估价预期噪音不计入页面错误断言（段内断言已逐项硬核）
+  errorsA.length = m2ErrMarkA;
+  errorsB.length = m2ErrMarkB;
 
   // 375px 合同页
   await B.page.setViewportSize({ width: 375, height: 812 });

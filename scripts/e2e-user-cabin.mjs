@@ -220,6 +220,33 @@ try {
   await page.getByText(/一键登录.*A/).first().click();
   await page.waitForTimeout(3500);
 
+  // ── 模块2 地址双保险 + 接单模式：精确门牌输入、存常用地址、纯线上开关、报价模式手切 ──
+  {
+    const panelVisible = await page.getByTestId("address-panel").isVisible().catch(() => false);
+    step("模块2 对话舱右侧见地址面板", panelVisible);
+    await page.getByTestId("exact-address-input").fill("幸福家园3号楼2单元802室").catch(() => {});
+    await page.getByLabel("常用地址备注名").fill("家").catch(() => {});
+    await page.getByTestId("save-address-btn").click().catch(() => {});
+    const addrSaved = await waitFor(async () => (await bodyText()).includes("已存入常用地址簿"), "module2-save-address", 20000);
+    step("模块2 精确门牌存入常用地址簿（仅本人可见）", addrSaved);
+    const publicMasked = await waitFor(async () => (await bodyText()).includes("幸福家园附近"), "module2-public-mask", 15000);
+    step("模块2 面板只回显脱敏商圈（幸福家园附近）", publicMasked);
+    await page.getByTestId("online-only-toggle").click().catch(() => {});
+    await page.waitForTimeout(600);
+    const onlinePressed = await page.getByTestId("online-only-toggle").getAttribute("aria-checked").catch(() => null);
+    step("模块2 纯线上开关可切换（免地址与距离）", onlinePressed === "true", `aria=${onlinePressed}`);
+    await page.getByTestId("online-only-toggle").click().catch(() => {});
+    await page.waitForTimeout(400);
+    // 草案卡在生成草案前只显示占位：先点一枚情境胶囊长出草案，模式控件随之出现
+    await page.getByRole("button", { name: /同城急件跑腿/ }).first().click().catch(() => {});
+    await page.getByTestId("quote-mode-b").waitFor({ state: "visible", timeout: 60000 }).catch(() => {});
+    await page.getByTestId("quote-mode-b").click().catch(() => {});
+    const bOk = await waitFor(async () => page.evaluate(() => document.querySelector('[data-testid="quote-mode-b"]')?.getAttribute("aria-checked") === "true").catch(() => false), "module2-quote-mode-b", 20000);
+    const bChecked = bOk ? "true" : await page.evaluate(() => document.querySelector('[data-testid="quote-mode-b"]')?.getAttribute("aria-checked") ?? document.querySelector('[data-testid="quote-mode-b"]')?.outerHTML?.slice(0, 120) ?? "missing").catch(() => null);
+    step("模块2 接单模式可手动切到多人报价比选（AI 建议位在场）", bChecked === "true", `aria=${bChecked}`);
+    await page.getByTestId("quote-mode-a1").click().catch(() => {});
+  }
+
   // 安装确定性 mock（只拦 interpret，发布走真实接口）；纯品类词「同城跑腿」放行真实服务端验证切换清洗。
   await page.route("**/api/publish/interpret", async (route) => {
     const body = route.request().postDataJSON();
@@ -617,6 +644,11 @@ try {
           if (delP.error) console.log("CLEANUP_ERR protocols: " + delP.error.message);
         }
       }
+      // 模块2：地址簿测试行清理（按需求方种子账号删）
+      try {
+        const { data: aProf } = await svc.from("profiles").select("id").eq("name", "测试需求方阿珍").maybeSingle();
+        if (aProf?.id) await svc.from("user_saved_addresses").delete().eq("user_id", aProf.id).then(() => {}, () => {});
+      } catch { /* 清理失败仅告警 */ }
       // 模块1：注册段创建的测试账号一并删除（auth 用户 + 资料行），不留残留号
       if (module1RegEmail) {
         try {
