@@ -1,5 +1,5 @@
 /**
- * 3B Task4 互评考卷：结算后各评一次、重复拦截、信用分真实增减。
+ * 模块7 互评考卷（更新自 3B）：order_reviews 唯一权威源、双盲提交、齐评揭晓时才加信用。
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -22,8 +22,8 @@ vi.mock("@/lib/api-auth", () => ({
 }));
 
 let contractRow: Record<string, unknown> | null;
-let insertResult: { error: { code?: string; message: string } | null } = { error: null };
-let creditUpdate: Record<string, unknown> | null = null;
+let rows: Array<Record<string, unknown>> = [];
+let creditUpdates: Array<Record<string, unknown>> = [];
 
 vi.mock("@/lib/supabase-client", () => ({
   getServiceClient: () => ({
@@ -35,10 +35,34 @@ vi.mock("@/lib/supabase-client", () => ({
           }),
         };
       }
-      if (table === "contract_reviews") {
-        return {
-          insert: async () => insertResult,
+      if (table === "order_reviews") {
+        const b: Record<string, unknown> = {};
+        b.select = () => b;
+        b.eq = () => b;
+        b.maybeSingle = async () => {
+          // 查重路径：按当前 rows 是否含本请求 reviewer——以 rows 是否已有同 reviewer 行近似
+          const mine = rows.find((r) => r.reviewer_id === (globalThis as unknown as { __uid?: string }).__uid);
+          return { data: mine ?? null, error: null };
         };
+        b.insert = (row: Record<string, unknown>) => {
+          const inserted = { id: `rev-${rows.length + 1}`, credit_applied: false, ...row };
+          rows = [...rows, inserted];
+          b.select = () => b;
+          b.single = async () => ({ data: { id: inserted.id, blind_state: (inserted as { blind_state?: string }).blind_state }, error: null });
+          return b;
+        };
+        b.update = (row: Record<string, unknown>) => {
+          b.select = () => b;
+          b.maybeSingle = async () => {
+            const first = rows.find((r) => r.blind_state === "blind");
+            if (first) Object.assign(first, row);
+            return { data: first ?? null, error: null };
+          };
+          b.then = (res: (v: unknown) => void) => Promise.resolve({ data: [{ id: "x" }], error: null }).then(res);
+          return b;
+        };
+        b.then = (res: (v: unknown) => void) => Promise.resolve({ data: rows, error: null }).then(res);
+        return b;
       }
       if (table === "profiles") {
         return {
@@ -46,10 +70,13 @@ vi.mock("@/lib/supabase-client", () => ({
             eq: () => ({ maybeSingle: async () => ({ data: { credit_score: 90 }, error: null }) }),
           }),
           update: (row: Record<string, unknown>) => {
-            creditUpdate = row;
+            creditUpdates.push(row);
             return { eq: async () => ({ error: null }) };
           },
         };
+      }
+      if (table === "credit_events") {
+        return { insert: () => Promise.resolve({ error: null }) };
       }
       throw new Error(`unexpected ${table}`);
     },
@@ -60,6 +87,7 @@ const { POST } = await import("./route");
 const ctx = { params: Promise.resolve({ id: "c-1" }) };
 
 function makeReq(body: unknown, user: string | null = "cust-1"): Request {
+  (globalThis as unknown as { __uid?: string }).__uid = user ?? "";
   const headers: Record<string, string> = { "content-type": "application/json" };
   if (user) headers["x-test-user"] = user;
   return new Request("http://localhost:3000/api/contracts/c-1/review", {
@@ -70,23 +98,26 @@ function makeReq(body: unknown, user: string | null = "cust-1"): Request {
 }
 
 beforeEach(() => {
-  insertResult = { error: null };
-  creditUpdate = null;
+  rows = [];
+  creditUpdates = [];
   contractRow = { id: "c-1", customer_id: "cust-1", provider_id: "prov-1", fund_status: "SETTLED" };
 });
 
-describe("POST /api/contracts/[id]/review · 3B 互评", () => {
-  it("正向：5 星 → 被评方信用 90→92", async () => {
+describe("POST /api/contracts/[id]/review · 模块7 双盲互评", () => {
+  it("单方提交：盲态落库、不揭晓、暂不加信用", async () => {
     const res = await POST(makeReq({ rating: 5, comment: "准时专业" }), ctx);
-    const json = (await res.json()) as { success: boolean; creditUpdated: boolean; newCreditScore: number };
+    const json = (await res.json()) as { success: boolean; revealed: boolean };
     expect(res.status).toBe(200);
-    expect(json.creditUpdated).toBe(true);
-    expect(json.newCreditScore).toBe(92);
-    expect(creditUpdate?.credit_score).toBe(92);
+    expect(json.revealed).toBe(false);
+    expect(rows[0]).toMatchObject({ blind_state: "blind", rating: 5, reviewee_id: "prov-1" });
+    expect(creditUpdates.length).toBe(0);
   });
 
   it("负向：重复评价 → 409 DUPLICATE_REVIEW", async () => {
-    insertResult = { error: { code: "23505", message: "duplicate key" } };
+    rows = [{
+      id: "rev-0", contract_id: "c-1", reviewer_id: "cust-1", reviewee_id: "prov-1",
+      rating: 4, blind_state: "blind", reveal_at: "2099-01-01T00:00:00.000Z", credit_applied: false,
+    }];
     const res = await POST(makeReq({ rating: 4 }), ctx);
     const json = (await res.json()) as { error: string };
     expect(res.status).toBe(409);

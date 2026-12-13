@@ -80,32 +80,37 @@ export const GET = withAuth(async (_req, user, ...rest: unknown[]) => {
   const completedTotal = (providerCompleted ?? 0) + (customerCompleted ?? 0);
   const completionRate = totalOrders > 0 ? Math.round((completedTotal / totalOrders) * 100) : 0;
 
-  // 评分聚合（老链 evidence_chain.rating）。
-  const contractIds = [...new Set([...(providerContracts?.map((c) => c.id) ?? []), ...(customerContracts?.map((c) => c.id) ?? [])])];
+  // 模块7 评分聚合统一读唯一权威源 order_reviews（已揭晓行）——与现役互评同表，
+  // 不再读 evidence_chain 老链（合同页打分必同步反映到公开名片）。
   let avgRating = 0;
   let reviewCount = 0;
-  if (contractIds.length > 0) {
-    const { data: ev } = await svc.from("evidence_chain").select("rating").in("contract_id", contractIds);
-    const ratings = (ev ?? []).map((r) => (r as { rating: number | null }).rating).filter((r): r is number => r != null);
+  {
+    const { data: rev } = await svc
+      .from("order_reviews")
+      .select("rating")
+      .eq("reviewee_id", id)
+      .eq("blind_state", "revealed");
+    const ratings = ((rev ?? []) as Array<{ rating: number | null }>).map((r) => r.rating).filter((r): r is number => r != null);
     reviewCount = ratings.length;
-    avgRating = reviewCount > 0 ? ratings.reduce((a, b) => a + b, 0) / reviewCount : 0;
+    avgRating = reviewCount > 0 ? Math.round((ratings.reduce((a, b) => a + b, 0) / reviewCount) * 10) / 10 : 0;
   }
 
   // 匿名评价列表（复用 k 门 + reveal 到期规范；永不回 reviewer 身份）。
   let subjectiveGoodRate: number | null = null;
   let subjectiveN = 0;
   let objectiveGoodRate: number | null = null;
-  const details: Array<{ alias: string; when: string; passedCount: number | null; comment: string | null; tags: unknown }> = [];
+  const details: Array<{ alias: string; when: string; passedCount: number | null; comment: string | null; tags: unknown; rating: number | null; revieweeReply: string | null }> = [];
   try {
     const { data: rows } = await svc
       .from("order_reviews")
-      .select("passed_count, comment, tags, created_at, reveal_at")
+      .select("passed_count, comment, tags, created_at, reveal_at, reviewee_reply, rating")
       .eq("reviewee_id", id)
       .eq("blind_state", "revealed")
       .order("created_at", { ascending: false })
       .limit(10);
     const list = (rows ?? []) as Array<{
       passed_count: number | null; comment: string | null; tags: unknown; created_at: string; reveal_at: string | null;
+      reviewee_reply?: string | null; rating?: number | null;
     }>;
     const good = subjectiveGoodRateFn(list);
     subjectiveGoodRate = good.rate;
@@ -120,6 +125,8 @@ export const GET = withAuth(async (_req, user, ...rest: unknown[]) => {
             passedCount: r.passed_count,
             comment: r.comment,
             tags: r.tags,
+            rating: r.rating ?? null,
+            revieweeReply: r.reviewee_reply ?? null,
           });
         }
       }

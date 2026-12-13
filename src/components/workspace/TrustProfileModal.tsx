@@ -21,7 +21,7 @@ interface TrustProfileData {
   reviewCount: number;
   disputeLosses: number;
   subjectiveGoodRate: number | null;
-  details: Array<{ alias: string; when: string; passedCount: number | null; comment: string | null; tags: unknown }>;
+  details: Array<{ alias: string; when: string; passedCount: number | null; comment: string | null; tags: unknown; rating?: number | null; revieweeReply?: string | null }>;
   creditHighlights: Array<{ delta: number; reason: string | null; at: string | null }>;
 }
 
@@ -190,7 +190,13 @@ export default function TrustProfileModal({
                     <li key={i} className="rounded-xl bg-[var(--color-duo-polar)] px-3 py-2 text-xs leading-5 text-[var(--color-duo-eel)]">
                       <span className="font-bold">{r.alias}</span>
                       <span className="text-[var(--color-duo-hare)]"> · {r.when}</span>
+                      {r.rating != null && <span className="ml-1 font-bold text-amber-600">{"★".repeat(Math.max(0, Math.min(5, r.rating)))}</span>}
                       {r.comment && <span className="block">{r.comment}</span>}
+                      {r.revieweeReply && (
+                        <span className="mt-1 block rounded-lg bg-white px-2 py-1 text-[var(--color-duo-wolf)]">
+                          本人回复：{r.revieweeReply}
+                        </span>
+                      )}
                     </li>
                   ))}
                 </ul>

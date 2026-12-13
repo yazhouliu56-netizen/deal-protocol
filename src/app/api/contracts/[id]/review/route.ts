@@ -3,13 +3,37 @@ import { withAuth } from "@/lib/api-auth";
 import { getServiceClient } from "@/lib/supabase-client";
 import { checkContentCompliance, COMPLIANCE_MESSAGE } from "@/base/safe/content-compliance";
 import { logComplianceHit } from "@/lib/compliance/audit-log";
+import {
+  revealContractReviews,
+  reviewRevealAt,
+  starToPassedCount,
+} from "@/lib/review/reveal";
 
 /**
- * POST /api/contracts/[id]/review（3B Task4 · 互评与信用闭环）
- * - 仅合同当事双方；合同须 SETTLED；每人每合同限评一次（唯一约束兜底 409）。
- * - 落库后按评分真实调整被评方 credit_score（5★+2 / 4★+1 / 3★0 / 2★-3 / 1★-5，钳制 0–100）。
+ * 模块7 合同互评统一接口（order_reviews 唯一权威源）：
+ * - POST：当事方在 SETTLED 后各评一次；提交即 blind（14 天窗口），本人只看到"待揭晓"，
+ *   对方在本方提交前完全看不见星级与评语；双方齐评（或到期）立即同时揭晓并应用信用。
+ * - GET：先惰性揭晓，再回已揭晓评价（含被评方回复）；本人的盲态只回状态不回对方内容。
+ * - POST reply 见同目录 reply 路由（揭晓后被评方限 1 次公开回复）。
  */
-const CREDIT_DELTA: Record<number, number> = { 5: 2, 4: 1, 3: 0, 2: -3, 1: -5 };
+
+async function loadContractParty(svc: ReturnType<typeof getServiceClient>, contractId: string, userId: string) {
+  const { data: contract } = await svc
+    .from("contracts")
+    .select("id, customer_id, provider_id, fund_status")
+    .eq("id", contractId)
+    .maybeSingle();
+  const c = contract as {
+    id: string; customer_id?: string | null; provider_id?: string | null; fund_status?: string | null;
+  } | null;
+  if (!c) return { error: NextResponse.json({ error: "合同不存在" }, { status: 404 }) };
+  const isCustomer = c.customer_id === userId;
+  const isProvider = c.provider_id === userId;
+  if (!isCustomer && !isProvider) {
+    return { error: NextResponse.json({ error: "仅合同当事双方可评价" }, { status: 403 }) };
+  }
+  return { c, isCustomer, isProvider };
+}
 
 export const POST = withAuth(async (req: Request, user, ...args: unknown[]) => {
   const { id: contractId } = await (args[0] as { params: Promise<{ id: string }> }).params;
@@ -21,7 +45,6 @@ export const POST = withAuth(async (req: Request, user, ...args: unknown[]) => {
   const comment =
     typeof body.comment === "string" ? body.comment.slice(0, 500) : null;
 
-  // 12 批三级合规（评价文本全链覆盖）：🔴违法红线拦截不落库；🟠偏好放行 + 审计留痕。
   if (comment) {
     const comp = checkContentCompliance(comment);
     if (comp.tier !== "ok") {
@@ -36,21 +59,9 @@ export const POST = withAuth(async (req: Request, user, ...args: unknown[]) => {
   }
 
   const svc = getServiceClient();
-  const { data: contract } = await svc
-    .from("contracts")
-    .select("id, customer_id, provider_id, fund_status")
-    .eq("id", contractId)
-    .maybeSingle();
-  const c = contract as {
-    id: string; customer_id?: string | null; provider_id?: string | null; fund_status?: string | null;
-  } | null;
-  if (!c) return NextResponse.json({ error: "合同不存在" }, { status: 404 });
-
-  const isCustomer = c.customer_id === user.id;
-  const isProvider = c.provider_id === user.id;
-  if (!isCustomer && !isProvider) {
-    return NextResponse.json({ error: "仅合同当事双方可评价" }, { status: 403 });
-  }
+  const loaded = await loadContractParty(svc, contractId, user.id);
+  if (loaded.error) return loaded.error;
+  const { c, isCustomer } = loaded;
   if (c.fund_status !== "SETTLED") {
     return NextResponse.json({ error: "合同结算后才可评价" }, { status: 409 });
   }
@@ -59,48 +70,71 @@ export const POST = withAuth(async (req: Request, user, ...args: unknown[]) => {
     return NextResponse.json({ error: "合同缺少对方信息" }, { status: 409 });
   }
 
-  const { error: insertError } = await svc.from("contract_reviews").insert({
-    contract_id: contractId,
-    reviewer_id: user.id,
-    reviewee_id: revieweeId,
-    rating,
-    comment,
-  });
+  // 每人每合同限评一次（先查后插，防 NULL 唯一约束失效）
+  const { data: dup } = await svc
+    .from("order_reviews")
+    .select("id, blind_state")
+    .eq("contract_id", contractId)
+    .eq("reviewer_id", user.id)
+    .maybeSingle();
+  if (dup) {
+    return NextResponse.json({ error: "DUPLICATE_REVIEW", message: "您已评价过本合同" }, { status: 409 });
+  }
+
+  const { data: inserted, error: insertError } = await svc
+    .from("order_reviews")
+    .insert({
+      contract_id: contractId,
+      reviewer_id: user.id,
+      reviewee_id: revieweeId,
+      rating,
+      comment,
+      passed_count: starToPassedCount(rating),
+      blind_state: "blind",
+      reveal_at: reviewRevealAt(),
+      credit_applied: false,
+    })
+    .select("id, blind_state")
+    .single();
   if (insertError) {
-    if (String(insertError.code) === "23505" || insertError.message.includes("duplicate")) {
-      return NextResponse.json({ error: "DUPLICATE_REVIEW", message: "您已评价过本合同" }, { status: 409 });
-    }
     return NextResponse.json({ error: insertError.message }, { status: 500 });
   }
 
-  let creditUpdated = false;
-  let newCreditScore: number | null = null;
-  try {
-    const { data: prof } = await svc
-      .from("profiles")
-      .select("credit_score")
-      .eq("id", revieweeId)
-      .maybeSingle();
-    const before = Number((prof as { credit_score?: number } | null)?.credit_score ?? 100);
-    newCreditScore = Math.min(100, Math.max(0, before + (CREDIT_DELTA[rating] ?? 0)));
-    const { error: updErr } = await svc
-      .from("profiles")
-      .update({ credit_score: newCreditScore })
-      .eq("id", revieweeId);
-    if (updErr) {
-      console.error("[contracts/review] credit_score update failed:", updErr.message);
-    } else {
-      creditUpdated = true;
-    }
-  } catch (e) {
-    console.error("[contracts/review] credit_score update threw:", e);
-  }
-
+  // 双方齐评 → 立即同时揭晓并应用信用；到期同理（惰性）
+  const rows = await revealContractReviews(svc, contractId);
+  const mine = rows.find((r) => r.reviewer_id === user.id);
   return NextResponse.json({
     success: true,
     rating,
     revieweeId,
-    creditUpdated,
-    newCreditScore,
+    revealed: mine?.blind_state === "revealed",
+    reviewId: (inserted as { id?: string } | null)?.id ?? mine?.id ?? null,
+  });
+});
+
+export const GET = withAuth(async (_req: Request, user, ...args: unknown[]) => {
+  const { id: contractId } = await (args[0] as { params: Promise<{ id: string }> }).params;
+  const svc = getServiceClient();
+  const loaded = await loadContractParty(svc, contractId, user.id);
+  if (loaded.error) return loaded.error;
+
+  // 读时惰性揭晓（双方齐评/到期）并同步应用信用
+  const rows = await revealContractReviews(svc, contractId);
+  const revealed = rows.filter((r) => r.blind_state === "revealed");
+  const mine = rows.find((r) => r.reviewer_id === user.id);
+  const myState = !mine ? "none" : mine.blind_state === "revealed" ? "revealed" : "blind";
+  return NextResponse.json({
+    reviews: revealed.map((r) => ({
+      id: r.id,
+      reviewer_id: r.reviewer_id,
+      reviewee_id: r.reviewee_id,
+      rating: r.rating,
+      comment: r.comment,
+      reviewee_reply: r.reviewee_reply ?? null,
+      replied_at: r.replied_at ?? null,
+      created_at: r.created_at,
+    })),
+    myState,
+    myReviewId: mine?.id ?? null,
   });
 });

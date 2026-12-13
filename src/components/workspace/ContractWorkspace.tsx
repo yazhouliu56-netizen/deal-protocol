@@ -75,6 +75,8 @@ interface ReviewRow {
   rating: number;
   comment: string | null;
   created_at: string;
+  reviewee_reply?: string | null;
+  replied_at?: string | null;
 }
 interface SplitRow {
   id: number;
@@ -191,6 +193,9 @@ export default function ContractWorkspace() {
   const [demandTitle, setDemandTitle] = useState("");
   const [milestones, setMilestones] = useState<MilestoneRow[]>([]);
   const [reviews, setReviews] = useState<ReviewRow[]>([]);
+  // 模块7 双盲：我的评价状态（none 未评 / blind 已评待揭晓 / revealed 已揭晓）、被评回复草稿
+  const [myReviewState, setMyReviewState] = useState<"none" | "blind" | "revealed">("none");
+  const [reviewReplyText, setReviewReplyText] = useState("");
   const [splits, setSplits] = useState<SplitRow[]>([]);
   const [names, setNames] = useState<Record<string, string>>({});
   const [trustUserId, setTrustUserId] = useState<string | null>(null);
@@ -370,13 +375,19 @@ export default function ContractWorkspace() {
         setArrivalDistanceM(typeof dd.arrival_distance_m === "number" ? dd.arrival_distance_m : null);
       }
     }
-    const [{ data: ms }, { data: rev }, { data: sp }] = await Promise.all([
+    // 模块7 评价统一读口：走服务端双盲接口（先评者盲态不可见、揭晓惰性翻转），不再直查旧表
+    const revFetch = fetch(`/api/contracts/${contractId}/review`)
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null) as Promise<{ reviews?: ReviewRow[]; myState?: string } | null>;
+    const [{ data: ms }, revJson, { data: sp }] = await Promise.all([
       sb.from("milestone_schedules").select("id, title, amount, step_number, status, auto_confirm_at, submitted_at, revision_count, revision_comment").eq("contract_id", contractId).order("step_number", { ascending: true }),
-      sb.from("contract_reviews").select("id, reviewer_id, reviewee_id, rating, comment, created_at").eq("contract_id", contractId).order("created_at", { ascending: true }),
+      revFetch,
       sb.from("split_records").select("id, receiver_type, split_amount, status").eq("order_no", contractId),
     ]);
+    const rev = revJson?.reviews ?? [];
+    if (revJson) setMyReviewState((revJson.myState as "none" | "blind" | "revealed") ?? "none");
     if (ms) setMilestones(ms as MilestoneRow[]);
-    if (rev) setReviews(rev as ReviewRow[]);
+    setReviews(rev as ReviewRow[]);
     if (sp) setSplits(sp as SplitRow[]);
     const pids = [crow.customer_id, crow.provider_id, crow.modified_by, ...(rev ?? []).map((r) => (r as ReviewRow).reviewer_id)]
       .filter(Boolean) as string[];
@@ -401,7 +412,7 @@ export default function ContractWorkspace() {
     }
     setLoading(false);
     // setter 均为 useState 稳定引用，列全以满足 React Compiler 手工记忆校验（值不变）。
-  }, [contractId, setContract, setDemandStatus, setDemandTitle, setDemandProtocolId, setErr, setLoading, setMilestones, setNames, setReviews, setSplits, setExactAddressShow, setOnlineOnlyShow, setEscrowReceipt, setArrivalConfirmedAt, setArrivalCodeShow, setArrivalDistanceM]);
+  }, [contractId, setContract, setDemandStatus, setDemandTitle, setDemandProtocolId, setErr, setLoading, setMilestones, setNames, setReviews, setSplits, setExactAddressShow, setOnlineOnlyShow, setEscrowReceipt, setArrivalConfirmedAt, setArrivalCodeShow, setArrivalDistanceM, setMyReviewState]);
 
   // 模块5 原图画廊：已交验期拉存证真图与说明（买家核对凭证第一现场）
   useEffect(() => {
@@ -824,9 +835,24 @@ export default function ContractWorkspace() {
   const submitReview = () =>
     act("review", async () => {
       const r = await postJson(`/api/contracts/${contractId}/review`, { rating: myRating, comment: myComment || undefined });
+      if (r.ok) await loadAll();
       return r.ok
         ? { ok: true, msg: "" }
         : { ok: false, msg: `评价失败：${r.json.message || r.json.error || `状态码 ${r.status}`}` };
+    });
+
+  // 模块7 被评方公开回复（揭晓后限 1 次）
+  const submitReviewReply = () =>
+    act("review-reply", async () => {
+      if (!reviewReplyText.trim()) return { ok: false, msg: "请先填写回复内容" };
+      const r = await postJson(`/api/contracts/${contractId}/review/reply`, { reply: reviewReplyText.trim() });
+      if (r.ok) {
+        setReviewReplyText("");
+        await loadAll();
+      }
+      return r.ok
+        ? { ok: true, msg: "" }
+        : { ok: false, msg: `回复失败：${r.json.message || r.json.error || `状态码 ${r.status}`}` };
     });
 
   // 4A 二次确认发起器：不可逆动作先弹站内确认（含金额与后果复述），确认后才真正执行。
@@ -2024,15 +2050,43 @@ export default function ContractWorkspace() {
             <h3 className="text-sm font-semibold text-[var(--color-duo-eel)]">双方互评</h3>
             <div className="mt-2 space-y-1 text-sm text-[var(--color-duo-wolf)]">
               {reviews.map((r) => (
-                <p key={r.id}>
-                  {names[r.reviewer_id] ?? r.reviewer_id.slice(0, 6)} → {names[r.reviewee_id] ?? "对方"}：
-                  {"★★★★★".slice(0, r.rating)}{"☆☆☆☆☆".slice(0, 5 - r.rating)}
-                  {r.comment ? `「${r.comment}」` : ""}
-                </p>
+                <div key={r.id} className="rounded-xl bg-[var(--color-duo-polar)] px-3 py-2">
+                  <p>
+                    {names[r.reviewer_id] ?? r.reviewer_id.slice(0, 6)} → {names[r.reviewee_id] ?? "对方"}：
+                    {"★★★★★".slice(0, r.rating)}{"☆☆☆☆☆".slice(0, 5 - r.rating)}
+                    {r.comment ? `「${r.comment}」` : ""}
+                  </p>
+                  {r.reviewee_reply && (
+                    <p className="mt-1 text-xs text-[var(--color-duo-eel)]" data-testid="review-reply-shown">
+                      被评方回复：{r.reviewee_reply}
+                    </p>
+                  )}
+                  {/* 揭晓后被评方限 1 次公开回复 */}
+                  {user && r.reviewee_id === user.id && !r.reviewee_reply && (
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <input
+                        aria-label="回复评价"
+                        data-testid="review-reply-input"
+                        className="min-h-[44px] w-full max-w-xs rounded-lg border border-[var(--color-duo-swan)] bg-white px-3 py-1.5 text-base text-[var(--color-duo-eel)]"
+                        placeholder="用一句话回复这条评价（限 1 次）"
+                        value={reviewReplyText}
+                        onChange={(e) => setReviewReplyText(e.target.value)}
+                      />
+                      <button type="button" data-testid="review-reply-submit" disabled={busy === "review-reply"} onClick={() => void submitReviewReply()} className={ghostBtn}>
+                        {busy === "review-reply" ? "回复中…" : "发表回复"}
+                      </button>
+                    </div>
+                  )}
+                </div>
               ))}
-              {reviews.length === 0 && <p>还没有评价，结算后双方各可评一次，评价将展示在对方主页，好评能提升接单机会。</p>}
+              {reviews.length === 0 && myReviewState === "none" && <p>还没有评价，结算后双方各可评一次，评价将展示在对方主页，好评能提升接单机会。</p>}
+              {myReviewState === "blind" && (
+                <p className="rounded-xl bg-[var(--color-duo-blue-mist)] px-3 py-2 font-bold text-[var(--color-duo-blue-ink)]" data-testid="review-blind-note">
+                  您已评价，待对方评价或期满后同步揭晓——在对方提交前，您看不到对方的评分，对方也看不到您的。
+                </p>
+              )}
             </div>
-            {!myReview && (
+            {myReviewState === "none" && (
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 <span className="text-sm text-[var(--color-duo-wolf)]">我给对方打分：</span>
                 {[1, 2, 3, 4, 5].map((n) => (
@@ -2050,7 +2104,7 @@ export default function ContractWorkspace() {
                 </button>
               </div>
             )}
-            {myReview && <p className="mt-2 text-sm text-[var(--color-duo-green-ink)]">您已评价过本合同（{myReview.rating}★），感谢反馈。</p>}
+            {myReviewState === "revealed" && myReview && <p className="mt-2 text-sm text-[var(--color-duo-green-ink)]">您已评价过本合同（{myReview.rating}★），评价已揭晓并展示在对方主页，感谢反馈。</p>}
           </div>
         </section>
       )}

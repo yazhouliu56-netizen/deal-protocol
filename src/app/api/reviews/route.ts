@@ -1,11 +1,8 @@
 import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/api-auth";
 import { getRouteClient } from "@/lib/supabase-route-client";
-import { callLLM } from "@/lib/llm";
 // D-5 Phase E：协议定义资产归位 Base
 import { getProtocol } from "@/base/order/protocol-definitions";
-import { appendEvidence } from "@/modules/m11-evidence-log/evidence-chain";
-import { updateCredit } from "@/modules/m07-credit/credit-engine";
 // R4-2 双轨评价：勾是真相、星是翻译（用户裁决 2026-09-16，翻译表锁定本文件）
 import {
   effectiveSubjectivePass,
@@ -16,7 +13,6 @@ import {
   REVEAL_JITTER_MAX_DAYS,
   REVEAL_JITTER_MIN_DAYS,
   kGatePassed,
-  revealAt,
 } from "@/base/trust/review-privacy";
 import { decayLabel } from "@/base/trust/review";
 import { subjectiveGoodRate } from "@/base/trust/bayesian-rating";
@@ -92,24 +88,8 @@ export const POST = withAuth(async (req, user) => {
 
   const reviewDef = getProtocol(contract.protocol_id)?.review;
 
-  let existing = null;
-  try {
-    const res = await supabase
-      .from('evidence_chain')
-      .select('id')
-      .eq('contract_id', contractId)
-      .eq('reviewer_id', user.id)
-      .maybeSingle();
-    existing = res.data;
-  } catch (e) {
-    console.warn("evidence_chain table may not exist (check):", e);
-  }
-
-  if (existing) {
-    return NextResponse.json({ error: "已评价过" }, { status: 400 });
-  }
-
-  // 新表幂等（UNIQUE 遇 NULL 失效，代码层先查）
+  // 模块7 收敛：评价只写 order_reviews 唯一权威源（不再写 evidence_chain 老表）；
+  // 查重只看 order_reviews（代码层先查，UNIQUE 遇 NULL 失效的兜底沿用）。
   try {
     const dup = await supabase
       .from('order_reviews')
@@ -124,121 +104,46 @@ export const POST = withAuth(async (req, user) => {
     /* 新表未迁移时跳过（老链路继续） */
   }
 
-  // 老链路冻结语义：evidence_chain 继续写（星为翻译值）
+  // 统一落库：盲态 + 14 天揭晓窗口（双方齐评立即揭晓，见 lib/review/reveal）
+  const { revealContractReviews, reviewRevealAt, starToPassedCount } = await import("@/lib/review/reveal");
+  const jitterDays =
+    REVEAL_JITTER_MIN_DAYS +
+    Math.floor(Math.random() * (REVEAL_JITTER_MAX_DAYS - REVEAL_JITTER_MIN_DAYS + 1));
   let review: { id: string } | null = null;
-  let createError: unknown = null;
   try {
-    const res = await supabase
-      .from('evidence_chain')
-      .insert({
-        contract_id: contractId,
-        reviewer_id: user.id,
-        protocol_id: contract.protocol_id,
-        rating: stars,
-        dimension_scores:
-          dimensionScores && reviewDef
-            ? JSON.stringify(dimensionScores)
-            : effective
-              ? JSON.stringify(effective)
-              : null,
-        comment: comment || null,
-      })
-      .select()
-      .single();
-    review = res.data as { id: string };
-    createError = res.error;
+    const res = await supabase.from('order_reviews').insert({
+      contract_id: contractId,
+      reviewer_id: user.id,
+      reviewee_id: revieweeId,
+      rating: stars,
+      comment: comment || null,
+      checks: effective ?? null,
+      tags: tags ?? null,
+      has_after_photo: hasAfterPhoto === true,
+      passed_count: effective ? subjectivePassedCount(effective) : starToPassedCount(stars ?? 3),
+      blind_state: 'blind',
+      reveal_at: reviewRevealAt(),
+      jitter_days: jitterDays,
+      credit_applied: false,
+    }).select('id').single();
+    review = res.data as { id: string } | null;
+    if (res.error) throw res.error;
   } catch (e) {
-    createError = e;
+    console.warn("order_reviews insert failed:", e);
+    return NextResponse.json({ error: "评价提交失败" }, { status: 500 });
   }
-
-  if (createError) {
-    console.warn("Failed to create review:", JSON.stringify(createError));
-    return NextResponse.json({ error: "评价提交失败", detail: JSON.stringify(createError) }, { status: 500 });
-  }
-
   if (!review) {
     return NextResponse.json({ error: "评价提交失败" }, { status: 500 });
   }
+  // 双方齐评/到期 → 立即揭晓并统一应用信用（与现役合同互评同一助手）
+  const revealedRows = await revealContractReviews(supabase, contractId).catch(() => []);
+  const mineRow = revealedRows.find((r) => r.reviewer_id === user.id);
+  void dimensionScores;
+  void reviewDef;
 
-  // 新轨落库：盲态＋随机抖动（3–7 天），钱只读勾，展示走 k 门
-  if (effective) {
-    const jitterDays =
-      REVEAL_JITTER_MIN_DAYS +
-      Math.floor(Math.random() * (REVEAL_JITTER_MAX_DAYS - REVEAL_JITTER_MIN_DAYS + 1));
-    try {
-      await supabase.from('order_reviews').insert({
-        contract_id: contractId,
-        reviewer_id: user.id,
-        reviewee_id: revieweeId,
-        rating: stars,
-        comment: comment || null,
-        checks: effective,
-        tags: tags ?? null,
-        has_after_photo: hasAfterPhoto === true,
-        passed_count: subjectivePassedCount(effective),
-        blind_state: 'blind',
-        reveal_at: new Date(revealAt(Date.now(), jitterDays)).toISOString(),
-        jitter_days: jitterDays,
-      });
-    } catch (e) {
-      console.warn("order_reviews insert skipped:", e);
-    }
-  }
-
-  if (reviewDef?.labelExtraction) {
-    try {
-      const commentText = comment || "(无文字评价)";
-      const frontendCategory = "服务订单";
-      const dimensionLabels = reviewDef.dimensions.map((d) => d.label).join(", ");
-
-      const labelsPrompt = `从以下评价中提取结构化标签。只返回JSON数组格式。
-评价: "${commentText}"
-服务类型: "${frontendCategory}"
-评价维度: ${dimensionLabels}
-
-可能的标签方向: 正面/负面标签，如 "修好了/没修好", "准时/迟到"
-
-返回格式: ["标签1", "标签2"]`;
-
-      const raw = await callLLM(
-        "你是一个评价分析专家，从用户评价中提取结构化标签。",
-        labelsPrompt,
-        { temperature: 0.2 }
-      );
-
-      try {
-        await supabase
-          .from('evidence_chain')
-          .update({ labels: raw })
-          .eq('id', review.id);
-      } catch (e) {
-        console.warn("Label update failed:", e);
-      }
-    } catch (e) {
-      console.warn("Label extraction failed:", e);
-    }
-  }
-
-  // 老信用链冻结语义：仅需求方评价驱动（供给方互评不进老分，新分走贝叶斯离线）
-  if (contract.customer_id === user.id) {
-    try {
-      const ev = await appendEvidence({
-        protocolId: contract.protocol_id,
-        eventType: 'review_submitted',
-        payload: {
-          contract_id: contractId,
-          reviewer_id: user.id,
-          rating: stars,
-        },
-      });
-      if (!ev) throw new Error('Failed to append evidence for review');
-      await updateCredit({ userId: contract.provider_id, eventType: 'completion', evidenceId: ev.id, description: 'Review submitted' });
-    } catch (e) {
-      console.warn("Credit score update failed:", e);
-    }
-  }
-
-  return NextResponse.json({ review, blind: true }, { status: 201 });
+  // 模块7：标签提取与信用老链已随三表合一退役——信用统一在揭晓时由 reveal 助手应用（上），
+  // 不再走 evidence_chain + credit-engine 的旧双轨（防同一评价双计分）。
+  return NextResponse.json({ review, blind: mineRow?.blind_state !== "revealed", revealed: mineRow?.blind_state === "revealed" }, { status: 201 });
 });
 
 /**

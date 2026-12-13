@@ -294,12 +294,13 @@ export default function ProfilePage() {
               <span className="text-[var(--color-duo-wolf)] flex items-center gap-1">
                 <Crown className="w-3.5 h-3.5 text-[var(--color-duo-yellow-dark)]" /> 信誉积分
               </span>
-              <span className="text-[var(--color-duo-yellow-ink)] font-bold">{profile.credit_score} / 300</span>
+              {/* 模块7 统一标尺：全站信用分 0–100（与评价揭晓改分口径一致，不再 /300 分裂） */}
+              <span className="text-[var(--color-duo-yellow-ink)] font-bold">{profile.credit_score} / 100</span>
             </div>
             <div className="h-2 w-full bg-white rounded-full border-2 border-[var(--color-duo-swan)] overflow-hidden">
               <motion.div
                 initial={{ width: 0 }}
-                animate={{ width: `${Math.min((profile.credit_score / 300) * 100, 100)}%` }}
+                animate={{ width: `${Math.min((Math.max(0, profile.credit_score) / 100) * 100, 100)}%` }}
                 transition={{ duration: 1 }}
                 className="h-full bg-[var(--color-duo-yellow)]"
               />
@@ -501,6 +502,12 @@ export default function ProfilePage() {
             <CardDescription className="text-[var(--color-duo-wolf)]">最近的信用增减记录（仅本人可见）</CardDescription>
           </CardHeader>
           <CardContent>
+            {/* 模块7 《信用分规则与恢复说明》：明示分值与修复路径（与系统真实改分口径一致） */}
+            <div className="mb-3 rounded-xl bg-[var(--color-duo-polar)] px-3 py-2.5 text-xs leading-5 text-[var(--color-duo-wolf)]" data-testid="credit-rules">
+              <p className="font-bold text-[var(--color-duo-eel)]">信用分规则与恢复说明（满分 100）</p>
+              <p>合同评价在双方揭晓时生效：5★ ＋2 · 4★ ＋1 · 3★ ±0 · 2★ −3 · 1★ −5。准时到场、按约交验与验收放款等正向履约会加分；爽约、迟到违约、争议败诉等会扣分，明细见下方逐笔记录。</p>
+              <p>修复方式：把分数丢了不要紧——继续正常完成订单、准时履约拿到好评即可逐步回升；长期没有负面事件时分数也会随时间自然修复。评价是双盲的：对方在你提交前看不到你的评分，你也看不到对方的。</p>
+            </div>
             {creditEvents.length === 0 ? (
               <p className="text-sm text-[var(--color-duo-wolf)]" data-testid="credit-events-empty">
                 暂无信用变动记录，完成订单后这里会显示明细。
