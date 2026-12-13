@@ -254,12 +254,24 @@ try {
   // ── B 单轨履约 + 凭证不足就地红字 + 传图交验 ──
   await B.page.goto(BASE + "/workspace/contracts/" + contract1Id, { waitUntil: "networkidle", timeout: 90000 });
   await B.page.waitForTimeout(3500);
-  for (const label of ["我已出发", "我已到达现场", "开始服务"]) {
+  for (const label of ["我已出发", "我已到达现场"]) {
     const b = B.page.getByRole("button", { name: label });
     if (await b.count().catch(() => 0)) {
       await b.first().click();
       await B.page.waitForTimeout(3000);
     }
+  }
+  // 模块5：到达后须需求方确认（或核销码/近距定位）才可开工
+  await A.page.goto(BASE + "/workspace/contracts/" + contract1Id, { waitUntil: "networkidle", timeout: 90000 });
+  await A.page.getByTestId("confirm-arrival-btn").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+  await A.page.getByTestId("confirm-arrival-btn").click().catch(() => {});
+  await A.page.waitForTimeout(2500);
+  await B.page.reload({ waitUntil: "networkidle" }).catch(() => {});
+  await B.page.waitForTimeout(2000);
+  const startBtn = B.page.getByRole("button", { name: "开始服务" });
+  if (await startBtn.count().catch(() => 0)) {
+    await startBtn.first().click();
+    await B.page.waitForTimeout(3000);
   }
   tb = await text(B.page);
   step("B 三步推进到位（服务进行中）", tb.includes("服务进行中"));
@@ -280,7 +292,7 @@ try {
   await A.page.reload({ waitUntil: "networkidle" }).catch(() => {});
   await A.page.waitForTimeout(3000);
   await A.page.getByText("AI 帮我看一眼凭证").first().click().catch(() => {});
-  await A.page.waitForTimeout(5000);
+  await A.page.locator('[data-testid="inspect-panel"]').first().waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
   const panel1 = await A.page.locator('[data-testid="inspect-panel"]').count().catch(() => 0);
   const panelTxt = await A.page.locator('[data-testid="inspect-panel"]').first().innerText().catch(() => "");
   step("A 初检面板出现(含真图标记或降级说明)", panel1 > 0 && panelTxt.includes("初检参考"), panelTxt.slice(0, 80).replace(/\s+/g, " "));
@@ -349,10 +361,18 @@ try {
     await waitText(A.page, "履约进度与分期验收", 20000).catch(() => false);
     await B.page.reload({ waitUntil: "networkidle" }).catch(() => {});
     await B.page.waitForTimeout(3000);
-    for (const label of ["我已出发", "我已到达现场", "开始服务"]) {
+    for (const label of ["我已出发", "我已到达现场"]) {
       const b = B.page.getByRole("button", { name: label });
       if (await b.count().catch(() => 0)) { await b.first().click(); await B.page.waitForTimeout(2500); }
     }
+    await A.page.goto(BASE + "/workspace/contracts/" + contract2Id, { waitUntil: "networkidle", timeout: 90000 });
+    await A.page.getByTestId("confirm-arrival-btn").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    await A.page.getByTestId("confirm-arrival-btn").click().catch(() => {});
+    await A.page.waitForTimeout(2000);
+    await B.page.reload({ waitUntil: "networkidle" }).catch(() => {});
+    await B.page.waitForTimeout(2000);
+    const startBtn2 = B.page.getByRole("button", { name: "开始服务" });
+    if (await startBtn2.count().catch(() => 0)) { await startBtn2.first().click(); await B.page.waitForTimeout(2500); }
     await B.page.locator('input[type="file"][aria-label*="完工照片"]').first().setInputFiles({ name: "whole.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
     await B.page.waitForTimeout(2000);
     await B.page.locator('input[placeholder*="交付说明"]').first().fill("整单完工").catch(() => {});
@@ -744,6 +764,7 @@ try {
     await B.page.getByTestId("quote-submit").click().catch(() => {});
     await B.page.waitForFunction(() => location.pathname.includes("/workspace/contracts/"), null, { timeout: 45000 }).catch(() => {});
     step("模块2 A2 带报价接单直入待确认合同页", B.page.url().includes("/workspace/contracts/"), B.page.url());
+    await B.page.reload({ waitUntil: "networkidle" }).catch(() => {});
     await B.page.waitForFunction(() => (document.querySelector('[data-testid="contract-exact-address"]')?.textContent ?? "").includes("802"), null, { timeout: 30000 }).catch(() => {});
     const exactVisible = await B.page.getByTestId("contract-exact-address").textContent().catch(() => "");
     step("模块2 建约后合同页解锁精确履约地址（仅双方可见）", String(exactVisible).includes("幸福家园3号楼2单元802室"), String(exactVisible).slice(0, 80));
@@ -1066,6 +1087,163 @@ try {
   }
   errorsA.length = m4ErrMarkA;
   errorsB.length = m4ErrMarkB;
+
+  // ── 模块5 线上分流 / 防假到场 / 守护条 / 原图直览 / 退回整改 / SOS / 自动放款 ──
+  const m5ErrMarkA = errorsA.length;
+  const m5ErrMarkB = errorsB.length;
+  try {
+    // 纯线上单：无出发/到场，直接开始办理
+    const m5on = await publishViaApi(A.page, {
+      title: "8B验收单-模块5线上单",
+      budget: 300,
+      category: "日常保洁",
+      ammoId: "housekeeping-v1",
+      bizParams: { area: "纯线上远程交付", onlineOnly: true },
+      stages: [{ title: "整单一次交付", weightPct: 100, acceptance: "整体完工确认" }],
+    });
+    const m5onId = await demandIdByTitle("8B验收单-模块5线上单");
+    step("模块5 线上单发布落库", m5on.status === 201 && !!m5onId, `status=${m5on.status}`);
+    await B.page.goto(BASE + "/?view=provider", { waitUntil: "networkidle", timeout: 90000 });
+    await B.page.locator(`#hall-card-${m5onId}`).waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    await B.page.locator(`#hall-card-${m5onId}`).getByTestId("hall-grab-btn").click().catch(() => {});
+    await B.page.getByRole("button", { name: /确认接单并生成协议/ }).click().catch(() => {});
+    await B.page.waitForFunction(() => location.pathname.includes("/workspace/contracts/"), null, { timeout: 45000 }).catch(() => {});
+    await B.page.waitForTimeout(2500);
+    const onlineContractId = B.page.url().split("/workspace/contracts/")[1]?.split(/[?#/]/)[0] ?? "";
+    // 履约区在 HELD 后才出现：先由 A 付款托管，B 刷新再看分流
+    await A.page.goto(BASE + "/workspace/contracts/" + onlineContractId, { waitUntil: "networkidle", timeout: 90000 });
+    await A.page.waitForTimeout(2000);
+    await A.page.getByRole("button", { name: /同意协议并/ }).first().click().catch(() => {});
+    await A.page.waitForTimeout(1000);
+    await A.page.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().click().catch(() => {});
+    await A.page.waitForTimeout(2500);
+    await B.page.reload({ waitUntil: "networkidle" }).catch(() => {});
+    await B.page.waitForTimeout(2500);
+    await B.page.waitForFunction(() => document.body.innerText.includes("开始办理"), null, { timeout: 30000 }).catch(() => {});
+    const departBtnCount = await B.page.getByRole("button", { name: "我已出发" }).count().catch(() => -1);
+    const arriveBtnCount = await B.page.getByRole("button", { name: "我已到达现场" }).count().catch(() => -1);
+    step("模块5 纯线上单合同页不渲染出发/到场步骤", departBtnCount === 0 && arriveBtnCount === 0 && (await text(B.page)).includes("开始办理"), `depart=${departBtnCount} arrive=${arriveBtnCount}`);
+    await B.page.getByRole("button", { name: "开始办理" }).click().catch(() => {});
+    await B.page.waitForTimeout(2500);
+    const { data: onlineDemandAfter } = await svc.from("demands").select("status").eq("id", m5onId).maybeSingle();
+    step("模块5 线上单直接开始办理进 STARTED", onlineDemandAfter?.status === "STARTED", `status=${onlineDemandAfter?.status}`);
+    void onlineContractId;
+
+    // 线下防假到场：未确认时开工被门禁拦下，客户确认后放行
+    const m5off = await publishViaApi(A.page, {
+      title: "8B验收单-模块5到场单",
+      budget: 320,
+      category: "日常保洁",
+      ammoId: "housekeeping-v1",
+      bizParams: { area: "望京SOHO", exactAddress: "望京SOHO T2 1508" },
+      stages: [{ title: "整单一次交付", weightPct: 100, acceptance: "整体完工确认" }],
+    });
+    const m5offId = await demandIdByTitle("8B验收单-模块5到场单");
+    step("模块5 到场单发布落库", m5off.status === 201 && !!m5offId, `status=${m5off.status}`);
+    await B.page.goto(BASE + "/?view=provider", { waitUntil: "networkidle", timeout: 90000 });
+    await B.page.locator(`#hall-card-${m5offId}`).waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    await B.page.locator(`#hall-card-${m5offId}`).getByTestId("hall-grab-btn").click().catch(() => {});
+    await B.page.getByRole("button", { name: /确认接单并生成协议/ }).click().catch(() => {});
+    await B.page.waitForFunction(() => location.pathname.includes("/workspace/contracts/"), null, { timeout: 45000 }).catch(() => {});
+    const m5ContractId = B.page.url().split("/workspace/contracts/")[1]?.split(/[?#/]/)[0] ?? "";
+    await A.page.goto(BASE + "/workspace/contracts/" + m5ContractId, { waitUntil: "networkidle", timeout: 90000 });
+    await A.page.waitForTimeout(2000);
+    await A.page.getByRole("button", { name: /同意协议并/ }).first().click().catch(() => {});
+    await A.page.waitForTimeout(1000);
+    await A.page.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().click().catch(() => {});
+    await A.page.waitForTimeout(2500);
+
+    const guardVisible = await B.page.reload({ waitUntil: "networkidle" }).then(() => B.page.getByTestId("guard-strip").isVisible().catch(() => false)).catch(() => false);
+    step("模块5 合同页履约区接回 GuardStrip 守护条", guardVisible);
+    await B.page.getByRole("button", { name: "我已出发" }).click().catch(() => {});
+    await B.page.waitForTimeout(2000);
+    await B.page.getByRole("button", { name: "我已到达现场" }).click().catch(() => {});
+    await B.page.waitForTimeout(2500);
+    await B.page.getByRole("button", { name: "开始服务" }).click().catch(() => {});
+    await B.page.waitForTimeout(2000);
+    const { data: gateDemand } = await svc.from("demands").select("status, arrival_confirmed_at").eq("id", m5offId).maybeSingle();
+    step("模块5 未确认到场时开工被门禁拦下（仍 ARRIVED）", gateDemand?.status === "ARRIVED" && !gateDemand?.arrival_confirmed_at, `status=${gateDemand?.status}`);
+    await A.page.goto(BASE + "/workspace/contracts/" + m5ContractId, { waitUntil: "networkidle", timeout: 90000 });
+    await A.page.getByTestId("confirm-arrival-btn").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    await A.page.getByTestId("confirm-arrival-btn").click().catch(() => {});
+    await A.page.waitForTimeout(2000);
+    await B.page.reload({ waitUntil: "networkidle" }).catch(() => {});
+    await B.page.waitForTimeout(2000);
+    await B.page.getByRole("button", { name: "开始服务" }).click().catch(() => {});
+    await B.page.waitForTimeout(2500);
+    const { data: startedDemand } = await svc.from("demands").select("status").eq("id", m5offId).maybeSingle();
+    step("模块5 客户确认到达后服务方成功开工", startedDemand?.status === "STARTED", `status=${startedDemand?.status}`);
+
+    // 交验 → 原图直览 + 自动放款倒计时 → 退回整改 → 重交 → (自动放款或手动放款)
+    await B.page.locator('input[placeholder*="交付说明"]').first().fill("已完成全部保洁").catch(() => {});
+    await B.page.locator('input[type="file"][aria-label*="完工照片"]').first().setInputFiles({ name: "proof5.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
+    await B.page.waitForTimeout(1800);
+    await B.page.getByRole("button", { name: "提交交付验收" }).first().click().catch(() => {});
+    await B.page.waitForTimeout(3000);
+    await A.page.goto(BASE + "/workspace/contracts/" + m5ContractId, { waitUntil: "networkidle", timeout: 90000 });
+    await A.page.waitForTimeout(3000);
+    const galleryVisible = await A.page.getByTestId("proof-gallery").isVisible().catch(() => false);
+    const countdownVisible = await A.page.getByTestId("auto-release-countdown").isVisible().catch(() => false);
+    step("模块5 买家交验卡直览原图且自动放款倒计时可见", galleryVisible && countdownVisible, `gallery=${galleryVisible} countdown=${countdownVisible}`);
+
+    await A.page.getByTestId("revision-btn").click().catch(() => {});
+    await A.page.getByTestId("revision-comment-input").waitFor({ state: "visible", timeout: 20000 }).catch(() => {});
+    await A.page.getByTestId("revision-comment-input").fill("厨房边角还有油污，请再擦一遍并补图").catch(() => {});
+    await A.page.getByRole("button", { name: /确认退回整改/ }).click().catch(() => {});
+    await A.page.waitForTimeout(2500);
+    await B.page.goto(BASE + "/workspace/contracts/" + m5ContractId, { waitUntil: "networkidle", timeout: 90000 });
+    await B.page.waitForTimeout(2500);
+    const revisionBarText = await B.page.getByTestId("revision-bar").textContent().catch(() => "");
+    step("模块5 退回整改后服务方看到红色整改意见条", revisionBarText.includes("油污"), revisionBarText.replace(/\s+/g, " ").slice(0, 120));
+
+    // SOS：触发不误扣服务方分 + 解除恢复
+    const { data: creditBeforeSos } = await svc.from("profiles").select("credit_score").eq("id", userBId).maybeSingle();
+    await B.page.getByRole("button", { name: /紧急 SOS 求助/ }).click().catch(() => {});
+    await B.page.getByRole("button", { name: /确认发送 SOS/ }).waitFor({ state: "visible", timeout: 20000 }).catch(() => {});
+    await B.page.getByRole("button", { name: /确认发送 SOS/ }).click().catch(() => {});
+    await B.page.waitForTimeout(2500);
+    await B.page.getByTestId("sos-resolve-btn").waitFor({ state: "visible", timeout: 20000 }).catch(() => {});
+    await B.page.getByTestId("sos-resolve-btn").click().catch(() => {});
+    await B.page.waitForTimeout(2000);
+    const { data: creditAfterSos } = await svc.from("profiles").select("credit_score").eq("id", userBId).maybeSingle();
+    const { data: sosResolvedRows } = await svc.from("evidence_log").select("id").eq("event_type", "sos_resolved").limit(1);
+    step("模块5 SOS 触发并解除且不误扣服务方信用", creditAfterSos?.credit_score === creditBeforeSos?.credit_score && (sosResolvedRows ?? []).length > 0, `before=${creditBeforeSos?.credit_score} after=${creditAfterSos?.credit_score}`);
+
+    // 重交验 → 到期自动放款（有 CRON_SECRET 走真 cron，否则手动放款兜底断言）
+    await B.page.locator('input[placeholder*="交付说明"]').first().fill("已按意见整改完成").catch(() => {});
+    await B.page.locator('input[type="file"][aria-label*="完工照片"]').first().setInputFiles({ name: "proof5b.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
+    await B.page.waitForTimeout(1800);
+    await B.page.getByRole("button", { name: "提交交付验收" }).first().click().catch(() => {});
+    await B.page.waitForTimeout(3000);
+    const { data: m5row } = await svc.from("milestone_schedules").select("id, status, auto_confirm_at, sla_hours").eq("contract_id", m5ContractId).order("step_number").limit(1).maybeSingle();
+    step("模块5 重交验后 SLA 死线已立（auto_confirm_at 非空）", !!m5row?.auto_confirm_at, `auto=${m5row?.auto_confirm_at} sla=${m5row?.sla_hours}`);
+    let autoReleased = false;
+    if (env.CRON_SECRET && m5row?.id) {
+      await svc.from("milestone_schedules").update({ auto_confirm_at: new Date(Date.now() - 60000).toISOString() }).eq("id", m5row.id);
+      const cronResp = await B.page.request.get(`${BASE}/api/cron/check-timeouts`, { headers: { Authorization: `Bearer ${env.CRON_SECRET}` } }).catch(() => null);
+      const cronJson = cronResp ? await cronResp.json().catch(() => null) : null;
+      await B.page.waitForTimeout(1500);
+      const { data: afterAuto } = await svc.from("milestone_schedules").select("status").eq("id", m5row.id).maybeSingle();
+      autoReleased = afterAuto?.status === "RELEASED";
+      console.log("M5_CRON=" + JSON.stringify(cronJson).slice(0, 200));
+    }
+    if (!autoReleased) {
+      await A.page.goto(BASE + "/workspace/contracts/" + m5ContractId, { waitUntil: "networkidle", timeout: 90000 });
+      await A.page.waitForTimeout(2500);
+      await A.page.getByRole("button", { name: /确认验收并放款/ }).first().click().catch(() => {});
+      await A.page.waitForTimeout(1500);
+      await A.page.getByRole("button", { name: /确认验收并放款/ }).last().click().catch(() => {});
+      await A.page.waitForTimeout(2500);
+      const { data: afterManual } = await svc.from("milestone_schedules").select("status").eq("id", m5row?.id ?? "").maybeSingle();
+      autoReleased = afterManual?.status === "RELEASED";
+      console.log("M5_MANUAL_FALLBACK=" + JSON.stringify(afterManual));
+    }
+    step("模块5 到期自动放款（或手动兜底）后分期 RELEASED", autoReleased, `row=${JSON.stringify(m5row)}`);
+  } catch (e) {
+    step("模块5 段执行异常", false, String(e?.stack ?? e).slice(0, 240));
+  }
+  errorsA.length = m5ErrMarkA;
+  errorsB.length = m5ErrMarkB;
 
   // 375px 合同页
   await B.page.setViewportSize({ width: 375, height: 812 });
