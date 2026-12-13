@@ -124,6 +124,19 @@ export default function ProviderView() {
   const [quoteBusy, setQuoteBusy] = useState(false);
   const [myQuoteStatus, setMyQuoteStatus] = useState<string | null>(null);
   const [locMsg, setLocMsg] = useState("");
+  // 模块6 跨页未读：按合同聚合的聊天未读数（已接单列表角标）
+  const [chatUnread, setChatUnread] = useState<Record<string, number>>({});
+  const loadChatUnread = useCallback(async () => {
+    if (!user?.id) return; // 会话未就绪不发请求（避免 401 污染控制台）
+    try {
+      const r = await fetch("/api/chat/unread");
+      if (!r.ok) return;
+      const j = (await r.json().catch(() => null)) as { unread?: Record<string, number> } | null;
+      setChatUnread(j?.unread ?? {});
+    } catch {
+      /* 未读聚合失败不打扰大厅主链 */
+    }
+  }, [user?.id]);
   const [grabConfirmFor, setGrabConfirmFor] = useState<DemandRow | null>(null);
   const voice = useVoiceConversation();
 
@@ -189,8 +202,9 @@ export default function ProviderView() {
   useEffect(() => {
     void (async () => {
       await loadAll();
+      await loadChatUnread();
     })();
-  }, [loadAll]);
+  }, [loadAll, loadChatUnread]);
 
   // 13B 大厅实时：新单发布/接单状态变化秒级刷新（无需手动刷新），切后台回来自动补拉。
   useRealtimeSync({
@@ -201,11 +215,13 @@ export default function ProviderView() {
         ? [
             { table: "contracts", filter: `customer_id=eq.${user.id}` },
             { table: "contracts", filter: `provider_id=eq.${user.id}` },
+            { table: "contract_messages", event: "INSERT" as const },
           ]
         : []),
     ],
     onChange: () => {
       void loadAll();
+      void loadChatUnread();
     },
     enabled: !!user?.id,
   });
@@ -869,6 +885,11 @@ export default function ProviderView() {
                 <div className="text-sm font-medium text-[var(--color-duo-eel)]">
                   合同 ¥{c.amount ?? "—"}
                   <span className="ml-2 rounded-full bg-[var(--color-duo-polar)] px-2 py-0.5 text-xs text-[var(--color-duo-wolf)]">{todoLabel(c)}</span>
+                  {(chatUnread[c.id] ?? 0) > 0 && (
+                    <span className="ml-1.5 inline-flex items-center rounded-full bg-red-600 px-2 py-0.5 text-[11px] font-bold text-white" data-testid="provider-unread-badge">
+                      💬 {chatUnread[c.id]} 条未读
+                    </span>
+                  )}
                 </div>
                 <div className="mt-0.5 text-xs text-[var(--color-duo-wolf)]">
                   {FUND_STATUS_LABELS[c.fund_status ?? ""] ?? UNKNOWN_STATUS_LABEL}
@@ -879,7 +900,7 @@ export default function ProviderView() {
                 </div>
               </div>
               <Link
-                href={`/workspace/contracts/${c.id}`}
+                href={`/workspace/contracts/${c.id}?chat=open`}
                 className="rounded-full bg-[var(--color-duo-eel)] px-4 py-1.5 text-sm font-medium text-white hover:bg-[var(--color-duo-wolf)]"
               >
                 打开智能协议

@@ -220,6 +220,8 @@ export async function requestRevisionRow(
       title: `第${row.step_number}期被退回整改`,
       content: `买家对本期交付提出修改意见：${trimmed.slice(0, 120)}。请按意见修改后重新提交验收。`,
       type: "order",
+      link_url: `/workspace/contracts/${row.contract_id}`,
+      metadata: { contractId: row.contract_id, category: "order" },
     }).then(() => {}, () => {});
   } catch {
     /* 通知失败不阻断退回结论 */
@@ -575,6 +577,8 @@ export async function settleContractIfComplete(
       title: "合同已结算",
       content: "全部阶段已验收放款，合同进入已结算状态，感谢使用平台。",
       type: "contract_settled",
+      link_url: `/workspace/contracts/${contractId}`,
+      metadata: { contractId, category: "order" },
     }));
   if (notes.length > 0) {
     await svc.from("notifications").insert(notes).then(() => {}, () => {});

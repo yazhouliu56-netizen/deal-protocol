@@ -176,6 +176,8 @@ export const POST = withAuth(async (req: Request, user, ...args: unknown[]) => {
       title: "协议微调待确认",
       content: `对方已发起 1 次协议微调（${diff.map((d) => d.label).join("、")}），请确认或拒绝。`,
       type: "contract_negotiate",
+      link_url: `/workspace/contracts/${contractId}`,
+      metadata: { contractId, category: "order" },
     }).then(() => {}, () => {});
   }
 

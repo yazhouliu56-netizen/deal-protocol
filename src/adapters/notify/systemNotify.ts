@@ -143,6 +143,56 @@ export async function requestNotifyPermission(): Promise<NotifyPermission> {
   }
 }
 
+/** 模块6 新消息提醒偏好（本地持久化，默认关；仅用户在顶栏主动开启后生效）。 */
+const NOTIF_ALERT_PREF_KEY = "oto:notif-alerts";
+
+export function readNotifAlertPref(): boolean {
+  try {
+    return typeof localStorage !== "undefined" && localStorage.getItem(NOTIF_ALERT_PREF_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function writeNotifAlertPref(on: boolean): void {
+  try {
+    localStorage.setItem(NOTIF_ALERT_PREF_KEY, on ? "1" : "0");
+  } catch {
+    /* 无 localStorage 时静默 */
+  }
+}
+
+let sharedAudioCtx: AudioContext | null = null;
+
+/** 模块6 WebAudio 轻提示音：双音柔和短促（880→1174Hz，各 0.12s），失败静默。仅在偏好开启时调用。 */
+export function playSoftChime(): void {
+  try {
+    if (typeof window === "undefined") return;
+    const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!Ctor) return;
+    sharedAudioCtx ??= new Ctor();
+    const ctx = sharedAudioCtx;
+    if (ctx.state === "suspended") void ctx.resume();
+    const now = ctx.currentTime;
+    [880, 1174.66].forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.value = freq;
+      const at = now + i * 0.14;
+      gain.gain.setValueAtTime(0, at);
+      gain.gain.linearRampToValueAtTime(0.045, at + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.16);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(at);
+      osc.stop(at + 0.18);
+    });
+  } catch {
+    /* 音频不可用静默 */
+  }
+}
+
 /** 弹系统通知；未授权/不支持时静默 no-op（不抛错）。 */
 export function notify(title: string, body: string): boolean {
   if (

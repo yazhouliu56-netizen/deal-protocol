@@ -72,6 +72,19 @@ export default function DemanderView() {
   const [demands, setDemands] = useState<DemandRow[]>([]);
   const [demandsLoading, setDemandsLoading] = useState(true);
   const [contractByDemand, setContractByDemand] = useState<Record<string, { id: string; fund_status: string }>>({});
+  // 模块6 跨页未读：按合同聚合的聊天未读数（卡片角标）
+  const [chatUnread, setChatUnread] = useState<Record<string, number>>({});
+  const loadChatUnread = useCallback(async () => {
+    if (!user?.id) return; // 会话未就绪不发请求（避免 401 污染控制台）
+    try {
+      const r = await fetch("/api/chat/unread");
+      if (!r.ok) return;
+      const j = (await r.json().catch(() => null)) as { unread?: Record<string, number> } | null;
+      setChatUnread(j?.unread ?? {});
+    } catch {
+      /* 未读聚合失败不打扰列表主链 */
+    }
+  }, [user?.id]);
   const [providerNames, setProviderNames] = useState<Record<string, string>>({});
   const [trustUserId, setTrustUserId] = useState<string | null>(null);
   // 模块2 传统表单地址/模式 + 报价抽屉
@@ -190,6 +203,12 @@ export default function DemanderView() {
     })();
   }, [loadTemplates, loadDemands]);
 
+  useEffect(() => {
+    void (async () => {
+      await loadChatUnread();
+    })();
+  }, [loadChatUnread, user?.id]);
+
   // 13B 需求方订单列表实时：接单/状态推进/合同变更秒级刷新（切后台补拉同基线）。
   useRealtimeSync({
     channelName: `demander-orders:${user?.id ?? "anon"}`,
@@ -198,10 +217,12 @@ export default function DemanderView() {
           { table: "demands", filter: `demander_id=eq.${user.id}` },
           { table: "contracts", filter: `customer_id=eq.${user.id}` },
           { table: "demand_quotes" },
+          { table: "contract_messages", event: "INSERT" },
         ]
       : [],
     onChange: () => {
       void loadDemands();
+      void loadChatUnread();
     },
     enabled: !!user?.id,
   });
@@ -671,6 +692,11 @@ export default function DemanderView() {
                       </>
                     )}
                     {contract && <> · 合同：{FUND_STATUS_LABELS[contract.fund_status] ?? UNKNOWN_STATUS_LABEL}</>}
+                    {contract && (chatUnread[contract.id] ?? 0) > 0 && (
+                      <span className="ml-1.5 inline-flex items-center rounded-full bg-red-600 px-2 py-0.5 text-[11px] font-bold text-white" data-testid="demand-unread-badge">
+                        💬 {chatUnread[contract.id]} 条未读
+                      </span>
+                    )}
                   </div>
                 </div>
                 {(quoteCounts[d.id] ?? 0) > 0 && (
@@ -684,7 +710,7 @@ export default function DemanderView() {
                   </button>
                 )}
                 {contract && (
-                  <Link href={`/workspace/contracts/${contract.id}`} className="rounded-full bg-[var(--color-duo-eel)] px-4 py-1.5 text-sm min-h-[44px] inline-flex items-center font-medium text-white hover:bg-[var(--color-duo-wolf)]">
+                  <Link href={`/workspace/contracts/${contract.id}?chat=open`} className="rounded-full bg-[var(--color-duo-eel)] px-4 py-1.5 text-sm min-h-[44px] inline-flex items-center font-medium text-white hover:bg-[var(--color-duo-wolf)]">
                     查看智能协议
                   </Link>
                 )}

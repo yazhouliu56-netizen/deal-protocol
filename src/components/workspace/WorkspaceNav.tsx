@@ -18,6 +18,7 @@ import { getBrowserSupabase } from "@/lib/supabase-browser";
 import { Scroll } from "lucide-react";
 import { stopSpeaking } from "@/lib/speak";
 import { readVoiceBroadcastPref, writeVoiceBroadcastPref } from "@/lib/voice-pref";
+import { readNotifAlertPref, writeNotifAlertPref, requestNotifyPermission } from "@/adapters/notify/systemNotify";
 import { verificationLabel } from "./status-labels";
 import { applyViewToSearch, parseView, type WorkspaceView } from "./view-url";
 
@@ -43,6 +44,18 @@ interface NotifRow {
   type: string;
   is_read: boolean;
   created_at: string;
+  link_url?: string | null;
+  metadata?: { contractId?: unknown; category?: unknown } | null;
+}
+
+type NotifCategory = "order" | "chat" | "security";
+
+/** 模块6 通知分类映射：优先 metadata.category，其次类型兜底（老通知无元数据亦可分）。 */
+export function notifCategoryOf(n: NotifRow): NotifCategory {
+  const cat = (n.metadata ?? {}).category;
+  if (cat === "chat" || n.type === "chat") return "chat";
+  if (cat === "security" || ["arbitration", "sos_alert", "safety", "dispute"].includes(n.type)) return "security";
+  return "order";
 }
 
 const quickBtn =
@@ -62,10 +75,13 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
   const [mounted, setMounted] = useState(false);
   // 5B 语音播报偏好：初值恒 false（两端一致），mounted 后读本地偏好（默认开）。
   const [voiceOn, setVoiceOn] = useState(false);
+  const [notifAlertOn, setNotifAlertOn] = useState(false);
+  const [bellCategory, setBellCategory] = useState<"all" | NotifCategory>("all");
   useEffect(() => {
     const raf = requestAnimationFrame(() => {
       setMounted(true);
       setVoiceOn(readVoiceBroadcastPref());
+      setNotifAlertOn(readNotifAlertPref());
     });
     return () => cancelAnimationFrame(raf);
   }, []);
@@ -75,6 +91,16 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
       const next = !prev;
       writeVoiceBroadcastPref(next);
       if (!next) stopSpeaking();
+      return next;
+    });
+  }, []);
+
+  // 模块6 新消息提醒总开关（独立于语音播报）：开启时在用户手势内礼貌请求系统通知权限
+  const toggleNotifAlert = useCallback(() => {
+    setNotifAlertOn((prev) => {
+      const next = !prev;
+      writeNotifAlertPref(next);
+      if (next) void requestNotifyPermission();
       return next;
     });
   }, []);
@@ -114,7 +140,7 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
   }, [user]);
 
   // 13B：通知铃铛改走 NotificationProvider 实时上下文（Realtime 秒推 + 切后台补拉），退役 20 秒轮询。
-  const { notifications: ctxNotifs, unreadCount, markAsRead, markAllAsRead: ctxMarkAll, fetchNotifications } = useNotifications();
+  const { notifications: ctxNotifs, unreadCount, markAsRead, markAllAsRead: ctxMarkAll, loadMoreNotifications, hasMoreNotifications } = useNotifications();
   const notifs = ctxNotifs as unknown as NotifRow[];
 
   useEffect(() => {
@@ -143,6 +169,12 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
     setBellOpen(false);
     if (!n.is_read) {
       await markAsRead(n.id);
+    }
+    // 模块6 深链：有 link_url 直接直达对应合同/页面（如聊天通知 → 合同聊天室）
+    if (n.link_url) {
+      router.push(n.link_url);
+      void loadProfile();
+      return;
     }
     const base = window.location.pathname.startsWith("/workspace/contracts") ? "/workspace" : window.location.pathname;
     if (n.type === "demand_match") {
@@ -338,9 +370,20 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
               <span>{voiceOn ? "：开" : "：关"}</span>
             </button>
 
+            <button
+              onClick={toggleNotifAlert}
+              aria-pressed={notifAlertOn}
+              data-testid="notif-alert-toggle"
+              className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[var(--color-duo-swan)] bg-white px-3 py-1 text-sm text-[var(--color-duo-wolf)] hover:bg-[var(--color-duo-polar)]"
+            >
+              <span aria-hidden>{notifAlertOn ? "🔔" : "🔕"}</span>
+              <span className="hidden sm:inline">新消息提醒</span>
+              <span>：{notifAlertOn ? "开" : "关"}</span>
+            </button>
+
             <div className="relative" ref={bellRef}>
               <button
-                onClick={() => { setBellOpen((v) => !v); void fetchNotifications(); }}
+                onClick={() => setBellOpen((v) => !v)}
                 className="relative inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-swan)] bg-white px-3 py-1 hover:bg-[var(--color-duo-polar)]"
                 aria-label="通知铃铛"
               >
@@ -359,9 +402,33 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
                       全部已读
                     </button>
                   </div>
+                  {/* 模块6 分类筛选：全部 / 订单动态 / 聊天消息 / 安全与争议 */}
+                  <div className="flex flex-wrap gap-1.5 border-b border-[var(--color-duo-swan)] px-3 py-2" role="tablist" aria-label="通知分类">
+                    {([
+                      ["all", "全部"],
+                      ["order", "订单动态"],
+                      ["chat", "聊天消息"],
+                      ["security", "安全与争议"],
+                    ] as Array<["all" | NotifCategory, string]>).map(([key, label]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        role="tab"
+                        aria-selected={bellCategory === key}
+                        data-testid={`bell-cat-${key}`}
+                        onClick={() => setBellCategory(key)}
+                        className={`inline-flex min-h-[36px] items-center rounded-full px-3 text-xs font-bold ${bellCategory === key ? "bg-[var(--color-duo-eel)] text-white" : "bg-[var(--color-duo-polar)] text-[var(--color-duo-wolf)] hover:bg-white"}`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
                   <div className="max-h-80 overflow-y-auto">
                     {notifs.length === 0 && <p className="px-3 py-4 text-sm text-[var(--color-duo-hare)]">暂无通知</p>}
-                    {notifs.map((n) => (
+                    {notifs.length > 0 && notifs.filter((n) => bellCategory === "all" || notifCategoryOf(n) === bellCategory).length === 0 && (
+                      <p className="px-3 py-4 text-sm text-[var(--color-duo-hare)]">该分类下暂无通知</p>
+                    )}
+                    {notifs.filter((n) => bellCategory === "all" || notifCategoryOf(n) === bellCategory).map((n) => (
                       <button
                         key={n.id}
                         onClick={() => void openNotif(n)}
@@ -376,6 +443,16 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
                       </button>
                     ))}
                   </div>
+                  {hasMoreNotifications && (
+                    <button
+                      type="button"
+                      data-testid="bell-load-more"
+                      onClick={() => void loadMoreNotifications()}
+                      className="block w-full border-t border-[var(--color-duo-swan)] px-3 py-2.5 text-center text-xs font-bold text-[var(--color-duo-blue-ink)] hover:bg-[var(--color-duo-polar)]"
+                    >
+                      加载更多通知
+                    </button>
+                  )}
                 </div>
               )}
             </div>

@@ -74,6 +74,8 @@ export const POST = withAuth(async (req, user) => {
         title: "SOS 警报已解除",
         content: "对方已确认安全并解除 SOS 警报，订单流转恢复，请继续按协议履约。",
         type: "order",
+        link_url: "/workspace/disputes",
+        metadata: { category: "security" },
       })
       .then(() => {}, () => {});
   }
