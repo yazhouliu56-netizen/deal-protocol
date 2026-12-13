@@ -26,25 +26,57 @@ async function handlePaymentSuccess(
 
   const { data: contract } = await svc
     .from("contracts")
-    .select("id, fund_status, customer_id, provider_id")
+    .select("id, fund_status, customer_id, provider_id, amount, demand_id")
     .eq("id", contractId)
     .single()
 
   if (!contract || contract.fund_status === "HELD") return
 
-  await svc
+  // 模块4：金额严格等于合同价 + CAS 推进（已作废合同绝不复活）
+  const paidYuan = intent.amount / 100
+  const expectedYuan = Number((contract as { amount?: number | null }).amount ?? 0) || 0
+  if (expectedYuan > 0 && Math.abs(paidYuan - expectedYuan) > 0.01) {
+    console.error(`[webhooks/stripe] amount mismatch contract=${contractId} paid=${paidYuan} expected=${expectedYuan}`)
+    return
+  }
+  const { data: advanced } = await svc
     .from("contracts")
     .update({ fund_status: "HELD", updated_at: new Date().toISOString() })
     .eq("id", contractId)
+    .in("fund_status", ["PENDING", "PENDING_HELD"])
+    .select("id")
+  if (!advanced || (advanced as unknown[]).length === 0) {
+    console.warn(`[webhooks/stripe] CAS lost for ${contractId} (fund=${contract.fund_status}), ack without resurrect`)
+    return
+  }
   await writeSystemEvent(contractId, "全款已由平台担保托管，合同进入履约。", svc);
 
-  await svc.from("payments").insert({
-    contract_id: contractId,
-    status: "SUCCEEDED",
-    provider: "stripe",
-    provider_payment_id: intent.id,
-    amount: intent.amount / 100,
-  })
+  // 最初 PENDING 台账原子置成功（无预建行才补插，唯一索引防双写）
+  const { data: pendingUpdated } = await svc
+    .from("payments")
+    .update({ status: "SUCCEEDED", amount: paidYuan })
+    .eq("provider_payment_id", intent.id)
+    .eq("status", "PENDING")
+    .select("id")
+  if (!pendingUpdated || (pendingUpdated as unknown[]).length === 0) {
+    await svc.from("payments").insert({
+      contract_id: contractId,
+      channel: "stripe",
+      status: "SUCCEEDED",
+      provider: "stripe",
+      provider_payment_id: intent.id,
+      amount: paidYuan,
+    })
+  }
+
+  // 模块4：¥1 诚意金托管成交退回
+  try {
+    const demId = (contract as { demand_id?: string | null }).demand_id
+    if (demId) {
+      const { refundPublishDepositOnHeld } = await import("@/lib/demand/publish-deposit")
+      await refundPublishDepositOnHeld(svc, demId, (contract as { customer_id?: string | null }).customer_id ?? null)
+    }
+  } catch { /* 不阻断托管 */ }
 
   // P8 收款通道费记账（代通道收取，平台零垫付；失败不阻断托管主流程）。
   try {
@@ -71,13 +103,13 @@ async function handlePaymentSuccess(
     {
       user_id: contract.customer_id,
       title: "支付成功",
-      body: `订单 ${contractId.slice(0, 8)}... 支付已完成，资金已托管`,
+      content: `订单 ${contractId.slice(0, 8)}... 支付已完成，资金已托管`,
       type: "pay",
     },
     {
       user_id: contract.provider_id,
       title: "支付成功",
-      body: `订单 ${contractId.slice(0, 8)}... 客户已付款，请开始服务`,
+      content: `订单 ${contractId.slice(0, 8)}... 客户已付款，请开始服务`,
       type: "pay",
     },
   ])
@@ -119,7 +151,7 @@ async function handlePaymentFailed(
   await svc.from("notifications").insert({
     user_id: intent.metadata?.payerId ?? intent.metadata?.customer_id ?? "system",
     title: "支付失败",
-    body: `订单 ${contractId.slice(0, 8)}... 支付未成功，请重试`,
+    content: `订单 ${contractId.slice(0, 8)}... 支付未成功，请重试`,
     type: "pay",
   })
 }

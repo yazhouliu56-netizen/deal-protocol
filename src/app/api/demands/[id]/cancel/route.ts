@@ -134,6 +134,30 @@ export const POST = withAuth(async (req, user, ...args) => {
   // 定制行同步作废（溢价未发生；平台 1 元/项按"已匹配取消不退"保留应收）。
   await voidUnmatchedDemand(svc, { id, fee_status: d.fee_status }, { keepFees: true });
 
+  // 模块4：已托管合同取消时真退款（合同款 - 应付服务方补偿）+ ¥1 诚意金没收（主动取消不退）
+  try {
+    const { markPublishDepositForfeited } = await import("@/lib/demand/publish-deposit");
+    await markPublishDepositForfeited(svc, id);
+    const { data: heldRow } = await svc
+      .from("contracts")
+      .select("id, amount, fund_status")
+      .eq("demand_id", id)
+      .eq("fund_status", "HELD")
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    const held = heldRow as { id: string; amount: number | null } | null;
+    if (held) {
+      const refundYuan = Math.max(0, (Number(held.amount ?? 0) || 0) - finalCompensation);
+      if (refundYuan > 0) {
+        const { refundEscrow } = await import("@/lib/payment/refund-service");
+        await refundEscrow({ contractId: held.id, amountYuan: refundYuan, reason: "demand_cancel" });
+      }
+    }
+  } catch (refundErr) {
+    console.error("[demands/cancel] escrow refund skipped:", refundErr);
+  }
+
   return NextResponse.json({
     success: true,
     compensation: finalCompensation,

@@ -38,10 +38,17 @@ const existingPayment: { provider_payment_id: string } | null = null
 
 function setupMockContract(contract: Record<string, unknown> | null) {
   const singleFn = vi.fn().mockResolvedValue({ data: contract, error: contract ? null : new Error("not found") })
-  const eqFn = vi.fn().mockReturnValue({ single: singleFn })
+  const eqFn = vi.fn().mockReturnValue({ single: singleFn, maybeSingle: singleFn })
   const selectFn = vi.fn().mockReturnValue({ eq: eqFn })
   const insertFn = vi.fn().mockResolvedValue({ error: null })
-  const updateFn = vi.fn().mockReturnValue({ eq: vi.fn().mockResolvedValue({ error: null }) })
+  // 模块4 CAS 链替身：update().eq().in().select() → 推进成功（payments 待支付行更新走 select 空数组回落插入）
+  const casChain: Record<string, unknown> = {}
+  casChain.eq = vi.fn().mockReturnValue(casChain)
+  casChain.in = vi.fn().mockReturnValue(casChain)
+  casChain.select = vi.fn().mockResolvedValue({ data: [{ id: "x1" }], error: null })
+  casChain.then = (res: (v: unknown) => void, rej?: (e: unknown) => void) =>
+    Promise.resolve({ data: [{ id: "x1" }], error: null }).then(res, rej)
+  const updateFn = vi.fn().mockReturnValue(casChain)
 
   const maybeSingleFn = vi.fn().mockResolvedValue({ data: existingPayment, error: null })
   const eqPaymentsFn = vi.fn().mockReturnValue({ maybeSingle: maybeSingleFn })
@@ -49,7 +56,7 @@ function setupMockContract(contract: Record<string, unknown> | null) {
 
   mockSupabase.from.mockImplementation((table: string) => {
     if (table === "contracts") return { select: selectFn, update: updateFn }
-    if (table === "payments") return { select: selectPaymentsFn, insert: insertFn }
+    if (table === "payments") return { select: selectPaymentsFn, insert: insertFn, update: updateFn }
     if (table === "notifications" || table === "contract_events") return { insert: insertFn }
     return { select: vi.fn(), update: vi.fn(), insert: insertFn }
   })

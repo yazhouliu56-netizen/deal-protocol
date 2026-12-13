@@ -42,7 +42,7 @@ export async function POST(request: Request) {
 
   const { data: contract, error: contractError } = await svc
     .from("contracts")
-    .select("id, fund_status")
+    .select("id, fund_status, amount, demand_id, customer_id")
     .eq("id", notifyOrderId)
     .single();
 
@@ -55,14 +55,66 @@ export async function POST(request: Request) {
     return NextResponse.json({ success: true, message: "Already settled" });
   }
 
-  const { error: updateError } = await svc
+  // 模块4 金融级防线：金额必须严格等于合同应付；推进必须 CAS（已作废合同绝不复活）
+  const contractAmount = Number((contract as { amount?: number | null }).amount ?? 0) || 0;
+  const { data: pendingRows } = await svc
+    .from("payments")
+    .select("id, amount")
+    .eq("contract_id", notifyOrderId)
+    .eq("status", "PENDING")
+    .order("created_at", { ascending: false })
+    .limit(1);
+  const pendingRow = ((pendingRows ?? []) as Array<{ id: string; amount: number | null }>)[0] ?? null;
+  const callbackAmount = (result as unknown as { amount?: number }).amount;
+  const expected = pendingRow ? Number(pendingRow.amount ?? 0) : contractAmount;
+  if (typeof callbackAmount === "number" && Math.abs(callbackAmount - contractAmount) > 0.01) {
+    console.warn(`[payment/notify] amount mismatch order=${notifyOrderId} cb=${callbackAmount} contract=${contractAmount}`);
+    return NextResponse.json({ error: "Amount mismatch" }, { status: 400 });
+  }
+  if (pendingRow && Math.abs(Number(pendingRow.amount ?? 0) - contractAmount) > 0.01) {
+    console.warn(`[payment/notify] pending ledger amount mismatch order=${notifyOrderId}`);
+    return NextResponse.json({ error: "Amount mismatch" }, { status: 400 });
+  }
+  void expected;
+
+  const { data: advanced, error: updateError } = await svc
     .from("contracts")
     .update({ fund_status: "HELD" })
-    .eq("id", notifyOrderId);
+    .eq("id", notifyOrderId)
+    .in("fund_status", ["PENDING", "PENDING_HELD"])
+    .select("id");
 
   if (updateError) {
     console.warn("Failed to update contract fund_status:", updateError);
     return NextResponse.json({ error: "Update failed" }, { status: 500 });
+  }
+  if (!advanced || (advanced as unknown[]).length === 0) {
+    // 已作废/已结算：确认收悉但绝不复活（防超时释放后被迟到回调拉回 HELD）
+    console.warn(`[payment/notify] CAS lost for ${notifyOrderId} (fund=${contract.fund_status}), ack without resurrect`);
+    if (channel === "alipay") return new NextResponse("success", { status: 200 });
+    return NextResponse.json({ code: "SUCCESS", message: "Already settled or voided" });
+  }
+
+  // 原子更新最初 PENDING 台账为成功（无预建行则补插一条成功行）
+  if (pendingRow) {
+    await svc
+      .from("payments")
+      .update({ status: "SUCCEEDED", provider_payment_id: notifyTradeNo || undefined })
+      .eq("id", pendingRow.id)
+      .eq("status", "PENDING")
+      .then(() => {}, () => {});
+  } else {
+    await svc
+      .from("payments")
+      .insert({
+        contract_id: notifyOrderId,
+        channel,
+        amount: contractAmount,
+        status: "SUCCEEDED",
+        provider: channel,
+        provider_payment_id: notifyTradeNo || null,
+      })
+      .then(() => {}, () => {});
   }
 
   const { data: contractData } = await svc
@@ -115,79 +167,16 @@ export async function POST(request: Request) {
     console.warn("[payment/notify] milestone materialize skipped:", e instanceof Error ? e.message : e)
   }
 
-  // P5b 应收费落账（幂等：fee_status CAS uncollected→paid；失败不阻断托管主流程）。
-  try {
-    const demandId = (contractData as { demand_id?: string | null } | null)?.demand_id
-    if (demandId && contractData) {
-      const { data: due } = await svc
-        .from("demands")
-        .select("id, publish_fee_due, custom_platform_due, comp_due, fee_status, matched_provider_id")
-        .eq("id", demandId)
-        .single()
-      const d = due as { publish_fee_due?: number; custom_platform_due?: number; comp_due?: number; fee_status?: string; matched_provider_id?: string | null } | null
-      if (d && d.fee_status === "uncollected") {
-        const pub = Number(d.publish_fee_due) || 0
-        const plat = Number(d.custom_platform_due) || 0
-        const comp = Number(d.comp_due) || 0
-        const rows = []
-        if (pub > 0) {
-          rows.push({
-            user_id: contractData.customer_id,
-            type: "PUBLISH_FEE",
-            amount: pub,
-            balance_before: 0,
-            balance_after: 0,
-            description: `发布费: 需求单 ${demandId}（ channel ${channel} 实收，永不退）`,
-          })
-        }
-        if (plat > 0) {
-          rows.push({
-            user_id: contractData.customer_id,
-            type: "CUSTOM_PLATFORM_FEE",
-            amount: plat,
-            balance_before: 0,
-            balance_after: 0,
-            description: `定制平台费: 需求单 ${demandId}（ channel ${channel} 实收）`,
-          })
-        }
-        if (rows.length > 0) {
-          const { error: feeError } = await svc.from("transactions").insert(rows)
-          if (feeError) throw feeError
-        }
-        // P6：补偿应收实收 → 师傅钱包即时到账（钱已在托管，无垫付）。
-        if (comp > 0 && d.matched_provider_id) {
-          const { data: w } = await svc
-            .from("provider_wallets")
-            .select("balance")
-            .eq("provider_id", d.matched_provider_id)
-            .single()
-          if (!w) {
-            await svc.from("provider_wallets").insert({ provider_id: d.matched_provider_id, balance: 0 })
-          }
-          const before = Number((w as { balance?: number } | null)?.balance ?? 0)
-          const after = Math.round((before + comp) * 100) / 100
-          const { error: compError } = await svc
-            .from("provider_wallets")
-            .update({ balance: after, updated_at: new Date().toISOString() })
-            .eq("provider_id", d.matched_provider_id)
-          if (compError) throw compError
-          const { error: compLogError } = await svc.from("transactions").insert({
-            user_id: d.matched_provider_id,
-            type: "CANCEL_COMPENSATION",
-            amount: comp,
-            balance_before: before,
-            balance_after: after,
-            description: `取消补偿: 需求单 ${demandId}（ channel ${channel} 实收）`,
-          })
-          if (compLogError) throw compLogError
-        }
-        await svc.from("demands").update({ fee_status: "paid", comp_due: 0 }).eq("id", demandId).eq("fee_status", "uncollected")
-      }
-    }
-  } catch (e) {
-    console.warn("[payment/notify] fee posting skipped:", e instanceof Error ? e.message : e)
-  }
 
+  // 模块4：合同价即实付价，应收三费不再进收款/回调（平台收入只在结算分配）
+  if (contractData?.demand_id) {
+    try {
+      const { refundPublishDepositOnHeld } = await import("@/lib/demand/publish-deposit");
+      await refundPublishDepositOnHeld(svc, String(contractData.demand_id), (contractData as { customer_id?: string | null }).customer_id ?? null);
+    } catch {
+      /* 诚意金退还失败不阻断托管主流程 */
+    }
+  }
   if (contractData) {
     await addContractEvent({
       contractId: notifyOrderId,
@@ -206,13 +195,13 @@ export async function POST(request: Request) {
       {
         user_id: contractData.customer_id,
         title: "支付成功",
-        body: `订单 ${notifyOrderId.slice(0, 8)}... 支付已完成，资金已托管`,
+        content: `订单 ${notifyOrderId.slice(0, 8)}... 支付已完成，资金已托管`,
         type: "pay",
       },
       {
         user_id: contractData.provider_id,
         title: "支付成功",
-        body: `订单 ${notifyOrderId.slice(0, 8)}... 客户已付款，请开始服务`,
+        content: `订单 ${notifyOrderId.slice(0, 8)}... 客户已付款，请开始服务`,
         type: "pay",
       },
     ]);

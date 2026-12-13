@@ -196,6 +196,16 @@ export async function settleDisputeByRatio(
     .eq("id", c.id)
     .in("fund_status", ["HELD", "PENDING_HELD"]);
 
+  // 模块4 真退款：退款部分经统一退款服务原路退回并落退款流水（未托管则自动跳过）
+  if (refundCents > 0) {
+    try {
+      const { refundEscrow } = await import("@/lib/payment/refund-service");
+      await refundEscrow({ contractId: c.id, amountYuan: refundCents / 100, reason: "dispute_settlement" });
+    } catch {
+      /* 退款失败不回滚结算结论，由退款流水 FAILED 行留痕供对账 */
+    }
+  }
+
   const notes = [
     { user_id: c.customer_id, title: "争议已和解/裁决结案", content: `合同争议已结算：退款 ¥${(refundCents / 100).toFixed(2)}。${opts.resolutionNote}`, type: "dispute_resolved" },
     { user_id: c.provider_id, title: "争议已和解/裁决结案", content: `合同争议已结算：您实得 ¥${providerNetYuan.toFixed(2)} 已入钱包。${opts.resolutionNote}`, type: "dispute_resolved" },

@@ -51,20 +51,54 @@ export async function POST(request: Request) {
 
   const totalAmount = parseFloat(params.total_amount || '0');
 
-  await svc
+  // 模块4：金额核对 + CAS 推进（已作废绝不复活）
+  const { data: aliContract } = await svc
+    .from("contracts")
+    .select("id, fund_status, amount, demand_id, customer_id")
+    .eq("id", outTradeNo)
+    .maybeSingle();
+  const aliC = aliContract as { fund_status?: string; amount?: number | null; demand_id?: string | null; customer_id?: string | null } | null;
+  if (!aliC) return new Response("success", { status: 200 });
+  if (aliC.fund_status === "HELD") return new Response("success", { status: 200 });
+  const expectedAli = Number(aliC.amount ?? 0) || 0;
+  if (expectedAli > 0 && Math.abs(totalAmount - expectedAli) > 0.01) {
+    console.error(`[webhooks/alipay] amount mismatch contract=${outTradeNo} paid=${totalAmount} expected=${expectedAli}`);
+    return new Response("success", { status: 200 });
+  }
+  const { data: aliAdvanced } = await svc
     .from("contracts")
     .update({ fund_status: "HELD", updated_at: new Date().toISOString() })
-    .eq("id", outTradeNo);
+    .eq("id", outTradeNo)
+    .in("fund_status", ["PENDING", "PENDING_HELD"])
+    .select("id");
+  if (!aliAdvanced || (aliAdvanced as unknown[]).length === 0) {
+    console.warn(`[webhooks/alipay] CAS lost for ${outTradeNo} (fund=${aliC.fund_status}), ack without resurrect`);
+    return new Response("success", { status: 200 });
+  }
   await writeSystemEvent(outTradeNo, "全款已由平台担保托管，合同进入履约。", svc);
 
-  await svc.from("payments").insert({
-    contract_id: outTradeNo,
-    status: "SUCCEEDED",
-    provider: "alipay",
-    provider_payment_id: tradeNo,
-    channel: "alipay",
-    amount: totalAmount,
-  });
+  const { data: aliPendingUpdated } = await svc
+    .from("payments")
+    .update({ status: "SUCCEEDED", amount: totalAmount })
+    .eq("provider_payment_id", tradeNo)
+    .eq("status", "PENDING")
+    .select("id");
+  if (!aliPendingUpdated || (aliPendingUpdated as unknown[]).length === 0) {
+    await svc.from("payments").insert({
+      contract_id: outTradeNo,
+      status: "SUCCEEDED",
+      provider: "alipay",
+      provider_payment_id: tradeNo,
+      channel: "alipay",
+      amount: totalAmount,
+    });
+  }
+  if (aliC.demand_id) {
+    try {
+      const { refundPublishDepositOnHeld } = await import("@/lib/demand/publish-deposit");
+      await refundPublishDepositOnHeld(svc, aliC.demand_id, aliC.customer_id ?? null);
+    } catch { /* 不阻断托管 */ }
+  }
 
   // P8 收款通道费记账（代通道收取，平台零垫付；失败不阻断托管主流程）。
   try {
@@ -111,13 +145,13 @@ export async function POST(request: Request) {
       {
         user_id: contract.customer_id,
         title: "支付成功",
-        body: `订单 ${outTradeNo.slice(0, 8)}... 支付宝支付已完成，资金已托管`,
+        content: `订单 ${outTradeNo.slice(0, 8)}... 支付宝支付已完成，资金已托管`,
         type: "pay",
       },
       {
         user_id: contract.provider_id,
         title: "支付成功",
-        body: `订单 ${outTradeNo.slice(0, 8)}... 客户已通过支付宝付款，请开始服务`,
+        content: `订单 ${outTradeNo.slice(0, 8)}... 客户已通过支付宝付款，请开始服务`,
         type: "pay",
       },
     ]);

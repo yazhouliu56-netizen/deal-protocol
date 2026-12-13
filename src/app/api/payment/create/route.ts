@@ -117,22 +117,8 @@ export const POST = withAuth(async (req, user) => {
   }
   const demandId = rawDemandId ?? contract.demand_id ?? undefined;
 
-  // P5b 应收并入（发布费＋定制平台费＋取消补偿；实收时并入，平台零垫付）
-  let feeDues = 0;
-  if (demandId) {
-    const { data: feeDemand } = await svc
-      .from("demands")
-      .select("publish_fee_due, custom_platform_due, comp_due")
-      .eq("id", demandId)
-      .single();
-    if (feeDemand) {
-      const d = feeDemand as { publish_fee_due?: number; custom_platform_due?: number; comp_due?: number };
-      feeDues =
-        (Number(d.publish_fee_due) || 0) +
-        (Number(d.custom_platform_due) || 0) +
-        (Number(d.comp_due) || 0);
-    }
-  }
+  // 模块4 铁律：合同金额 === 实付金额（所见即所得）。publish_fee_due 等应收列不再进收银台，
+  // 平台收入只在结算分配处理；这里绝不在合同价之外临时加价。
 
   const recordPayment = async (
     ch: string,
@@ -155,16 +141,26 @@ export const POST = withAuth(async (req, user) => {
     return true;
   };
 
+  // 模块4 通道前置硬化：未配置直接拒绝（不写台账、不假成功）；sandbox 变体由环境开关决定
+  const sandboxVariant = process.env.PAYMENT_SANDBOX === "true" ? "sandbox" : undefined;
+  const channelNotConfigured = () =>
+    NextResponse.json({ error: "该支付通道暂未配置，请稍后再试或联系平台", code: "CHANNEL_NOT_CONFIGURED" }, { status: 400 });
+
   if (channel === "stripe") {
-    const stripeClient = getStripeClient();
+    if (!process.env.STRIPE_SECRET_KEY) return channelNotConfigured();
+    let stripeClient: Stripe;
+    try {
+      stripeClient = getStripeClient();
+    } catch {
+      return channelNotConfigured();
+    }
     const paymentIntent = await stripeClient.paymentIntents.create({
-      amount: Math.round((contractAmount + feeDues) * 100),
+      amount: Math.round(contractAmount * 100),
       currency: "cny",
       metadata: {
         contract_id: contractId,
         customer_id: user.id,
         demand_id: demandId || "",
-        fee_dues: String(feeDues),
       },
     });
     await recordPayment("stripe", "stripe", "PENDING", paymentIntent.id ?? null);
@@ -177,11 +173,21 @@ export const POST = withAuth(async (req, user) => {
   }
 
   if (channel === "alipay") {
-    const result = await getPaymentRegistry().get("alipay", "sandbox").createPayment({
+    let provider: ReturnType<ReturnType<typeof getPaymentRegistry>["get"]>;
+    try {
+      provider = getPaymentRegistry().get("alipay", sandboxVariant);
+    } catch {
+      return channelNotConfigured();
+    }
+    if (!provider.isConfigured()) return channelNotConfigured();
+    const result = await provider.createPayment({
       orderId: contract.id,
       amount: contractAmount,
       description: `订单支付: ${contract.id.slice(0, 8)}...`,
     });
+    if (!result.success) {
+      return NextResponse.json({ error: result.error || "支付通道暂不可用", code: "CHANNEL_UNAVAILABLE" }, { status: 400 });
+    }
     await recordPayment("alipay", "alipay", "PENDING", result.providerPaymentId ?? null);
     return NextResponse.json({
       success: true,
@@ -192,13 +198,23 @@ export const POST = withAuth(async (req, user) => {
   }
 
   if (channel === "wechat") {
+    let provider: ReturnType<ReturnType<typeof getPaymentRegistry>["get"]>;
+    try {
+      provider = getPaymentRegistry().get("wechat", sandboxVariant);
+    } catch {
+      return channelNotConfigured();
+    }
+    if (!provider.isConfigured()) return channelNotConfigured();
     const prepayId = `mock_${crypto.randomUUID()}`;
-    const created = await getPaymentRegistry().get("wechat", "sandbox").createPayment({
+    const created = await provider.createPayment({
       orderId: contract.id,
       amount: contractAmount,
       description: `订单支付: ${contract.id.slice(0, 8)}...`,
       metadata: { prepayId },
     });
+    if (!created.success) {
+      return NextResponse.json({ error: created.error || "支付通道暂不可用", code: "CHANNEL_UNAVAILABLE" }, { status: 400 });
+    }
     await recordPayment("wechat", "wechat", "PENDING", created.providerPaymentId ?? prepayId);
     return NextResponse.json({
       success: true,
@@ -209,11 +225,7 @@ export const POST = withAuth(async (req, user) => {
   }
 
   if (channel === "mock") {
-    // 本地全托管：先落台账再推进 HELD（台账失败直接 500，绝不假托管）
-    const ledgerOk = await recordPayment("mock", "mock", "SUCCEEDED", `mock_${crypto.randomUUID()}`);
-    if (!ledgerOk) {
-      return NextResponse.json({ error: "支付台账写入失败" }, { status: 500 });
-    }
+    // 模块4 金融级防双写：先 CAS 抢占 HELD（只有抢占成功者可写成功台账），失败并发请求不留假成功流水
     const { data: advanced } = await svc
       .from("contracts")
       .update({ fund_status: "HELD" })
@@ -222,6 +234,17 @@ export const POST = withAuth(async (req, user) => {
       .select("id");
     if (!advanced || (advanced as unknown[]).length === 0) {
       return NextResponse.json({ error: "合同状态已变更，请刷新后重试" }, { status: 409 });
+    }
+    const ledgerOk = await recordPayment("mock", "mock", "SUCCEEDED", `mock_${crypto.randomUUID()}`);
+    if (!ledgerOk) {
+      // 台账失败回滚抢占，绝不假托管
+      await svc
+        .from("contracts")
+        .update({ fund_status: "PENDING_HELD" })
+        .eq("id", contract.id)
+        .eq("fund_status", "HELD")
+        .then(() => {}, () => {});
+      return NextResponse.json({ error: "支付台账写入失败" }, { status: 500 });
     }
 
     try {
@@ -262,6 +285,16 @@ export const POST = withAuth(async (req, user) => {
           type: "payment",
         })
         .then(() => {}, () => {});
+    }
+
+    // 模块4：托管成交即退还 ¥1 诚意金（缴过才退，失败不阻断托管结论）
+    if (demandId) {
+      try {
+        const { refundPublishDepositOnHeld } = await import("@/lib/demand/publish-deposit");
+        await refundPublishDepositOnHeld(svc, demandId, user.id);
+      } catch {
+        /* 诚意金退还失败不影响托管成立，台账可事后补处理 */
+      }
     }
 
     return NextResponse.json({

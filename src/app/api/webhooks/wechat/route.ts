@@ -82,19 +82,55 @@ export async function POST(request: Request) {
     );
   }
 
-  await svc
+  // 模块4：金额核对 + CAS 推进（已作废绝不复活）
+  const wxPaidYuan = Number(params.total_fee ?? 0) / 100;
+  const wxExpected = Number((contract as { amount?: number | null }).amount ?? 0) || 0;
+  if (wxExpected > 0 && Math.abs(wxPaidYuan - wxExpected) > 0.01) {
+    console.error(`[webhooks/wechat] amount mismatch contract=${contractId} paid=${wxPaidYuan} expected=${wxExpected}`);
+    return new NextResponse(
+      `<xml><return_code><![CDATA[SUCCESS]]></return_code></xml>`,
+      { status: 200, headers: { "Content-Type": "application/xml" } },
+    );
+  }
+  const { data: wxAdvanced } = await svc
     .from("contracts")
     .update({ fund_status: "HELD", updated_at: new Date().toISOString() })
-    .eq("id", contractId);
+    .eq("id", contractId)
+    .in("fund_status", ["PENDING", "PENDING_HELD"])
+    .select("id");
+  if (!wxAdvanced || (wxAdvanced as unknown[]).length === 0) {
+    console.warn(`[webhooks/wechat] CAS lost for ${contractId} (fund=${contract.fund_status}), ack without resurrect`);
+    return new NextResponse(
+      `<xml><return_code><![CDATA[SUCCESS]]></return_code></xml>`,
+      { status: 200, headers: { "Content-Type": "application/xml" } },
+    );
+  }
   await writeSystemEvent(contractId, "全款已由平台担保托管，合同进入履约。", svc);
 
-  await svc.from("payments").insert({
-    contract_id: contractId,
-    status: "SUCCEEDED",
-    provider: "wechat",
-    provider_payment_id: transactionId,
-    amount: Number(params.total_fee ?? 0) / 100,
-  });
+  const { data: wxPendingUpdated } = await svc
+    .from("payments")
+    .update({ status: "SUCCEEDED", amount: wxPaidYuan })
+    .eq("provider_payment_id", transactionId)
+    .eq("status", "PENDING")
+    .select("id");
+  if (!wxPendingUpdated || (wxPendingUpdated as unknown[]).length === 0) {
+    await svc.from("payments").insert({
+      contract_id: contractId,
+      status: "SUCCEEDED",
+      provider: "wechat",
+      provider_payment_id: transactionId,
+      channel: "wechat",
+      amount: wxPaidYuan,
+    });
+  }
+  try {
+    const { data: wxContract2 } = await svc.from("contracts").select("demand_id, customer_id").eq("id", contractId).maybeSingle();
+    const wxDem = wxContract2 as { demand_id?: string | null; customer_id?: string | null } | null;
+    if (wxDem?.demand_id) {
+      const { refundPublishDepositOnHeld } = await import("@/lib/demand/publish-deposit");
+      await refundPublishDepositOnHeld(svc, wxDem.demand_id, wxDem.customer_id ?? null);
+    }
+  } catch { /* 不阻断托管 */ }
 
   // P8 收款通道费记账（代通道收取，平台零垫付；失败不阻断托管主流程）。
   try {
@@ -127,13 +163,13 @@ export async function POST(request: Request) {
     {
       user_id: contract.customer_id,
       title: "支付成功",
-      body: `订单 ${contractId.slice(0, 8)}... 微信支付已完成，资金已托管`,
+      content: `订单 ${contractId.slice(0, 8)}... 微信支付已完成，资金已托管`,
       type: "pay",
     },
     {
       user_id: contract.provider_id,
       title: "支付成功",
-      body: `订单 ${contractId.slice(0, 8)}... 客户已通过微信付款，请开始服务`,
+      content: `订单 ${contractId.slice(0, 8)}... 客户已通过微信付款，请开始服务`,
       type: "pay",
     },
   ]);

@@ -134,6 +134,103 @@ export const GET = withAuth(async (_request: Request, user) => {
       created_at: w.created_at,
     }));
 
+    // 模块4 买家账单：托管支出（payments 成功行）+ 锁款中（本人为需求方 HELD 合计）+ 退款到账（REFUNDED 行）
+    // + ¥1 诚意发布金逐笔（付/退/没收），与卖家三卡同页双边展示。
+    const { data: buyerContracts } = await supabase
+      .from("contracts")
+      .select("id, amount, fund_status, demand_id")
+      .eq("customer_id", user.id)
+      .limit(500);
+    const buyerContractRows = (buyerContracts ?? []) as Array<{ id: string; amount: number; fund_status: string; demand_id: string | null }>;
+    const buyerEscrowLockedAmount = buyerContractRows
+      .filter((c) => c.fund_status === "HELD")
+      .reduce((s, c) => s + (Number(c.amount) || 0), 0);
+    const buyerContractIds = buyerContractRows.map((c) => c.id);
+    const buyerTitleByContract = new Map<string, string>();
+    {
+      const dids = [...new Set(buyerContractRows.map((c) => c.demand_id).filter(Boolean))] as string[];
+      if (dids.length > 0) {
+        const { data: ds } = await supabase.from("demands").select("id, title").in("id", dids);
+        const tByD = new Map(((ds ?? []) as Array<{ id: string; title: string }>).map((d) => [d.id, d.title]));
+        for (const c of buyerContractRows) buyerTitleByContract.set(c.id, (c.demand_id && tByD.get(c.demand_id)) || "合同托管");
+      }
+    }
+    type BuyerFlow = {
+      id: string; kind: string; label: string; signedAmount: number; ref: string | null;
+      channel: string | null; created_at: string; contractId: string | null; title: string | null;
+    };
+    const buyerFlows: BuyerFlow[] = [];
+    let escrowPaidTotal = 0;
+    let refundedTotal = 0;
+    if (buyerContractIds.length > 0) {
+      const { data: pays } = await supabase
+        .from("payments")
+        .select("id, contract_id, channel, amount, status, provider_payment_id, created_at")
+        .in("contract_id", buyerContractIds)
+        .in("status", ["SUCCEEDED", "REFUNDED"])
+        .order("created_at", { ascending: false })
+        .limit(100);
+      for (const p of (pays ?? []) as Array<Record<string, unknown>>) {
+        const amt = Number(p.amount ?? 0) || 0;
+        if (p.status === "SUCCEEDED") {
+          escrowPaidTotal += amt;
+          buyerFlows.push({
+            id: String(p.id), kind: "escrow_pay", label: "托管付款",
+            signedAmount: -amt, ref: p.provider_payment_id ? String(p.provider_payment_id) : null,
+            channel: p.channel ? String(p.channel) : null, created_at: String(p.created_at ?? ""),
+            contractId: String(p.contract_id ?? ""), title: buyerTitleByContract.get(String(p.contract_id)) ?? null,
+          });
+        } else {
+          refundedTotal += amt;
+          buyerFlows.push({
+            id: String(p.id), kind: "escrow_refund", label: "退款到账",
+            signedAmount: amt, ref: p.provider_payment_id ? String(p.provider_payment_id) : null,
+            channel: p.channel ? String(p.channel) : null, created_at: String(p.created_at ?? ""),
+            contractId: String(p.contract_id ?? ""), title: buyerTitleByContract.get(String(p.contract_id)) ?? null,
+          });
+        }
+      }
+    }
+    const { data: deposits } = await supabase
+      .from("demand_publish_deposits")
+      .select("id, demand_id, amount, status, payment_ref, refund_ref, created_at")
+      .eq("user_id", user.id)
+      .order("created_at", { ascending: false })
+      .limit(20);
+    const depRows = (deposits ?? []) as Array<Record<string, unknown>>;
+    if (depRows.length > 0) {
+      const dids = [...new Set(depRows.map((d) => d.demand_id).filter(Boolean))] as string[];
+      const titleByDemand2 = new Map<string, string>();
+      if (dids.length > 0) {
+        const { data: ds } = await supabase.from("demands").select("id, title").in("id", dids);
+        for (const d of (ds ?? []) as Array<{ id: string; title: string }>) titleByDemand2.set(d.id, d.title);
+      }
+      for (const d of depRows) {
+        const amt = Number(d.amount ?? 1) || 1;
+        const title = d.demand_id ? (titleByDemand2.get(String(d.demand_id)) ?? null) : null;
+        if (d.status === "refunded") {
+          buyerFlows.push({
+            id: `dep-refund-${d.id}`, kind: "deposit_refund", label: "诚意发布金退还",
+            signedAmount: amt, ref: d.refund_ref ? String(d.refund_ref) : null, channel: "mock",
+            created_at: String(d.created_at ?? ""), contractId: null, title,
+          });
+        } else if (d.status === "forfeited") {
+          buyerFlows.push({
+            id: `dep-forfeit-${d.id}`, kind: "deposit_forfeit", label: "诚意发布金不予退回",
+            signedAmount: -amt, ref: d.payment_ref ? String(d.payment_ref) : null, channel: "mock",
+            created_at: String(d.created_at ?? ""), contractId: null, title,
+          });
+        } else {
+          buyerFlows.push({
+            id: `dep-pay-${d.id}`, kind: "deposit_pay", label: "诚意发布金支付",
+            signedAmount: -amt, ref: d.payment_ref ? String(d.payment_ref) : null, channel: "mock",
+            created_at: String(d.created_at ?? ""), contractId: null, title,
+          });
+        }
+      }
+    }
+    buyerFlows.sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
+
     return NextResponse.json({
       success: true,
       data: {
@@ -148,6 +245,12 @@ export const GET = withAuth(async (_request: Request, user) => {
         splitTotal,
         flows,
         withdrawals,
+        buyer: {
+          escrowPaidTotal: Math.round(escrowPaidTotal * 100) / 100,
+          escrowLockedAmount: Math.round(buyerEscrowLockedAmount * 100) / 100,
+          refundedTotal: Math.round(refundedTotal * 100) / 100,
+          flows: buyerFlows.slice(0, 30),
+        },
       },
     });
   } catch (err) {

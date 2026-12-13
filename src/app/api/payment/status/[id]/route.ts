@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/api-auth";
 import { getRouteClient } from "@/lib/supabase-route-client";
+import { getServiceClient } from "@/lib/supabase-client";
 
 export const GET = withAuth(async (req, user, ...args) => {
   const { id } = await (args[0] as { params: Promise<{ id: string }> }).params;
@@ -20,10 +21,13 @@ export const GET = withAuth(async (req, user, ...args) => {
     return NextResponse.json({ error: "无权访问" }, { status: 403 });
   }
 
-  const { data: payments } = await supabase
+  // 当事方校验已在上方以会话客户端完成；流水走 service 读（payments 表无登录态读策略）
+  const svc = getServiceClient();
+  const { data: payments } = await svc
     .from("payments")
-    .select("id, status, provider_payment_id")
-    .eq("contract_id", id);
+    .select("id, channel, amount, status, provider_payment_id, created_at")
+    .eq("contract_id", id)
+    .order("created_at", { ascending: false });
 
   return NextResponse.json({
     orderId: contract.id,
