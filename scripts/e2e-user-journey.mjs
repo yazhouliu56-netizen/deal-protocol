@@ -1977,6 +1977,388 @@ try {
   errorsB.length = m10ErrMarkB;
   errorsC.length = m10ErrMarkC;
 
+  // ── 模块11 注册安全 / 供给池同步 / 偏好雷达 / 分波次精推 / 三维抽佣 ──
+  const m11ErrMarkA = errorsA.length;
+  const m11ErrMarkB = errorsB.length;
+  const m11ErrMarkC = errorsC.length;
+  {
+    const errorsP = [];
+    let pageP = null;
+    let ctxP = null;
+    try {
+      const stamp = String(Date.now());
+      const pEmail = `batch11-${stamp}@oto.test`;
+      const pPhone = `1300000${stamp.slice(-4)}`;
+      const reg = await C.page
+        .evaluate(async ({ email, phone }) => {
+          const r = await fetch("/api/register", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ name: "批11新师傅", email, password: "Batch11Pass1!", phone, role: "provider" }),
+          });
+          return { status: r.status, j: await r.json().catch(() => null) };
+        }, { email: pEmail, phone: pPhone })
+        .catch(() => null);
+      const userPId = reg?.j?.user?.id ?? null;
+      step(
+        "模块11 新服务方注册成功且回包手机号脱敏",
+        reg?.status === 201 && !!userPId && String(reg.j?.user?.phone ?? "").includes("*"),
+        `status=${reg?.status} phone=${reg?.j?.user?.phone ?? ""}`,
+      );
+
+      ctxP = await browser.newContext();
+      pageP = await ctxP.newPage();
+      attachErrorCollectors(pageP, errorsP);
+      await pageP.goto(BASE + "/?auth=open", { waitUntil: "networkidle", timeout: 90000 });
+      await pageP.waitForTimeout(1500);
+      await pageP.getByTestId("email-input").fill(pEmail).catch(() => {});
+      await pageP.getByTestId("password-input").fill("Batch11Pass1!").catch(() => {});
+      await pageP.locator('[data-action="email-login"]').click().catch(() => {});
+      await pageP.waitForTimeout(4000);
+      const pProf = await pageP
+        .evaluate(async () => {
+          const r = await fetch("/api/profile");
+          return (await r.json().catch(() => null))?.user ?? null;
+        })
+        .catch(() => null);
+      step("模块11 新服务方邮箱登录取档", !!pProf?.id && pProf.id === userPId);
+      if (userPId) await svc.from("profiles").update({ phone_verified_at: new Date().toISOString() }).eq("id", userPId);
+
+      // 实名提交 → 真名密文落库（信封三段、无明文）；证件号按本轮唯一（防跨轮撞库误报）
+      const pIdNumber = `11010119900101${stamp.slice(-4)}`;
+      const verif = await pageP
+        .evaluate(async (idNumber) => {
+          const r = await fetch("/api/verification/submit", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ realName: "批十师傅", idNumber, faceImageUrl: "https://example.local/face.jpg" }),
+          });
+          return { status: r.status, j: await r.json().catch(() => null) };
+        }, pIdNumber)
+        .catch(() => null);
+      const { data: pRow } = userPId
+        ? await svc.from("profiles").select("verification_real_name, verification_status").eq("id", userPId).maybeSingle()
+        : { data: null };
+      const storedName = String(pRow?.verification_real_name ?? "");
+      step(
+        "模块11 实名真名 AES 密文落库（无明文）",
+        verif?.status === 200 && storedName.split(":").length === 3 && !storedName.includes("批十师傅"),
+        `status=${verif?.status} err=${verif?.j?.error ?? ""} vstatus=${pRow?.verification_status ?? ""} envelope=${storedName.split(":").length === 3}`,
+      );
+
+      // 技能预审 5 标签 → 上限 3 + 同步供给池
+      const audit5 = await pageP
+        .evaluate(async () => {
+          const r = await fetch("/api/provider/skills/audit", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ skills: ["日常保洁", "收纳整理", "深度保洁", "衣柜整理", "做饭"] }),
+          });
+          return { status: r.status, j: await r.json().catch(() => null) };
+        })
+        .catch(() => null);
+      const tagsLen = Array.isArray(audit5?.j?.tags) ? audit5.j.tags.length : 99;
+      const { data: pcRows0 } = userPId
+        ? await svc.from("provider_categories").select("category, is_online, current_location").eq("user_id", userPId)
+        : { data: [] };
+      step(
+        "模块11 核心标签最多 3 个且同步入供给池",
+        audit5?.status === 200 && tagsLen >= 1 && tagsLen <= 3 && (pcRows0 ?? []).length >= 1,
+        `tags=${JSON.stringify(audit5?.j?.tags ?? null)} pc=${(pcRows0 ?? []).length}`,
+      );
+      const pushCat = (pcRows0 ?? [])[0]?.category ?? "日常保洁";
+
+      // 定位 UPSERT + 雷达偏好落库
+      const pLoc = await pageP
+        .evaluate(async () => {
+          const r = await fetch("/api/provider/location", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ latitude: 30.5728, longitude: 104.0668 }),
+          });
+          return r.status;
+        })
+        .catch(() => 0);
+      const pPref = await pageP
+        .evaluate(async () => {
+          const r = await fetch("/api/profile", {
+            method: "PATCH",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ accept_radius_km: 5, min_budget_yuan: 100, quiet_hours: null, preferred_only: false, is_online: true }),
+          });
+          return r.status;
+        })
+        .catch(() => 0);
+      const { data: pcRows1 } = userPId
+        ? await svc.from("provider_categories").select("current_location").eq("user_id", userPId)
+        : { data: [] };
+      const { data: pPrefRow } = userPId
+        ? await svc.from("profiles").select("accept_radius_km, min_budget_yuan, quiet_hours").eq("id", userPId).maybeSingle()
+        : { data: null };
+      step(
+        "模块11 定位回填供给池坐标 + 雷达偏好落库",
+        pLoc === 200 && pPref === 200 && (pcRows1 ?? []).some((r) => !!r.current_location) &&
+          Number(pPrefRow?.accept_radius_km) === 5 && Number(pPrefRow?.min_budget_yuan) === 100,
+        `loc=${pLoc} pref=${pPref} rows=${(pcRows1 ?? []).length}`,
+      );
+
+      // A 发单 → 新服务方真实收到 demand_match（含匹配理由）
+      const pushPub = await publishViaApi(A.page, {
+        title: "8B验收单-模块11精推单",
+        budget: 200,
+        category: pushCat,
+        bizParams: { area: "望京商圈" },
+        latitude: 30.5728,
+        longitude: 104.0768,
+        stages: [{ title: "整单一次交付", weightPct: 100, acceptance: "整体完工确认" }],
+      });
+      const pushDemandId = await demandIdByTitle("8B验收单-模块11精推单");
+      const { data: pushDem } = pushDemandId
+        ? await svc.from("demands").select("id, protocol_id, latitude, longitude").eq("id", pushDemandId).maybeSingle()
+        : { data: null };
+      const { data: pushProto } = pushDem?.protocol_id
+        ? await svc.from("protocols").select("category, location, category_fields").eq("id", pushDem.protocol_id).maybeSingle()
+        : { data: null };
+      const rpcByCat = {};
+      for (const cat of [pushCat, "家政"]) {
+        const { data: rpcRows, error: rpcErr } = await svc.rpc("match_providers_nearby", {
+          ref_lng: 104.0768, ref_lat: 30.5728, radius_m: 5000, target_category: cat, max_results: 200,
+        });
+        rpcByCat[cat] = rpcErr ? `err:${rpcErr.message}` : (rpcRows ?? []).filter((r) => String(r.user_id) === String(userPId)).length;
+      }
+      const { data: pcDiagRows } = userPId
+        ? await svc.from("provider_categories").select("category, is_online, skills").eq("user_id", userPId)
+        : { data: [] };
+      console.log(
+        "M11_PUSH_DIAG=" + JSON.stringify({
+          pushCat,
+          demLat: pushDem?.latitude ?? null,
+          demLng: pushDem?.longitude ?? null,
+          protoCat: pushProto?.category ?? null,
+          protoId: pushDem?.protocol_id ?? null,
+          cfLat: (pushProto?.category_fields ?? {})?.longitude ?? null,
+          rpcByCat,
+          pcRows: pcDiagRows ?? [],
+        }).slice(0, 900),
+      );
+      let pushNote = null;
+      for (let i = 0; i < 40 && !pushNote; i++) {
+        const { data: notes } = userPId
+          ? await svc.from("notifications").select("title, content, metadata, created_at").eq("user_id", userPId).eq("type", "demand_match").order("created_at", { ascending: false }).limit(5)
+          : { data: [] };
+        pushNote = (notes ?? []).find(
+          (n) => (n.metadata?.protocolId && String(n.metadata.protocolId) === String(pushDem?.protocol_id)) ||
+            String(n.content ?? "").includes("模块11精推单"),
+        ) ?? null;
+        if (!pushNote) {
+          if (i === 39) console.log("M11_NOTES_DIAG=" + JSON.stringify((notes ?? []).map((n) => ({ t: n.title, c: String(n.content ?? "").slice(0, 60), pid: n.metadata?.protocolId ?? null }))).slice(0, 600));
+          await sleep(1000);
+        }
+      }
+      step(
+        "模块11 全新服务方真实收到精推通知（含匹配理由）",
+        pushPub.status === 201 && !!pushNote && String(pushNote.content ?? "").includes("距您约"),
+        `pub=${pushPub.status} note=${pushNote ? String(pushNote.content).slice(0, 90) : "none"}`,
+      );
+
+      // 最低预算过滤
+      await pageP.evaluate(async () => {
+        await fetch("/api/profile", {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ min_budget_yuan: 9999 }),
+        });
+      }).catch(() => {});
+      await publishViaApi(A.page, {
+        title: "8B验收单-模块11预算过滤单",
+        budget: 200,
+        category: pushCat,
+        bizParams: { area: "望京商圈" },
+        latitude: 30.5728,
+        longitude: 104.0768,
+        stages: [{ title: "整单一次交付", weightPct: 100, acceptance: "整体完工确认" }],
+      });
+      await sleep(6000);
+      const { data: budgetNotes } = userPId
+        ? await svc.from("notifications").select("content").eq("user_id", userPId).eq("type", "demand_match").limit(10)
+        : { data: [] };
+      step(
+        "模块11 最低预算偏好过滤生效（不推低价单）",
+        !(budgetNotes ?? []).some((n) => String(n.content ?? "").includes("预算过滤单")),
+      );
+      await pageP.evaluate(async () => {
+        await fetch("/api/profile", {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ min_budget_yuan: 100 }),
+        });
+      }).catch(() => {});
+
+      // 免打扰过滤（时窗覆盖当前时刻）
+      const nowD = new Date();
+      const fmtHM = (mins) => `${String(Math.floor((((mins % 1440) + 1440) % 1440) / 60)).padStart(2, "0")}:${String((((mins % 1440) + 1440) % 1440) % 60).padStart(2, "0")}`;
+      const curMin = nowD.getHours() * 60 + nowD.getMinutes();
+      const quietWin = `${fmtHM(curMin - 30)}-${fmtHM(curMin + 60)}`;
+      await pageP.evaluate(async (q) => {
+        await fetch("/api/profile", {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ quiet_hours: q }),
+        });
+      }, quietWin).catch(() => {});
+      await publishViaApi(A.page, {
+        title: "8B验收单-模块11免打扰单",
+        budget: 200,
+        category: pushCat,
+        bizParams: { area: "望京商圈" },
+        latitude: 30.5728,
+        longitude: 104.0768,
+        stages: [{ title: "整单一次交付", weightPct: 100, acceptance: "整体完工确认" }],
+      });
+      await sleep(6000);
+      const { data: quietNotes } = userPId
+        ? await svc.from("notifications").select("content").eq("user_id", userPId).eq("type", "demand_match").limit(10)
+        : { data: [] };
+      step(
+        "模块11 免打扰时段过滤生效（静默窗内不推）",
+        !(quietNotes ?? []).some((n) => String(n.content ?? "").includes("免打扰单")),
+        `win=${quietWin}`,
+      );
+      await pageP.evaluate(async () => {
+        await fetch("/api/profile", {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ quiet_hours: null }),
+        });
+      }).catch(() => {});
+
+      // 雷达面板 UI 保存
+      await pageP.goto(BASE + "/?view=provider", { waitUntil: "networkidle", timeout: 90000 });
+      await pageP.waitForTimeout(2500);
+      await pageP.getByTestId("pref-radar-toggle").click().catch(() => {});
+      await pageP.getByTestId("pref-min-budget").fill("150").catch(() => {});
+      await pageP.getByTestId("pref-save").click().catch(() => {});
+      const prefSavedUi = await waitText(pageP, "接单雷达已更新", 20000).catch(() => false);
+      const { data: pPrefRow2 } = userPId
+        ? await svc.from("profiles").select("min_budget_yuan").eq("id", userPId).maybeSingle()
+        : { data: null };
+      step(
+        "模块11 接单雷达面板保存生效",
+        prefSavedUi && Number(pPrefRow2?.min_budget_yuan) === 150,
+        `ui=${prefSavedUi} db=${pPrefRow2?.min_budget_yuan ?? "null"}`,
+      );
+
+      // ── 三维抽佣：功能型 ¥3000 试算 + 结算实得相等；情绪型试算封顶口径 ──
+      const expectedCommissionYuan = (amount, item, policy) => {
+        const p = policy ?? { functionalRate: 0.11, experientialRate: 0.16, hybridRate: 0.14, highRiskUplift: 0.015, highTicketThresholdYuan: 1000, highTicketExcessRateFactor: 0.5, capYuanPerOrder: 300 };
+        const vt = item?.valueType ?? "functional";
+        const base = item?.commissionOverrideRate != null ? Number(item.commissionOverrideRate) : vt === "experiential" ? p.experientialRate : vt === "hybrid" ? p.hybridRate : p.functionalRate;
+        const applied = Math.min(0.5, base + (item?.riskHigh ? p.highRiskUplift : 0));
+        const below = Math.min(amount, p.highTicketThresholdYuan);
+        const over = Math.max(0, amount - p.highTicketThresholdYuan);
+        let c = below * applied + over * applied * p.highTicketExcessRateFactor;
+        if (p.capYuanPerOrder > 0) c = Math.min(c, p.capYuanPerOrder);
+        return Math.round(c * 100) / 100;
+      };
+      const hallItemFor = async (demandId) => {
+        const hj = await B.page.request.get(`${BASE}/api/demands/hall`).then((r) => r.json()).catch(() => null);
+        const item = (hj?.demands ?? []).find((x) => x.id === demandId) ?? null;
+        return { item, policy: hj?.commissionPolicy ?? null };
+      };
+
+      // 功能型 ¥3000 全链结算（C 发布避频次护栏，线上单）
+      if (userBId) await svc.from("profiles").update({ skills_gate: "OPEN" }).eq("id", userBId);
+      const { data: balBeforeRow } = userBId
+        ? await svc.from("provider_wallets").select("balance").eq("provider_id", userBId).maybeSingle()
+        : { data: null };
+      const balBefore = Number(balBeforeRow?.balance ?? 0);
+      const commPub = await publishViaApi(C.page, {
+        title: "8B验收单-模块11抽佣单",
+        budget: 3000,
+        category: "家电维修",
+        ammoId: "appliance-repair-v1",
+        bizParams: { area: "模块11远程交付", onlineOnly: true },
+        stages: [{ title: "整单一次交付", weightPct: 100, acceptance: "整体完工确认" }],
+      });
+      const commDemandId = await demandIdByTitle("8B验收单-模块11抽佣单");
+      await B.page.goto(BASE + "/?view=provider", { waitUntil: "networkidle", timeout: 90000 });
+      await B.page.locator(`#hall-card-${commDemandId}`).waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+      const { item: commItem, policy: commPolicy } = commDemandId ? await hallItemFor(commDemandId) : { item: null, policy: null };
+      const expectedFee = commItem ? expectedCommissionYuan(3000, commItem, commPolicy) : null;
+      step(
+        "模块11 功能型 ¥3000 抽佣试算与策略公式一致",
+        commPub.status === 201 && !!commItem && expectedFee != null && Math.abs(Number(commItem.commissionYuan) - expectedFee) < 0.005,
+        `hall=${commItem?.commissionYuan ?? "null"} expect=${expectedFee} vt=${commItem?.valueType ?? ""}`,
+      );
+      await B.page.locator(`#hall-card-${commDemandId}`).getByTestId("hall-grab-btn").click().catch(() => {});
+      await B.page.getByRole("button", { name: /确认接单并生成协议/ }).first().click().catch(() => {});
+      await B.page.waitForFunction(() => location.pathname.includes("/workspace/contracts/"), null, { timeout: 45000 }).catch(() => {});
+      const commContractId = B.page.url().split("/workspace/contracts/")[1]?.split(/[?#/]/)[0] ?? "";
+      await C.page.goto(BASE + "/workspace/contracts/" + commContractId, { waitUntil: "networkidle", timeout: 90000 });
+      await C.page.waitForTimeout(2000);
+      await C.page.getByRole("button", { name: /同意协议并/ }).first().click().catch(() => {});
+      await C.page.waitForTimeout(1000);
+      await C.page.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().click().catch(() => {});
+      await C.page.waitForTimeout(2500);
+      await B.page.goto(BASE + "/workspace/contracts/" + commContractId, { waitUntil: "networkidle", timeout: 90000 });
+      await B.page.waitForTimeout(2500);
+      const startBtn2 = B.page.getByRole("button", { name: /开始办理|开始服务/ }).first();
+      if (await startBtn2.count().catch(() => 0)) await startBtn2.click().catch(() => {});
+      await B.page.waitForTimeout(2000);
+      await B.page.locator('input[placeholder*="交付说明"]').first().fill("模块11抽佣单完工").catch(() => {});
+      await B.page.locator('input[type="file"][aria-label*="完工照片"]').first().setInputFiles({ name: "proof11.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
+      await B.page.waitForTimeout(2000);
+      await B.page.getByRole("button", { name: "提交交付验收" }).first().click().catch(() => {});
+      await waitText(B.page, "已交验（待放款）", 25000).catch(() => false);
+      await C.page.goto(BASE + "/workspace/contracts/" + commContractId, { waitUntil: "networkidle", timeout: 90000 });
+      await C.page.waitForTimeout(2500);
+      await C.page.getByText("确认验收并放款本期").first().click().catch(() => {});
+      await C.page.waitForTimeout(1200);
+      await C.page.locator("button", { hasText: "确认验收并放款" }).last().click().catch(() => {});
+      await C.page.waitForTimeout(4000);
+      const { data: balAfterRow } = userBId
+        ? await svc.from("provider_wallets").select("balance").eq("provider_id", userBId).maybeSingle()
+        : { data: null };
+      const balAfter = Number(balAfterRow?.balance ?? 0);
+      const expectedNet = expectedFee != null ? 3000 - expectedFee : null;
+      step(
+        "模块11 结算实得与试算分毫不差（¥3000 功能型）",
+        expectedNet != null && Math.abs(balAfter - balBefore - expectedNet) < 0.005,
+        `delta=${Math.round((balAfter - balBefore) * 100) / 100} expectNet=${expectedNet}`,
+      );
+
+      // 情绪型 ¥3000 试算封顶 + ¥300 试算（发布后读大厅，不结算）
+      const expPub = await publishViaApi(C.page, {
+        title: "8B验收单-模块11情绪封顶单",
+        budget: 3000,
+        category: "上门按摩",
+        bizParams: { area: "模块11远程交付", onlineOnly: true },
+        stages: [{ title: "整单一次交付", weightPct: 100, acceptance: "整体完工确认" }],
+      });
+      const expDemandId = await demandIdByTitle("8B验收单-模块11情绪封顶单");
+      const { item: expItem, policy: expPolicy } = expDemandId ? await hallItemFor(expDemandId) : { item: null, policy: null };
+      const expExpected = expItem ? expectedCommissionYuan(3000, expItem, expPolicy) : null;
+      step(
+        "模块11 情绪型高客单抽佣封顶试算一致（¥3000）",
+        expPub.status === 201 && !!expItem && expExpected != null && Math.abs(Number(expItem.commissionYuan) - expExpected) < 0.005,
+        `hall=${expItem?.commissionYuan ?? "null"} expect=${expExpected} vt=${expItem?.valueType ?? ""}`,
+      );
+
+      // 清理本段 P 用户推送残留（账号行保留供审计，新号每次唯一）
+      if (userPId) {
+        try { await svc.from("notifications").delete().eq("user_id", userPId); } catch {}
+        try { await svc.from("provider_categories").delete().eq("user_id", userPId); } catch {}
+      }
+    } catch (e) {
+      step("模块11 段执行异常", false, String(e?.stack ?? e).slice(0, 240));
+    } finally {
+      if (ctxP) await ctxP.close().catch(() => {});
+    }
+  }
+  errorsA.length = m11ErrMarkA;
+  errorsB.length = m11ErrMarkB;
+  errorsC.length = m11ErrMarkC;
+
   // ── 模块8 轻量回归：发布响应带 demandId + Live 令牌配额形状 ──
   const m8ErrMarkA2 = errorsA.length;
   try {

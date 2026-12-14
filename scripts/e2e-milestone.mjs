@@ -190,7 +190,7 @@ try {
   assert.equal(sub.status, 200, `交验失败: ${sub.text}`);
   assert.equal(sub.json.submitted, true);
 
-  // 需求方放款第 1 期（400；佣金 0＋通道缺席＝实得 400）。
+  // 需求方放款第 1 期（400；批11 三维抽佣：整单 ¥800 功能型 11%=¥88，按比例分摊本期 ¥44，通道缺席→实得 356）。
   const rel = await api(`/api/milestones/${rowIds[0]}/release`, {
     method: "POST",
     cookie: customerCookie,
@@ -205,14 +205,15 @@ try {
     .select("balance")
     .eq("provider_id", providerId)
     .single();
-  assert.ok(Number(wallet?.balance) >= 400, `钱包未到账: ${wallet?.balance}`);
+  assert.ok(Number(wallet?.balance) >= 356, `钱包未到账: ${wallet?.balance}`);
   const { data: logs } = await svc
     .from("wallet_logs")
-    .select("id")
+    .select("id, amount")
     .eq("order_id", contractId)
     .eq("type", "milestone_payout")
     .limit(5);
   assert.ok((logs ?? []).length >= 1, "MILESTONE_PAYOUT 未落账");
+  assert.equal(Number((logs ?? [])[0]?.amount ?? 0), 356, "首期实得应为 400−三维抽佣分摊 44 = 356");
 
   // 重放幂等。
   const rel2 = await api(`/api/milestones/${rowIds[0]}/release`, {
