@@ -83,6 +83,38 @@ export async function createContractForDemand(
   });
 
   if (opts.sourceMode) agreement.terms.sourceMode = opts.sourceMode;
+
+  // 批11 三维抽佣快照：按整单金额+类目+风险等级现算佣金写入条款（结算分摊/预计到账读快照同源）。
+  // 计算失败不阻断建约；markdown 随快照确定性重生成（抽佣数字与结算一致）。
+  try {
+    const { resolveCommissionForAmount } = await import("@/lib/pricing/commission-resolve");
+    const { buildContractMarkdownFromTerms } = await import("@/lib/contract-builder");
+    let riskTier: string | null = null;
+    try {
+      const { data: riskRow } = await svc.from("protocols").select("risk_tier").eq("id", demand.protocol_id ?? "").maybeSingle();
+      riskTier = (riskRow as { risk_tier?: string | null } | null)?.risk_tier ?? null;
+    } catch { /* 风险列缺席按类目判定 */ }
+    const resolved = await resolveCommissionForAmount({
+      amountYuan: agreement.terms.amountYuan,
+      category: proto?.category ?? agreement.terms.category,
+      riskTier,
+      svc,
+    });
+    agreement.terms.commission = {
+      ...agreement.terms.commission,
+      platform: resolved.effectiveRate,
+      commissionYuan: resolved.commissionYuan,
+      effectiveRate: resolved.effectiveRate,
+      capped: resolved.capped,
+      valueType: resolved.valueType,
+    };
+    agreement.markdown = buildContractMarkdownFromTerms(
+      agreement.terms,
+      String(demand.description ?? proto?.core_fields?.description ?? ""),
+    );
+  } catch (e) {
+    console.warn("[create-from-demand] commission snapshot skipped:", e instanceof Error ? e.message : String(e));
+  }
   const startsAtMs = typeof catFields.startsAt === "string" ? Date.parse(catFields.startsAt) : null;
 
   const { data: contractRow, error: contractErr } = await svc

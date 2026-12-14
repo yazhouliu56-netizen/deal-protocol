@@ -21,6 +21,11 @@ const EMPTY_CONFIG: PlatformConfig = {
   fees: {
     commissionTiers: [],
     commissionRate: 0,
+    commissionPolicy: {
+      functionalRate: 0.11, experientialRate: 0.16, hybridRate: 0.14,
+      highRiskUplift: 0.015, highTicketThresholdYuan: 1000,
+      highTicketExcessRateFactor: 0.5, capYuanPerOrder: 300,
+    },
     satisfactionHold: 0.15,
     channelRates: { wechat: 0.006, alipay: 0.006, stripe: 0.029 },
     withdrawBankFlat: 2,
@@ -133,6 +138,60 @@ export default function AdminConfigPage() {
                 </div>
                 <div className="text-xs text-muted-foreground pb-2">
                   sunset：净完单 {config.fees.sunset?.netCompletedTrigger ?? 10000} → {((config.fees.sunset?.targetCommissionRate ?? 0.05) * 100).toFixed(1)}%（{config.fees.sunset?.status ?? 'pending'}）
+                </div>
+              </div>
+
+              {/* 批11 三维动态抽佣：价值类型基础费率 + 风险上调 + 高客单梯级递减 + 单笔封顶 */}
+              <div className="rounded-xl border bg-slate-50 p-3" data-testid="commission-policy-panel">
+                <p className="text-sm font-bold">三维动态抽佣策略（存在时优先于上方扁平佣金率）</p>
+                <p className="mt-0.5 text-xs text-muted-foreground">成交结算时扣点，前置结账零加收；超阈值部分费率递减，单笔封顶防跳单。保存即全站生效。</p>
+                <div className="mt-3 flex flex-wrap items-end gap-3">
+                  {([
+                    ["functionalRate", "功能型基础费率 (%)"],
+                    ["experientialRate", "情绪体验型费率 (%)"],
+                    ["hybridRate", "混合型费率 (%)"],
+                    ["highRiskUplift", "高敏风险上调 (%)"],
+                  ] as const).map(([key, label]) => (
+                    <div className="w-32" key={key}>
+                      <label className="mb-1 block text-xs text-muted-foreground">{label}</label>
+                      <Input
+                        type="number"
+                        step="0.1"
+                        data-testid={`cp-${key}`}
+                        value={((config.fees.commissionPolicy?.[key] ?? 0) * 100)}
+                        onChange={e => setConfig({
+                          ...config,
+                          fees: {
+                            ...config.fees,
+                            commissionPolicy: {
+                              functionalRate: 0.11, experientialRate: 0.16, hybridRate: 0.14,
+                              highRiskUplift: 0.015, highTicketThresholdYuan: 1000,
+                              highTicketExcessRateFactor: 0.5, capYuanPerOrder: 300,
+                              ...(config.fees.commissionPolicy ?? {}),
+                              [key]: (parseFloat(e.target.value) || 0) / 100,
+                            },
+                          },
+                        })}
+                      />
+                    </div>
+                  ))}
+                </div>
+                <div className="mt-3 flex flex-wrap items-end gap-3">
+                  <div className="w-40">
+                    <label className="mb-1 block text-xs text-muted-foreground">高客单阈值 (¥)</label>
+                    <Input type="number" data-testid="cp-threshold" value={config.fees.commissionPolicy?.highTicketThresholdYuan ?? 1000}
+                      onChange={e => setConfig({ ...config, fees: { ...config.fees, commissionPolicy: { functionalRate: 0.11, experientialRate: 0.16, hybridRate: 0.14, highRiskUplift: 0.015, highTicketExcessRateFactor: 0.5, capYuanPerOrder: 300, ...(config.fees.commissionPolicy ?? {}), highTicketThresholdYuan: parseFloat(e.target.value) || 0 } } })} />
+                  </div>
+                  <div className="w-40">
+                    <label className="mb-1 block text-xs text-muted-foreground">超限部分费率因子 (0-1)</label>
+                    <Input type="number" step="0.1" data-testid="cp-excess-factor" value={config.fees.commissionPolicy?.highTicketExcessRateFactor ?? 0.5}
+                      onChange={e => setConfig({ ...config, fees: { ...config.fees, commissionPolicy: { functionalRate: 0.11, experientialRate: 0.16, hybridRate: 0.14, highRiskUplift: 0.015, highTicketThresholdYuan: 1000, capYuanPerOrder: 300, ...(config.fees.commissionPolicy ?? {}), highTicketExcessRateFactor: parseFloat(e.target.value) || 0 } } })} />
+                  </div>
+                  <div className="w-40">
+                    <label className="mb-1 block text-xs text-muted-foreground">单笔抽佣封顶 (¥)</label>
+                    <Input type="number" data-testid="cp-cap" value={config.fees.commissionPolicy?.capYuanPerOrder ?? 300}
+                      onChange={e => setConfig({ ...config, fees: { ...config.fees, commissionPolicy: { functionalRate: 0.11, experientialRate: 0.16, hybridRate: 0.14, highRiskUplift: 0.015, highTicketThresholdYuan: 1000, highTicketExcessRateFactor: 0.5, ...(config.fees.commissionPolicy ?? {}), capYuanPerOrder: parseFloat(e.target.value) || 0 } } })} />
+                  </div>
                 </div>
               </div>
 

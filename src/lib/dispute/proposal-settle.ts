@@ -51,11 +51,11 @@ export async function settleDisputeByRatio(
 
   const { data: contract } = await svc
     .from("contracts")
-    .select("id, customer_id, provider_id, amount, fund_status")
+    .select("id, customer_id, provider_id, amount, fund_status, terms")
     .eq("id", d.contract_id)
     .maybeSingle();
   const c = contract as {
-    id: string; customer_id: string | null; provider_id: string | null; amount: number | null; fund_status: string | null;
+    id: string; customer_id: string | null; provider_id: string | null; amount: number | null; fund_status: string | null; terms?: unknown;
   } | null;
   if (!c?.customer_id || !c?.provider_id) throw new Error("CONTRACT_NOT_FOUND");
 
@@ -90,7 +90,25 @@ export async function settleDisputeByRatio(
   } catch {
     /* 通道缺席回落 0 */
   }
-  const commissionOnGross = Math.round(providerGrossCents * commissionRate);
+  // 批11 三维抽佣：建约快照按可分配额比例分摊（无快照对合同总额现算），与逐期/整单同源。
+  let commissionOnGross = Math.round(providerGrossCents * commissionRate);
+  try {
+    const { commissionCentsForContractBase } = await import("@/lib/pricing/commission-resolve");
+    let termsCategory: string | null = null;
+    try {
+      const parsed = typeof c.terms === "string" ? JSON.parse(c.terms) : c.terms;
+      termsCategory = (parsed as { category?: string | null } | null)?.category ?? null;
+    } catch { /* 解析失败按缺席处理 */ }
+    commissionOnGross = (await commissionCentsForContractBase({
+      contractAmountCents: totalCents,
+      baseAmountCents: providerGrossCents,
+      contractTerms: c.terms,
+      category: termsCategory,
+      svc,
+    })).commissionCents;
+  } catch {
+    /* 解析异常回落扁平率口径 */
+  }
   const providerNetCents = Math.max(0, providerGrossCents - commissionOnGross - channelFeeCents);
   const platformCents = totalCents - refundCents - providerNetCents;
   const providerNetYuan = providerNetCents / 100;

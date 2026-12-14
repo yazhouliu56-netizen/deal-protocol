@@ -131,7 +131,7 @@ export function splitType1Shares(
   totalCents: number,
   pass: Type1SubjectivePass | null,
   channelFeeCents = 0,
-  opts: { shares?: readonly number[]; commissionRate?: number } = {},
+  opts: { shares?: readonly number[]; commissionRate?: number; commissionCents?: number } = {},
 ): Type1Settlement {
   assertTotal(totalCents);
   const commissionRate = opts.commissionRate ?? 0;
@@ -141,13 +141,21 @@ export function splitType1Shares(
       `佣金率须落在 [0,1]，收到 ${commissionRate}`,
     );
   }
+  // 批11：整单快照佣金（封顶后）按基数分摊传入时优先于比率现算（试算与结算分毫不差）。
+  const snapshotCommissionCents = opts.commissionCents;
+  if (snapshotCommissionCents !== undefined && (!Number.isInteger(snapshotCommissionCents) || snapshotCommissionCents < 0 || snapshotCommissionCents > totalCents)) {
+    throw new Type1SettlementError(
+      "INVALID_RATE",
+      `快照佣金须为 [0,total] 整数分，收到 ${snapshotCommissionCents}`,
+    );
+  }
   if (!Number.isInteger(channelFeeCents) || channelFeeCents < 0) {
     throw new Type1SettlementError(
       "INVALID_CHANNEL_FEE",
       `通道费必须为非负整数分，收到 ${channelFeeCents}`,
     );
   }
-  const commissionCents = Math.round(totalCents * commissionRate);
+  const commissionCents = snapshotCommissionCents ?? Math.round(totalCents * commissionRate);
   // 可分配池 = 总额 − 佣金（佣金先切，用户裁决 2026-09-18）。
   // 通道费不进池：由师傅实得全额承担（P0 锁死语义，P8 已接通实收传值——
   // satisfaction 按该单 SUCCEEDED 行通道费率实算 channelFeeCents 灌入，

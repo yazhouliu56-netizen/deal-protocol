@@ -48,6 +48,25 @@ export const PUT = withAuth(async (req, user) => {
   if (f.commissionRate !== undefined && (!num(f.commissionRate) || (f.commissionRate as number) < 0 || (f.commissionRate as number) > 1)) {
     return NextResponse.json({ error: "commissionRate 须在 0-1 之间" }, { status: 400 })
   }
+  // 批11 三维抽佣策略校验：rates ∈ [0,0.5]，阈值/封顶 ≥0，梯级因子 ∈ [0,1]
+  const cp = f.commissionPolicy as Record<string, unknown> | undefined
+  if (cp !== undefined) {
+    const rateKeys = ['functionalRate', 'experientialRate', 'hybridRate', 'highRiskUplift'] as const
+    for (const k of rateKeys) {
+      if (!num(cp[k]) || (cp[k] as number) < 0 || (cp[k] as number) > 0.5) {
+        return NextResponse.json({ error: `commissionPolicy.${k} 须在 0-0.5 之间` }, { status: 400 })
+      }
+    }
+    if (!num(cp.highTicketThresholdYuan) || (cp.highTicketThresholdYuan as number) < 0) {
+      return NextResponse.json({ error: "commissionPolicy.highTicketThresholdYuan 须 ≥0" }, { status: 400 })
+    }
+    if (!num(cp.highTicketExcessRateFactor) || (cp.highTicketExcessRateFactor as number) < 0 || (cp.highTicketExcessRateFactor as number) > 1) {
+      return NextResponse.json({ error: "commissionPolicy.highTicketExcessRateFactor 须在 0-1 之间" }, { status: 400 })
+    }
+    if (!num(cp.capYuanPerOrder) || (cp.capYuanPerOrder as number) < 0) {
+      return NextResponse.json({ error: "commissionPolicy.capYuanPerOrder 须 ≥0" }, { status: 400 })
+    }
+  }
   const shares = f.settlementShares as { key: string; pct: number }[] | undefined
   if (shares !== undefined) {
     const sum = shares.reduce((s, x) => s + (Number(x.pct) || 0), 0)

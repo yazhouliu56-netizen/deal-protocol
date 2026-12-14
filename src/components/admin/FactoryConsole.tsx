@@ -362,6 +362,7 @@ export default function FactoryConsole() {
                   placeholder="如 0.15"
                   className={inputCls + " mt-1"}
                 />
+                <span className="mt-1 block text-xs font-normal text-slate-500">填写后替换该行业基础费率；风险上调与 ¥300 单笔封顶仍按全站三维策略执行（/admin/config 可调）。</span>
               </label>
               <label className={labelCls}>
                 起步参考价（元）

@@ -21,6 +21,7 @@ import { useVoiceConversation } from "@/adapters/ai/voice/useVoiceConversation";
 import { parseHallVoiceIntent } from "@/lib/provider/voice-intent";
 import { WebGeoSrc } from "@/adapters/geo/geoAdapter";
 import { geoFromName } from "@/base/geo/geo";
+import { computeCommission, type CommissionPolicy, type CommissionValueType } from "@/base/pricing/commission";
 
 const MapViewLazy = dynamic(() => import("@/components/shared/MapView"), {
   ssr: false,
@@ -56,6 +57,9 @@ interface DemandRow {
   publicLat?: number;
   publicLng?: number;
   commissionRate?: number;
+  commissionYuan?: number;
+  valueType?: CommissionValueType;
+  commissionOverrideRate?: number | null;
   area?: string | null;
   focus?: { scene?: string | null; tags?: string[] } | null;
 }
@@ -161,7 +165,82 @@ export default function ProviderView() {
     };
   }, [quoteForId, hall]);
   const [myQuoteStatus, setMyQuoteStatus] = useState<string | null>(null);
+  // 批11 三维抽佣试算：大厅下发策略后报价窗/接单确认用同一纯函数试算（与结算快照分毫不差）
+  const [commissionPolicy, setCommissionPolicy] = useState<CommissionPolicy | null>(null);
+  const netPreviewFor = (d: DemandRow, amount: number): { fee: number; net: number; rate: number } => {
+    if (commissionPolicy && amount > 0) {
+      const bd = computeCommission(amount, {
+        valueType: d.valueType,
+        category: d.focus?.scene ?? d.title,
+        riskTier: d.riskHigh ? "high" : null,
+        policy: commissionPolicy,
+        overrideRate: d.commissionOverrideRate ?? null,
+      });
+      return { fee: bd.commissionYuan, net: amount - bd.commissionYuan, rate: bd.effectiveRate };
+    }
+    const rate = d.commissionRate ?? 0;
+    const fee = Math.round(amount * rate * 100) / 100;
+    return { fee, net: amount - fee, rate };
+  };
   const [locMsg, setLocMsg] = useState("");
+  // 批11 接单雷达偏好（radius 0=全城；quiet 空=无免打扰）
+  const [prefOpen, setPrefOpen] = useState(false);
+  const [prefRadius, setPrefRadius] = useState<string>("0");
+  const [prefMinBudget, setPrefMinBudget] = useState("");
+  const [prefQuiet, setPrefQuiet] = useState("");
+  const [prefOnly, setPrefOnly] = useState(false);
+  const [prefOnline, setPrefOnline] = useState(true);
+  const [prefMsg, setPrefMsg] = useState("");
+  const [prefBusy, setPrefBusy] = useState(false);
+  const loadPrefs = useCallback(async () => {
+    try {
+      const r = await fetch("/api/profile");
+      const j = (await r.json().catch(() => null)) as {
+        user?: {
+          accept_radius_km?: number | null; min_budget_yuan?: number | null;
+          quiet_hours?: string | null; preferred_only?: boolean | null; is_online?: boolean | null;
+        } | null;
+      } | null;
+      const u = j?.user;
+      if (u) {
+        setPrefRadius(String(u.accept_radius_km ?? 0));
+        setPrefMinBudget(u.min_budget_yuan != null && Number(u.min_budget_yuan) > 0 ? String(u.min_budget_yuan) : "");
+        setPrefQuiet(u.quiet_hours ?? "");
+        setPrefOnly(u.preferred_only === true);
+        setPrefOnline(u.is_online !== false);
+      }
+    } catch {
+      /* 偏好加载失败保持默认，不阻断大厅 */
+    }
+  }, []);
+  const savePrefs = async () => {
+    setPrefBusy(true);
+    setPrefMsg("");
+    try {
+      const r = await fetch("/api/profile", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          accept_radius_km: Number(prefRadius) || 0,
+          min_budget_yuan: prefMinBudget.trim() === "" ? 0 : Number(prefMinBudget),
+          quiet_hours: prefQuiet.trim() || null,
+          preferred_only: prefOnly,
+          is_online: prefOnline,
+        }),
+      });
+      const j = (await r.json().catch(() => null)) as { error?: string } | null;
+      if (!r.ok) {
+        setPrefMsg(j?.error || "偏好保存失败，请检查格式");
+        return;
+      }
+      setPrefMsg("接单雷达已更新，之后的精准推送将按新偏好过滤。");
+      if (!prefOnline) setLocMsg("已暂停接单推送（雷达关闭），大厅手动接单不受影响。");
+    } catch {
+      setPrefMsg("偏好保存失败，请检查网络后重试");
+    } finally {
+      setPrefBusy(false);
+    }
+  };
   // 模块6 跨页未读：按合同聚合的聊天未读数（已接单列表角标）
   const [chatUnread, setChatUnread] = useState<Record<string, number>>({});
   const loadChatUnread = useCallback(async () => {
@@ -220,6 +299,8 @@ export default function ProviderView() {
     const hallRows = (hallJson as { demands?: Array<DemandRow & { area: string | null; focus: DomainFocusSummary | null }> }).demands ?? [];
     const gate = (hallJson as { viewerGate?: ViewerGate }).viewerGate;
     if (gate) setViewerGate(gate);
+    const policy = (hallJson as { commissionPolicy?: CommissionPolicy | null }).commissionPolicy;
+    if (policy) setCommissionPolicy(policy);
     if (Array.isArray(hallRows)) {
       setHall(hallRows as DemandRow[]);
       const map: Record<string, DomainFocusSummary | null> = {};
@@ -234,6 +315,7 @@ export default function ProviderView() {
     }
     if (contractData) setContracts(contractData as ContractRow[]);
     if (notes) setMatchNotes(notes as Array<{ id: string; title: string; content: string }>);
+    void loadPrefs();
     setHallLoading(false);
   }, [user]);
 
@@ -583,6 +665,84 @@ export default function ProviderView() {
             </button>
           </span>
         </div>
+        {/* 批11 接单雷达偏好：半径/最低预算/免打扰/仅擅长/在线开关，推送前过滤生效 */}
+        <div className="mt-2 rounded-2xl border border-[var(--color-duo-swan)] bg-white p-3 shadow-sm" data-testid="pref-radar-panel">
+          <button
+            type="button"
+            aria-expanded={prefOpen}
+            data-testid="pref-radar-toggle"
+            onClick={() => setPrefOpen((v) => !v)}
+            className="inline-flex min-h-[44px] items-center gap-1 rounded-full bg-[var(--color-duo-blue-mist)] px-3.5 text-xs font-bold text-[var(--color-duo-blue-ink)]"
+          >
+            🎛️ 接单雷达偏好 {prefOpen ? "▾" : "▸"}
+            {!prefOnline && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] text-amber-800">推送已关</span>}
+          </button>
+          {prefOpen && (
+            <div className="mt-3 grid gap-3 sm:grid-cols-2" data-testid="pref-radar-form">
+              <div>
+                <label htmlFor="pref-radius" className="block text-xs font-bold text-[var(--color-duo-wolf)]">接单半径</label>
+                <select
+                  id="pref-radius"
+                  data-testid="pref-radius"
+                  value={prefRadius}
+                  onChange={(e) => setPrefRadius(e.target.value)}
+                  className="mt-1 min-h-[44px] w-full rounded-xl border border-[var(--color-duo-swan)] bg-white px-3 text-base text-[var(--color-duo-eel)]"
+                >
+                  <option value="3">3 公里</option>
+                  <option value="5">5 公里</option>
+                  <option value="10">10 公里</option>
+                  <option value="20">20 公里</option>
+                  <option value="0">全城（不限）</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="pref-min-budget" className="block text-xs font-bold text-[var(--color-duo-wolf)]">最低接单预算（元，留空=不限）</label>
+                <input
+                  id="pref-min-budget"
+                  data-testid="pref-min-budget"
+                  inputMode="decimal"
+                  value={prefMinBudget}
+                  onChange={(e) => setPrefMinBudget(e.target.value)}
+                  placeholder="如 200"
+                  className="mt-1 min-h-[44px] w-full rounded-xl border border-[var(--color-duo-swan)] bg-white px-3 text-base text-[var(--color-duo-eel)]"
+                />
+              </div>
+              <div>
+                <label htmlFor="pref-quiet" className="block text-xs font-bold text-[var(--color-duo-wolf)]">免打扰时段（HH:MM-HH:MM，留空=无）</label>
+                <input
+                  id="pref-quiet"
+                  data-testid="pref-quiet-hours"
+                  value={prefQuiet}
+                  onChange={(e) => setPrefQuiet(e.target.value)}
+                  placeholder="如 23:00-07:00"
+                  className="mt-1 min-h-[44px] w-full rounded-xl border border-[var(--color-duo-swan)] bg-white px-3 text-base text-[var(--color-duo-eel)]"
+                />
+              </div>
+              <div className="flex flex-col gap-2 pt-1">
+                <label className="inline-flex min-h-[44px] items-center gap-2 text-sm font-medium text-[var(--color-duo-eel)]">
+                  <input type="checkbox" data-testid="pref-preferred-only" checked={prefOnly} onChange={(e) => setPrefOnly(e.target.checked)} className="size-4" />
+                  仅推送擅长标签的单
+                </label>
+                <label className="inline-flex min-h-[44px] items-center gap-2 text-sm font-medium text-[var(--color-duo-eel)]">
+                  <input type="checkbox" data-testid="pref-online" checked={prefOnline} onChange={(e) => setPrefOnline(e.target.checked)} className="size-4" />
+                  开启接单推送（关=静默不推）
+                </label>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 sm:col-span-2">
+                <button
+                  type="button"
+                  data-testid="pref-save"
+                  disabled={prefBusy}
+                  onClick={() => void savePrefs()}
+                  className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-green)] px-4 text-sm font-bold text-neutral-900 disabled:opacity-50"
+                >
+                  {prefBusy ? "保存中…" : "保存雷达偏好"}
+                </button>
+                {prefMsg && <span className="text-xs text-[var(--color-duo-blue-ink)]" role="status">{prefMsg}</span>}
+              </div>
+            </div>
+          )}
+        </div>
         {hall.length > 0 && (
           <div className="mt-3 flex flex-wrap gap-2" data-testid="hall-filters">
             <input
@@ -887,7 +1047,7 @@ export default function ProviderView() {
                       )}
                       {Number(quoteAmountText) > 0 && (
                         <p className="text-xs font-bold text-[var(--color-duo-green-ink)]" data-testid="quote-net-preview">
-                          扣除平台服务费 {Math.round((d.commissionRate ?? 0) * 100)}% 后，您预计实得 ¥{(Number(quoteAmountText) * (1 - (d.commissionRate ?? 0))).toFixed(2)}
+                          扣除平台服务费 ¥{netPreviewFor(d, Number(quoteAmountText)).fee.toFixed(2)}（约 {Math.round(netPreviewFor(d, Number(quoteAmountText)).rate * 1000) / 10}%）后，您预计实得 ¥{netPreviewFor(d, Number(quoteAmountText)).net.toFixed(2)}
                         </p>
                       )}
                       <input
@@ -1032,10 +1192,10 @@ export default function ProviderView() {
               <p><span className="font-bold text-[var(--color-duo-eel)]">时间：</span>{grabConfirmFor.timeslot_start ? friendlyTime(grabConfirmFor.timeslot_start) : "待双方约定"}</p>
               <p><span className="font-bold text-[var(--color-duo-eel)]">订单总价：</span>¥{Number(grabConfirmFor.price ?? grabConfirmFor.budget ?? 0)}</p>
               <p data-testid="grab-net-preview">
-                <span className="font-bold text-[var(--color-duo-eel)]">平台抽佣：</span>{Math.round((grabConfirmFor.commissionRate ?? 0) * 100)}%
+                <span className="font-bold text-[var(--color-duo-eel)]">平台抽佣：</span>¥{netPreviewFor(grabConfirmFor, Number(grabConfirmFor.price ?? grabConfirmFor.budget ?? 0)).fee.toFixed(2)}（约 {Math.round(netPreviewFor(grabConfirmFor, Number(grabConfirmFor.price ?? grabConfirmFor.budget ?? 0)).rate * 1000) / 10}%）
                 {` · 扣除抽佣后预计净得 `}
                 <span className="font-black text-[var(--color-duo-green-ink)]">
-                  ¥{(Number(grabConfirmFor.price ?? grabConfirmFor.budget ?? 0) * (1 - (grabConfirmFor.commissionRate ?? 0))).toFixed(2)}
+                  ¥{netPreviewFor(grabConfirmFor, Number(grabConfirmFor.price ?? grabConfirmFor.budget ?? 0)).net.toFixed(2)}
                 </span>
               </p>
               <p className="text-xs text-[var(--color-duo-wolf)]">违约责任按智能协议退款规则执行；确认后立即生成协议并锁定本单，买家付款托管后开始履约。</p>

@@ -53,7 +53,15 @@ export interface SmartTerms {
   stages: SmartTermsStage[];
   refundRules: unknown[];
   evidence: Array<{ type: string; label: string; required: boolean }>;
-  commission: { platform: number; satisfactionHold: number };
+  commission: {
+    platform: number;
+    satisfactionHold: number;
+    /** 批11 三维抽佣快照：整单佣金（元）与有效费率，结算/预计到账同源读此。 */
+    commissionYuan?: number;
+    effectiveRate?: number;
+    capped?: boolean;
+    valueType?: string;
+  };
   deliveryStandards: string[];
   customNotes: string | null;
   arbitrationAgreement: boolean;

@@ -57,6 +57,8 @@ interface StageContract {
   provider_id: string;
   dispute_status?: string | null;
   fund_status?: string | null;
+  amount?: number | null;
+  terms?: unknown;
 }
 
 /** 争议冻结态：OPEN / PENDING_REVIEW 期间阶段钱一律不动（M4）。 */
@@ -98,7 +100,7 @@ async function loadRowAndContract(
   }
   const { data: contract } = await svc
     .from("contracts")
-    .select("customer_id, provider_id, dispute_status, fund_status")
+    .select("customer_id, provider_id, dispute_status, fund_status, amount, terms")
     .eq("id", r.contract_id)
     .single();
   const c = contract as StageContract | null;
@@ -283,7 +285,8 @@ export async function releaseStageRow(
     return { released: false, alreadyReleased: true, recovered: true, amountYuan, skippedAcceptance };
   }
 
-  // M3 费用分摊（P8 同口径；配置缺席 fail-safe 0）。
+  // M3 费用分摊（批11 三维抽佣：优先建约快照按比例分摊，缺席对合同总额现算再分摊；
+  // 无 commissionPolicy 的环境回落历史扁平率——commissionCentsForContractBase 内同口径）。
   let commissionRate = 0;
   let channelRates = { wechat: 0, alipay: 0, stripe: 0 };
   try {
@@ -294,7 +297,25 @@ export async function releaseStageRow(
   } catch {
     /* 免费政策方向 fail-safe */
   }
-  const commissionCents = Math.round(amountCents * commissionRate);
+  let commissionCents = Math.round(amountCents * commissionRate);
+  try {
+    const { commissionCentsForContractBase } = await import("@/lib/pricing/commission-resolve");
+    let termsCategory: string | null = null;
+    try {
+      const parsed = typeof contract.terms === "string" ? JSON.parse(contract.terms) : contract.terms;
+      termsCategory = (parsed as { category?: string | null } | null)?.category ?? null;
+    } catch { /* 条款解析失败按类目缺席处理 */ }
+    const resolved = await commissionCentsForContractBase({
+      contractAmountCents: Math.round(Number(contract.amount ?? amountYuan) * 100),
+      baseAmountCents: amountCents,
+      contractTerms: contract.terms,
+      category: termsCategory,
+      svc,
+    });
+    commissionCents = resolved.commissionCents;
+  } catch {
+    /* 解析器异常回落上方扁平率口径 */
+  }
   let channelFeeCents = 0;
   try {
     const { data: payRows } = await svc
@@ -332,7 +353,7 @@ export async function releaseStageRow(
     throw new MilestoneRowError("INVALID_PASS", 400, "pass 须为 null 或三勾布尔对象");
   }
   // P3 守恒硬锁（逐期）：实得＋质管费＋佣金＋通道费 ≡ 本期（方程内断言）。
-  const settled = settleType1(amountCents, pass, channelFeeCents, { commissionRate });
+  const settled = settleType1(amountCents, pass, channelFeeCents, { commissionRate, commissionCents });
   const providerNetCents = settled.providerNetCents;
   const qualityFeeCents = settled.qualityFeeCents;
   const providerNetYuan = providerNetCents / 100;

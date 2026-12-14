@@ -91,7 +91,7 @@ interface TermsShape {
   stages?: Array<{ title: string; weightPct: number; acceptance: string; amountYuan?: number }>;
   refundRules?: Array<Record<string, unknown>>;
   evidence?: Array<{ type: string; label: string; required: boolean }>;
-  commission?: { platform: number; satisfactionHold?: number };
+  commission?: { platform: number; satisfactionHold?: number; commissionYuan?: number; effectiveRate?: number; capped?: boolean };
   generatedBy?: string;
   arbitrationAgreement?: boolean;
   customNotes?: string | null;
@@ -1204,7 +1204,7 @@ export default function ContractWorkspace() {
               <p className="mt-1 text-xs font-medium text-[var(--color-duo-blue-ink)]">
                 接单确认与服务约定（源自需求方要约 · AI 辅助整理条款）
                 {fund === "PENDING_HELD" &&
-                  ` · 已接单，等待需求方担保付款${contract.amount ? `（完成后预计结算 ¥${Math.round(Number(contract.amount) * (1 - (terms.commission?.platform ?? 0)))}）` : ""}`}
+                  ` · 已接单，等待需求方担保付款${contract.amount ? `（完成后预计结算 ¥${(Number(contract.amount) - (terms.commission?.commissionYuan ?? Number(contract.amount) * (terms.commission?.effectiveRate ?? terms.commission?.platform ?? 0))).toFixed(2)}${terms.commission?.capped ? "，抽佣已按单笔封顶 ¥300" : ""}）` : ""}`}
               </p>
             )}
           </div>

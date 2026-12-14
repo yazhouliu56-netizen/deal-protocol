@@ -98,7 +98,7 @@ export async function releaseSatisfactionBase(
 
   const { data: contract } = await supabase
     .from('contracts')
-    .select('provider_id, customer_id, amount, fund_status, protocol_id, satisfaction_held_at, demand_id')
+    .select('provider_id, customer_id, amount, fund_status, protocol_id, satisfaction_held_at, demand_id, terms')
     .eq('id', contractId)
     .single()
 
@@ -159,8 +159,28 @@ export async function releaseSatisfactionBase(
   } catch {
     /* 配置缺席回落 0（免费政策方向 fail-safe） */
   }
+  // 批11 三维抽佣：整单快照佣金优先（无快照对总额现算），与逐期放款/试算同源。
+  let snapshotCommissionCents: number | undefined;
+  try {
+    const { commissionCentsForContractBase } = await import("@/lib/pricing/commission-resolve");
+    let termsCategory: string | null = null;
+    try {
+      const rawTerms = (contract as { terms?: unknown }).terms;
+      const parsed = typeof rawTerms === "string" ? JSON.parse(rawTerms) : rawTerms;
+      termsCategory = (parsed as { category?: string | null } | null)?.category ?? null;
+    } catch { /* 解析失败按缺席处理 */ }
+    snapshotCommissionCents = (await commissionCentsForContractBase({
+      contractAmountCents: totalCents,
+      baseAmountCents: totalCents,
+      contractTerms: (contract as { terms?: unknown }).terms,
+      category: termsCategory,
+      svc: supabase,
+    })).commissionCents;
+  } catch {
+    snapshotCommissionCents = undefined;
+  }
   // base 与评价无关：pass 传 null 只为取 base 份额（勾池另行批量结算）。
-  const settled = settleType1(totalCents, null, channelFeeCents, { commissionRate });
+  const settled = settleType1(totalCents, null, channelFeeCents, { commissionRate, commissionCents: snapshotCommissionCents });
   const baseYuan = settled.baseCents / 100
   const holdCents = totalCents - settled.commissionCents - settled.baseCents
 

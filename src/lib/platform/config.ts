@@ -48,6 +48,16 @@ export interface PlatformConfig {
     commissionTiers: CommissionTier[]
     /** 扁平佣金率（订单总额百分比），当前 0；sunset 到期改此值即生效。 */
     commissionRate: number
+    /** 批11 三维动态抽佣策略（存在时优先于扁平率；缺失回落扁平率零漂移）。 */
+    commissionPolicy?: {
+      functionalRate: number
+      experientialRate: number
+      hybridRate: number
+      highRiskUplift: number
+      highTicketThresholdYuan: number
+      highTicketExcessRateFactor: number
+      capYuanPerOrder: number
+    }
     /** 与 Type1 对齐 0.15（协议层 funding.fees 为准，此处仅管理面一致口径）。 */
     satisfactionHold: number
     channelRates: ChannelRates
@@ -100,6 +110,16 @@ export function getDefaultConfig(): PlatformConfig {
         { maxAmount: Number.MAX_SAFE_INTEGER, rate: 0 },
       ],
       commissionRate: 0,
+      // 批11 默认三维策略（新库首行自带；存量库由 20261214 迁移补键）
+      commissionPolicy: {
+        functionalRate: 0.11,
+        experientialRate: 0.16,
+        hybridRate: 0.14,
+        highRiskUplift: 0.015,
+        highTicketThresholdYuan: 1000,
+        highTicketExcessRateFactor: 0.5,
+        capYuanPerOrder: 300,
+      },
       satisfactionHold: 0.15,
       channelRates: { wechat: 0.006, alipay: 0.006, stripe: 0.029 },
       withdrawBankFlat: 2,

@@ -7,6 +7,10 @@ import { distanceKm, geoFromName } from "@/base/geo/geo";
 import { isPrivacySensitiveText } from "@/base/safe/content-compliance";
 import { BOOKED_ACTIVE_STATUSES } from "@/lib/demand/booking";
 import { getConfig } from "@/lib/platform/config";
+import { resolvePiiPlaintext } from "@/base/safe/pii-crypto";
+import { ensurePiiKeyConfigured } from "@/lib/pii-key";
+import { computeCommission, type CommissionPolicy, type CommissionValueType } from "@/base/pricing/commission";
+import { resolveCommissionPolicy } from "@/lib/pricing/commission-resolve";
 
 /**
  * 模块2 服务方大厅数据面：GET /api/demands/hall
@@ -39,6 +43,10 @@ export interface HallDemandOut {
   riskHigh: boolean;
   matchLabel: string | null;
   commissionRate: number;
+  /** 批11 三维抽佣试算（按本单价现算，与结算快照同源函数）。 */
+  commissionYuan?: number;
+  valueType?: CommissionValueType;
+  commissionOverrideRate?: number | null;
   demander: {
     id: string;
     displayName: string;
@@ -145,24 +153,33 @@ export const GET = withAuth(async (_req, user) => {
     category: string;
     /** 模块3 接单前试算：平台抽佣比例（协议定义口径，缺省 15% 与建约兜底一致）。 */
     commissionRate: number;
+    valueType?: CommissionValueType;
+    commissionOverrideRate?: number | null;
   };
   const protoById = new Map<string, ProtoInfo>();
   // 模块10 真实佣金口径：全站配置费率 + 行业模板覆盖（与结算 getConfig 同源，消灭前端写死 0.15 打架）
+  // 批11：有 commissionPolicy 时按三维引擎对本单价试算（effectiveRate + commissionYuan），无策略回落扁平率。
   let cfgCommissionRate = 0;
+  let commissionPolicy: CommissionPolicy | null = null;
   const templateCommissionByCategory = new Map<string, number>();
+  const templateValueTypeByCategory = new Map<string, CommissionValueType>();
   try {
     const cfg = await getConfig();
     const cr = Number(cfg?.fees?.commissionRate);
     if (Number.isFinite(cr) && cr >= 0 && cr <= 1) cfgCommissionRate = cr;
+    commissionPolicy = await resolveCommissionPolicy();
     const { data: tpls } = await svc
       .from("ammo_templates")
-      .select("category, pricing_config")
+      .select("category, pricing_config, value_type")
       .eq("enabled", true)
       .limit(300);
-    for (const r of (tpls ?? []) as Array<{ category?: string; pricing_config?: { commissionRateOverride?: unknown } }>) {
+    for (const r of (tpls ?? []) as Array<{ category?: string; pricing_config?: { commissionRateOverride?: unknown }; value_type?: string }>) {
       const ov = Number(r.pricing_config?.commissionRateOverride);
       if (r.category && Number.isFinite(ov) && ov >= 0 && ov <= 1) {
         templateCommissionByCategory.set(String(r.category), ov);
+      }
+      if (r.category && (r.value_type === "experiential" || r.value_type === "hybrid" || r.value_type === "functional")) {
+        templateValueTypeByCategory.set(String(r.category), r.value_type);
       }
     }
   } catch {
@@ -194,6 +211,8 @@ export const GET = withAuth(async (_req, user) => {
         lng: typeof cf.longitude === "number" ? cf.longitude : null,
         category,
         commissionRate,
+        valueType: templateValueTypeByCategory.get(category),
+        commissionOverrideRate: templateCommissionByCategory.get(category) ?? null,
       });
     }
   }
@@ -206,12 +225,15 @@ export const GET = withAuth(async (_req, user) => {
       .from("profiles")
       .select("id, name, credit_score, verification_status, avatar_preset, verification_real_name")
       .in("id", demanderIds);
+    ensurePiiKeyConfigured();
     for (const pf of (profs ?? []) as Array<Record<string, unknown>>) {
       const pid = String(pf.id);
       const nm = typeof pf.name === "string" ? pf.name.trim() : "";
       const approved = pf.verification_status === "approved";
+      // 批11：真名密文落库，服务端解码后比对（历史明文行 resolve 原样返回）
+      const plainRealName = resolvePiiPlaintext(typeof pf.verification_real_name === "string" ? pf.verification_real_name : null);
       const displayName =
-        approved && typeof pf.verification_real_name === "string" && nm && nm === String(pf.verification_real_name).trim()
+        approved && plainRealName && nm && nm === plainRealName.trim()
           ? `${nm.slice(0, 1)}**`
           : nm || "OTO 用户";
       demanderById.set(pid, {
@@ -249,6 +271,16 @@ export const GET = withAuth(async (_req, user) => {
           : skillHit
             ? "技能匹配"
             : null;
+    const demandPrice = (d.price as number | null) ?? (d.budget as number | null) ?? 0;
+    const commissionBd = commissionPolicy && demandPrice > 0
+      ? computeCommission(demandPrice, {
+          valueType: proto?.valueType,
+          category: proto?.category,
+          riskTier: proto?.riskHigh ? "high" : null,
+          policy: commissionPolicy,
+          overrideRate: proto?.commissionOverrideRate ?? null,
+        })
+      : null;
     return {
       id: String(d.id),
       title: String(d.title ?? ""),
@@ -270,9 +302,12 @@ export const GET = withAuth(async (_req, user) => {
       publicLng: pubPoint.lng,
       riskHigh: !!proto?.riskHigh,
       matchLabel,
-      commissionRate: proto?.commissionRate ?? cfgCommissionRate,
+      commissionRate: commissionBd ? commissionBd.effectiveRate : (proto?.commissionRate ?? cfgCommissionRate),
+      commissionYuan: commissionBd ? commissionBd.commissionYuan : (demandPrice > 0 ? Math.round(demandPrice * (proto?.commissionRate ?? cfgCommissionRate) * 100) / 100 : 0),
+      valueType: proto?.valueType,
+      commissionOverrideRate: proto?.commissionOverrideRate ?? null,
       demander: d.demander_id ? (demanderById.get(String(d.demander_id)) ?? null) : null,
     };
   });
-  return NextResponse.json({ demands: out, viewerGate });
+  return NextResponse.json({ demands: out, viewerGate, commissionPolicy });
 });
