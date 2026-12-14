@@ -605,6 +605,15 @@ export async function settleContractIfComplete(
     await svc.from("notifications").insert(notes).then(() => {}, () => {});
   }
   await writeSystemEvent(contractId, "全部阶段已验收放款，合同结算完成。", svc);
+
+  // 批12 周期契约：本期结算后自动生成下一期（钩子失败不回滚本期结算结论）
+  try {
+    const { maybeAdvanceRecurringPlan } = await import("@/lib/recurring/plans");
+    await maybeAdvanceRecurringPlan(svc, contractId);
+  } catch (e) {
+    console.warn("[recurring] advance after settle skipped:", e instanceof Error ? e.message : String(e));
+  }
+
   return {
     settled: true,
     contractId,

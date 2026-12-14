@@ -11,6 +11,7 @@ import { resolvePiiPlaintext } from "@/base/safe/pii-crypto";
 import { ensurePiiKeyConfigured } from "@/lib/pii-key";
 import { computeCommission, type CommissionPolicy, type CommissionValueType } from "@/base/pricing/commission";
 import { resolveCommissionPolicy } from "@/lib/pricing/commission-resolve";
+import { isTargetProtected } from "@/lib/demand/targeted";
 
 /**
  * 模块2 服务方大厅数据面：GET /api/demands/hall
@@ -47,6 +48,9 @@ export interface HallDemandOut {
   commissionYuan?: number;
   valueType?: CommissionValueType;
   commissionOverrideRate?: number | null;
+  /** 批12 定向邀约：本单正指向我（且在保护期内）。 */
+  isTargetedForMe?: boolean;
+  targetProtected?: boolean;
   demander: {
     id: string;
     displayName: string;
@@ -130,7 +134,7 @@ export const GET = withAuth(async (_req, user) => {
 
   const { data: rows, error } = await svc
     .from("demands")
-    .select("id, title, description, status, price, budget, demander_id, protocol_id, timeslot_start, created_at, latitude, longitude")
+    .select("id, title, description, status, price, budget, demander_id, protocol_id, timeslot_start, created_at, latitude, longitude, target_provider_id")
     .in("status", ["OPEN", "BOOKED"])
     .not("title", "ilike", "%调试%")
     .not("title", "ilike", "%E2E%")
@@ -306,6 +310,8 @@ export const GET = withAuth(async (_req, user) => {
       commissionYuan: commissionBd ? commissionBd.commissionYuan : (demandPrice > 0 ? Math.round(demandPrice * (proto?.commissionRate ?? cfgCommissionRate) * 100) / 100 : 0),
       valueType: proto?.valueType,
       commissionOverrideRate: proto?.commissionOverrideRate ?? null,
+      isTargetedForMe: !!d.target_provider_id && String(d.target_provider_id) === String(user.id),
+      targetProtected: !!d.target_provider_id && isTargetProtected(typeof d.created_at === "string" ? d.created_at : null, Date.now()),
       demander: d.demander_id ? (demanderById.get(String(d.demander_id)) ?? null) : null,
     };
   });

@@ -166,6 +166,16 @@ export async function GET(request: NextRequest) {
       results.push(`blind_reveal SKIP: ${msg}`);
     }
 
+    // 3.5 批12 周期契约到期扫描：next_run_at 已到且当期已结算 → 生成下一期（结算钩子兜底）
+    try {
+      const { sweepDueRecurringPlans } = await import("@/lib/recurring/plans");
+      const swept = await sweepDueRecurringPlans(supabase, now.toISOString());
+      results.push(`recurring_sweep: 扫描 ${swept.scanned} 生成 ${swept.generated}`);
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : String(e);
+      results.push(`recurring_sweep SKIP: ${msg}`);
+    }
+
     // 4. SLA 违约扫描（D-5 Phase D：自 sla-enforcer 进程内 setInterval 轮询迁入，60s→cron 权威节拍）
     try {
       const enforced = await checkAndEnforceSLA();

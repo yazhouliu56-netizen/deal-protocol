@@ -84,13 +84,14 @@ export const POST = withAuth(async (req, user, ...args) => {
 
   const { data: demandRow } = await supabase
     .from("demands")
-    .select("id, demander_id, title, description, price, protocol_id, timeslot_start, timeslot_end")
+    .select("id, demander_id, title, description, price, protocol_id, timeslot_start, timeslot_end, pre_authorized_channel, target_provider_id, created_at")
     .eq("id", demandId)
     .single()
   const demand = demandRow as {
     demander_id?: string; title?: string; description?: string | null;
     price?: number | null; protocol_id?: string | null;
     timeslot_start?: string | null; timeslot_end?: string | null;
+    pre_authorized_channel?: string | null; target_provider_id?: string | null; created_at?: string | null;
   } | null
 
   // 3B Task2 前置铁律：禁止需求方接自己发布的单（自接自单 403）。
@@ -102,6 +103,8 @@ export const POST = withAuth(async (req, user, ...args) => {
   }
 
   // 模块2 模式 B：多人报价比选单禁止单方直抢锁死，引导走报价接口。
+  let demandQuoteMode: string | null = null
+  let demandBizParams: Record<string, unknown> = {}
   if (demand?.protocol_id) {
     try {
       const { data: protoMode } = await svc
@@ -110,6 +113,8 @@ export const POST = withAuth(async (req, user, ...args) => {
         .eq("id", demand.protocol_id)
         .maybeSingle()
       const bp = (((protoMode as { category_fields?: Record<string, unknown> } | null)?.category_fields?.bizParams ?? {}) as Record<string, unknown>)
+      demandBizParams = bp
+      demandQuoteMode = typeof bp.quoteMode === "string" ? bp.quoteMode : null
       if (bp.quoteMode === "B") {
         return NextResponse.json(
           { reason: "该单为多人报价比选模式，请提交报价方案等待买家选择", code: "QUOTE_MODE_MULTI" },
@@ -118,6 +123,22 @@ export const POST = withAuth(async (req, user, ...args) => {
       }
     } catch {
       /* 模式读取失败不阻断 A1/A2 主链 */
+    }
+  }
+
+  // 批12 定向邀约保护：24h 保护期内仅目标服务方可接单（列或 bizParams 任一携带；期满自动转公开）
+  const targetProviderId = demand?.target_provider_id ?? (typeof demandBizParams.targetProviderId === "string" ? demandBizParams.targetProviderId : null)
+  if (targetProviderId && targetProviderId !== providerId) {
+    try {
+      const { isTargetProtected } = await import("@/lib/demand/targeted")
+      if (isTargetProtected(demand?.created_at ?? null, Date.now())) {
+        return NextResponse.json(
+          { reason: "该单为定向邀约，保护期内仅受邀服务方可以接单；对方主动转为公开或保护期结束后可接", code: "TARGET_ONLY" },
+          { status: 409 },
+        )
+      }
+    } catch {
+      /* 保护判定异常放行 */
     }
   }
 
@@ -280,6 +301,48 @@ export const POST = withAuth(async (req, user, ...args) => {
     )
   }
 
+  // 批12 A1 极速预授权直签：建约后立即原子进 HELD（失败回落待付款原流程，不阻断接单成功）
+  let preauthorizedHeld = false
+  if (contractId && quoteAmount == null) {
+    try {
+      const { isPreauthEligible, applyPreauthorizedHeld } = await import("@/lib/contract/preauth")
+      const channel = demandBizParams.preAuthorized === true && process.env.NODE_ENV !== "production"
+        ? "mock"
+        : (demand?.pre_authorized_channel ?? (demandBizParams.preAuthorized === true ? (process.env.PAYMENT_CHANNEL || "mock") : null))
+      if (channel && isPreauthEligible({ quoteMode: demandQuoteMode, channel, hasQuoteAmount: false })) {
+        const heldRes = await applyPreauthorizedHeld(svc, {
+          contractId,
+          customerId: demand?.demander_id ?? null,
+          providerId,
+          demandId,
+          channel,
+        })
+        preauthorizedHeld = heldRes.held
+      }
+    } catch (e) {
+      console.warn("[assign] preauthorized held failed (fallback to pending payment):", e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  // 批12 周期契约：第 1 期合同建立同时落 recurring_plans（失败不阻断成单）
+  if (contractId && demandBizParams.recurring && typeof demandBizParams.recurring === "object") {
+    try {
+      const { createRecurringPlanForContract } = await import("@/lib/recurring/plans")
+      await createRecurringPlanForContract(svc, {
+        contractId,
+        demandId,
+        customerId: demand?.demander_id ?? null,
+        providerId,
+        title: String(demand?.title ?? "周期服务"),
+        category: String((demandBizParams as { category?: unknown }).category ?? demand?.title ?? ""),
+        amountPerCycle: Number(demand?.price ?? 0),
+        recurring: demandBizParams.recurring as { frequency?: unknown; totalCycles?: unknown },
+      })
+    } catch (e) {
+      console.warn("[assign] recurring plan create skipped:", e instanceof Error ? e.message : String(e))
+    }
+  }
+
   // 见面安全包：首单或入户（C2）→ 双向安全须知＋metric（零 DDL/UI 改动；失败静默）。
   // 夜单只进响应武装位（本地横幅＋隐私会话），不推通知（防夜间高频打扰）。
   try {
@@ -309,6 +372,7 @@ export const POST = withAuth(async (req, user, ...args) => {
       meetupGuard: arming,
       contractId,
       agreementSource,
+      preauthorizedHeld,
     },
     { status: 200 },
   )

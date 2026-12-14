@@ -15,12 +15,13 @@ import { ensurePiiKeyConfigured } from "@/lib/pii-key";
 async function loadDemand(svc: ReturnType<typeof getServiceClient>, demandId: string) {
   const { data } = await svc
     .from("demands")
-    .select("id, demander_id, status, title, protocol_id, timeslot_start, timeslot_end")
+    .select("id, demander_id, status, title, protocol_id, timeslot_start, timeslot_end, target_provider_id, created_at")
     .eq("id", demandId)
     .maybeSingle();
   return data as {
     id: string; demander_id: string; status: string; title?: string | null;
     protocol_id?: string | null; timeslot_start?: string | null; timeslot_end?: string | null;
+    target_provider_id?: string | null; created_at?: string | null;
   } | null;
 }
 
@@ -42,6 +43,20 @@ export const POST = withAuth(async (req, user, ...args: unknown[]) => {
   }
   if (!["OPEN", "BOOKED"].includes(demand.status)) {
     return NextResponse.json({ reason: "该单已不可报价", code: "DEMAND_NOT_OPEN" }, { status: 409 });
+  }
+  // 批12 定向邀约：保护期内仅目标服务方可报价（与 assign 同口径）
+  if (demand.target_provider_id && demand.target_provider_id !== user.id) {
+    try {
+      const { isTargetProtected } = await import("@/lib/demand/targeted");
+      if (isTargetProtected(demand.created_at ?? null, Date.now())) {
+        return NextResponse.json(
+          { reason: "该单为定向邀约，保护期内仅受邀服务方可以报价", code: "TARGET_ONLY" },
+          { status: 409 },
+        );
+      }
+    } catch {
+      /* 保护判定异常放行 */
+    }
   }
   const modeInfo = await demandQuoteMode(svc, demand.protocol_id);
   if (modeInfo.mode !== "B") {

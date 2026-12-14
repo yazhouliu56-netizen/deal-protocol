@@ -125,6 +125,18 @@ async function createProtocolWithDemand(
   if (error || !protocol) throw error ?? new Error("Protocol insert failed")
 
   const withSlot = booking != null && booking.timeslotStart != null && booking.timeslotEnd != null
+  // 批12：预授权直签 / 定向邀约 / 复约来源（顶层 body 或 bizParams 任一携带；列缺席老库走下方 fallback 剥离）
+  const bizForFlags = ((body.bizParams ?? {}) as Record<string, unknown>) ?? {}
+  const preAuthWanted = body.preAuthorized === true || bizForFlags.preAuthorized === true
+  const targetProviderIdRaw =
+    (typeof body.targetProviderId === "string" ? body.targetProviderId : null) ??
+    (typeof bizForFlags.targetProviderId === "string" ? (bizForFlags.targetProviderId as string) : null)
+  const rebookFromRaw =
+    (typeof body.rebookFromContractId === "string" ? body.rebookFromContractId : null) ??
+    (typeof bizForFlags.rebookFromContractId === "string" ? (bizForFlags.rebookFromContractId as string) : null)
+  const { normalizeUuid } = await import("@/lib/demand/targeted")
+  const targetProviderId = normalizeUuid(targetProviderIdRaw)
+  const rebookFromContractId = normalizeUuid(rebookFromRaw)
   const demandRow: Record<string, unknown> = {
     protocol_id: protocol.id,
     demander_id: userId,
@@ -141,6 +153,17 @@ async function createProtocolWithDemand(
     ...(typeof body.longitude === "number" ? { longitude: body.longitude } : {}),
     // R-0928-12 预约时段（即时单不带键，老库字节等价；缺列老库走下方 fallback）。
     ...(withSlot ? { timeslot_start: booking.timeslotStart, timeslot_end: booking.timeslotEnd } : {}),
+    // 批12 A1 极速预授权：暂不扣款，接单瞬间自动托管（mock 通道）；金额锚=发单价。
+    ...(preAuthWanted
+      ? {
+          // 非生产环境预锁定本地测试通道（mock），与收银台「模拟托管」同口径；生产按配置通道为准
+          pre_authorized_channel: process.env.NODE_ENV === "production" ? (process.env.PAYMENT_CHANNEL || "mock") : "mock",
+          pre_authorized_at: new Date().toISOString(),
+          pre_authorized_amount: resolveDemandPrice(body, info),
+        }
+      : {}),
+    ...(targetProviderId ? { target_provider_id: targetProviderId } : {}),
+    ...(rebookFromContractId ? { rebook_from_contract_id: rebookFromContractId } : {}),
   }
   const { error: demandError, data: demandInserted } = await svc.from('demands').insert(demandRow).select('id').single()
   if (demandError) {
@@ -150,7 +173,7 @@ async function createProtocolWithDemand(
       throw new Error("预约建单需先应用 timeslot 迁移（20260928_demand_timeslots）")
     }
     // 列缺席兼容：老库无迁移时退化为无应收建单（费收在 P8 通道落地后统一对账）。
-    const missingColumn = /publish_fee_due|custom_platform_due|fee_status|latitude|longitude/.test(demandError.message)
+    const missingColumn = /publish_fee_due|custom_platform_due|fee_status|latitude|longitude|pre_authorized|target_provider_id|rebook_from_contract_id/.test(demandError.message)
     if (missingColumn) {
       if (withSlot) {
         await svc.from('protocols').delete().eq('id', protocol.id)
@@ -201,6 +224,33 @@ async function autoMatchProtocol(supabase: SupabaseClient, protocolId: string, c
         if (Array.isArray(coords) && coords.length >= 2) [lng, lat] = coords
       }
     }
+    // 批12 定向邀约优先：保护期内只向目标服务方推送（不走公开匹配池），期满自动回落公开精推。
+    try {
+      const svc0 = getServiceClient()
+      const { data: linked0 } = await svc0.from("demands").select("id, target_provider_id, created_at, demander_id").eq("protocol_id", protocolId).limit(1)
+      const tRow = ((linked0 ?? []) as { id: string; target_provider_id?: string | null; created_at?: string | null; demander_id?: string | null }[])[0]
+      const bizTarget = ((catFields.bizParams ?? {}) as Record<string, unknown>).targetProviderId
+      const targetId = tRow?.target_provider_id ?? (typeof bizTarget === "string" ? bizTarget : null)
+      if (targetId && targetId !== tRow?.demander_id) {
+        const { isTargetProtected } = await import("@/lib/demand/targeted")
+        if (isTargetProtected(tRow?.created_at ?? null, Date.now())) {
+          const title0 =
+            ((protocol as { core_fields?: Record<string, unknown> }).core_fields?.title as string | undefined) ?? "新需求"
+          await svc0.from("notifications").insert({
+            user_id: targetId,
+            title: `🎯 定向邀约：${title0}`,
+            content: `需求方定向邀约您处理「${title0}」，保护期内优先等您接单，去需求大厅查看。`,
+            type: "demand_match",
+            link_url: "/?view=provider",
+            metadata: { category: "order", protocolId, demandId: tRow?.id ?? null, targeted: true, matchReason: "🎯 定向邀约" },
+          }).then(() => {}, () => {})
+          return
+        }
+      }
+    } catch {
+      /* 定向推送失败回落公开匹配主链 */
+    }
+
     const matched = await routeProtocol({ protocolId, latitude: lat, longitude: lng, category })
 
     // 批11 分波次公平精推：interest_list 只进大厅列表不群发；B 比选单推 Top8 邀报价；
