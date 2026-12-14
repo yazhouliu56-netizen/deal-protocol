@@ -44,11 +44,11 @@ vi.mock("@/adapters/gateway/multi-channel-gateway", async (importOriginal) => ({
   executeWithFallback: (...args: unknown[]) => mockGatewayExec(...args),
 }));
 
-let smsStore = new Map<string, { code: string; expiresAt: number }>();
+let smsStore = new Map<string, { code: string; expiresAt: number; attempts: number }>();
 
 vi.mock("@/lib/sms-code-store", () => ({
   setSmsCode: (phone: string, code: string) => {
-    smsStore.set(phone, { code, expiresAt: Date.now() + 300000 });
+    smsStore.set(phone, { code, expiresAt: Date.now() + 300000, attempts: 0 });
   },
   getSmsCode: (phone: string) => {
     const entry = smsStore.get(phone);
@@ -57,6 +57,21 @@ vi.mock("@/lib/sms-code-store", () => ({
   },
   deleteSmsCode: (phone: string) => {
     smsStore.delete(phone);
+  },
+  // 批11：与真实 checkSmsCode 同语义（恒定比对不可测部分从简，计数锁定口径一致）
+  checkSmsCode: (phone: string, code: string) => {
+    const entry = smsStore.get(phone);
+    if (!entry || entry.expiresAt < Date.now()) return "expired";
+    if (entry.code === code) {
+      smsStore.delete(phone);
+      return "ok";
+    }
+    entry.attempts += 1;
+    if (entry.attempts >= 5) {
+      smsStore.delete(phone);
+      return "locked";
+    }
+    return "wrong";
   },
 }));
 
@@ -74,7 +89,7 @@ function mockProfilesFind(existing: Record<string, unknown> | null) {
     if (table === "profiles") {
       return { select: selectProfiles, insert, upsert, update: vi.fn() };
     }
-    return { select: vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null }) }) }), insert: vi.fn(), upsert, update: vi.fn() };
+    return { select: vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null }) }) }), insert: vi.fn(), upsert, update: vi.fn().mockReturnValue({ eq: () => Promise.resolve({ error: null }) }) };
   });
 
   return { insert, upsert, selectProfiles };
@@ -244,7 +259,7 @@ describe("POST /api/auth/sms/verify", () => {
     expect(resp.status).toBe(200);
     expect(body.success).toBe(true);
     expect(body.isNewUser).toBe(true);
-    expect(body.user.phone).toBe("13800138000");
+    expect(body.user.phone).toBe("138****8000");
   });
 
   it("建号 insert 只写真实列：无 roles 键（线上表结构回归）", async () => {

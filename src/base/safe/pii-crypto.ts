@@ -32,6 +32,39 @@ function getKey(): Buffer {
   return configuredPiiKey;
 }
 
+/** 组合根探针：密钥是否已成功注入（32 字节）。路由层前置检查用，绝不回显密钥本身。 */
+export function isPiiEncryptionKeyConfigured(): boolean {
+  return configuredPiiKey !== null;
+}
+
+/**
+ * 是否为本模块的密文信封（iv:ciphertext:authTag 三段 base64，iv/tag 各 16 字节）。
+ * 历史明文存量（真名等旧行）必然不满足该形状——据此区分新旧行，二者都不误伤。
+ */
+export function isEncryptedPIIEnvelope(value: string | null | undefined): boolean {
+  if (!value || typeof value !== "string") return false;
+  const parts = value.split(":");
+  if (parts.length !== 3) return false;
+  const isB64 = (s: string) => /^[A-Za-z0-9+/]+={0,2}$/.test(s);
+  if (!parts.every(isB64)) return false;
+  try {
+    return Buffer.from(parts[0], ENCODING).length === 16 && Buffer.from(parts[2], ENCODING).length === 16;
+  } catch {
+    return false;
+  }
+}
+
+/** 安全解码：信封 → 解密明文（失败/未配置回 null，绝不把密文当明文用）；历史明文原样返回。 */
+export function resolvePiiPlaintext(value: string | null | undefined): string | null {
+  if (value == null || value === "") return null;
+  if (!isEncryptedPIIEnvelope(value)) return value;
+  try {
+    return decryptPII(value);
+  } catch {
+    return null;
+  }
+}
+
 export function encryptPII(plaintext: string): string {
   const key = getKey();
   const iv = randomBytes(16);

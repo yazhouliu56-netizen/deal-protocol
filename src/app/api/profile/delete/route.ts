@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/api-auth";
 import { getRouteClient } from "@/lib/supabase-route-client";
+import { resolvePiiPlaintext } from "@/base/safe/pii-crypto";
+import { ensurePiiKeyConfigured } from "@/lib/pii-key";
 import {
   executeCryptoShredding,
   type FinancialLedgerRow,
@@ -36,11 +38,13 @@ export const DELETE = withAuth(async (req, user) => {
     if (typeof rec.lng === "number" && Number.isFinite(rec.lng)) lng = rec.lng;
   }
 
+  // 批11：销毁证书的输入须为明文（哈希对象）——密文行先服务端解码，解码失败宁缺毋错位
+  ensurePiiKeyConfigured();
   const pii: PiiProfile = {
     id: profile?.id ?? user.id,
-    name: profile?.verification_real_name ?? undefined,
+    name: resolvePiiPlaintext(profile?.verification_real_name ?? null) ?? undefined,
     phone: profile?.phone ?? undefined,
-    idNumber: profile?.verification_id_number ?? undefined,
+    idNumber: resolvePiiPlaintext(profile?.verification_id_number ?? null) ?? undefined,
     ...(lat !== null ? { lat } : {}),
     ...(lng !== null ? { lng } : {}),
   };

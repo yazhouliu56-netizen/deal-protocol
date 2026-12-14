@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/api-auth";
 import { getSupabase } from "@/lib/supabase-client";
 import { buildJudicialPackage } from "@/base/safe/evidence-chain";
+import { resolvePiiPlaintext } from "@/base/safe/pii-crypto";
+import { ensurePiiKeyConfigured } from "@/lib/pii-key";
 
 export const GET = withAuth(async (request: Request, _user) => {
   try {
@@ -67,13 +69,15 @@ export const GET = withAuth(async (request: Request, _user) => {
 
     // 按争议双方次序装配（需求方在前），仅保留命中当事人身份的记录
     const userRows = (usersRes.data ?? []) as Array<Record<string, unknown>>;
+    ensurePiiKeyConfigured();
     const parties = partyIds.map((pid) => {
       const u = userRows.find((row) => row.id === pid);
       return {
         userId: pid,
         phone: (u?.phone as string | null) ?? null,
-        realName: (u?.verification_real_name as string | null) ?? null,
-        idNumber: (u?.verification_id_number as string | null) ?? null,
+        // 批11：司法包为管理员受控导出——真名/证件服务端解码后装配（库内恒密文）
+        realName: resolvePiiPlaintext((u?.verification_real_name as string | null) ?? null),
+        idNumber: resolvePiiPlaintext((u?.verification_id_number as string | null) ?? null),
       };
     });
 

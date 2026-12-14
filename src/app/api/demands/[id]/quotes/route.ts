@@ -3,6 +3,8 @@ import { withAuth } from "@/lib/api-auth";
 import { getServiceClient } from "@/lib/supabase-client";
 import { checkContentCompliance, COMPLIANCE_MESSAGE } from "@/base/safe/content-compliance";
 import { loadComplianceContext } from "@/lib/compliance/context";
+import { resolvePiiPlaintext } from "@/base/safe/pii-crypto";
+import { ensurePiiKeyConfigured } from "@/lib/pii-key";
 
 /**
  * 模块2 模式 B 多人报价：提交/更新本人报价 + 需求方读取名下全部报价。
@@ -167,12 +169,14 @@ export const GET = withAuth(async (_req, user, ...args: unknown[]) => {
       .from("profiles")
       .select("id, name, credit_score, verification_status, avatar_preset, verification_real_name")
       .in("id", pids);
+    ensurePiiKeyConfigured();
     for (const pf of (profs ?? []) as Array<Record<string, unknown>>) {
       const nm = typeof pf.name === "string" ? pf.name.trim() : "";
       const approved = pf.verification_status === "approved";
+      const plainRealName = resolvePiiPlaintext(typeof pf.verification_real_name === "string" ? pf.verification_real_name : null);
       pubById.set(String(pf.id), {
         displayName:
-          approved && typeof pf.verification_real_name === "string" && nm && nm === String(pf.verification_real_name).trim()
+          approved && plainRealName && nm && nm === plainRealName.trim()
             ? `${nm.slice(0, 1)}**`
             : nm || "OTO 用户",
         avatarPreset: typeof pf.avatar_preset === "string" ? pf.avatar_preset : "mint",

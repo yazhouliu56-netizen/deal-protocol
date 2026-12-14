@@ -1,14 +1,11 @@
 import { NextResponse } from "next/server"
 import { withAuth } from "@/lib/api-auth"
 import { getServiceClient } from "@/lib/supabase-client"
-import { configurePiiEncryptionKey, encryptPII } from "@/base/safe/pii-crypto"
+import { encryptPII } from "@/base/safe/pii-crypto"
+import { ensurePiiKeyConfigured } from "@/lib/pii-key"
 import { verifyFaceLiveness, verifyThreeElements } from "@/base/platform/realname-verify"
+import { checkRateLimit, rateLimitResponse } from "@/lib/rate-limit"
 import { createHash } from "crypto"
-
-// Microkernel 2.0 战役 2：密钥组合根注入（底座零 env）
-if (process.env.PII_ENCRYPTION_KEY) {
-  configurePiiEncryptionKey(process.env.PII_ENCRYPTION_KEY);
-}
 
 /**
  * P2-b 只做实名（渐进式＋全自动，零人工审核）：
@@ -18,6 +15,9 @@ if (process.env.PII_ENCRYPTION_KEY) {
  * 身份证归一化 SHA-256 落 id_number_hash（R2 同证多号撞库键；密文随机 IV 不可比）。
  */
 export const POST = withAuth(async (req, user) => {
+  // 批11 防探测三要素：按用户频控（每小时 10 次），挡枚举姓名-证件-手机组合与烧 vendor 配额。
+  const verifLim = checkRateLimit(`verification:submit:${user.id}`, { windowMs: 3_600_000, maxRequests: 10 })
+  if (!verifLim.allowed) return rateLimitResponse(verifLim.resetAt)
   const { realName, idNumber, certificates, faceImageUrl } = await req.json()
   const svc = getServiceClient()
 
@@ -74,6 +74,14 @@ export const POST = withAuth(async (req, user) => {
   }
 
   if (wantName && wantId) {
+    // 批11 前置完整性检查：加密密钥缺失/不合规必须在调 vendor 与写库前显式拒绝（结构化配置错误，不留通用 500 黑盒）。
+    if (!ensurePiiKeyConfigured()) {
+      console.error(`[verification/submit] PII_ENCRYPTION_KEY missing or invalid; refusing to store PII for user ${user.id}`)
+      return NextResponse.json(
+        { error: "实名加密配置未完成，请联系管理员处理后重试", code: "PII_KEY_NOT_CONFIGURED" },
+        { status: 503 },
+      )
+    }
     if (!p.phone) {
       return NextResponse.json({ error: "请先绑定手机号（三要素缺手机）" }, { status: 400 })
     }
@@ -101,8 +109,17 @@ export const POST = withAuth(async (req, user) => {
         { status: 400 },
       )
     }
-    updates.verification_real_name = String(realName);
-    updates.verification_id_number = encryptPII(String(idNumber));
+    // 批11：真名与身份证同规格 AES-256-GCM 密文落库（底座前置检查已过；兜底 catch 仍走受控错误码）。
+    try {
+      updates.verification_real_name = encryptPII(String(realName).trim());
+      updates.verification_id_number = encryptPII(String(idNumber));
+    } catch {
+      console.error(`[verification/submit] PII encryption failed for user ${user.id}`)
+      return NextResponse.json(
+        { error: "实名加密配置未完成，请联系管理员处理后重试", code: "PII_KEY_NOT_CONFIGURED" },
+        { status: 503 },
+      )
+    }
     // 模块1：提交时同步生成安全脱敏串（明文头尾掩码），状态读口只回显此列，绝不截取密文。
     const idPlain = String(idNumber).trim().toUpperCase();
     updates.verification_id_masked = `${idPlain.slice(0, 4)}********${idPlain.slice(-4)}`;

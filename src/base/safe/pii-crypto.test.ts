@@ -4,7 +4,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { configurePiiEncryptionKey, decryptPII, encryptPII, maskPII } from "./pii-crypto.ts";
+import { configurePiiEncryptionKey, decryptPII, encryptPII, isEncryptedPIIEnvelope, isPiiEncryptionKeyConfigured, maskPII, resolvePiiPlaintext } from "./pii-crypto.ts";
 
 const TEST_KEY_HEX = "a".repeat(64);
 configurePiiEncryptionKey(TEST_KEY_HEX);
@@ -70,6 +70,29 @@ test("GCM 认证防伪：密文任一字符被篡改后解密必须失败（认�
     if (key === undefined) delete process.env.PII_ENCRYPTION_KEY;
     else process.env.PII_ENCRYPTION_KEY = key;
   }
+});
+
+test("批11：真名密文 roundtrip 与同名比对解码（信封识别/历史明文兼容/篡改回 null）", () => {
+  configurePiiEncryptionKey(TEST_KEY_HEX);
+  assert.equal(isPiiEncryptionKeyConfigured(), true);
+  const cipher = encryptPII("张小明");
+  assert.equal(isEncryptedPIIEnvelope(cipher), true);
+  assert.equal(resolvePiiPlaintext(cipher), "张小明");
+  // 历史明文行原样返回（存量兼容）
+  assert.equal(resolvePiiPlaintext("李四"), "李四");
+  assert.equal(isEncryptedPIIEnvelope("李四"), false);
+  assert.equal(resolvePiiPlaintext(null), null);
+  assert.equal(resolvePiiPlaintext(""), null);
+  // 篡改密文安全解码回 null，绝不当明文用
+  const parts = cipher.split(":");
+  const tampered = [parts[0], (parts[1][0] === "A" ? "B" : "A") + parts[1].slice(1), parts[2]].join(":");
+  assert.equal(resolvePiiPlaintext(tampered), null);
+  // 非法长度密钥视为未配置（前置检查口径）
+  configurePiiEncryptionKey("abcd");
+  assert.equal(isPiiEncryptionKeyConfigured(), false);
+  assert.throws(() => encryptPII("x"), /not configured/);
+  assert.equal(resolvePiiPlaintext(cipher), null);
+  configurePiiEncryptionKey(TEST_KEY_HEX);
 });
 
 test("掩码工具：默认保留尾4位；自定义可见位；短值原样返回", () => {

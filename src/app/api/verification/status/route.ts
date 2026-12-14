@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/api-auth";
 import { getServiceClient } from "@/lib/supabase-client";
+import { resolvePiiPlaintext } from "@/base/safe/pii-crypto";
+import { ensurePiiKeyConfigured } from "@/lib/pii-key";
 
 /**
  * 实名进度读口（P2-b wizard 数据源）：手机戳＋身份证件＋人脸件＋终态。
@@ -33,9 +35,10 @@ export const GET = withAuth(async (_req, user) => {
     face_verified_at?: string | null;
   };
   // 8A 脱敏回显：只回「姓+掩码」与提交时落库的脱敏证件串，绝不回明文、绝不截取密文末尾。
-  const maskedName = p.verification_real_name
-    ? `${p.verification_real_name.slice(0, 1)}**`
-    : null;
+  // 批11：真名已密文落库——服务端先安全解码取姓（解码失败回 null，绝不拿密文首字充数）。
+  ensurePiiKeyConfigured();
+  const plainRealName = resolvePiiPlaintext(p.verification_real_name);
+  const maskedName = plainRealName ? `${plainRealName.slice(0, 1)}**` : null;
   const maskedIdNumber = p.verification_id_masked ?? null;
   return NextResponse.json({
     status: p.verification_status ?? "unverified",

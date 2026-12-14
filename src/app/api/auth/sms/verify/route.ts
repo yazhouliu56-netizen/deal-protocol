@@ -2,7 +2,9 @@ import { NextResponse } from "next/server";
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import { getServiceClient } from "@/lib/supabase-client";
-import { getSmsCode, deleteSmsCode } from "@/lib/sms-code-store";
+import { checkSmsCode } from "@/lib/sms-code-store";
+import { maskPhone } from "@/lib/privacy-guard";
+import { createHash } from "node:crypto";
 
 const PHONE_REGEX = /^1[3-9]\d{9}$/;
 
@@ -23,15 +25,20 @@ export async function POST(request: Request) {
     );
   }
 
-  const storedCode = getSmsCode(phone);
-  if (!storedCode || storedCode !== code) {
+  // 批11：恒定时间比对 + 连续错 5 次作废锁定（checkSmsCode 内部计数；命中即删码一次性）
+  const codeCheck = checkSmsCode(phone, String(code));
+  if (codeCheck === "locked") {
+    return NextResponse.json(
+      { success: false, error: "验证码错误次数过多，已作废，请重新获取验证码", code: "SMS_CODE_LOCKED" },
+      { status: 429 },
+    );
+  }
+  if (codeCheck !== "ok") {
     return NextResponse.json(
       { success: false, error: "验证码错误或已过期" },
       { status: 400 },
     );
   }
-
-  deleteSmsCode(phone);
 
   const svc = getServiceClient();
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
@@ -53,13 +60,18 @@ export async function POST(request: Request) {
     profileData = existingProfile;
     // 老号回填 users 行（短信建号早期版本未写 users 表，发单外键所需）。
     // 缺席才插：不覆盖既有 role（provider 等身份不受影响）。
+    // 批11：users.phone 只存掩码（明文真号只留 profiles 登录检索面），hash 列 best-effort。
     const { error: backfillError } = await svc.from("users").upsert(
-      { id: userId, phone, role: "demander" },
+      { id: userId, phone: maskPhone(phone), role: "demander" },
       { onConflict: "id", ignoreDuplicates: true },
     );
     if (backfillError) {
       return NextResponse.json({ error: "补齐用户行失败" }, { status: 500 });
     }
+    await svc.from("users").update({
+      phone_masked: maskPhone(phone),
+      phone_hash: createHash("sha256").update(phone).digest("hex"),
+    }).eq("id", userId).then(() => {}, () => {});
   } else {
     const name = `用户_${phone.slice(-4)}`;
 
@@ -105,14 +117,19 @@ export async function POST(request: Request) {
 
     // protocols.demander_id → users(id) 外键底座：短信号同步补 users 行，
     // 否则后续发单 insert 先过 RLS 再撞外键。role 取 users 表 CHECK 合法值。
+    // 批11：users.phone 只存掩码 + phone_hash 检索列（best-effort，迁移前静默跳过）。
     const { error: userRowError } = await svc.from("users").upsert(
-      { id: userId, phone, role: "demander" },
+      { id: userId, phone: maskPhone(phone), role: "demander" },
       { onConflict: "id" },
     );
 
     if (userRowError) {
       return NextResponse.json({ error: "创建用户行失败" }, { status: 500 });
     }
+    await svc.from("users").update({
+      phone_masked: maskPhone(phone),
+      phone_hash: createHash("sha256").update(phone).digest("hex"),
+    }).eq("id", userId).then(() => {}, () => {});
 
     isNewUser = true;
     profileData = { id: userId, name, phone, role: "demander" };
@@ -180,7 +197,8 @@ export async function POST(request: Request) {
 
   return NextResponse.json({
     success: true,
-    user: profileData,
+    // 批11：回包脱敏（本人登录响应同样只回掩码手机号）
+    user: { ...profileData, phone: maskPhone(phone) },
     isNewUser,
   });
 }

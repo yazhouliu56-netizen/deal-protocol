@@ -5,6 +5,8 @@ import { kGatePassed } from "@/base/trust/review-privacy";
 import { decayLabel } from "@/base/trust/review";
 import { subjectiveGoodRate } from "@/base/trust/bayesian-rating";
 import { getObjectiveRates } from "@/lib/matching/objective-rate";
+import { resolvePiiPlaintext } from "@/base/safe/pii-crypto";
+import { ensurePiiKeyConfigured } from "@/lib/pii-key";
 
 /**
  * 模块1 双向公开信任名片（最小公开 DTO，PII 零泄漏）：
@@ -54,7 +56,9 @@ export const GET = withAuth(async (_req, user, ...rest: unknown[]) => {
   };
 
   const approved = p.verification_status === "approved";
-  const displayName = maskDisplayName(p.name, p.verification_real_name, approved);
+  // 批11：真名密文落库——同名比对在服务端安全解码后进行（解码失败按无真名处理，绝不下发密文）。
+  ensurePiiKeyConfigured();
+  const displayName = maskDisplayName(p.name, resolvePiiPlaintext(p.verification_real_name), approved);
 
   // 高敏徽章：只认管理员通过标记（ADMIN_APPROVED:*），原始证书条目绝不回显。
   const certs = Array.isArray(p.verification_certificates) ? (p.verification_certificates as unknown[]) : [];

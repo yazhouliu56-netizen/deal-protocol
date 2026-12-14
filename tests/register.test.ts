@@ -21,7 +21,11 @@ const mockClient = () => ({
     if (table === "profiles") {
       return { insert: (...args: unknown[]) => mockProfilesInsert(...args) };
     }
-    return { upsert: (...args: unknown[]) => mockUsersUpsert(...args) };
+    return {
+      upsert: (...args: unknown[]) => mockUsersUpsert(...args),
+      // 批11 phone_hash best-effort 回填链
+      update: () => ({ eq: () => Promise.resolve({ error: null }) }),
+    };
   },
 });
 
@@ -80,7 +84,8 @@ describe("POST /api/register", () => {
     expect(payload).not.toHaveProperty("roles");
     expect(mockUsersUpsert).toHaveBeenCalledOnce();
     const usersPayload = mockUsersUpsert.mock.calls[0][0] as Record<string, unknown>;
-    expect(usersPayload).toMatchObject({ id: "u-new-1", phone: "13900003333", role: "provider" });
+    // 批11：users.phone 只存掩码（明文留 profiles）
+    expect(usersPayload).toMatchObject({ id: "u-new-1", phone: "139****3333", role: "provider" });
   });
 
   it("无手机号：仍必写 users 行（phone 记 NULL），否则发单撞外键 500", async () => {
