@@ -43,6 +43,8 @@ import { sanitizeLiveToolCall, type PatchContractDraftDelta } from "@/base/live/
 const BUSY_STAGES = ["① 理解需求要素…", "② 梳理行业侧重点…", "③ 同步更新协议与参考价…"];
 import { assembleInterpret } from "@/base/ai/publish-interpret";
 import ProtocolPreviewCard from "./ProtocolPreviewCard";
+import ConfirmDialog from "./ConfirmDialog";
+import { getBrowserSupabase } from "@/lib/supabase-browser";
 import GuidedWidget from "./GuidedWidget";
 import LiveCallDock from "./LiveCallDock";
 
@@ -167,12 +169,71 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
   // 模块2 地址双保险 + 接单模式（进会话暂存，登录/切页不丢）
   const [quoteMode, setQuoteMode] = useState<QuoteMode>("A1");
   const [onlineOnly, setOnlineOnly] = useState(false);
+  // 批12：A1 极速预授权直签 + 周期重复服务 + 复约定向（发单时随单落库）
+  const [preAuthorized, setPreAuthorized] = useState(false);
+  const [preauthConfirmOpen, setPreauthConfirmOpen] = useState(false);
+  const preauthConfirmedRef = useRef(false);
+  const [recurringOn, setRecurringOn] = useState(false);
+  const [recurringFreq, setRecurringFreq] = useState<"weekly" | "biweekly" | "monthly">("weekly");
+  const [recurringCycles, setRecurringCycles] = useState(4);
   const [exactAddress, setExactAddress] = useState("");
   const [geoPoint, setGeoPoint] = useState<{ lat: number; lng: number } | null>(null);
   const [addressBook, setAddressBook] = useState<Array<{ id: string; label: string; public_area: string; exact_address: string; latitude: number | null; longitude: number | null }>>([]);
   const [addrLabel, setAddrLabel] = useState("");
   const [addrMsg, setAddrMsg] = useState("");
   const [mapOpen, setMapOpen] = useState(false);
+  const [rebookTarget, setRebookTarget] = useState<{ providerId: string; name: string; contractId: string } | null>(null);
+  const rebookAppliedRef = useRef(false);
+
+  // 批12 一键复约：?rebook=<contractId> 时按上次合同预填类目/地点/参考价/交付要求并定向邀约
+  useEffect(() => {
+    if (!isAuthed || rebookAppliedRef.current) return;
+    const search = new URLSearchParams(window.location.search);
+    const param = search.get("rebook");
+    const targetParam = search.get("rebookTarget");
+    if (!param && !targetParam) return;
+    rebookAppliedRef.current = true;
+    if (!param && targetParam) {
+      void (async () => {
+        try {
+          const tpRes = await fetch(`/api/users/${targetParam}/trust-profile`).then((r) => r.json()).catch(() => null) as { trustProfile?: { displayName?: string } } | null;
+          const disp = tpRes?.trustProfile?.displayName ?? "上次的服务方";
+          setRebookTarget({ providerId: targetParam, name: disp, contractId: "" });
+          setMessages((prev) => [...prev, { role: "assistant", text: `正在定向预约 ${disp}，保护期内优先推送给 TA；也可以在下方补充类目与参考价后发布。` }]);
+        } catch { /* 定向失败保持普通发单 */ }
+      })();
+      return;
+    }
+    void (async () => {
+      try {
+        const sb = getBrowserSupabase();
+        if (!sb) return;
+        const { data: ctr } = await sb.from("contracts").select("id, provider_id, customer_id, amount, terms").eq("id", param).maybeSingle();
+        const c = ctr as { id: string; provider_id?: string | null; amount?: number | null; terms?: string | null } | null;
+        if (!c?.provider_id) return;
+        let terms: Record<string, unknown> = {};
+        try { terms = c.terms ? (JSON.parse(c.terms) as Record<string, unknown>) : {}; } catch { terms = {}; }
+        const biz = ((terms.bizParams ?? {}) as Record<string, unknown>) ?? {};
+        const category = typeof terms.category === "string" && terms.category ? terms.category : "";
+        setDraft((prev) => ({
+          ...prev,
+          category: category || prev.category,
+          budgetYuan: Number(c.amount ?? prev.budgetYuan) || prev.budgetYuan,
+          area: typeof biz.area === "string" && biz.area ? biz.area : prev.area,
+          note: Array.isArray(biz.notes) ? (biz.notes as string[]).join("；") : prev.note,
+        }));
+        if (Array.isArray(terms.stages) && (terms.stages as unknown[]).length > 0) setStages(terms.stages as SuggestedStage[]);
+        if (biz.onlineOnly === true) setOnlineOnly(true);
+        if (typeof biz.exactAddress === "string" && biz.exactAddress) setExactAddress(biz.exactAddress);
+        const tpRes = await fetch(`/api/users/${c.provider_id}/trust-profile`).then((r) => r.json()).catch(() => null) as { trustProfile?: { displayName?: string } } | null;
+        const disp = tpRes?.trustProfile?.displayName ?? "上次的服务方";
+        setRebookTarget({ providerId: c.provider_id, name: disp, contractId: c.id });
+        setMessages((prev) => [...prev, { role: "assistant", text: `已按上次合作单预填完成（类目/地点/参考价/交付要求沿用上次协议）。正在定向预约 ${disp}，保护期内优先推送给 TA。` }]);
+      } catch {
+        /* 预填失败保持空白草案，不阻断正常发单 */
+      }
+    })();
+  }, [isAuthed]);
   const [previewVersion, setPreviewVersion] = useState(0);
   // 7B Live 实时通话状态（微件推送/相机建议/错误行）
   const [liveWidgets, setLiveWidgets] = useState<GuidedField[]>([]);
@@ -1026,6 +1087,12 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
   }, []);
 
   const handleConfirmPublish = useCallback(async () => {
+    // 批12 预授权透明确认：A1 快签开启时发布前弹确认（确认后同入口直发，ref 防循环）
+    if (preAuthorized && quoteMode === "A1" && !preauthConfirmedRef.current) {
+      setPreauthConfirmOpen(true);
+      return;
+    }
+    preauthConfirmedRef.current = false;
     // 模块1 游客发布前置：未登录先弹登录（草案经 sessionStorage 保留，登录回来可续发）。
     if (!isAuthed) {
       appendMsg("assistant", "登录后即可正式发布并匹配服务方，当前草案已为你保留，登录完成后回来继续即可。");
@@ -1085,6 +1152,10 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
             onlineOnly,
             quoteMode,
             photoThumbs,
+            preAuthorized: preAuthorized && quoteMode === "A1",
+            recurring: recurringOn ? { frequency: recurringFreq, totalCycles: recurringCycles } : undefined,
+            targetProviderId: rebookTarget?.providerId,
+            rebookFromContractId: rebookTarget?.contractId,
           },
           ammoId: knownAmmoIdFor?.(draft.category) ?? null,
           clientRequestId: publishReqIdRef.current,
@@ -1111,6 +1182,9 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
         setStagedState(null);
         setAllowProviderQuote(false);
         setQuoteMode("A1");
+        setPreAuthorized(false);
+        setRecurringOn(false);
+        setRebookTarget(null);
         prevStagesRef.current = [];
         setRespBaseline(null);
         setMessages([{ role: "assistant", text: "✅ 已成功发布！可去下方订单列表查看，或点此【发新需求】。" }]);
@@ -1129,7 +1203,7 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
       publishingRef.current = false;
       setPublishing(false);
     }
-  }, [allowProviderQuote, appendMsg, displayGuided, draft, exactAddress, geoPoint, isAuthed, knownAmmoIdFor, onPublish, onRequestLogin, onlineOnly, photoFacts, photos, quoteMode, result, stagedEnabled, stages]);
+  }, [allowProviderQuote, appendMsg, displayGuided, draft, exactAddress, geoPoint, isAuthed, knownAmmoIdFor, onPublish, onRequestLogin, onlineOnly, photoFacts, photos, quoteMode, result, stagedEnabled, stages, preAuthorized, recurringOn, recurringFreq, recurringCycles, rebookTarget]);
 
   // 模块2 地址双保险处理函数（定位/地址簿/地图选点）
   const loadAddressBook = useCallback(async () => {
@@ -1732,6 +1806,98 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
             <p className="mt-1.5 text-xs text-[var(--color-duo-blue-ink)]" role="status">{addrMsg}</p>
           )}
         </section>
+        {/* 批12 发单进阶开关：预授权直签 / 周期重复 / 复约定向横幅 */}
+        <section className="rounded-3xl border border-[var(--color-duo-swan)] bg-white p-4 shadow-sm" data-testid="cabin-retention-controls">
+          {rebookTarget && (
+            <div className="mb-3 flex flex-wrap items-center gap-2 rounded-2xl bg-[var(--color-duo-blue-mist)] px-3 py-2 text-sm text-[var(--color-duo-blue-ink)]" data-testid="rebook-target-banner" role="status">
+              <span className="font-bold">🎯 正在定向预约：{rebookTarget.name}，优先推送给 TA（24 小时保护期）</span>
+              <button
+                type="button"
+                data-testid="rebook-cancel-target"
+                onClick={() => setRebookTarget(null)}
+                className="inline-flex min-h-[36px] items-center rounded-full bg-white px-3 text-xs font-bold text-[var(--color-duo-blue-ink)]"
+              >
+                取消定向，改为公开大厅
+              </button>
+            </div>
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[var(--color-duo-swan)] bg-white px-3 text-xs font-bold text-[var(--color-duo-eel)]">
+              <input
+                type="checkbox"
+                data-testid="preauth-toggle"
+                checked={preAuthorized}
+                disabled={quoteMode !== "A1"}
+                onChange={(e) => setPreAuthorized(e.target.checked)}
+                className="size-4"
+              />
+              ⚡ 接单即自动担保生效（预授权快签）
+            </label>
+            <label className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[var(--color-duo-swan)] bg-white px-3 text-xs font-bold text-[var(--color-duo-eel)]">
+              <input
+                type="checkbox"
+                data-testid="recurring-toggle"
+                checked={recurringOn}
+                onChange={(e) => setRecurringOn(e.target.checked)}
+                className="size-4"
+              />
+              📅 周期重复服务
+            </label>
+            {recurringOn && (
+              <>
+                <select
+                  aria-label="周期重复频率"
+                  data-testid="recurring-freq"
+                  value={recurringFreq}
+                  onChange={(e) => setRecurringFreq(e.target.value as "weekly" | "biweekly" | "monthly")}
+                  className="min-h-[44px] rounded-full border border-[var(--color-duo-swan)] bg-white px-3 text-xs font-medium text-[var(--color-duo-eel)]"
+                >
+                  <option value="weekly">每周一次</option>
+                  <option value="biweekly">每两周一次</option>
+                  <option value="monthly">每月一次</option>
+                </select>
+                <label className="inline-flex min-h-[44px] items-center gap-1.5 text-xs font-bold text-[var(--color-duo-wolf)]">
+                  共
+                  <input
+                    aria-label="周期总次数"
+                    data-testid="recurring-cycles"
+                    type="number"
+                    min={2}
+                    max={12}
+                    value={recurringCycles}
+                    onChange={(e) => setRecurringCycles(Math.max(2, Math.min(12, Number(e.target.value) || 2)))}
+                    className="min-h-[44px] w-16 rounded-full border border-[var(--color-duo-swan)] bg-white px-2 text-center text-base text-[var(--color-duo-eel)]"
+                  />
+                  期
+                </label>
+              </>
+            )}
+          </div>
+          <p className="mt-2 text-xs leading-5 text-[var(--color-duo-wolf)]">
+            {preAuthorized && quoteMode === "A1"
+              ? "⚡ 预授权快签：发布时暂不扣款，有人接单瞬间自动完成全款托管生效；无人接单取消或过期不产生真实交易。¥1 诚意发布金（如适用）仍按既有规则独立校验，成交托管后自动退回。"
+              : "预授权快签仅适用于「快接直签」模式：有人接单瞬间自动托管生效，跳过二次付款。"}
+            {recurringOn ? " 📅 按次托管付款，绝不提前一次性扣完，随时可暂停或停止后续周期。" : ""}
+          </p>
+        </section>
+        <ConfirmDialog
+          open={preauthConfirmOpen}
+          title="确认开启极速预授权直签？"
+          confirmLabel="确认发布（暂不扣款）"
+          onCancel={() => setPreauthConfirmOpen(false)}
+          onConfirm={() => {
+            setPreauthConfirmOpen(false);
+            preauthConfirmedRef.current = true;
+            void handleConfirmPublish();
+          }}
+          body={
+            <div className="space-y-2 text-sm leading-6 text-[var(--color-duo-eel)]">
+              <p><b>暂不扣款</b>：现在不会产生任何真实交易（本地测试通道预锁定）。</p>
+              <p>有人<b>接单瞬间</b>将自动完成全款托管生效，服务方直接开始履约，无需你再手动付款一次。</p>
+              <p>无人接单时取消或过期，不产生真实交易；¥1 诚意发布金（如适用）按既有规则独立校验，成交托管后自动原路退回。</p>
+            </div>
+          }
+        />
         <ProtocolPreviewCard
           draft={draft}
           domainProfile={result?.domainProfile ?? null}

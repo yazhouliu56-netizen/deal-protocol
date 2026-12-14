@@ -118,4 +118,24 @@ describe("6 拍照事实进发单体", () => {
     const focus = (biz.domainFocus ?? {}) as Record<string, unknown>;
     expect("photoFacts" in focus).toBe(false);
   });
+
+  it("批12：预授权/周期/定向复约映射到顶层与 bizParams", () => {
+    const body = draftToDemandBody(draft, {
+      extras: {
+        quoteMode: "A1",
+        preAuthorized: true,
+        recurring: { frequency: "biweekly", totalCycles: 6 },
+        targetProviderId: "123e4567-e89b-12d3-a456-426614174000",
+        rebookFromContractId: "123e4567-e89b-12d3-a456-426614174001",
+      },
+    });
+    expect(body.preAuthorized).toBe(true);
+    expect(body.recurring).toEqual({ frequency: "biweekly", totalCycles: 6 });
+    expect(body.targetProviderId).toBe("123e4567-e89b-12d3-a456-426614174000");
+    expect(body.rebookFromContractId).toBe("123e4567-e89b-12d3-a456-426614174001");
+    const biz = body.bizParams as Record<string, unknown>;
+    expect(biz.preAuthorized).toBe(true);
+    expect(biz.recurring).toEqual({ frequency: "biweekly", totalCycles: 6 });
+    expect(biz.targetProviderId).toBe("123e4567-e89b-12d3-a456-426614174000");
+  });
 });

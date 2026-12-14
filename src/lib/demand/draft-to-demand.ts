@@ -32,6 +32,13 @@ export interface DraftDemandExtras {
   quoteMode?: QuoteMode;
   /** 模块2 现场缩略图（非隐私类目、已压缩 dataURL；隐私类目调用方不得传入）。 */
   photoThumbs?: string[];
+  /** 批12 A1 极速预授权直签（暂不扣款，接单瞬间自动托管生效）。 */
+  preAuthorized?: boolean;
+  /** 批12 周期重复服务（按次托管，随时可暂停/终止）。 */
+  recurring?: { frequency: "weekly" | "biweekly" | "monthly"; totalCycles: number };
+  /** 批12 定向邀约目标服务方 + 复约来源合同。 */
+  targetProviderId?: string;
+  rebookFromContractId?: string;
 }
 
 export interface DraftToDemandOptions {
@@ -92,6 +99,10 @@ export function draftToDemandBody(
   if (exactAddress && !opts.extras?.onlineOnly) bizParams.exactAddress = exactAddress;
   if (opts.extras?.onlineOnly) bizParams.onlineOnly = true;
   if (opts.extras?.quoteMode) bizParams.quoteMode = opts.extras.quoteMode;
+  if (opts.extras?.preAuthorized) bizParams.preAuthorized = true;
+  if (opts.extras?.recurring) bizParams.recurring = opts.extras.recurring;
+  if (opts.extras?.targetProviderId) bizParams.targetProviderId = opts.extras.targetProviderId;
+  if (opts.extras?.rebookFromContractId) bizParams.rebookFromContractId = opts.extras.rebookFromContractId;
   const photoThumbs = (opts.extras?.photoThumbs ?? []).filter(
     (u) => typeof u === "string" && (u.startsWith("data:image/") || u.startsWith("http")),
   );
@@ -123,6 +134,10 @@ export function draftToDemandBody(
     ...(stages ? { stages } : {}),
     ...(opts.latitude != null ? { latitude: opts.latitude } : {}),
     ...(opts.longitude != null ? { longitude: opts.longitude } : {}),
+    ...(opts.extras?.preAuthorized ? { preAuthorized: true } : {}),
+    ...(opts.extras?.recurring ? { recurring: opts.extras.recurring } : {}),
+    ...(opts.extras?.targetProviderId ? { targetProviderId: opts.extras.targetProviderId } : {}),
+    ...(opts.extras?.rebookFromContractId ? { rebookFromContractId: opts.extras.rebookFromContractId } : {}),
   };
 }
 

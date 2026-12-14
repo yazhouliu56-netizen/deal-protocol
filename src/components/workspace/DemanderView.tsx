@@ -11,6 +11,7 @@ import ConfirmDialog from "./ConfirmDialog";
 import TrustProfileModal from "./TrustProfileModal";
 import { ListSkeleton } from "./Skeletons";
 import AiDemandCabin, { type CabinPublishResult } from "./AiDemandCabin";
+import RecurringPlans from "./RecurringPlans";
 import { maskPublicArea } from "@/lib/demand/public-area";
 import { WebGeoSrc } from "@/adapters/geo/geoAdapter";
 
@@ -92,6 +93,11 @@ export default function DemanderView() {
   const [legacyExact, setLegacyExact] = useState("");
   const [legacyOnline, setLegacyOnline] = useState(false);
   const [legacyQuoteMode, setLegacyQuoteMode] = useState<"A1" | "A2" | "B">("A1");
+  // 批12 预授权直签 + 周期重复（传统表单与对话舱同口径）
+  const [legacyPreAuth, setLegacyPreAuth] = useState(false);
+  const [legacyRecurringOn, setLegacyRecurringOn] = useState(false);
+  const [legacyRecurringFreq, setLegacyRecurringFreq] = useState<"weekly" | "biweekly" | "monthly">("weekly");
+  const [legacyRecurringCycles, setLegacyRecurringCycles] = useState(4);
   const [legacyGeo, setLegacyGeo] = useState<{ lat: number; lng: number } | null>(null);
   const [quoteCounts, setQuoteCounts] = useState<Record<string, number>>({});
   const [quotesDemand, setQuotesDemand] = useState<DemandRow | null>(null);
@@ -336,7 +342,11 @@ export default function DemanderView() {
             ...(legacyOnline ? { onlineOnly: true } : {}),
             quoteMode: legacyQuoteMode,
             ...(legacyQuoteMode !== "A1" ? { allowProviderQuote: true } : {}),
+            ...(legacyPreAuth && legacyQuoteMode === "A1" ? { preAuthorized: true } : {}),
+            ...(legacyRecurringOn ? { recurring: { frequency: legacyRecurringFreq, totalCycles: legacyRecurringCycles } } : {}),
           },
+          ...(legacyPreAuth && legacyQuoteMode === "A1" ? { preAuthorized: true } : {}),
+          ...(legacyRecurringOn ? { recurring: { frequency: legacyRecurringFreq, totalCycles: legacyRecurringCycles } } : {}),
           ...(legacyGeo && !legacyOnline ? { latitude: legacyGeo.lat, longitude: legacyGeo.lng } : {}),
           ...(dep.depositId ? { publishDepositId: dep.depositId } : {}),
           ...(startsAt ? { startsAt: new Date(startsAt).toISOString() } : {}),
@@ -469,6 +479,8 @@ export default function DemanderView() {
         />
       </section>
 
+      <RecurringPlans />
+
       {showLegacyForm && (
       <section className="duo-card p-5">
         <h2 className="text-lg font-bold text-[var(--color-duo-eel)]">发布新需求（传统填表）</h2>
@@ -587,6 +599,34 @@ export default function DemanderView() {
             <option value="A2">单接可带报价</option>
             <option value="B">多人报价比选</option>
           </select>
+          <label className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[var(--color-duo-swan)] bg-white px-3 text-xs font-bold text-[var(--color-duo-eel)]">
+            <input type="checkbox" checked={legacyPreAuth} disabled={legacyQuoteMode !== "A1"} onChange={(e) => setLegacyPreAuth(e.target.checked)} data-testid="legacy-preauth-toggle" className="h-4 w-4" />
+            ⚡ 接单即自动担保生效（预授权快签，仅快接直签）
+          </label>
+          <label className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[var(--color-duo-swan)] bg-white px-3 text-xs font-bold text-[var(--color-duo-eel)]">
+            <input type="checkbox" checked={legacyRecurringOn} onChange={(e) => setLegacyRecurringOn(e.target.checked)} data-testid="legacy-recurring-toggle" className="h-4 w-4" />
+            📅 周期重复服务（按次托管）
+          </label>
+          {legacyRecurringOn && (
+            <>
+              <select
+                aria-label="周期重复频率"
+                data-testid="legacy-recurring-freq"
+                value={legacyRecurringFreq}
+                onChange={(e) => setLegacyRecurringFreq(e.target.value as "weekly" | "biweekly" | "monthly")}
+                className="min-h-[44px] rounded-full border border-[var(--color-duo-swan)] bg-white px-3 text-xs font-medium text-[var(--color-duo-eel)]"
+              >
+                <option value="weekly">每周一次</option>
+                <option value="biweekly">每两周一次</option>
+                <option value="monthly">每月一次</option>
+              </select>
+              <label className="inline-flex min-h-[44px] items-center gap-1.5 text-xs font-bold text-[var(--color-duo-wolf)]">
+                共
+                <input aria-label="周期总次数" data-testid="legacy-recurring-cycles" type="number" min={2} max={12} value={legacyRecurringCycles} onChange={(e) => setLegacyRecurringCycles(Math.max(2, Math.min(12, Number(e.target.value) || 2)))} className="min-h-[44px] w-16 rounded-full border border-[var(--color-duo-swan)] bg-white px-2 text-center text-base text-[var(--color-duo-eel)]" />
+                期
+              </label>
+            </>
+          )}
           {legacyGeo && <span className="text-[11px] text-[var(--color-duo-wolf)]">已定位 {legacyGeo.lat.toFixed(4)}, {legacyGeo.lng.toFixed(4)}</span>}
         </div>
 

@@ -21,6 +21,7 @@ import { useVoiceConversation } from "@/adapters/ai/voice/useVoiceConversation";
 import { parseHallVoiceIntent } from "@/lib/provider/voice-intent";
 import { WebGeoSrc } from "@/adapters/geo/geoAdapter";
 import { geoFromName } from "@/base/geo/geo";
+import RecurringPlans from "./RecurringPlans";
 import { computeCommission, type CommissionPolicy, type CommissionValueType } from "@/base/pricing/commission";
 
 const MapViewLazy = dynamic(() => import("@/components/shared/MapView"), {
@@ -60,6 +61,8 @@ interface DemandRow {
   commissionYuan?: number;
   valueType?: CommissionValueType;
   commissionOverrideRate?: number | null;
+  isTargetedForMe?: boolean;
+  targetProtected?: boolean;
   area?: string | null;
   focus?: { scene?: string | null; tags?: string[] } | null;
 }
@@ -487,6 +490,8 @@ export default function ProviderView() {
           setErrorMsg(j.reason || "接单前需要先完成实名认证，完成后即可接单。");
         } else if (j.code === "SELF_GRAB_FORBIDDEN") {
           setErrorMsg("这是您自己发布的单，不能自己接自己的单。");
+        } else if (j.code === "TARGET_ONLY") {
+          setErrorMsg(j.reason || "该单为定向邀约，保护期内仅受邀服务方可以接单。");
         } else if (j.code === "QUOTE_MODE_MULTI") {
           setErrorMsg("该单为多人报价比选，请用下方报价表单提交方案等待买家选定。");
           void openQuoteForm(d);
@@ -870,7 +875,12 @@ export default function ProviderView() {
             return (
               <div key={d.id} id={`hall-card-${d.id}`} className="duo-rise flex flex-wrap items-center gap-3 rounded-3xl border border-[var(--color-duo-swan)]/70 bg-white px-4 py-3 shadow-[0_2px_16px_rgba(15,23,42,0.04)]">
                 <div className="min-w-0 flex-1">
-                  <div className="truncate font-medium text-[var(--color-duo-eel)]">{d.title}</div>
+                  <div className="truncate font-medium text-[var(--color-duo-eel)]">
+                    {d.title}
+                    {d.isTargetedForMe && d.targetProtected && (
+                      <span className="ml-2 rounded-full bg-amber-400 px-2 py-0.5 align-middle text-[11px] font-bold text-neutral-900" data-testid="hall-target-badge">🎯 定向邀约</span>
+                    )}
+                  </div>
                   <div className="mt-0.5 line-clamp-2 text-xs text-[var(--color-duo-wolf)]">{d.description ?? ""}</div>
                   {focus && (
                     <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
@@ -1171,6 +1181,8 @@ export default function ProviderView() {
           ))}
         </div>
       </section>
+
+      <RecurringPlans />
 
       {/* 模块3 接单前确认摘要：抽佣与预计净得透明后再建约 */}
       <ConfirmDialog

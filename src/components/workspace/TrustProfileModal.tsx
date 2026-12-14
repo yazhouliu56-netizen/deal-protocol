@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import AvatarPreset from "@/components/shared/AvatarPreset";
+import { useSession } from "@/components/SessionProvider";
 
 interface TrustProfileData {
   id: string;
@@ -33,9 +34,46 @@ export default function TrustProfileModal({
   userId: string | null;
   onClose: () => void;
 }) {
+  const { user: viewer } = useSession();
   const [data, setData] = useState<TrustProfileData | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  // 批12 收藏信赖服务者（本人视角才显示收藏/复约动作）
+  const [isFav, setIsFav] = useState(false);
+  const [favBusy, setFavBusy] = useState(false);
+  const isSelf = !!viewer?.id && viewer.id === userId;
+  useEffect(() => {
+    if (!userId || isSelf) return;
+    let cancelled = false;
+    void fetch("/api/favorites")
+      .then((r) => r.json().catch(() => null))
+      .then((j: { favorites?: Array<{ providerId: string }> } | null) => {
+        if (!cancelled) setIsFav((j?.favorites ?? []).some((f) => f.providerId === userId));
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [userId, isSelf]);
+  const toggleFav = async () => {
+    if (!userId || favBusy) return;
+    setFavBusy(true);
+    try {
+      if (isFav) {
+        const r = await fetch(`/api/favorites?providerId=${encodeURIComponent(userId)}`, { method: "DELETE" });
+        if (r.ok) setIsFav(false);
+      } else {
+        const r = await fetch("/api/favorites", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ providerId: userId }),
+        });
+        if (r.ok) setIsFav(true);
+      }
+    } catch {
+      /* 收藏失败保持原状态 */
+    } finally {
+      setFavBusy(false);
+    }
+  };
 
   useEffect(() => {
     if (!userId) return;
@@ -202,6 +240,31 @@ export default function TrustProfileModal({
                 </ul>
               )}
             </div>
+
+            {!isSelf && (
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  data-testid="trust-favorite-btn"
+                  disabled={favBusy}
+                  onClick={() => void toggleFav()}
+                  className={`inline-flex min-h-[44px] items-center rounded-full px-4 text-sm font-bold shadow-sm disabled:opacity-50 ${isFav ? "bg-amber-400 text-neutral-900" : "bg-[var(--color-duo-blue-mist)] text-[var(--color-duo-blue-ink)]"}`}
+                >
+                  {isFav ? "⭐ 已收藏 TA" : "⭐ 收藏 TA"}
+                </button>
+                <button
+                  type="button"
+                  data-testid="trust-rebook-btn"
+                  onClick={() => {
+                    // 名片侧复约：直接定向该服务方（无历史条款预填）；已结算合同页的复约会带条款预填
+                    window.location.href = `/?rebookTarget=${encodeURIComponent(userId)}`;
+                  }}
+                  className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-green)] px-4 text-sm font-bold text-neutral-900 shadow-sm"
+                >
+                  🔁 再次约 TA
+                </button>
+              </div>
+            )}
 
             <p className="text-[11px] leading-4 text-[var(--color-duo-hare)]">
               本名片只展示平台公开履约信息（昵称、信用、单数、匿名评价），不含任何联系方式与证件信息。
