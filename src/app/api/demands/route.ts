@@ -203,24 +203,47 @@ async function autoMatchProtocol(supabase: SupabaseClient, protocolId: string, c
     }
     const matched = await routeProtocol({ protocolId, latitude: lat, longitude: lng, category })
 
-    // 3B Task1：匹配算分后真实推送——排除发单人，给高分供给方写 notifications。
+    // 批11 分波次公平精推：interest_list 只进大厅列表不群发；B 比选单推 Top8 邀报价；
+    // A1/A2 快接单先精推 Top3（优先窗口 60 秒），无人接再扩波次批（进程内计时器，服务重启退化大厅兜底）。
     const demanderId = (protocol as { demander_id?: string | null }).demander_id ?? null
     const title =
       ((protocol as { core_fields?: Record<string, unknown> }).core_fields?.title as string | undefined) ??
       "新需求"
-    const candidates = (matched?.candidateIds ?? []).filter((id) => id !== demanderId).slice(0, 10)
-    if (candidates.length > 0) {
-      const svc = getServiceClient()
+    const svc = getServiceClient()
+    const { data: linkedDemand } = await svc.from("demands").select("id, status").eq("protocol_id", protocolId).limit(1)
+    const demandId = ((linkedDemand ?? []) as { id: string; status?: string }[])[0]?.id ?? null
+    const bizQuoteMode = ((catFields.bizParams ?? {}) as Record<string, unknown>).quoteMode
+    const isMultiQuote = bizQuoteMode === "B"
+
+    const notifyCandidates = async (
+      infos: Array<{ providerId: string; distanceM: number; skills: string[] }>,
+      wave: number,
+    ): Promise<void> => {
+      if (infos.length === 0) return
       const { error: notifyError } = await svc.from("notifications").insert(
-        candidates.map((userId) => ({
-          user_id: userId,
-          title: `新需求匹配：${title}`,
-          content: `有一单「${title}」与您匹配，快去需求大厅查看接单。`,
-          type: "demand_match",
-        })),
+        infos.map((info) => {
+          const km = Math.round((info.distanceM / 1000) * 10) / 10
+          const skillText = (info.skills ?? []).slice(0, 2).join("、")
+          const reason = `${wave === 1 && !isMultiQuote ? "优先推荐 · " : ""}距您约 ${km} 公里${skillText ? ` · 专长匹配（${skillText}）` : ""}`
+          return {
+            user_id: info.providerId,
+            title: `新需求匹配：${title}`,
+            content: `有一单「${title}」与您匹配（${reason}），快去需求大厅查看接单。`,
+            type: "demand_match",
+            link_url: "/?view=provider",
+            metadata: {
+              category: "order",
+              protocolId,
+              demandId,
+              wave,
+              distanceKm: km,
+              matchReason: reason,
+              quoteMode: isMultiQuote ? "B" : "A",
+            },
+          }
+        }),
       )
       if (notifyError) {
-        // H11：不再静默吞错——显式 error 日志 + 指标落账（best-effort）。
         console.error("[demands] match notifications insert failed:", notifyError.message)
         try {
           await svc.from("metric_events").insert({
@@ -229,6 +252,43 @@ async function autoMatchProtocol(supabase: SupabaseClient, protocolId: string, c
             tags: { protocolId, error: notifyError.message.slice(0, 80) },
           })
         } catch { /* 指标失败不阻断 */ }
+      }
+    }
+
+    if (matched?.responseMode === "interest_list") {
+      try {
+        await svc.from("metric_events").insert({
+          name: "demand.match_interest_list_only",
+          value: 1,
+          tags: { protocolId },
+        })
+      } catch { /* 指标失败不阻断 */ }
+    } else {
+      const infos = (matched?.candidates ?? [])
+        .filter((c) => c.providerId !== demanderId)
+      if (infos.length > 0) {
+        if (isMultiQuote) {
+          await notifyCandidates(infos.slice(0, 8), 1)
+        } else {
+          await notifyCandidates(infos.slice(0, 3), 1)
+          const wave2 = infos.slice(3, 8)
+          if (wave2.length > 0) {
+            const timer = setTimeout(() => {
+              void (async () => {
+                try {
+                  if (demandId) {
+                    const { data: cur } = await svc.from("demands").select("status").eq("id", demandId).maybeSingle()
+                    const st = String((cur as { status?: string } | null)?.status ?? "").toUpperCase()
+                    if (["COMPLETED", "CANCELLED", "SETTLED", "CLOSED", "ASSIGNED", "IN_PROGRESS"].includes(st)) return
+                  }
+                  await notifyCandidates(wave2, 2)
+                } catch { /* 二波失败大厅兜底 */ }
+              })()
+            }, 60_000)
+            // 不让定时器单独吊住进程退出（dev/构建场景）
+            ;(timer as unknown as { unref?: () => void }).unref?.()
+          }
+        }
       }
     }
   } catch (err) {

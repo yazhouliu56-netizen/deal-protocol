@@ -4,11 +4,13 @@ import { getServiceClient } from "@/lib/supabase-client";
 import { completeText } from "@/adapters/ai/gateway/engine";
 import {
   assessSkillsRiskByRules,
+  capCoreSkillTags,
   extractSkillTagsByRules,
   mergeRiskTier,
   skillsGateFor,
   type SkillsRiskTier,
 } from "@/base/safe/skills-audit";
+import { syncProviderCategoriesForUser } from "@/lib/provider/supply-sync";
 import { checkContentCompliance, COMPLIANCE_MESSAGE } from "@/base/safe/content-compliance";
 import { loadComplianceContext } from "@/lib/compliance/context";
 import { logComplianceHit } from "@/lib/compliance/audit-log";
@@ -36,7 +38,7 @@ function parseLlmAudit(content: string): { tags: string[]; riskTier: SkillsRiskT
     const raw = fence ? fence[1] : content;
     const j = JSON.parse(raw) as { tags?: unknown; riskTier?: unknown };
     const tags = Array.isArray(j.tags)
-      ? j.tags.filter((t): t is string => typeof t === "string").map((t) => t.trim().slice(0, 30)).filter(Boolean).slice(0, 20)
+      ? capCoreSkillTags(j.tags.filter((t): t is string => typeof t === "string").map((t) => t.trim().slice(0, 30)).filter(Boolean))
       : [];
     const riskTier =
       j.riskTier === "high" || j.riskTier === "medium" || j.riskTier === "low" ? j.riskTier : null;
@@ -105,12 +107,15 @@ export const POST = withAuth(async (req: Request, user) => {
 
   const gate = skillsGateFor(riskTier);
 
+  // 批11：核心标签收口最多 3 个（规则与 LLM 两路同口径，截断在落库前完成）
+  const coreTags = capCoreSkillTags(tags);
+
   let persisted = false;
   try {
     const { error } = await getServiceClient()
       .from("profiles")
       .update({
-        skills: tags,
+        skills: coreTags,
         skills_risk_tier: riskTier,
         skills_gate: gate,
         skills_audited_at: new Date().toISOString(),
@@ -121,8 +126,13 @@ export const POST = withAuth(async (req: Request, user) => {
     persisted = false;
   }
 
+  // 批11 断链修复：落库成功后同步进 provider_categories 供给池（推送 RPC 唯一查询源）
+  if (persisted) {
+    await syncProviderCategoriesForUser(user.id);
+  }
+
   return NextResponse.json({
-    tags,
+    tags: coreTags,
     riskTier,
     gate,
     needsCertificate: riskTier === "high",

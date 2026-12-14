@@ -130,7 +130,8 @@ export default function SkillsPanel() {
         return;
       }
       const out = {
-        tags: j.tags ?? [],
+        // 批11：前端同口径收口最多 3 个核心标签（后端同限，双保险温和提示不报错）
+        tags: (j.tags ?? []).slice(0, 3),
         riskTier: j.riskTier,
         gate: j.gate ?? "OPEN",
         needsCertificate: !!j.needsCertificate,
@@ -227,6 +228,9 @@ export default function SkillsPanel() {
         <p className="mt-1 text-sm text-[var(--color-duo-wolf)]">
           用大白话写你会做什么（比如「会日常保洁和收纳整理，干了两年」），AI 会提炼技能标签并评定风险：
           低/中风险直接通过，高敏行业（如高压电工、医疗、驾驶）会标为需要补证照。
+        </p>
+        <p className="mt-1 text-xs font-bold text-[var(--color-duo-blue-ink)]" data-testid="skills-limit-hint">
+          核心专长标签最多 3 个（按平台标准类目进入接单推送池）；经历自述可自由填写，3 个小标签之外的内容不会自动变成接单标签。
         </p>
         <div className="mt-4 space-y-4">
           <div>

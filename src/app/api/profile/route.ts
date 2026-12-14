@@ -3,6 +3,8 @@ import { withAuth } from "@/lib/api-auth";
 import { getRouteClient } from "@/lib/supabase-route-client";
 import { maskPhone } from "@/lib/privacy-guard";
 import { isAvatarPreset } from "@/lib/avatar-presets";
+import { capCoreSkillTags } from "@/base/safe/skills-audit";
+import { syncProviderCategoriesForUser } from "@/lib/provider/supply-sync";
 
 /**
  * profiles 列白名单（2026-12-11 3A 扩列后）：基础列 + 技能档案扩展列。
@@ -13,7 +15,7 @@ import { isAvatarPreset } from "@/lib/avatar-presets";
 const BASIC_PROFILE_COLUMNS =
   'id, name, phone, role, credit_score, balance, created_at, verification_status, verification_rejected_reason, verification_submitted_at, verification_reviewed_at, verification_reviewed_by, accepts_custom' as const;
 const PROFILE_LIVE_COLUMNS =
-  `${BASIC_PROFILE_COLUMNS}, bio, skills, service_areas, skills_risk_tier, skills_gate, skills_audited_at, avatar_preset, password_set_at, roles` as const;
+  `${BASIC_PROFILE_COLUMNS}, bio, skills, service_areas, skills_risk_tier, skills_gate, skills_audited_at, avatar_preset, password_set_at, roles, accept_radius_km, min_budget_yuan, quiet_hours, preferred_only, is_online` as const;
 
 /** 短信默认账号判定：合成邮箱 @sms.local（随机密码建号、从未自主设密）。 */
 export function isSmsDefaultEmail(email: string | null | undefined): boolean {
@@ -91,7 +93,7 @@ export const GET = withAuth(async (req, user) => {
 export const PATCH = withAuth(async (req, user) => {
   const svc = await getRouteClient()
   const body = await req.json();
-  const { name, phone, currentPassword, newPassword, bio, skills, service_areas, accepts_custom, vehicle, certificateNote, avatar_preset, firstSetPassword } = body;
+  const { name, phone, currentPassword, newPassword, bio, skills, service_areas, accepts_custom, vehicle, certificateNote, avatar_preset, firstSetPassword, accept_radius_km, min_budget_yuan, quiet_hours, preferred_only, is_online } = body;
 
   const updateData: Record<string, unknown> = {};
 
@@ -124,11 +126,43 @@ export const PATCH = withAuth(async (req, user) => {
   if (skills !== undefined) {
     extendedTouched = true;
     const arr = Array.isArray(skills) ? skills : typeof skills === "string" ? [skills] : [];
-    updateData.skills = arr
-      .filter((s): s is string => typeof s === "string")
-      .map((s) => s.trim().slice(0, 30))
-      .filter(Boolean)
-      .slice(0, 20);
+    // 批11：核心专长标签上限 3（经历自述在 bio/experience 文本，不受此限）
+    updateData.skills = capCoreSkillTags(
+      arr.filter((s): s is string => typeof s === "string").map((s) => s.trim().slice(0, 30)).filter(Boolean),
+    );
+  }
+  // 批11 接单雷达偏好（列见 20261214_batch11 迁移；未迁移环境走下方 EXTENDED 显式拒绝）
+  if (accept_radius_km !== undefined) {
+    extendedTouched = true;
+    const r = accept_radius_km === null ? null : Number(accept_radius_km);
+    if (r !== null && !(r === 0 || r === 3 || r === 5 || r === 10 || r === 20)) {
+      return NextResponse.json({ error: "接单半径仅支持 3/5/10/20 公里或全城" }, { status: 400 });
+    }
+    updateData.accept_radius_km = r;
+  }
+  if (min_budget_yuan !== undefined) {
+    extendedTouched = true;
+    const n = Number(min_budget_yuan);
+    if (!Number.isFinite(n) || n < 0 || n > 1_000_000) {
+      return NextResponse.json({ error: "最低接单预算不合法" }, { status: 400 });
+    }
+    updateData.min_budget_yuan = Math.round(n * 100) / 100;
+  }
+  if (quiet_hours !== undefined) {
+    extendedTouched = true;
+    const q = typeof quiet_hours === "string" ? quiet_hours.trim() : "";
+    if (q !== "" && quiet_hours !== null && !/^\d{2}:\d{2}-\d{2}:\d{2}$/.test(q)) {
+      return NextResponse.json({ error: "免打扰时段格式应为 HH:MM-HH:MM，如 23:00-07:00" }, { status: 400 });
+    }
+    updateData.quiet_hours = q === "" ? null : q;
+  }
+  if (preferred_only !== undefined) {
+    extendedTouched = true;
+    updateData.preferred_only = !!preferred_only;
+  }
+  if (is_online !== undefined) {
+    extendedTouched = true;
+    updateData.is_online = !!is_online;
   }
   // 3C：资质登记（模拟补证）——追加进 verification_certificates 供 assign 高敏门禁放行核验。
   if (typeof certificateNote === "string" && certificateNote.trim()) {
@@ -214,6 +248,11 @@ export const PATCH = withAuth(async (req, user) => {
     }
     console.warn('[API Profile] Update failed:', updateError.message)
     return NextResponse.json({ user: null, error: updateError.message }, { status: 200 })
+  }
+
+  // 批11 断链修复：技能或在线开关变更成功后同步供给池（保留坐标/同步 is_online）
+  if (skills !== undefined || is_online !== undefined) {
+    await syncProviderCategoriesForUser(user.id);
   }
 
   return NextResponse.json({ user: updated });

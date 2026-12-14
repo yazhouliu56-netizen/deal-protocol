@@ -7,6 +7,7 @@ import { getObjectiveRates } from '@/lib/matching/objective-rate'
 import { getBayesianTiers } from '@/lib/matching/bayesian-tier'
 import { getCreditTierPrivileges } from '@/lib/credit-privileges'
 import { getCachedSemanticScore } from '@/lib/semantic-matcher'
+import { findTemplateConfigByText } from '@/lib/ammo/template-config'
 import type { CandidateProvider, ResponseMode } from '@/lib/contracts'
 
 const VALID_RESPONSE_MODES: ResponseMode[] = ['grab_first', 'interest_list', 'agency_dispatch']
@@ -15,16 +16,100 @@ export interface Ranker {
   rank(candidates: CandidateProvider[]): Promise<CandidateProvider[]>
 }
 
+/**
+ * 批11 静态排序公式（修正失真）：信用主项 + 距离显著项 + 历史履约完成率加权。
+ * 旧公式 credit*20 - distM/100 让 1 信用分死压 2 公里；新口径约 1 信用分 ≈ 0.2 公里，
+ * 5km 内距离差异与信用差异同量级竞争，RPC 半径围栏外的远距离不再靠高分碾压。
+ */
+export function staticMatchScore(
+  adjustedCredit: number,
+  tierWeight: number,
+  distanceM: number,
+  objectiveRate: number | null | undefined,
+): number {
+  const distKm = Math.max(0, distanceM) / 1000;
+  const completionBonus = (objectiveRate ?? 0.5) * 150;
+  return adjustedCredit * 5 * tierWeight - distKm * 25 + completionBonus;
+}
+
 export class StaticRanker implements Ranker {
   async rank(candidates: CandidateProvider[]): Promise<CandidateProvider[]> {
     return candidates.sort((a, b) => {
       const tierA = getCreditTierPrivileges(a.credit_score)
       const tierB = getCreditTierPrivileges(b.credit_score)
-      const scoreA = a.credit_score * 20 * tierA.matchingWeight - a.distance_m / 100
-      const scoreB = b.credit_score * 20 * tierB.matchingWeight - b.distance_m / 100
+      const scoreA = staticMatchScore(a.credit_score, tierA.matchingWeight, a.distance_m, a.objectiveRate)
+      const scoreB = staticMatchScore(b.credit_score, tierB.matchingWeight, b.distance_m, b.objectiveRate)
       return scoreB - scoreA
     })
   }
+}
+
+// ── 批11 纯函数：偏好雷达 / 过载 / 连中冷却（导出供单测与发单侧共用口径） ──
+
+export interface ProviderPreference {
+  isOnline?: boolean | null;
+  acceptRadiusKm?: number | null;
+  minBudgetYuan?: number | null;
+  quietHours?: string | null;
+  preferredOnly?: boolean | null;
+  skills?: string[];
+}
+
+export function parseQuietWindow(q: string | null | undefined): { startMin: number; endMin: number } | null {
+  const m = String(q ?? "").match(/^(\d{2}):(\d{2})-(\d{2}):(\d{2})$/);
+  if (!m) return null;
+  const startMin = Number(m[1]) * 60 + Number(m[2]);
+  const endMin = Number(m[3]) * 60 + Number(m[4]);
+  if (startMin > 1439 || endMin > 1439) return null;
+  return { startMin, endMin };
+}
+
+/** 是否落在免打扰窗内（本地时间口径；跨夜窗如 23:00-07:00 正确覆盖凌晨）。 */
+export function isInQuietWindow(now: Date, quietHours: string | null | undefined): boolean {
+  const w = parseQuietWindow(quietHours);
+  if (!w) return false;
+  const cur = now.getHours() * 60 + now.getMinutes();
+  if (w.startMin <= w.endMin) return cur >= w.startMin && cur < w.endMin;
+  return cur >= w.startMin || cur < w.endMin;
+}
+
+/** 过载降权：在手单越多推得越少（>=5 直接出局，3-4 大幅降权）。返回乘子，0=排除。 */
+export function overloadFactor(activeCount: number): number {
+  if (!Number.isFinite(activeCount) || activeCount <= 1) return 1;
+  if (activeCount === 2) return 0.6;
+  if (activeCount <= 4) return 0.35;
+  return 0;
+}
+
+/** 近期连中冷却：7 天内成交越多乘子越低，与新人保护互补防大户垄断。 */
+export function recentWinCoolFactor(recentWins: number): number {
+  if (!Number.isFinite(recentWins) || recentWins < 3) return 1;
+  if (recentWins < 5) return 0.8;
+  return 0.65;
+}
+
+/**
+ * 偏好雷达过滤：命中任一硬偏好返回拒绝原因（供日志/单测），全过返回 null。
+ * demandHaystack 供 preferredOnly 交集判断（类目+标签文本）。
+ */
+export function preferenceRejectReason(
+  prefs: ProviderPreference,
+  ctx: { distanceM: number; demandPriceYuan: number | null; now: Date; demandHaystack: string; providerSkills: string[] },
+): string | null {
+  if (prefs.isOnline === false) return "offline";
+  const radius = prefs.acceptRadiusKm;
+  if (typeof radius === "number" && radius > 0 && ctx.distanceM > radius * 1000) return "beyond_radius";
+  const minBudget = prefs.minBudgetYuan;
+  if (typeof minBudget === "number" && minBudget > 0 && ctx.demandPriceYuan != null && ctx.demandPriceYuan < minBudget) return "below_min_budget";
+  if (isInQuietWindow(ctx.now, prefs.quietHours)) return "quiet_hours";
+  if (prefs.preferredOnly) {
+    const hay = ctx.demandHaystack.toLowerCase();
+    const hit = (prefs.skills ?? ctx.providerSkills).some(
+      (s) => s && (hay.includes(s.toLowerCase()) || s.toLowerCase().includes(hay.trim().toLowerCase())),
+    );
+    if (!hit) return "not_preferred_category";
+  }
+  return null;
 }
 
 let currentRanker: Ranker = new StaticRanker()
@@ -45,68 +130,108 @@ interface MatchInput {
   requiredSkills?: string[]
 }
 
+export interface MatchedCandidateInfo {
+  providerId: string
+  distanceM: number
+  skills: string[]
+  creditScore: number
+}
+
 interface MatchResult {
   candidateIds: string[]
+  /** 批11：排序后全量候选（含距离/技能），供发单侧分波次推送与匹配理由文案。 */
+  candidates: MatchedCandidateInfo[]
   responseMode: ResponseMode
   matchedCount: number
 }
 
-function validateConfig(config: NonNullable<Awaited<ReturnType<typeof getCategoryConfig>>>): void {
-  if (!VALID_RESPONSE_MODES.includes(config.response_mode)) {
-    throw new Error(`Invalid response_mode "${config.response_mode}" for category "${config.category}"`)
+type CategoryConfigRow = NonNullable<Awaited<ReturnType<typeof getCategoryConfig>>>
+
+/** 批11 长尾回落：类目未注册 category_configs 时不再抛错哑火——
+ *  先读 ammo_templates 标准类目合成默认配置（grab_first/低门槛），仍无模板用通用默认档。 */
+async function resolveConfigWithFallback(category: string): Promise<{ config: CategoryConfigRow; templateCategory: string | null }> {
+  const svc = getServiceClient()
+  const existing = await getCategoryConfig(category)
+  if (existing) {
+    if (!VALID_RESPONSE_MODES.includes(existing.response_mode)) {
+      console.warn(`[M06] Invalid response_mode "${existing.response_mode}" for category "${category}", falling back to grab_first`)
+      return { config: { ...existing, response_mode: "grab_first" as ResponseMode }, templateCategory: null }
+    }
+    return { config: existing, templateCategory: null }
+  }
+  let templateCategory: string | null = null
+  let riskTier: CategoryConfigRow["risk_tier"] = "low"
+  try {
+    const tpl = await findTemplateConfigByText(svc, category)
+    if (tpl?.category) {
+      templateCategory = tpl.category
+      riskTier = tpl.valueType === "experiential" ? "medium" : "low"
+    }
+  } catch {
+    /* 模板读取失败走通用默认档（#10 降级不拦推） */
+  }
+  console.warn(`[M06] Category "${category}" not in category_configs; falling back to ammo/default config (template=${templateCategory ?? "none"})`)
+  return {
+    config: {
+      id: "default-fallback",
+      category: templateCategory ?? category,
+      risk_tier: riskTier,
+      schema_json: {},
+      entry_requirements: null,
+      response_mode: "grab_first",
+      safety_requirements: null,
+      enabled: true,
+      version: 0,
+    },
+    templateCategory,
   }
 }
 
 export async function routeProtocol(input: MatchInput): Promise<MatchResult> {
-  const config = await getCategoryConfig(input.category)
-  if (!config) {
-    throw new Error(`Category "${input.category}" not configured`)
-  }
-
-  const safeConfig = config!
-
-  validateConfig(safeConfig)
-
+  const { config: safeConfig, templateCategory } = await resolveConfigWithFallback(input.category)
   const responseMode = safeConfig.response_mode as ResponseMode
 
-  const geoCandidates = await matchNearby({
-    lat: input.latitude,
-    lng: input.longitude,
-    radiusKm: 5,
-    category: input.category,
-    requiredSkills: input.requiredSkills,
-  })
-
-  if (geoCandidates.length === 0) {
-    const expandedCandidates = await matchNearby({
-      lat: input.latitude,
-      lng: input.longitude,
-      radiusKm: 10,
-      category: input.category,
-      requiredSkills: input.requiredSkills,
-    })
-
-    if (expandedCandidates.length === 0) {
-      const furtherCandidates = await matchNearby({
+  // 需求侧类目与供给池标准类目多查（别名类目如「同城跑腿」与模板类目可能不一致；
+  // 标准类目「家政」命中既有配置时也须桥接到模板类目「家政保洁」——供给池行按模板类目落库）
+  const catSet = new Set<string>([input.category, templateCategory].filter((c): c is string => !!c))
+  try {
+    const svcCats = getServiceClient()
+    const tplInput = await findTemplateConfigByText(svcCats, input.category)
+    if (tplInput?.category) catSet.add(tplInput.category)
+    const { resolveDbCategory } = await import('@/lib/demand/classifier')
+    const dbCat = resolveDbCategory(input.category)
+    if (dbCat) {
+      catSet.add(dbCat)
+      const tplDb = await findTemplateConfigByText(svcCats, dbCat)
+      if (tplDb?.category) catSet.add(tplDb.category)
+    }
+  } catch {
+    /* 类目桥接失败按原类目单查（#10） */
+  }
+  const categoriesToTry = [...catSet]
+  for (const radiusKm of [5, 10, 20]) {
+    const byProvider = new Map<string, Awaited<ReturnType<typeof matchNearby>>[number]>()
+    for (const cat of categoriesToTry) {
+      const rows = await matchNearby({
         lat: input.latitude,
         lng: input.longitude,
-        radiusKm: 20,
-        category: input.category,
+        radiusKm,
+        category: cat,
         requiredSkills: input.requiredSkills,
       })
-
-      if (furtherCandidates.length === 0) {
-        await logEmptyPool(input.protocolId, input.category)
-        return { candidateIds: [], responseMode, matchedCount: 0 }
+      for (const r of rows) {
+        const prev = byProvider.get(r.provider_id)
+        if (!prev || r.distance_m < prev.distance_m) byProvider.set(r.provider_id, r)
       }
-
-      return await processCandidates(furtherCandidates, input.protocolId, responseMode, safeConfig, input.category)
     }
-
-    return await processCandidates(expandedCandidates, input.protocolId, responseMode, safeConfig, input.category)
+    const geoCandidates = [...byProvider.values()]
+    if (geoCandidates.length > 0) {
+      return await processCandidates(geoCandidates, input.protocolId, responseMode, safeConfig, input.category)
+    }
   }
 
-  return await processCandidates(geoCandidates, input.protocolId, responseMode, safeConfig, input.category)
+  await logEmptyPool(input.protocolId, input.category)
+  return { candidateIds: [], candidates: [], responseMode, matchedCount: 0 }
 }
 
 async function processCandidates(
@@ -137,17 +262,79 @@ async function processCandidates(
   // B 贝叶斯定档上线（用户裁决 2026-09-18）：批量定档一次，失败回空 Map→全放行（#10）。
   const tierMap = await getBayesianTiers(providerIds, { category: config.category })
 
+  // 批11 接单雷达偏好批量加载（profiles 增列；未迁移/查询失败回空 Map→不拦截 #10）。
+  const prefsMap = new Map<string, ProviderPreference>()
+  try {
+    const { data: prefRows } = await getServiceClient()
+      .from("profiles")
+      .select("id, is_online, accept_radius_km, min_budget_yuan, quiet_hours, preferred_only, skills")
+      .in("id", providerIds)
+    for (const r of ((prefRows ?? []) as Array<Record<string, unknown>>)) {
+      const skillsRaw = r.skills;
+      prefsMap.set(String(r.id), {
+        isOnline: typeof r.is_online === "boolean" ? r.is_online : null,
+        acceptRadiusKm: typeof r.accept_radius_km === "number" ? r.accept_radius_km : null,
+        minBudgetYuan: typeof r.min_budget_yuan === "number" ? r.min_budget_yuan : null,
+        quietHours: typeof r.quiet_hours === "string" ? r.quiet_hours : null,
+        preferredOnly: typeof r.preferred_only === "boolean" ? r.preferred_only : null,
+        skills: Array.isArray(skillsRaw) ? (skillsRaw as string[]) : typeof skillsRaw === "string" ? [skillsRaw] : [],
+      })
+    }
+  } catch {
+    /* 偏好列缺席时全放行 */
+  }
+
+  // 批11 在手单量 + 近期连中批量计数（失败回全 0 → 乘子 1.0 不拦派 #10）。
+  const activeCountMap = new Map<string, number>()
+  const recentWinMap = new Map<string, number>()
+  try {
+    const svcActive = getServiceClient()
+    const seenContracts = new Set<string>()
+    const [{ data: fundRows }, { data: stageRows }] = await Promise.all([
+      svcActive.from("contracts").select("id, provider_id").in("provider_id", providerIds)
+        .in("fund_status", ["PENDING_HELD", "HELD", "SATISFACTION_HELD"]).limit(1000),
+      svcActive.from("contracts").select("id, provider_id").in("provider_id", providerIds)
+        .in("service_stage", [1, 2, 3, 4]).limit(1000),
+    ])
+    for (const r of [...((fundRows ?? []) as Array<{ id: string; provider_id: string }>), ...((stageRows ?? []) as Array<{ id: string; provider_id: string }>)]) {
+      if (seenContracts.has(r.id)) continue
+      seenContracts.add(r.id)
+      activeCountMap.set(r.provider_id, (activeCountMap.get(r.provider_id) ?? 0) + 1)
+    }
+    const sinceIso = new Date(Date.now() - 7 * 24 * 3600_000).toISOString()
+    const { data: recentRows } = await svcActive.from("contracts")
+      .select("provider_id").in("provider_id", providerIds)
+      .gte("completed_at", sinceIso).limit(1000)
+    for (const r of ((recentRows ?? []) as Array<{ provider_id: string }>)) {
+      recentWinMap.set(r.provider_id, (recentWinMap.get(r.provider_id) ?? 0) + 1)
+    }
+  } catch {
+    /* 计数链缺席不拦派单 */
+  }
+
   // P5a 定制过滤（用户裁决 2026-09-18）：有活跃定制项的单只派给开关打开的师傅；
   // 开关表缺席/查询失败→放行（#10，不拦派单）。
   let needsCustom = false
   const customOk = new Set<string>()
+  // 批11 需求上下文：价格（偏好最低预算过滤）与海stack（专长交集判断）
+  let demandPriceYuan: number | null = null
+  let demandHaystack = `${config.category} ${category ?? ""}`
   try {
     const { data: linked } = await getServiceClient()
       .from("demands")
-      .select("id")
+      .select("id, price, budget, title")
       .eq("protocol_id", protocolId)
       .limit(1)
-    const demandId = ((linked ?? []) as { id: string }[])[0]?.id
+    const linkedRow = ((linked ?? []) as { id: string; price?: number | null; budget?: number | null; title?: string | null }[])[0]
+    const demandId = linkedRow?.id
+    const price = linkedRow?.price ?? linkedRow?.budget ?? null
+    demandPriceYuan = typeof price === "number" && Number.isFinite(price) ? price : null
+    demandHaystack = `${demandHaystack} ${linkedRow?.title ?? ""}`
+    const { data: protoCtx } = await getServiceClient()
+      .from("protocols").select("category_fields").eq("id", protocolId).maybeSingle()
+    const biz = ((protoCtx as { category_fields?: Record<string, unknown> } | null)?.category_fields?.bizParams ?? {}) as Record<string, unknown>
+    const tagList = Array.isArray(biz.tags) ? (biz.tags as unknown[]).map(String).join(" ") : ""
+    demandHaystack = `${demandHaystack} ${tagList}`
     if (demandId) {
       const { data: items } = await getServiceClient()
         .from("demand_customizations")
@@ -172,6 +359,43 @@ async function processCandidates(
 
   const candidateRecords: CandidateProvider[] = []
 
+  // 批11 共用算分助手：冷启动→新人保护→周末→(语义)→质押→客观率→过载降权→连中冷却。
+  // 偏好雷达在此统一过滤（主池/降级池同口径）；overloadFactor=0 直接排除。
+  const buildScore = async (
+    geo: Awaited<ReturnType<typeof matchNearby>>[number],
+    credit: { baseScore: number; baseTotalDeals: number },
+    withSemantic: boolean,
+  ): Promise<{ cs: number; objRate: number | null } | null> => {
+    const prefs = prefsMap.get(geo.provider_id)
+    if (prefs && preferenceRejectReason(prefs, {
+      distanceM: geo.distance_m,
+      demandPriceYuan,
+      now: new Date(),
+      demandHaystack,
+      providerSkills: geo.skills ?? [],
+    })) return null
+    const of = overloadFactor(activeCountMap.get(geo.provider_id) ?? 0)
+    if (of <= 0) return null
+    let cs = credit.baseScore
+    if (await isColdStart(geo.provider_id, config.category)) {
+      cs = Math.round(cs * 0.5)
+    }
+    const newbornFactor = getNewbornProtectionFactor(credit.baseTotalDeals)
+    const weekendMul = getWeekendMultiplier()
+    const coolFactor = recentWinCoolFactor(recentWinMap.get(geo.provider_id) ?? 0)
+    cs = Math.round(cs * newbornFactor * weekendMul * coolFactor * 100) / 100
+    if (withSemantic) {
+      const semanticScore = await getCachedSemanticScore(protocolId, geo.provider_id, config.category)
+      cs = Math.round(cs * (1 + semanticScore / 200) * 100) / 100
+    }
+    const dep = depositMap.get(geo.provider_id)
+    const depositMultiplier = dep?.isStaked && dep.depositAmount >= 500 ? 1.2 : 1.0
+    cs = Math.round(cs * depositMultiplier * 100) / 100
+    const objRate = objectiveMap.get(geo.provider_id)?.rate ?? null
+    cs = Math.round(cs * objectiveMultiplier(objRate) * of * 100) / 100
+    return { cs, objRate }
+  }
+
   for (const geo of geoResults) {
     const credit = creditMap.get(geo.provider_id)
     if (!credit || credit.baseScore < minCredit) continue
@@ -188,31 +412,16 @@ async function processCandidates(
       if (!hasQuals) continue
     }
 
-    let cs = credit.baseScore
-    if (await isColdStart(geo.provider_id, config.category)) {
-      cs = Math.round(cs * 0.5)
-    }
-    const newbornFactor = getNewbornProtectionFactor(credit.baseTotalDeals)
-    const weekendMul = getWeekendMultiplier()
-    cs = Math.round(cs * newbornFactor * weekendMul * 100) / 100
-
-    const semanticScore = await getCachedSemanticScore(protocolId, geo.provider_id, config.category)
-    const semanticMultiplier = 1 + semanticScore / 200
-    cs = Math.round(cs * semanticMultiplier * 100) / 100
-
-    const dep = depositMap.get(geo.provider_id)
-    const depositMultiplier = dep?.isStaked && dep.depositAmount >= 500 ? 1.2 : 1.0
-    cs = Math.round(cs * depositMultiplier * 100) / 100
-
-    const objRate = objectiveMap.get(geo.provider_id)?.rate ?? null
-    cs = Math.round(cs * objectiveMultiplier(objRate) * 100) / 100
+    const built = await buildScore(geo, credit, true)
+    if (!built) continue
 
     candidateRecords.push({
       provider_id: geo.provider_id,
       distance_m: geo.distance_m,
-      credit_score: cs,
+      credit_score: built.cs,
       category_score: credit.categoryScore ?? 0,
       skills: geo.skills,
+      objectiveRate: built.objRate,
     })
   }
 
@@ -224,32 +433,26 @@ async function processCandidates(
         if (needsCustom && !customOk.has(geo.provider_id)) continue
         // B：降级池同样执行 tier 1 硬排除（最差档永不放单）。
         if (tierMap.get(geo.provider_id)?.tier === 1) continue
-        let cs = credit.baseScore
-        if (await isColdStart(geo.provider_id, config.category)) {
-          cs = Math.round(cs * 0.5)
-        }
-        const newbornFactor = getNewbornProtectionFactor(credit.baseTotalDeals)
-        const weekendMul = getWeekendMultiplier()
-        cs = Math.round(cs * newbornFactor * weekendMul * 100) / 100
-        const dep = depositMap.get(geo.provider_id)
-        const depositMultiplier = dep?.isStaked && dep.depositAmount >= 500 ? 1.2 : 1.0
-        cs = Math.round(cs * depositMultiplier * 100) / 100
-        const objRate = objectiveMap.get(geo.provider_id)?.rate ?? null
-        cs = Math.round(cs * objectiveMultiplier(objRate) * 100) / 100
+        const built = await buildScore(geo, credit, false)
+        if (!built) continue
         candidateRecords.push({
           provider_id: geo.provider_id,
           distance_m: geo.distance_m,
-          credit_score: cs,
+          credit_score: built.cs,
           category_score: credit.categoryScore ?? 0,
           skills: geo.skills,
+          objectiveRate: built.objRate,
         })
       }
     }
   }
 
+  // 批11 运维可观测：地理池与过滤后池计数（定位空池是地理缺席还是过滤清空）
+  console.log(`[M06] pool protocol=${protocolId} category=${config.category} geo=${geoResults.length} kept=${candidateRecords.length}`)
+
   if (candidateRecords.length === 0) {
     await logEmptyPool(protocolId, config.category)
-    return { candidateIds: [], responseMode, matchedCount: 0 }
+    return { candidateIds: [], candidates: [], responseMode, matchedCount: 0 }
   }
 
   const rankerToUse = await maybeActivateBandit(category ?? config.category, candidateRecords)
@@ -268,7 +471,13 @@ async function processCandidates(
     ...c,
     credit_score: Math.round(c.credit_score * tipMultiplier * 100) / 100,
   }))
-  boostedCandidates.sort((a, b) => b.credit_score - a.credit_score)
+  // 批11：tip 后按新静态公式重排（保距离/履约权重，不回退纯信用序）
+  boostedCandidates.sort((a, b) => {
+    const wa = getCreditTierPrivileges(a.credit_score).matchingWeight
+    const wb = getCreditTierPrivileges(b.credit_score).matchingWeight
+    return staticMatchScore(b.credit_score, wb, b.distance_m, b.objectiveRate)
+      - staticMatchScore(a.credit_score, wa, a.distance_m, a.objectiveRate)
+  })
 
   await getServiceClient()
     .from('protocols')
@@ -277,6 +486,12 @@ async function processCandidates(
 
   return {
     candidateIds: boostedCandidates.map((c) => c.provider_id),
+    candidates: boostedCandidates.map((c) => ({
+      providerId: c.provider_id,
+      distanceM: c.distance_m,
+      skills: c.skills ?? [],
+      creditScore: c.credit_score,
+    })),
     responseMode,
     matchedCount: boostedCandidates.length,
   }

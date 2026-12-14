@@ -1,11 +1,20 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  MAX_CORE_SKILL_TAGS,
   assessSkillsRiskByRules,
+  capCoreSkillTags,
   extractSkillTagsByRules,
   mergeRiskTier,
   skillsGateFor,
 } from "./skills-audit.ts";
+
+test("批11：核心标签收口最多 3 个（去重保序截断）", () => {
+  assert.equal(MAX_CORE_SKILL_TAGS, 3);
+  assert.deepEqual(capCoreSkillTags(["日常保洁", "收纳整理", "家电维修", "水电维修"]), ["日常保洁", "收纳整理", "家电维修"]);
+  assert.deepEqual(capCoreSkillTags([" 家电维修 ", "家电维修", "", "日常保洁"]), ["家电维修", "日常保洁"]);
+  assert.deepEqual(capCoreSkillTags([]), []);
+});
 
 test("规则风险：法定持证/高敏关键词 → high", () => {
   assert.equal(assessSkillsRiskByRules("持高压电工证，做配电箱安装"), "high");

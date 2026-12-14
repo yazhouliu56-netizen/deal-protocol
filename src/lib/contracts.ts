@@ -145,6 +145,8 @@ export interface CandidateProvider {
   credit_score: number;
   category_score: number;
   skills: string[];
+  /** 批11：历史客观履约率（0-1），静态排序加权用；缺席按中性 0.5。 */
+  objectiveRate?: number | null;
 }
 
 // ---- 信用事件 ----

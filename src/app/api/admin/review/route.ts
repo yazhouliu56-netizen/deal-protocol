@@ -166,6 +166,9 @@ export const PATCH = withAuth(async (req, user) => {
         })
         .eq('id', itemId)
       if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+      // 批11：证照通过同步供给池（技能标签 → provider_categories），与预审保存同一同步点
+      const { syncProviderCategoriesForUser } = await import("@/lib/provider/supply-sync");
+      await syncProviderCategoriesForUser(itemId);
     }
     await svc.from('notifications').insert({
       user_id: itemId,

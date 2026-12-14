@@ -112,6 +112,9 @@ export const POST = withAuth(async (req: Request, user) => {
       .eq("id", profileId);
     if (!error) {
       autoApproved = true;
+      // 批11：AI 自动通过与人工通过同路径——同步供给池行
+      const { syncProviderCategoriesForUser } = await import("@/lib/provider/supply-sync");
+      await syncProviderCategoriesForUser(profileId);
       await svc.from("notifications").insert({
         user_id: profileId,
         title: "高敏技能资质已开通",

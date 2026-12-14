@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/api-auth";
 import { getServiceClient } from "@/lib/supabase-client";
+import { backfillSupplyLocation } from "@/lib/provider/supply-sync";
 
 /**
  * 模块2 服务方接单坐标写入：profiles.latitude/longitude（大厅距离计算源）
@@ -25,12 +26,8 @@ export const POST = withAuth(async (req, user) => {
     .eq("id", user.id);
   if (error) return NextResponse.json({ error: "位置保存失败", code: "LOCATION_SAVE_FAILED" }, { status: 500 });
 
-  // 同步地理池：该服务方全品类行坐标一并更新（无行则跳过，RPC 池由行存在决定）
-  await svc
-    .from("provider_categories")
-    .update({ current_location: `POINT(${lng} ${lat})` })
-    .eq("user_id", user.id)
-    .then(() => {}, () => {});
+  // 批11：供给池 UPSERT 化——已有行回填坐标，无行借技能同步助手按类目建行（不再静默跳过）
+  await backfillSupplyLocation(user.id, lat, lng);
 
   return NextResponse.json({ ok: true, latitude: lat, longitude: lng });
 });

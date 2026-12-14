@@ -11,6 +11,24 @@
 export type SkillsRiskTier = "low" | "medium" | "high";
 export type SkillsGate = "OPEN" | "CERT_REQUIRED";
 
+/** 批11：正式接单核心专长标签上限——最多 3 个（映射 ammo 标准类目进供给池）。
+ *  个人经历自述（experience 文本/bio）仍自由填写，只有主推类目标签收口到 3 个，防万金油乱抢。 */
+export const MAX_CORE_SKILL_TAGS = 3;
+
+/** 核心标签收口：去空白、去重、保序截断到 MAX_CORE_SKILL_TAGS。 */
+export function capCoreSkillTags(tags: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of tags ?? []) {
+    const t = String(raw ?? "").trim();
+    if (!t || seen.has(t)) continue;
+    seen.add(t);
+    out.push(t);
+    if (out.length >= MAX_CORE_SKILL_TAGS) break;
+  }
+  return out;
+}
+
 /** 法定持证/高敏关键词（命中即 high）：医疗、高压电工、特种作业、驾驶等。 */
 export const HIGH_RISK_KEYWORDS: readonly string[] = [
   "医疗", "医生", "护士", "外科", "手术", "麻醉", "放射",
