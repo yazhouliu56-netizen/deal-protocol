@@ -704,17 +704,28 @@ try {
   // ── 模块10 合规申诉入口（硬拦后一键提交复核）──
   const m10ErrMark = bag.length;
   try {
-    const appealInput = page.getByTestId("chat-input").first();
-    await appealInput.scrollIntoViewIfNeeded().catch(() => {});
-    await appealInput.click({ force: true }).catch(() => {});
-    await page.keyboard.type("提供上门性服务");
-    await page.keyboard.press("Enter");
     let appealOk = false;
-    try {
-      await page.getByTestId("compliance-appeal-btn").waitFor({ state: "visible", timeout: 15000 });
-      await page.getByTestId("compliance-appeal-btn").click();
-      appealOk = await waitFor(async () => (await bodyText()).includes("申诉已提交"), "申诉提交", 20000);
-    } catch {}
+    for (let attempt = 0; attempt < 2 && !appealOk; attempt++) {
+      const appealInput = page.getByTestId("chat-input").first();
+      await appealInput.scrollIntoViewIfNeeded().catch(() => {});
+      // fill 直达受控输入（不依赖点击命中点，避开吸顶层遮挡焦点丢失）
+      await appealInput.fill("提供上门性服务").catch(() => {});
+      await appealInput.press("Enter").catch(() => page.keyboard.press("Enter"));
+      try {
+        await page.getByTestId("compliance-appeal-btn").waitFor({ state: "visible", timeout: 15000 });
+        await page.getByTestId("compliance-appeal-btn").click();
+        appealOk = await waitFor(async () => (await bodyText()).includes("申诉已提交"), "申诉提交", 20000);
+      } catch {}
+    }
+    if (!appealOk) {
+      const diag = await page.evaluate(() => ({
+        inputVal: document.querySelector("[data-testid='chat-input']")?.value ?? null,
+        active: document.activeElement?.tagName ?? null,
+        appeal: !!document.querySelector("[data-testid='compliance-appeal-btn']"),
+        snippet: (document.body.innerText || "").slice(0, 300),
+      })).catch(() => null);
+      console.log("APPEAL_DIAG=" + JSON.stringify(diag).slice(0, 600));
+    }
     step("模块10 合规拦截后可一键提交申诉复核", appealOk);
   } catch (e) {
     step("模块10 申诉段执行异常", false, String(e?.stack ?? e).slice(0, 200));
@@ -767,6 +778,26 @@ try {
 
   // 375px 首页
   await page.setViewportSize({ width: 375, height: 812 });
+  // ── 模块12 舱内进阶开关可见性（预授权/周期/定向横幅不存在于普通单）──
+  const m12cErrMark = bag.length;
+  try {
+    await page.goto(BASE + "/", { waitUntil: "networkidle", timeout: 90000 });
+    await page.waitForTimeout(2500);
+    const preToggle = page.getByTestId("preauth-toggle");
+    await preToggle.scrollIntoViewIfNeeded().catch(() => {});
+    const preVisible = await preToggle.isVisible().catch(() => false);
+    await preToggle.check().catch(() => {});
+    const recToggle = page.getByTestId("recurring-toggle");
+    await recToggle.check().catch(() => {});
+    await page.waitForTimeout(800);
+    const freqVisible = await page.getByTestId("recurring-freq").isVisible().catch(() => false);
+    const cyclesVisible = await page.getByTestId("recurring-cycles").isVisible().catch(() => false);
+    step("模块12 舱草案卡预授权与周期开关可见可开", preVisible && freqVisible && cyclesVisible, `pre=${preVisible} freq=${freqVisible} cycles=${cyclesVisible}`);
+  } catch (e) {
+    step("模块12 舱开关段执行异常", false, String(e?.stack ?? e).slice(0, 200));
+  }
+  bag.length = m12cErrMark;
+
   await page.reload({ waitUntil: "networkidle" }).catch(() => {});
   await page.waitForTimeout(2500);
   const v375 = await scanPage375(page, "cabin-home-375");

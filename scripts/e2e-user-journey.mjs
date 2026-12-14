@@ -2359,6 +2359,275 @@ try {
   errorsB.length = m11ErrMarkB;
   errorsC.length = m11ErrMarkC;
 
+  // ── 模块12 A1 预授权直签 / 收藏复约定向 / 周期契约 / 行前改期 ──
+  const m12ErrMarkA = errorsA.length;
+  const m12ErrMarkB = errorsB.length;
+  const m12ErrMarkC = errorsC.length;
+  try {
+    if (userBId) await svc.from("profiles").update({ skills_gate: "OPEN" }).eq("id", userBId);
+    const grabViaApi = async (page, demandId) =>
+      page
+        .evaluate(async (did) => {
+          const r = await fetch(`/api/demands/${did}/assign`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+          const j = await r.json().catch(() => null);
+          return { status: r.status, j };
+        }, demandId)
+        .catch(() => null);
+
+    // 1) A1 预授权直签：C 发布 → B 接单瞬间进 HELD（线下?线上单）
+    const prePub = await publishViaApi(C.page, {
+      title: "8B验收单-模块12预授权单",
+      budget: 200,
+      category: "日常保洁",
+      ammoId: "housekeeping-v1",
+      bizParams: { area: "模块12远程交付", onlineOnly: true },
+      preAuthorized: true,
+      stages: [{ title: "整单一次交付", weightPct: 100, acceptance: "整体完工确认" }],
+    });
+    const preDemandId = await demandIdByTitle("8B验收单-模块12预授权单");
+    await B.page.goto(BASE + "/?view=provider", { waitUntil: "networkidle", timeout: 90000 });
+    await B.page.locator(`#hall-card-${preDemandId}`).waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    await B.page.locator(`#hall-card-${preDemandId}`).getByTestId("hall-grab-btn").click().catch(() => {});
+    await B.page.getByRole("button", { name: /确认接单并生成协议/ }).first().click().catch(() => {});
+    await B.page.waitForFunction(() => location.pathname.includes("/workspace/contracts/"), null, { timeout: 45000 }).catch(() => {});
+    const preContractId = B.page.url().split("/workspace/contracts/")[1]?.split(/[?#/]/)[0] ?? "";
+    const { data: preContract } = preContractId
+      ? await svc.from("contracts").select("fund_status, negotiation_status, agreed_by_customer_at").eq("id", preContractId).maybeSingle()
+      : { data: null };
+    const { data: prePayments } = preContractId
+      ? await svc.from("payments").select("status, channel").eq("contract_id", preContractId).eq("status", "SUCCEEDED")
+      : { data: [] };
+    const { data: preMsgs } = preContractId
+      ? await svc.from("contract_messages").select("content").eq("contract_id", preContractId).eq("sender_role", "system").limit(10)
+      : { data: [] };
+    step(
+      "模块12 A1 预授权接单瞬间进 HELD + 托管流水 + 直签气泡",
+      prePub.status === 201 && preContract?.fund_status === "HELD" && (prePayments ?? []).length >= 1 &&
+        (preMsgs ?? []).some((m) => String(m.content ?? "").includes("极速预授权直签")),
+      `fund=${preContract?.fund_status ?? ""} pay=${(prePayments ?? []).length} msgs=${(preMsgs ?? []).length}`,
+    );
+
+    // 2) 行前改期（同一合同，未开工）：B 发起 → C 同意 → 时间与全文同步；再发起被拒；二次同意后达上限
+    const fmtLocal = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}T${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+    const gotoContract = async (page, cid) => {
+      await page.goto(BASE + "/workspace/contracts/" + cid, { waitUntil: "networkidle", timeout: 90000 });
+      await page.waitForTimeout(2500);
+    };
+    if (preContractId) {
+      await gotoContract(B.page, preContractId);
+      await B.page.getByTestId("reschedule-open-btn").click().catch(() => {});
+      const newTime1 = new Date(Date.now() + 2 * 86400_000);
+      await B.page.getByTestId("reschedule-at-input").fill(fmtLocal(newTime1)).catch(() => {});
+      await B.page.getByTestId("reschedule-reason-input").fill("航班延误，上午到不了").catch(() => {});
+      await B.page.getByTestId("reschedule-submit-btn").click().catch(() => {});
+      await B.page.waitForTimeout(1500);
+      await gotoContract(C.page, preContractId);
+      const pendingVisible = await C.page.getByTestId("reschedule-pending-card").isVisible().catch(() => false);
+      await C.page.getByTestId("reschedule-agree-btn").click().catch(() => {});
+      await C.page.waitForTimeout(800);
+      await C.page.locator("button", { hasText: "同意改期" }).last().click().catch(() => {});
+      await C.page.waitForTimeout(3000);
+      const { data: afterAgree } = await svc.from("contracts").select("terms, contract_doc_markdown, reschedule_count").eq("id", preContractId).maybeSingle();
+      const expectedIso1 = new Date(fmtLocal(newTime1)).toISOString();
+      let startsOk = false;
+      try { startsOk = JSON.parse(afterAgree?.terms ?? "{}")?.startsAt === expectedIso1; } catch {}
+      step(
+        "模块12 改期经对方同意后时间+全文同步刷新且计数=1",
+        pendingVisible && startsOk && Number(afterAgree?.reschedule_count) === 1 &&
+          String(afterAgree?.contract_doc_markdown ?? "").includes(expectedIso1.slice(0, 10)),
+        `pending=${pendingVisible} startsOk=${startsOk} count=${afterAgree?.reschedule_count ?? "null"}`,
+      );
+      // API 二路：再发起→拒绝（计数不变）；再发起→同意（计数=2）；第三次发起被上限拒绝
+      const apiResched = async (page, body, suffix = "") =>
+        page
+          .evaluate(async ({ cid, b, sfx }) => {
+            const r = await fetch(`/api/contracts/${cid}/reschedule${sfx}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) });
+            const j = await r.json().catch(() => null);
+            return { status: r.status, j };
+          }, { cid: preContractId, b: body, sfx: suffix })
+          .catch(() => null);
+      const newTime2 = new Date(Date.now() + 3 * 86400_000).toISOString();
+      await apiResched(B.page, { newStartsAt: newTime2, reason: "家里有事需再顺延" });
+      await apiResched(C.page, { action: "reject" }, "/respond");
+      const { data: afterReject } = await svc.from("contracts").select("terms, reschedule_count").eq("id", preContractId).maybeSingle();
+      let startsUnchanged = false;
+      try { startsUnchanged = JSON.parse(afterReject?.terms ?? "{}")?.startsAt === expectedIso1; } catch {}
+      const newTime3 = new Date(Date.now() + 4 * 86400_000).toISOString();
+      await apiResched(B.page, { newStartsAt: newTime3, reason: "再次协商第三天" });
+      await apiResched(C.page, { action: "agree" }, "/respond");
+      const { data: afterSecond } = await svc.from("contracts").select("reschedule_count").eq("id", preContractId).maybeSingle();
+      const thirdTry = await apiResched(B.page, { newStartsAt: new Date(Date.now() + 5 * 86400_000).toISOString(), reason: "第三次尝试" });
+      step(
+        "模块12 改期拒绝保持原时间、二次同意计数达上限、三次被拒",
+        startsUnchanged && Number(afterReject?.reschedule_count) === 1 && Number(afterSecond?.reschedule_count) === 2 &&
+          thirdTry?.status === 409 && thirdTry?.j?.code === "RESCHEDULE_LIMIT",
+        `unchanged=${startsUnchanged} c1=${afterReject?.reschedule_count ?? "null"} c2=${afterSecond?.reschedule_count ?? "null"} third=${thirdTry?.status}/${thirdTry?.j?.code ?? ""}`,
+      );
+    }
+
+    // 3) 收藏 + 复约横幅（已结算老合同 A→B）；定向单保护与转公开（C 发布避开 A↔B 高频对）
+    if (contract1Id && userBId) {
+      await A.page.goto(BASE + "/workspace/contracts/" + contract1Id, { waitUntil: "networkidle", timeout: 90000 });
+      await A.page.waitForTimeout(2500);
+      await A.page.getByTestId("contract-favorite-btn").click().catch(() => {});
+      await A.page.waitForTimeout(1500);
+      const { data: favRows } = await svc.from("favorite_providers").select("id").eq("user_id", userAId).eq("provider_id", userBId);
+      step("模块12 已结算合同页收藏服务者落库", (favRows ?? []).length >= 1, `fav=${(favRows ?? []).length}`);
+      await A.page.getByTestId("contract-rebook-btn").click().catch(() => {});
+      await A.page.waitForTimeout(4000);
+      const bannerVisible = await A.page.getByTestId("rebook-target-banner").isVisible().catch(() => false);
+      step("模块12 一键复约进入定向邀约预填（横幅在场）", bannerVisible && A.page.url().includes("rebook="), `url=${A.page.url().slice(0, 120)}`);
+    }
+    const tgtPub = await publishViaApi(C.page, {
+      title: "8B验收单-模块12定向单",
+      budget: 200,
+      category: "日常保洁",
+      ammoId: "housekeeping-v1",
+      bizParams: { area: "模块12远程交付", onlineOnly: true },
+      targetProviderId: userBId,
+      stages: [{ title: "整单一次交付", weightPct: 100, acceptance: "整体完工确认" }],
+    });
+    const tgtDemandId = await demandIdByTitle("8B验收单-模块12定向单");
+    const otherGrab = tgtDemandId ? await grabViaApi(A.page, tgtDemandId) : null;
+    let tgtNote = null;
+    for (let i = 0; i < 15 && !tgtNote; i++) {
+      const { data: notes } = userBId
+        ? await svc.from("notifications").select("title, content").eq("user_id", userBId).eq("type", "demand_match").order("created_at", { ascending: false }).limit(3)
+        : { data: [] };
+      tgtNote = (notes ?? []).find((n) => String(n.title ?? "").includes("定向邀约")) ?? null;
+      if (!tgtNote) await sleep(1000);
+    }
+    step(
+      "模块12 定向单仅目标可接（他人 409 TARGET_ONLY）且目标收到定向通知",
+      tgtPub.status === 201 && otherGrab?.status === 409 && otherGrab?.j?.code === "TARGET_ONLY" && !!tgtNote,
+      `pub=${tgtPub.status} grab=${otherGrab?.status}/${otherGrab?.j?.code ?? ""} note=${tgtNote ? "420" : "none"}`,
+    );
+    const tgtGrab = tgtDemandId ? await grabViaApi(B.page, tgtDemandId) : null;
+    step("模块12 目标服务方成功接定向单", tgtGrab?.status === 200 && !!tgtGrab?.j?.contractId, `status=${tgtGrab?.status}`);
+
+    const pub2 = await publishViaApi(C.page, {
+      title: "8B验收单-模块12转公开单",
+      budget: 200,
+      category: "日常保洁",
+      ammoId: "housekeeping-v1",
+      bizParams: { area: "模块12远程交付", onlineOnly: true },
+      targetProviderId: userBId,
+      stages: [{ title: "整单一次交付", weightPct: 100, acceptance: "整体完工确认" }],
+    });
+    const pub2Id = await demandIdByTitle("8B验收单-模块12转公开单");
+    const beforePublic = pub2Id ? await grabViaApi(A.page, pub2Id) : null;
+    const makePublic = pub2Id
+      ? await C.page
+          .evaluate(async (did) => {
+            const r = await fetch(`/api/demands/${did}/make-public`, { method: "POST" });
+            return r.status;
+          }, pub2Id)
+          .catch(() => 0)
+      : 0;
+    const afterPublic = pub2Id ? await grabViaApi(A.page, pub2Id) : null;
+    step(
+      "模块12 一键转公开后非目标也可接单",
+      pub2.status === 201 && beforePublic?.status === 409 && makePublic === 200 && afterPublic?.status === 200,
+      `before=${beforePublic?.status} pub=${makePublic} after=${afterPublic?.status}`,
+    );
+
+    // 4) 周期契约：C 发布（周频 ×3）→ B 接单托管 → 验收结算 → 自动生成第 2 期 → 暂停/恢复/终止
+    const recPub = await publishViaApi(C.page, {
+      title: "8B验收单-模块12周期单",
+      budget: 300,
+      category: "日常保洁",
+      ammoId: "housekeeping-v1",
+      bizParams: { area: "模块12远程交付", onlineOnly: true, recurring: { frequency: "weekly", totalCycles: 3 } },
+      stages: [{ title: "整单一次交付", weightPct: 100, acceptance: "整体完工确认" }],
+    });
+    const recDemandId = await demandIdByTitle("8B验收单-模块12周期单");
+    await B.page.goto(BASE + "/?view=provider", { waitUntil: "networkidle", timeout: 90000 });
+    await B.page.locator(`#hall-card-${recDemandId}`).waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    await B.page.locator(`#hall-card-${recDemandId}`).getByTestId("hall-grab-btn").click().catch(() => {});
+    await B.page.getByRole("button", { name: /确认接单并生成协议/ }).first().click().catch(() => {});
+    await B.page.waitForFunction(() => location.pathname.includes("/workspace/contracts/"), null, { timeout: 45000 }).catch(() => {});
+    const recContractId = B.page.url().split("/workspace/contracts/")[1]?.split(/[?#/]/)[0] ?? "";
+    const { data: plan0 } = recContractId
+      ? await svc.from("recurring_plans").select("id, status, completed_cycles, total_cycles").eq("last_contract_id", recContractId).maybeSingle()
+      : { data: null };
+    step(
+      "模块12 周期单成约同时建计划（active）",
+      recPub.status === 201 && plan0?.status === "active" && Number(plan0?.total_cycles) === 3,
+      `pub=${recPub.status} plan=${plan0?.status ?? "none"}`,
+    );
+    await C.page.goto(BASE + "/workspace/contracts/" + recContractId, { waitUntil: "networkidle", timeout: 90000 });
+    await C.page.waitForTimeout(2000);
+    await C.page.getByRole("button", { name: /同意协议并/ }).first().click().catch(() => {});
+    await C.page.waitForTimeout(1000);
+    await C.page.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().click().catch(() => {});
+    await C.page.waitForTimeout(2500);
+    await B.page.goto(BASE + "/workspace/contracts/" + recContractId, { waitUntil: "networkidle", timeout: 90000 });
+    await B.page.waitForTimeout(2500);
+    const recStart = B.page.getByRole("button", { name: /开始办理|开始服务/ }).first();
+    if (await recStart.count().catch(() => 0)) await recStart.click().catch(() => {});
+    await B.page.waitForTimeout(2000);
+    await B.page.locator('input[placeholder*="交付说明"]').first().fill("模块12周期第1期完工").catch(() => {});
+    await B.page.locator('input[type="file"][aria-label*="完工照片"]').first().setInputFiles({ name: "proof12.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
+    await B.page.waitForTimeout(2000);
+    await B.page.getByRole("button", { name: "提交交付验收" }).first().click().catch(() => {});
+    await waitText(B.page, "已交验（待放款）", 25000).catch(() => false);
+    await C.page.goto(BASE + "/workspace/contracts/" + recContractId, { waitUntil: "networkidle", timeout: 90000 });
+    await C.page.waitForTimeout(2500);
+    await C.page.getByText("确认验收并放款本期").first().click().catch(() => {});
+    await C.page.waitForTimeout(1200);
+    await C.page.locator("button", { hasText: "确认验收并放款" }).last().click().catch(() => {});
+    await C.page.waitForTimeout(3000);
+    let plan1 = null;
+    for (let i = 0; i < 20 && !plan1; i++) {
+      const { data: pp } = plan0?.id
+        ? await svc.from("recurring_plans").select("id, status, completed_cycles, last_contract_id").eq("id", plan0.id).maybeSingle()
+        : { data: null };
+      if (pp && Number(pp.completed_cycles) === 1 && pp.last_contract_id && pp.last_contract_id !== recContractId) plan1 = pp;
+      else await sleep(1000);
+    }
+    const { data: cycle2 } = plan1?.last_contract_id
+      ? await svc.from("contracts").select("fund_status").eq("id", plan1.last_contract_id).maybeSingle()
+      : { data: null };
+    step(
+      "模块12 第1期结算后自动生成下一期合同（待确认托管）",
+      !!plan1 && cycle2?.fund_status === "PENDING_HELD",
+      `plan=${JSON.stringify(plan1 ?? null)} cycle2=${cycle2?.fund_status ?? "none"}`,
+    );
+    // 工作台区块可见 + 暂停/恢复/终止（UI）
+    await C.page.goto(BASE + "/?view=demander", { waitUntil: "networkidle", timeout: 90000 });
+    await C.page.waitForTimeout(3000);
+    const sectionVisible = await C.page.getByTestId("recurring-plans-section").isVisible().catch(() => false);
+    await C.page.getByTestId("recurring-pause").first().click().catch(() => {});
+    await C.page.waitForTimeout(2000);
+    const { data: planPaused } = plan1?.id
+      ? await svc.from("recurring_plans").select("status").eq("id", plan1.id).maybeSingle()
+      : { data: null };
+    await C.page.getByTestId("recurring-resume").first().click().catch(() => {});
+    await C.page.waitForTimeout(2000);
+    const { data: planResumed } = plan1?.id
+      ? await svc.from("recurring_plans").select("status").eq("id", plan1.id).maybeSingle()
+      : { data: null };
+    await C.page.getByTestId("recurring-cancel").first().click().catch(() => {});
+    await C.page.waitForTimeout(800);
+    await C.page.locator("button", { hasText: "确认终止" }).last().click().catch(() => {});
+    await C.page.waitForTimeout(2000);
+    const { data: planCancelled } = plan1?.id
+      ? await svc.from("recurring_plans").select("status").eq("id", plan1.id).maybeSingle()
+      : { data: null };
+    step(
+      "模块12 周期区块可见且暂停/恢复/终止生效",
+      sectionVisible && planPaused?.status === "paused" && planResumed?.status === "active" && planCancelled?.status === "cancelled",
+      `sec=${sectionVisible} paused=${planPaused?.status ?? "null"} resumed=${planResumed?.status ?? "null"} cancelled=${planCancelled?.status ?? "null"}`,
+    );
+    if (plan1?.id) { try { await svc.from("recurring_plans").delete().eq("id", plan1.id); } catch {} }
+    if (userAId && userBId) { try { await svc.from("favorite_providers").delete().eq("user_id", userAId).eq("provider_id", userBId); } catch {} }
+  } catch (e) {
+    step("模块12 段执行异常", false, String(e?.stack ?? e).slice(0, 240));
+  }
+  errorsA.length = m12ErrMarkA;
+  errorsB.length = m12ErrMarkB;
+  errorsC.length = m12ErrMarkC;
+
   // ── 模块8 轻量回归：发布响应带 demandId + Live 令牌配额形状 ──
   const m8ErrMarkA2 = errorsA.length;
   try {
