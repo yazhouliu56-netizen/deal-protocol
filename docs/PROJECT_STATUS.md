@@ -1,7 +1,7 @@
 # 项目状态档案 — deal-protocol（单一真相源 · 快照卡）
 
 <!-- STATUS-AUTO:BEGIN -->
-> 自动刷新头（sync-status-header.mjs 生成，勿手改）：日期 2026-12-13 ｜ HEAD `b354504`（test(e2e): module10 compliance whitelist immediate effect, complex voice intent filtering, quote advisor adoption and AI writing, pre-submit proof check, certificate AI review, withdrawal risk quick approval, cron expiry reveal idempotency (original module 3)）｜ 分支 feat/core-realignment ｜ 声明用例 vitest 930 条（164 文件）+ node:test 1475 条（158 文件）
+> 自动刷新头（sync-status-header.mjs 生成，勿手改）：日期 2026-12-14 ｜ HEAD `ffd3d0c`（test(e2e): batch11 journey covers fresh-provider supply visibility and wave push with reasons, budget/quiet-hours filtering, radar panel persistence, AES real-name storage and tag cap, trial-vs-settlement commission equality with cap; milestone stage payout expectation updated to net-of-commission (batch11)）｜ 分支 feat/core-realignment ｜ 声明用例 vitest 943 条（167 文件）+ node:test 1484 条（159 文件）
 <!-- STATUS-AUTO:END -->
 
 > 管辖范围：`deal-protocol/` 单体仓库。技术债唯一事实源 → [`docs/DEBT_CLEANUP_REGISTER.md`](DEBT_CLEANUP_REGISTER.md)。
