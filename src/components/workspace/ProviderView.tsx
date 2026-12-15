@@ -8,6 +8,9 @@ import { useRealtimeSync } from "@/lib/realtime/useRealtimeSync";
 import { getBrowserSupabase } from "@/lib/supabase-browser";
 import { DEMAND_STATUS_LABELS, FUND_STATUS_LABELS, NEGOTIATION_LABELS, UNKNOWN_STATUS_LABEL } from "./status-labels";
 import { ListSkeleton } from "./Skeletons";
+import DuoEmpty from "@/components/shared/DuoEmpty";
+import { formatYuan } from "@/lib/format";
+import { FileText, Inbox } from "lucide-react";
 import AiProgressCard from "./AiProgress";
 import { useWorkspaceView } from "./WorkspaceNav";
 import type { DomainFocusSummary } from "@/lib/demand/domain-focus";
@@ -22,6 +25,9 @@ import { parseHallVoiceIntent } from "@/lib/provider/voice-intent";
 import { WebGeoSrc } from "@/adapters/geo/geoAdapter";
 import { geoFromName } from "@/base/geo/geo";
 import RecurringPlans from "./RecurringPlans";
+import ScheduleWeek from "./ScheduleWeek";
+import OnboardingChecklist from "./OnboardingChecklist";
+import { Bot, CalendarDays, LayoutGrid, Map as MapIcon, MapPin, MessageCircle, Mic, Monitor, ShieldCheck, SlidersHorizontal, Sparkles, Square, Target, TriangleAlert, Volume2 } from "lucide-react";
 import { computeCommission, type CommissionPolicy, type CommissionValueType } from "@/base/pricing/commission";
 
 const MapViewLazy = dynamic(() => import("@/components/shared/MapView"), {
@@ -138,6 +144,17 @@ export default function ProviderView() {
   const [quoteAdvice, setQuoteAdvice] = useState<{ minYuan: number; maxYuan: number; recommendedYuan: number; floorYuan: number } | null>(null);
   const [quoteWriteBusy, setQuoteWriteBusy] = useState(false);
   const quoteAdviceForRef = useRef<string | null>(null);
+  // 批14 档期视图标签（大厅/我的档期），支持 ?view=schedule 深链（挂载后读取避水合）
+  const [providerTab, setProviderTab] = useState<"hall" | "schedule">("hall");
+  useEffect(() => {
+    queueMicrotask(() => {
+      try {
+        if (new URLSearchParams(window.location.search).get("view") === "schedule") setProviderTab("schedule");
+      } catch {
+        /* 参数读取失败保持大厅 */
+      }
+    });
+  }, []);
   // 批13 在线心跳：挂载即续期 + 每 5 分钟续期（关页后由 matcher 按窗口过滤僵尸在线）
   useEffect(() => {
     if (!user?.id) return;
@@ -605,6 +622,7 @@ export default function ProviderView() {
 
   return (
     <div className="space-y-8">
+      {user?.id && <OnboardingChecklist userId={user.id} />}
       {matchNotes.length > 0 && (
         <section className="rounded-3xl border border-[var(--color-duo-green)]/40 bg-[var(--color-duo-polar)] p-4">
           <h2 className="text-sm font-bold text-[var(--color-duo-green-ink)]">最新匹配推送（真实通知）</h2>
@@ -617,7 +635,7 @@ export default function ProviderView() {
       )}
 
       {errorMsg && (
-        <div className="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-800">
+        <div className="rounded-2xl bg-red-50 px-4 py-3 text-sm text-red-800">
           {errorMsg}
           {needsSkills && (
             <>
@@ -643,6 +661,36 @@ export default function ProviderView() {
         </div>
       )}
 
+      {/* 批14 大厅/档期标签切换 */}
+      <div className="flex flex-wrap gap-2" data-testid="provider-view-tabs" role="tablist" aria-label="服务方视图">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={providerTab === "hall"}
+          data-testid="provider-hall-tab"
+          onClick={() => setProviderTab("hall")}
+          className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-4 text-sm font-bold shadow-sm active:scale-[0.98] ${providerTab === "hall" ? "bg-[var(--color-duo-green)] text-neutral-900" : "border border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-wolf)]"}`}
+        >
+          <LayoutGrid className="size-4" aria-hidden="true" />
+          需求大厅
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={providerTab === "schedule"}
+          data-testid="provider-schedule-tab"
+          onClick={() => setProviderTab("schedule")}
+          className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-4 text-sm font-bold shadow-sm active:scale-[0.98] ${providerTab === "schedule" ? "bg-[var(--color-duo-green)] text-neutral-900" : "border border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-wolf)]"}`}
+        >
+          <CalendarDays className="size-4" aria-hidden="true" />
+          我的档期
+        </button>
+      </div>
+
+      {providerTab === "schedule" ? (
+        <ScheduleWeek userId={user?.id ?? ""} />
+      ) : (
+        <>
       <section>
         <h2 className="text-lg font-bold text-[var(--color-duo-eel)]">需求大厅（可接单）</h2>
         <p className="mt-1 text-sm text-[var(--color-duo-wolf)]">点【立即接单】即确认接下这单；接单要点源自需求方要约，AI 只是辅助整理成协议，跳到协议页与需求方确认后担保付款。</p>
@@ -656,7 +704,7 @@ export default function ProviderView() {
             onClick={() => void setMyLocation()}
             className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-blue-mist)] px-3.5 text-xs font-bold text-[var(--color-duo-blue-ink)] hover:brightness-105"
           >
-            📍 一键设置我的接单位置
+            <MapPin className="mr-1 inline size-4" aria-hidden="true" />一键设置我的接单位置
           </button>
           {locMsg && <span className="text-xs text-[var(--color-duo-blue-ink)]" role="status">{locMsg}</span>}
           <span className="ml-auto flex gap-1.5" role="group" aria-label="视图切换">
@@ -667,7 +715,7 @@ export default function ProviderView() {
               onClick={() => setViewMode("list")}
               className={`inline-flex min-h-[44px] items-center rounded-full px-3.5 text-xs font-bold ${viewMode === "list" ? "bg-[var(--color-duo-eel)] text-white" : "border border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-wolf)]"}`}
             >
-              📋 列表视图
+              <LayoutGrid className="mr-1 inline size-4" aria-hidden="true" />列表视图
             </button>
             <button
               type="button"
@@ -676,7 +724,7 @@ export default function ProviderView() {
               onClick={() => setViewMode("map")}
               className={`inline-flex min-h-[44px] items-center rounded-full px-3.5 text-xs font-bold ${viewMode === "map" ? "bg-[var(--color-duo-eel)] text-white" : "border border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-wolf)]"}`}
             >
-              🗺️ 地图找单
+              <MapIcon className="mr-1 inline size-4" aria-hidden="true" />地图找单
             </button>
           </span>
         </div>
@@ -689,7 +737,7 @@ export default function ProviderView() {
             onClick={() => setPrefOpen((v) => !v)}
             className="inline-flex min-h-[44px] items-center gap-1 rounded-full bg-[var(--color-duo-blue-mist)] px-3.5 text-xs font-bold text-[var(--color-duo-blue-ink)]"
           >
-            🎛️ 接单雷达偏好 {prefOpen ? "▾" : "▸"}
+            <SlidersHorizontal className="size-4" aria-hidden="true" />接单雷达偏好 {prefOpen ? "▾" : "▸"}
             {!prefOnline && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] text-amber-800">推送已关</span>}
           </button>
           {prefOpen && (
@@ -701,7 +749,7 @@ export default function ProviderView() {
                   data-testid="pref-radius"
                   value={prefRadius}
                   onChange={(e) => setPrefRadius(e.target.value)}
-                  className="mt-1 min-h-[44px] w-full rounded-xl border border-[var(--color-duo-swan)] bg-white px-3 text-base text-[var(--color-duo-eel)]"
+                  className="mt-1 min-h-[44px] w-full rounded-2xl border border-[var(--color-duo-swan)] bg-white px-3 text-base text-[var(--color-duo-eel)]"
                 >
                   <option value="3">3 公里</option>
                   <option value="5">5 公里</option>
@@ -719,7 +767,7 @@ export default function ProviderView() {
                   value={prefMinBudget}
                   onChange={(e) => setPrefMinBudget(e.target.value)}
                   placeholder="如 200"
-                  className="mt-1 min-h-[44px] w-full rounded-xl border border-[var(--color-duo-swan)] bg-white px-3 text-base text-[var(--color-duo-eel)]"
+                  className="mt-1 min-h-[44px] w-full rounded-2xl border border-[var(--color-duo-swan)] bg-white px-3 text-base text-[var(--color-duo-eel)]"
                 />
               </div>
               <div>
@@ -730,7 +778,7 @@ export default function ProviderView() {
                   value={prefQuiet}
                   onChange={(e) => setPrefQuiet(e.target.value)}
                   placeholder="如 23:00-07:00"
-                  className="mt-1 min-h-[44px] w-full rounded-xl border border-[var(--color-duo-swan)] bg-white px-3 text-base text-[var(--color-duo-eel)]"
+                  className="mt-1 min-h-[44px] w-full rounded-2xl border border-[var(--color-duo-swan)] bg-white px-3 text-base text-[var(--color-duo-eel)]"
                 />
               </div>
               <div className="flex flex-col gap-2 pt-1">
@@ -789,7 +837,7 @@ export default function ProviderView() {
               }}
               className={`flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full text-lg ${voice.listening ? "voice-listening bg-[var(--color-duo-green)]" : "bg-[var(--color-duo-blue-mist)]"}`}
             >
-              🎙️
+              <Mic className="size-5" aria-hidden="true" />
             </button>
             <select
               value={hallCat}
@@ -838,11 +886,15 @@ export default function ProviderView() {
             <ListSkeleton rows={3} />
           </div>
         ) : hall.length === 0 ? (
-          <div className="mt-3 flex flex-wrap items-center gap-3">
-            <p className="text-sm text-[var(--color-duo-wolf)]">大厅暂时没有开放中的需求，等别人发单后这里会出现。</p>
-            <Link href="/workspace/skills" className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-green)] shadow-sm px-4 py-1.5 text-sm font-medium text-neutral-900 hover:brightness-105">
-              去完善技能档案
-            </Link>
+          <div className="mt-3">
+            <DuoEmpty
+              icon={Inbox}
+              desc="大厅暂时没有开放中的需求，等别人发单后这里会出现。"
+              action="去完善技能档案"
+              onAction={() => router.push("/workspace/skills")}
+              testId="hall-empty"
+              launchTestId="hall-empty-action"
+            />
           </div>
         ) : null}
         {hall.length > 0 && filteredHall.length === 0 && (
@@ -888,7 +940,7 @@ export default function ProviderView() {
                   <div className="truncate font-medium text-[var(--color-duo-eel)]">
                     {d.title}
                     {d.isTargetedForMe && d.targetProtected && (
-                      <span className="ml-2 rounded-full bg-amber-400 px-2 py-0.5 align-middle text-[11px] font-bold text-neutral-900" data-testid="hall-target-badge">🎯 定向邀约</span>
+                      <span className="ml-2 inline-flex items-center gap-0.5 rounded-full bg-amber-400 px-2 py-0.5 align-middle text-[11px] font-bold text-neutral-900" data-testid="hall-target-badge"><Target className="size-3.5" aria-hidden="true" />定向邀约</span>
                     )}
                   </div>
                   <div className="mt-0.5 line-clamp-2 text-xs text-[var(--color-duo-wolf)]">{d.description ?? ""}</div>
@@ -916,7 +968,7 @@ export default function ProviderView() {
                       </span>
                     )}
                     {d.onlineOnly ? (
-                      <span className="ml-1 font-bold text-[var(--color-duo-blue-ink)]"> · 💻 纯线上 · 不限距离</span>
+                      <span className="ml-1 inline-flex items-center gap-1 font-bold text-[var(--color-duo-blue-ink)]"><Monitor className="size-3.5" aria-hidden="true" />纯线上 · 不限距离</span>
                     ) : d.distanceKm != null ? (
                       <span className="ml-1 font-bold text-[var(--color-duo-blue-ink)]"> · 距您 {d.distanceKm} km</span>
                     ) : null}
@@ -949,7 +1001,7 @@ export default function ProviderView() {
                       )}
                       {slotConflict(d) && (
                         <span className="rounded-full bg-red-50 px-2.5 py-1 text-[11px] font-bold text-red-700">
-                          ⚠️ 与您已有订单撞时段
+                          <TriangleAlert className="mr-0.5 inline size-3.5" aria-hidden="true" />与您已有订单撞时段
                         </span>
                       )}
                     </div>
@@ -963,7 +1015,7 @@ export default function ProviderView() {
                     >
                       <AvatarPreset preset={d.demander.avatarPreset} label={d.demander.displayName} size={22} />
                       需求方：{d.demander.displayName}
-                      {d.demander.verified && <span className="text-[var(--color-duo-green-ink)]">🛡️实名</span>}
+                      {d.demander.verified && <span className="inline-flex items-center gap-0.5 text-[var(--color-duo-green-ink)]"><ShieldCheck className="size-3.5" aria-hidden="true" />实名</span>}
                       <span className="text-[var(--color-duo-wolf)]">信用 {d.demander.creditScore}</span>
                     </button>
                   )}
@@ -975,7 +1027,7 @@ export default function ProviderView() {
                       aria-expanded={expandedId === d.id}
                       className="inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-blue)] bg-white px-3.5 py-1.5 text-xs font-medium text-[var(--color-duo-blue-ink)] shadow-sm hover:bg-[var(--color-duo-blue-mist)]"
                     >
-                      ✨ AI 读单要点
+                      <Sparkles className="mr-1 inline size-4" aria-hidden="true" />AI 读单要点
                     </button>
                     <button
                       type="button"
@@ -987,7 +1039,11 @@ export default function ProviderView() {
                           : "border border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-eel)] hover:bg-[var(--color-duo-polar)]"
                       }`}
                     >
-                      {speakingId === d.id ? "⏹ 停止播报" : "🔊 听一听要点"}
+                      {speakingId === d.id ? (
+                        <span className="inline-flex items-center gap-1"><Square className="size-4" aria-hidden="true" />停止播报</span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1"><Volume2 className="size-4" aria-hidden="true" />听一听要点</span>
+                      )}
                     </button>
                   </div>
                   {expandedId === d.id && (
@@ -997,7 +1053,7 @@ export default function ProviderView() {
                         <div className="mt-2 flex flex-wrap gap-2" data-testid="hall-photo-thumbs">
                           {focus.thumbs.map((u, i) => (
                             // eslint-disable-next-line @next/next/no-img-element -- 发单现场缩略图 dataURL/公开图
-                            <img key={i} src={u} alt="需求方现场照片" className="h-24 w-24 rounded-xl object-cover shadow-sm" />
+                            <img key={i} src={u} alt="需求方现场照片" className="h-24 w-24 rounded-2xl object-cover shadow-sm" />
                           ))}
                         </div>
                       )}
@@ -1034,7 +1090,7 @@ export default function ProviderView() {
                       title={blocked ?? undefined}
                       onClick={() => setGrabConfirmFor(d)}
                       data-testid="hall-grab-btn"
-                      className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-eel)] px-4 py-1.5 text-sm font-medium text-white hover:bg-[var(--color-duo-wolf)] disabled:cursor-not-allowed disabled:opacity-50"
+                      className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-eel)] px-4 py-1.5 text-sm font-medium text-white hover:bg-[var(--color-duo-wolf)] disabled:cursor-not-allowed disabled:opacity-50 active:scale-[0.98]"
                     >
                       {mine ? "不可接自己单" : blocked ? blocked : grabbingId === d.id ? "AI 正在生成智能协议…" : "立即接单（AI 生成智能协议）"}
                     </button>
@@ -1048,12 +1104,12 @@ export default function ProviderView() {
                         value={quoteAmountText}
                         onChange={(e) => setQuoteAmountText(e.target.value.replace(/[^\d.]/g, ""))}
                         placeholder="报价金额（元）"
-                        className="min-h-[44px] w-full rounded-xl border border-[var(--color-duo-swan)] bg-white px-3 text-base text-[var(--color-duo-eel)] outline-none focus:border-[var(--color-duo-blue)]"
+                        className="min-h-[44px] w-full rounded-2xl border border-[var(--color-duo-swan)] bg-white px-3 text-base text-[var(--color-duo-eel)] outline-none focus:border-[var(--color-duo-blue)]"
                       />
                       {quoteAdvice && (
-                        <div className="rounded-xl bg-[var(--color-duo-blue-mist)] px-3 py-2 text-xs leading-5 text-[var(--color-duo-blue-ink)]" data-testid="quote-ai-advice">
+                        <div className="rounded-2xl bg-[var(--color-duo-blue-mist)] px-3 py-2 text-xs leading-5 text-[var(--color-duo-blue-ink)]" data-testid="quote-ai-advice">
                           <span>
-                            🤖 AI 建议报价区间 ¥{quoteAdvice.minYuan}–¥{quoteAdvice.maxYuan}（建议价 ¥{quoteAdvice.recommendedYuan} · 平台地板 ¥{quoteAdvice.floorYuan}）
+                            <Bot className="mr-1 inline size-3.5" aria-hidden="true" />AI 建议报价区间 ¥{quoteAdvice.minYuan}–¥{quoteAdvice.maxYuan}（建议价 ¥{quoteAdvice.recommendedYuan} · 平台地板 ¥{quoteAdvice.floorYuan}）
                           </span>
                           <button
                             type="button"
@@ -1067,7 +1123,7 @@ export default function ProviderView() {
                       )}
                       {Number(quoteAmountText) > 0 && (
                         <p className="text-xs font-bold text-[var(--color-duo-green-ink)]" data-testid="quote-net-preview">
-                          扣除平台服务费 ¥{netPreviewFor(d, Number(quoteAmountText)).fee.toFixed(2)}（约 {Math.round(netPreviewFor(d, Number(quoteAmountText)).rate * 1000) / 10}%）后，您预计实得 ¥{netPreviewFor(d, Number(quoteAmountText)).net.toFixed(2)}
+                          扣除平台服务费 {formatYuan(netPreviewFor(d, Number(quoteAmountText)).fee)}（约 {Math.round(netPreviewFor(d, Number(quoteAmountText)).rate * 1000) / 10}%）后，您预计实得 {formatYuan(netPreviewFor(d, Number(quoteAmountText)).net)}
                         </p>
                       )}
                       <input
@@ -1076,7 +1132,7 @@ export default function ProviderView() {
                         value={quoteMsgText}
                         onChange={(e) => setQuoteMsgText(e.target.value)}
                         placeholder="方案说明（工期/材料/优势）"
-                        className="min-h-[44px] w-full rounded-xl border border-[var(--color-duo-swan)] bg-white px-3 text-base text-[var(--color-duo-eel)] outline-none focus:border-[var(--color-duo-blue)]"
+                        className="min-h-[44px] w-full rounded-2xl border border-[var(--color-duo-swan)] bg-white px-3 text-base text-[var(--color-duo-eel)] outline-none focus:border-[var(--color-duo-blue)]"
                       />
                       <button
                         type="button"
@@ -1103,7 +1159,7 @@ export default function ProviderView() {
                         }}
                         className="inline-flex min-h-[36px] items-center rounded-full bg-[var(--color-duo-blue-mist)] px-3 text-xs font-bold text-[var(--color-duo-blue-ink)] disabled:opacity-50"
                       >
-                        {quoteWriteBusy ? "AI 撰写中…" : "✨ AI 帮写专业接单方案"}
+                        {quoteWriteBusy ? "AI 撰写中…" : (<span className="inline-flex items-center gap-1"><Sparkles className="size-3.5" aria-hidden="true" />AI 帮写专业接单方案</span>)}
                       </button>
                       <div className="flex flex-wrap gap-1.5">
                         <button
@@ -1142,6 +1198,8 @@ export default function ProviderView() {
         </div>
         )}
       </section>
+        </>
+      )}
 
       <section>
         <h2 className="text-lg font-bold text-[var(--color-duo-eel)]">我参与的合同</h2>
@@ -1150,26 +1208,27 @@ export default function ProviderView() {
             <ListSkeleton rows={1} />
           </div>
         ) : contracts.length === 0 ? (
-          <div className="mt-2 flex flex-wrap items-center gap-3">
-            <p className="text-sm text-[var(--color-duo-wolf)]">还没有参与任何合同，去大厅接一单试试。</p>
-            <button
-              onClick={() => setView("demander")}
-              className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-green)] shadow-sm px-4 py-1.5 text-sm font-medium text-neutral-900 hover:brightness-105"
-            >
-              先去发布第一单
-            </button>
+          <div className="mt-2">
+            <DuoEmpty
+              icon={FileText}
+              desc="还没有参与任何合同，去大厅接一单试试。"
+              action="先去发布第一单"
+              onAction={() => setView("demander")}
+              testId="provider-contracts-empty"
+              launchTestId="provider-contracts-empty-action"
+            />
           </div>
         ) : null}
         <div className="mt-3 space-y-3">
           {contracts.map((c) => (
-            <div key={c.id} className="flex flex-wrap items-center gap-3 rounded-xl border border-[var(--color-duo-swan)] bg-white px-4 py-3 shadow-sm">
+            <div key={c.id} className="flex flex-wrap items-center gap-3 rounded-2xl border border-[var(--color-duo-swan)] bg-white px-4 py-3 shadow-sm">
               <div className="min-w-0 flex-1">
                 <div className="text-sm font-medium text-[var(--color-duo-eel)]">
                   合同 ¥{c.amount ?? "—"}
                   <span className="ml-2 rounded-full bg-[var(--color-duo-polar)] px-2 py-0.5 text-xs text-[var(--color-duo-wolf)]">{todoLabel(c)}</span>
                   {(chatUnread[c.id] ?? 0) > 0 && (
                     <span className="ml-1.5 inline-flex items-center rounded-full bg-red-600 px-2 py-0.5 text-[11px] font-bold text-white" data-testid="provider-unread-badge">
-                      💬 {chatUnread[c.id]} 条未读
+                      <MessageCircle className="mr-0.5 inline size-3.5" aria-hidden="true" />{chatUnread[c.id]} 条未读
                     </span>
                   )}
                 </div>
@@ -1214,10 +1273,10 @@ export default function ProviderView() {
               <p><span className="font-bold text-[var(--color-duo-eel)]">时间：</span>{grabConfirmFor.timeslot_start ? friendlyTime(grabConfirmFor.timeslot_start) : "待双方约定"}</p>
               <p><span className="font-bold text-[var(--color-duo-eel)]">订单总价：</span>¥{Number(grabConfirmFor.price ?? grabConfirmFor.budget ?? 0)}</p>
               <p data-testid="grab-net-preview">
-                <span className="font-bold text-[var(--color-duo-eel)]">平台抽佣：</span>¥{netPreviewFor(grabConfirmFor, Number(grabConfirmFor.price ?? grabConfirmFor.budget ?? 0)).fee.toFixed(2)}（约 {Math.round(netPreviewFor(grabConfirmFor, Number(grabConfirmFor.price ?? grabConfirmFor.budget ?? 0)).rate * 1000) / 10}%）
+                <span className="font-bold text-[var(--color-duo-eel)]">平台抽佣：</span>{formatYuan(netPreviewFor(grabConfirmFor, Number(grabConfirmFor.price ?? grabConfirmFor.budget ?? 0)).fee)}（约 {Math.round(netPreviewFor(grabConfirmFor, Number(grabConfirmFor.price ?? grabConfirmFor.budget ?? 0)).rate * 1000) / 10}%）
                 {` · 扣除抽佣后预计净得 `}
                 <span className="font-black text-[var(--color-duo-green-ink)]">
-                  ¥{netPreviewFor(grabConfirmFor, Number(grabConfirmFor.price ?? grabConfirmFor.budget ?? 0)).net.toFixed(2)}
+                  {formatYuan(netPreviewFor(grabConfirmFor, Number(grabConfirmFor.price ?? grabConfirmFor.budget ?? 0)).net)}
                 </span>
               </p>
               <p className="text-xs text-[var(--color-duo-wolf)]">违约责任按智能协议退款规则执行；确认后立即生成协议并锁定本单，买家付款托管后开始履约。</p>

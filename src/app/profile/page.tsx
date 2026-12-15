@@ -13,6 +13,7 @@ import DuoPill from '@/components/ui/DuoPill';
 import { buildVerificationItems, isVerificationApproved } from '@/components/profile/verification-items';
 import { AVATAR_PRESETS } from '@/lib/avatar-presets';
 import AvatarPreset from '@/components/shared/AvatarPreset';
+import ShareQrPoster from "@/components/shared/ShareQrPoster";
 import {
   Crown, Shield,
 } from 'lucide-react';
@@ -285,6 +286,15 @@ export default function ProfilePage() {
               <p className="text-xs text-[var(--color-duo-wolf)] font-mono">
                 UID: {profile.id.substring(0, 10)}<wbr />...{profile.id.slice(-6)}
               </p>
+              {/* 批14：接单名片海报（公开页 /u/[id]?ref= 本人邀请码，脱敏不含联系方式） */}
+              <div className="pt-1">
+                <ShareQrPoster
+                  url={`${window.location.origin}/u/${profile.id}?ref=${profile.id}`}
+                  title="我的接单名片"
+                  subtitle="分享给朋友转发接单，扫码看到的是脱敏公开名片（不含手机号与证件）。"
+                  testId="profile-share-qr-btn"
+                />
+              </div>
             </div>
           </div>
 

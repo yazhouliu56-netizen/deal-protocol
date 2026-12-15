@@ -512,12 +512,12 @@ export async function settleContractIfComplete(
 
   const { data: contract } = await svc
     .from("contracts")
-    .select("id, customer_id, provider_id, fund_status, amount")
+    .select("id, customer_id, provider_id, fund_status, amount, demand_id")
     .eq("id", contractId)
     .maybeSingle();
   const c = contract as {
     id: string; customer_id: string | null; provider_id: string | null;
-    fund_status: string | null; amount: number | null;
+    fund_status: string | null; amount: number | null; demand_id: string | null;
   } | null;
   if (!c) return { settled: false };
   if (c.fund_status === "SETTLED") return { settled: false, contractId };
@@ -612,6 +612,18 @@ export async function settleContractIfComplete(
     await maybeAdvanceRecurringPlan(svc, contractId);
   } catch (e) {
     console.warn("[recurring] advance after settle skipped:", e instanceof Error ? e.message : String(e));
+  }
+
+  // 批14 推荐佣金激活：买家有邀请人（profiles.referrer_id）时按平台费 10% 奖励邀请人（失败不回滚结算；settle 幂等门在函数入口防重复发放）
+  try {
+    const { processReferralCommission } = await import("@/lib/referral-service");
+    const { data: demRow } = await svc.from("demands").select("protocol_id").eq("id", c.demand_id ?? "").maybeSingle();
+    const protoId = (demRow as { protocol_id?: string | null } | null)?.protocol_id;
+    if (protoId && platformCents > 0) {
+      await processReferralCommission(protoId, platformCents / 100);
+    }
+  } catch (e) {
+    console.warn("[referral] commission after settle skipped:", e instanceof Error ? e.message : String(e));
   }
 
   return {

@@ -8,10 +8,15 @@ import { useRealtimeSync } from "@/lib/realtime/useRealtimeSync";
 import { getBrowserSupabase } from "@/lib/supabase-browser";
 import { DEMAND_STATUS_LABELS, FUND_STATUS_LABELS, UNKNOWN_STATUS_LABEL } from "./status-labels";
 import ConfirmDialog from "./ConfirmDialog";
+import { ModalShell } from "@/components/shared/ModalShell";
 import TrustProfileModal from "./TrustProfileModal";
 import { ListSkeleton } from "./Skeletons";
 import AiDemandCabin, { type CabinPublishResult } from "./AiDemandCabin";
 import RecurringPlans from "./RecurringPlans";
+import OnboardingChecklist from "./OnboardingChecklist";
+import DuoEmpty from "@/components/shared/DuoEmpty";
+import { formatYuan } from "@/lib/format";
+import { Calendar, Inbox, MapPin, MessageCircle, Monitor, Share2, ShieldCheck, Zap } from "lucide-react";
 import { maskPublicArea } from "@/lib/demand/public-area";
 import { WebGeoSrc } from "@/adapters/geo/geoAdapter";
 
@@ -70,6 +75,24 @@ export default function DemanderView() {
   const [fieldErrs, setFieldErrs] = useState<{ title?: string; budget?: string; stages?: string }>({});
   const [needVerif, setNeedVerif] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState<DemandRow | null>(null);
+  // 批14 需求分享：复制脱敏摘要 + 直达链接（绝不含精确门牌）
+  const [copiedDemandId, setCopiedDemandId] = useState<string | null>(null);
+  const shareDemand = async (d: DemandRow) => {
+    const link = `${window.location.origin}/demands/${d.id}${user?.id ? `?ref=${user.id}` : ""}`;
+    const text = `【OTO 同城服务】${d.title}${d.price != null ? ` · 预算 ¥${d.price}` : ""}，熟人接单走平台担保，详情：${link}`;
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand("copy"); } catch { /* 复制失败保持按钮态 */ }
+      ta.remove();
+    }
+    setCopiedDemandId(d.id);
+    setTimeout(() => setCopiedDemandId(null), 2000);
+  };
   const [demands, setDemands] = useState<DemandRow[]>([]);
   const [demandsLoading, setDemandsLoading] = useState(true);
   const [contractByDemand, setContractByDemand] = useState<Record<string, { id: string; fund_status: string }>>({});
@@ -455,6 +478,7 @@ export default function DemanderView() {
 
   return (
     <div className="space-y-8">
+      {user?.id && <OnboardingChecklist userId={user.id} />}
       {/* 5B AI 对话舱（默认主角）+ 折叠传统填表入口 */}
       <section>
         <div className="flex items-center justify-between gap-3 pb-3">
@@ -486,7 +510,7 @@ export default function DemanderView() {
         <h2 className="text-lg font-bold text-[var(--color-duo-eel)]">发布新需求（传统填表）</h2>
         <p className="mt-1 text-sm text-[var(--color-duo-wolf)]">选模板（或一句话生成新模板）→ 填预算与时间 → 系统自动匹配服务方并通知到对方铃铛。</p>
 
-        <div className="mt-4 rounded-xl bg-[var(--color-duo-polar)] p-3">
+        <div className="mt-4 rounded-2xl bg-[var(--color-duo-polar)] p-3">
           <label className={labelCls} htmlFor="ws-sentence">一句话生成新行业模板（可选）</label>
           <div className="mt-1 flex gap-2">
             <input
@@ -582,11 +606,11 @@ export default function DemanderView() {
             })()}
             className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-blue-mist)] px-3.5 text-xs font-bold text-[var(--color-duo-blue-ink)]"
           >
-            📍 一键当前定位
+            <MapPin className="mr-1 inline size-4" aria-hidden="true" />一键当前定位
           </button>
           <label className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[var(--color-duo-swan)] bg-white px-3 text-xs font-bold text-[var(--color-duo-eel)]">
             <input type="checkbox" checked={legacyOnline} onChange={(e) => setLegacyOnline(e.target.checked)} data-testid="legacy-online-toggle" className="h-4 w-4" />
-            💻 纯线上远程交付（免地址与距离）
+            <Monitor className="size-4 text-[var(--color-duo-blue-ink)]" aria-hidden="true" />纯线上远程交付（免地址与距离）
           </label>
           <select
             aria-label="接单模式"
@@ -601,11 +625,11 @@ export default function DemanderView() {
           </select>
           <label className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[var(--color-duo-swan)] bg-white px-3 text-xs font-bold text-[var(--color-duo-eel)]">
             <input type="checkbox" checked={legacyPreAuth} disabled={legacyQuoteMode !== "A1"} onChange={(e) => setLegacyPreAuth(e.target.checked)} data-testid="legacy-preauth-toggle" className="h-4 w-4" />
-            ⚡ 接单即自动担保生效（预授权快签，仅快接直签）
+            <Zap className="size-4 text-amber-500" aria-hidden="true" />接单即自动担保生效（预授权快签，仅快接直签）
           </label>
           <label className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[var(--color-duo-swan)] bg-white px-3 text-xs font-bold text-[var(--color-duo-eel)]">
             <input type="checkbox" checked={legacyRecurringOn} onChange={(e) => setLegacyRecurringOn(e.target.checked)} data-testid="legacy-recurring-toggle" className="h-4 w-4" />
-            📅 周期重复服务（按次托管）
+            <Calendar className="size-4 text-[var(--color-duo-blue-ink)]" aria-hidden="true" />周期重复服务（按次托管）
           </label>
           {legacyRecurringOn && (
             <>
@@ -697,21 +721,22 @@ export default function DemanderView() {
         {demandsLoading ? (
           <ListSkeleton rows={2} />
         ) : demands.length === 0 ? (
-          <div className="mt-2 flex flex-wrap items-center gap-3">
-            <p className="text-sm text-[var(--color-duo-wolf)]">还没有发布过需求，先在上方发一单试试。</p>
-            <button
-              onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
-              className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-green)] shadow-sm px-4 py-1.5 text-sm font-medium text-neutral-900 hover:brightness-105"
-            >
-              发布第一笔需求
-            </button>
+          <div className="mt-2">
+            <DuoEmpty
+              icon={Inbox}
+              desc="还没有发布过需求，先在上方发一单试试。"
+              action="发布第一笔需求"
+              onAction={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+              testId="demands-empty"
+              launchTestId="demands-empty-action"
+            />
           </div>
         ) : null}
         <div className="mt-3 space-y-3">
           {demands.map((d) => {
             const contract = contractByDemand[d.id];
             return (
-              <div key={d.id} data-demand-card={d.id} className="flex flex-wrap items-center gap-3 rounded-xl border border-[var(--color-duo-swan)] bg-white px-4 py-3 shadow-sm">
+              <div key={d.id} data-demand-card={d.id} className="flex flex-wrap items-center gap-3 rounded-2xl border border-[var(--color-duo-swan)] bg-white px-4 py-3 shadow-sm">
                 <div className="min-w-0 flex-1">
                   <div className="truncate font-medium text-[var(--color-duo-eel)]">{d.title}</div>
                   <div className="mt-0.5 text-xs text-[var(--color-duo-wolf)]">
@@ -734,7 +759,7 @@ export default function DemanderView() {
                     {contract && <> · 合同：{FUND_STATUS_LABELS[contract.fund_status] ?? UNKNOWN_STATUS_LABEL}</>}
                     {contract && (chatUnread[contract.id] ?? 0) > 0 && (
                       <span className="ml-1.5 inline-flex items-center rounded-full bg-red-600 px-2 py-0.5 text-[11px] font-bold text-white" data-testid="demand-unread-badge">
-                        💬 {chatUnread[contract.id]} 条未读
+                        <MessageCircle className="mr-0.5 inline size-3.5" aria-hidden="true" />{chatUnread[contract.id]} 条未读
                       </span>
                     )}
                   </div>
@@ -747,6 +772,17 @@ export default function DemanderView() {
                     className="rounded-full bg-amber-100 px-4 py-1.5 text-sm min-h-[44px] inline-flex items-center font-bold text-amber-800 hover:bg-amber-200"
                   >
                     已收到 {quoteCounts[d.id]} 份服务方报价
+                  </button>
+                )}
+                {String(d.status).toUpperCase() === "OPEN" && (
+                  <button
+                    type="button"
+                    data-testid="demand-share-btn"
+                    onClick={() => void shareDemand(d)}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[var(--color-duo-blue-mist)] px-4 py-1.5 text-sm font-bold text-[var(--color-duo-blue-ink)] shadow-sm active:scale-[0.98]"
+                  >
+                    <Share2 className="size-4" aria-hidden="true" />
+                    {copiedDemandId === d.id ? "已复制链接" : "分享给熟人接单"}
                   </button>
                 )}
                 {contract && (
@@ -784,19 +820,9 @@ export default function DemanderView() {
       />
 
       {/* 模块2 报价对比抽屉：每份报价可直连服务方公开信任名片 */}
-      {quotesDemand && (
-        <div
-          className="fixed inset-0 z-[70] flex items-end justify-center bg-black/40 sm:items-center sm:p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-label="服务方报价对比"
-          data-testid="quotes-drawer"
-          onClick={() => setQuotesDemand(null)}
-        >
-          <div
-            className="max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-white p-5 shadow-xl sm:rounded-3xl"
-            onClick={(e) => e.stopPropagation()}
-          >
+      <ModalShell open={!!quotesDemand} onClose={() => setQuotesDemand(null)} label="服务方报价对比" testId="quotes-drawer" panelClassName="max-w-lg p-5">
+        {quotesDemand && (
+          <>
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-base font-bold text-[var(--color-duo-eel)]">已收到 {quotesList.filter((q) => q.status === "pending").length} 份服务方报价</h3>
               <button
@@ -824,9 +850,9 @@ export default function DemanderView() {
                       >
                         {q.provider?.displayName ?? "服务方"}
                       </button>
-                      {q.provider?.verified && <span className="text-[11px] font-bold text-[var(--color-duo-green-ink)]">🛡️实名</span>}
+                      {q.provider?.verified && <span className="inline-flex items-center gap-0.5 text-[11px] font-bold text-[var(--color-duo-green-ink)]"><ShieldCheck className="size-3.5" aria-hidden="true" />实名</span>}
                       <span className="text-xs text-[var(--color-duo-wolf)]">信用 {q.provider?.creditScore ?? "—"}</span>
-                      <span className="ml-auto text-base font-black text-[var(--color-duo-eel)]">¥{Number(q.amount).toFixed(2)}</span>
+                      <span className="ml-auto text-base font-black text-[var(--color-duo-eel)]">{formatYuan(Number(q.amount))}</span>
                     </div>
                     {q.message && <p className="mt-1.5 text-sm leading-6 text-[var(--color-duo-eel)]">{q.message}</p>}
                     <p className="mt-1 text-[11px] text-[var(--color-duo-hare)]">
@@ -847,9 +873,9 @@ export default function DemanderView() {
                 ))}
               </ul>
             )}
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </ModalShell>
 
       {/* 模块4 ¥1 诚意发布金确认（周免费额度用尽时发单前置） */}
       <ConfirmDialog

@@ -2,7 +2,10 @@
 
 import { useEffect, useState } from "react";
 import AvatarPreset from "@/components/shared/AvatarPreset";
+import { RefreshCw, ShieldCheck, Star } from "lucide-react";
 import { useSession } from "@/components/SessionProvider";
+import { ModalShell } from "@/components/shared/ModalShell";
+import ShareQrPoster from "@/components/shared/ShareQrPoster";
 
 interface TrustProfileData {
   id: string;
@@ -113,18 +116,7 @@ export default function TrustProfileModal({
   const goodPct = data?.subjectiveGoodRate != null ? `${Math.round(data.subjectiveGoodRate * 100)}%` : null;
 
   return (
-    <div
-      className="fixed inset-0 z-[80] flex items-end justify-center bg-black/40 p-0 sm:items-center sm:p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-label="对方公开信任名片"
-      data-testid="trust-profile-modal"
-      onClick={onClose}
-    >
-      <div
-        className="max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-3xl bg-white p-5 shadow-xl sm:rounded-3xl"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <ModalShell open onClose={onClose} label="对方公开信任名片" testId="trust-profile-modal" panelClassName="max-w-md p-5">
         <div className="flex items-start gap-3">
           <AvatarPreset preset={data?.avatarPreset} label={data?.displayName} size={52} />
           <div className="min-w-0 flex-1">
@@ -143,7 +135,7 @@ export default function TrustProfileModal({
                       : "bg-[var(--color-duo-polar)] text-[var(--color-duo-wolf)]"
                   }`}
                 >
-                  {data.verified ? "🛡️ 实名已核验" : "未实名核验"}
+                  {data.verified ? (<span className="inline-flex items-center gap-1"><ShieldCheck className="size-3.5" aria-hidden="true" />实名已核验</span>) : "未实名核验"}
                 </span>
                 {data.skillBadges.map((b) => (
                   <span key={b} className="rounded-full bg-[var(--color-duo-blue-mist)] px-2 py-0.5 text-[11px] font-bold text-[var(--color-duo-blue-ink)]">
@@ -250,7 +242,7 @@ export default function TrustProfileModal({
                   onClick={() => void toggleFav()}
                   className={`inline-flex min-h-[44px] items-center rounded-full px-4 text-sm font-bold shadow-sm disabled:opacity-50 ${isFav ? "bg-amber-400 text-neutral-900" : "bg-[var(--color-duo-blue-mist)] text-[var(--color-duo-blue-ink)]"}`}
                 >
-                  {isFav ? "⭐ 已收藏 TA" : "⭐ 收藏 TA"}
+                  {isFav ? (<span className="inline-flex items-center gap-1"><Star className="size-4" aria-hidden="true" />已收藏 TA</span>) : (<span className="inline-flex items-center gap-1"><Star className="size-4" aria-hidden="true" />收藏 TA</span>)}
                 </button>
                 <button
                   type="button"
@@ -261,17 +253,25 @@ export default function TrustProfileModal({
                   }}
                   className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-green)] px-4 text-sm font-bold text-neutral-900 shadow-sm"
                 >
-                  🔁 再次约 TA
+                  <RefreshCw className="mr-1 inline size-4" aria-hidden="true" />再次约 TA
                 </button>
               </div>
             )}
+
+            <div className="flex flex-wrap gap-2">
+              <ShareQrPoster
+                url={`${window.location.origin}/u/${userId}?ref=${userId}`}
+                title="接单名片海报"
+                subtitle="把这张名片分享给朋友，扫码即可查看我的公开信用与评价（不含联系方式）。"
+                testId="trust-share-qr-btn"
+              />
+            </div>
 
             <p className="text-[11px] leading-4 text-[var(--color-duo-hare)]">
               本名片只展示平台公开履约信息（昵称、信用、单数、匿名评价），不含任何联系方式与证件信息。
             </p>
           </div>
         )}
-      </div>
-    </div>
+    </ModalShell>
   );
 }

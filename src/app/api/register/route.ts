@@ -11,7 +11,7 @@ const REGISTER_EMAIL_RULE = { windowMs: 3_600_000, maxRequests: 5 };
 
 export async function POST(request: Request) {
   try {
-    const { name, email, password, phone, role } = await request.json();
+    const { name, email, password, phone, role, referrerId } = await request.json();
 
     if (!name || !email || !password) {
       return NextResponse.json(
@@ -118,6 +118,18 @@ export async function POST(request: Request) {
       );
     }
 
+    // 批14 邀请归因：?ref=<邀请人id> 经 body.referrerId 上行；UUID 形状 + 存在性 + 非本人三重校验后才落 referrer_id
+    let validatedReferrerId: string | null = null;
+    const refRaw = typeof referrerId === "string" ? referrerId : null;
+    if (
+      refRaw &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(refRaw) &&
+      refRaw !== userId
+    ) {
+      const { data: refProfile } = await provisionClient.from('profiles').select('id').eq('id', refRaw).maybeSingle();
+      if (refProfile) validatedReferrerId = refRaw;
+    }
+
     // profiles 线上实测列：无 email/roles，role 取白名单值。
     const { data: user, error: profileError } = await provisionClient
       .from('profiles')
@@ -126,6 +138,7 @@ export async function POST(request: Request) {
         name,
         phone: phone || null,
         role: selectedRole,
+        ...(validatedReferrerId ? { referrer_id: validatedReferrerId } : {}),
       })
       .select('id, name, phone, role, created_at')
       .single();

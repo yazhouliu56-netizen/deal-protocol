@@ -1,0 +1,218 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { kGatePassed } from "@/base/trust/review-privacy";
+import { decayLabel } from "@/base/trust/review";
+import { subjectiveGoodRate } from "@/base/trust/bayesian-rating";
+import { getObjectiveRates } from "@/lib/matching/objective-rate";
+import { resolvePiiPlaintext } from "@/base/safe/pii-crypto";
+import { ensurePiiKeyConfigured } from "@/lib/pii-key";
+
+/**
+ * 批14 公开信任名片派生（自 trust-profile 路由原位抽出，接口与公开页共用同一白名单 DTO）：
+ * 服务端 service_role 只读组装显式白名单字段；严禁返回 phone/email/证件/余额等 PII；
+ * verification_real_name 仅服务端用于同名掩码判定，绝不下发；
+ * 评价列表复用匿名规范：k≥5 门 + reveal_at 到期 + 「某用户」+ 模糊时间。
+ */
+type Svc = SupabaseClient;
+
+export interface PublicTrustProfileDto {
+  id: string;
+  displayName: string;
+  avatarPreset: string;
+  bio: string | null;
+  creditScore: number;
+  memberDays: number;
+  memberSince: string | null;
+  verified: boolean;
+  verifiedLabel: string;
+  skillBadges: string[];
+  completedAsProvider: number;
+  completedAsCustomer: number;
+  totalOrders: number;
+  completionRate: number;
+  avgRating: number;
+  reviewCount: number;
+  disputeLosses: number;
+  subjectiveGoodRate: number | null;
+  subjectiveN: number;
+  objectiveGoodRate: number | null;
+  details: Array<{
+    alias: string;
+    when: string;
+    passedCount: number | null;
+    comment: string | null;
+    tags: unknown;
+    rating: number | null;
+    revieweeReply: string | null;
+  }>;
+  creditHighlights: Array<{ delta: number; reason: string | null; at: string | null }>;
+}
+
+const PUBLIC_PROFILE_COLUMNS =
+  "id, name, credit_score, created_at, verification_status, skills_gate, verification_certificates, avatar_preset, bio, service_areas, dispute_losses, verification_real_name";
+
+function maskDisplayName(name: string | null, realName: string | null, approved: boolean): string {
+  const n = (name ?? "").trim() || "OTO 用户";
+  if (approved && realName && n === realName.trim()) {
+    return `${n.slice(0, 1)}**`;
+  }
+  return n;
+}
+
+function subjectiveGoodRateFn(rows: Array<{ passed_count: number | null }>) {
+  return subjectiveGoodRate(rows.map((r) => r.passed_count ?? 0));
+}
+
+export async function loadPublicTrustProfile(svc: Svc, id: string): Promise<PublicTrustProfileDto | null> {
+  const { data: profile, error } = await svc
+    .from("profiles")
+    .select(PUBLIC_PROFILE_COLUMNS)
+    .eq("id", id)
+    .maybeSingle();
+  if (error || !profile) return null;
+  const p = profile as {
+    id: string;
+    name: string | null;
+    credit_score: number | null;
+    created_at: string | null;
+    verification_status: string | null;
+    skills_gate: string | null;
+    verification_certificates: unknown;
+    avatar_preset: string | null;
+    bio: string | null;
+    service_areas: string | null;
+    dispute_losses: number | null;
+    verification_real_name: string | null;
+  };
+
+  const approved = p.verification_status === "approved";
+  // 批11：真名密文落库——同名比对在服务端安全解码后进行（解码失败按无真名处理，绝不下发密文）。
+  ensurePiiKeyConfigured();
+  const displayName = maskDisplayName(p.name, resolvePiiPlaintext(p.verification_real_name), approved);
+
+  // 高敏徽章：只认管理员通过标记（ADMIN_APPROVED:*），原始证书条目绝不回显。
+  const certs = Array.isArray(p.verification_certificates) ? (p.verification_certificates as unknown[]) : [];
+  const approvedCertCount = certs.filter(
+    (c) => typeof c === "string" && c.startsWith("ADMIN_APPROVED:"),
+  ).length;
+  const skillBadges: string[] = [];
+  if (p.skills_gate === "OPEN") skillBadges.push("高敏技能资质已通过平台审核");
+  if (approvedCertCount > 0) skillBadges.push(`持证资质 ${approvedCertCount} 项已通过审核`);
+
+  // 完成单数与完成率（service 派生，只出聚合）。
+  const completedStatuses = ["COMPLETED", "SATISFACTION_HELD", "SETTLED"];
+  const [{ count: providerCompleted }, { count: customerCompleted }, { data: providerContracts }, { data: customerContracts }] =
+    await Promise.all([
+      svc.from("contracts").select("*", { count: "exact", head: true }).eq("provider_id", id).in("fund_status", completedStatuses),
+      svc.from("contracts").select("*", { count: "exact", head: true }).eq("customer_id", id).in("fund_status", completedStatuses),
+      svc.from("contracts").select("id").eq("provider_id", id),
+      svc.from("contracts").select("id").eq("customer_id", id),
+    ]);
+  const asProvider = providerContracts?.length ?? 0;
+  const asCustomer = customerContracts?.length ?? 0;
+  const totalOrders = asProvider + asCustomer;
+  const completedTotal = (providerCompleted ?? 0) + (customerCompleted ?? 0);
+  const completionRate = totalOrders > 0 ? Math.round((completedTotal / totalOrders) * 100) : 0;
+
+  // 模块7 评分聚合统一读唯一权威源 order_reviews（已揭晓行）。
+  let avgRating = 0;
+  let reviewCount = 0;
+  {
+    const { data: rev } = await svc
+      .from("order_reviews")
+      .select("rating")
+      .eq("reviewee_id", id)
+      .eq("blind_state", "revealed");
+    const ratings = ((rev ?? []) as Array<{ rating: number | null }>).map((r) => r.rating).filter((r): r is number => r != null);
+    reviewCount = ratings.length;
+    avgRating = reviewCount > 0 ? Math.round((ratings.reduce((a, b) => a + b, 0) / reviewCount) * 10) / 10 : 0;
+  }
+
+  // 匿名评价列表（复用 k 门 + reveal 到期规范；永不回 reviewer 身份）。
+  let subjectiveGoodRate: number | null = null;
+  let subjectiveN = 0;
+  let objectiveGoodRate: number | null = null;
+  const details: PublicTrustProfileDto["details"] = [];
+  try {
+    const { data: rows } = await svc
+      .from("order_reviews")
+      .select("passed_count, comment, tags, created_at, reveal_at, reviewee_reply, rating")
+      .eq("reviewee_id", id)
+      .eq("blind_state", "revealed")
+      .order("created_at", { ascending: false })
+      .limit(10);
+    const list = (rows ?? []) as Array<{
+      passed_count: number | null; comment: string | null; tags: unknown; created_at: string; reveal_at: string | null;
+      reviewee_reply?: string | null; rating?: number | null;
+    }>;
+    const good = subjectiveGoodRateFn(list);
+    subjectiveGoodRate = good.rate;
+    subjectiveN = good.n;
+    const nowMs = Date.now();
+    if (kGatePassed(list.length)) {
+      for (const r of list) {
+        if (r.reveal_at != null && nowMs >= Date.parse(r.reveal_at)) {
+          details.push({
+            alias: "某用户",
+            when: decayLabel(Date.parse(r.created_at), nowMs),
+            passedCount: r.passed_count,
+            comment: r.comment,
+            tags: r.tags,
+            rating: r.rating ?? null,
+            revieweeReply: r.reviewee_reply ?? null,
+          });
+        }
+      }
+    }
+    const objective = (await getObjectiveRates([id])).get(id);
+    objectiveGoodRate = objective?.rate ?? null;
+  } catch {
+    /* 评价链路缺席只影响评价区，不阻断名片主体 */
+  }
+
+  // 近期信用正向摘要（只出增量与理由，不出他人任何信息）。
+  const creditHighlights: PublicTrustProfileDto["creditHighlights"] = [];
+  try {
+    const { data: evts } = await svc
+      .from("credit_events")
+      .select("delta, reason, created_at")
+      .eq("user_id", id)
+      .order("created_at", { ascending: false })
+      .limit(10);
+    for (const e of (evts ?? []) as Array<{ delta: number | null; reason: string | null; created_at: string | null }>) {
+      if (typeof e.delta === "number" && e.delta > 0) {
+        creditHighlights.push({ delta: e.delta, reason: e.reason, at: e.created_at });
+        if (creditHighlights.length >= 3) break;
+      }
+    }
+  } catch {
+    /* 明细链路缺席不阻断名片 */
+  }
+
+  const createdMs = p.created_at ? Date.parse(p.created_at) : NaN;
+  const memberDays = Number.isFinite(createdMs) ? Math.max(0, Math.floor((Date.now() - createdMs) / 86_400_000)) : 0;
+
+  return {
+    id: p.id,
+    displayName,
+    avatarPreset: p.avatar_preset ?? "mint",
+    bio: p.bio ? String(p.bio).slice(0, 200) : null,
+    creditScore: p.credit_score ?? 0,
+    memberDays,
+    memberSince: p.created_at,
+    verified: approved,
+    verifiedLabel: approved ? "实名已核验（平台全要素核验通过）" : "未完成实名核验",
+    skillBadges,
+    completedAsProvider: providerCompleted ?? 0,
+    completedAsCustomer: customerCompleted ?? 0,
+    totalOrders,
+    completionRate,
+    avgRating: Math.round(avgRating * 10) / 10,
+    reviewCount,
+    disputeLosses: p.dispute_losses ?? 0,
+    subjectiveGoodRate,
+    subjectiveN,
+    objectiveGoodRate,
+    details,
+    creditHighlights,
+  };
+}

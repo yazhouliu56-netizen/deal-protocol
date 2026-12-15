@@ -441,7 +441,21 @@ export default function AuthSheet() {
       const res = await fetch("/api/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: regName.trim(), email: regEmail.trim(), password: regPassword, role: "demander" }),
+        // 批14：分享链接 ?ref=<邀请人id> 透传归因（服务端三重校验后落 referrer_id）
+        body: JSON.stringify({
+          name: regName.trim(),
+          email: regEmail.trim(),
+          password: regPassword,
+          role: "demander",
+          referrerId: (() => {
+            try {
+              const ref = new URLSearchParams(window.location.search).get("ref");
+              return ref && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(ref) ? ref : undefined;
+            } catch {
+              return undefined;
+            }
+          })(),
+        }),
       });
       const data = (await res.json().catch(() => null)) as { error?: string; message?: string } | null;
       if (res.status === 409) {

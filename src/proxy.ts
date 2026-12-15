@@ -59,6 +59,9 @@ function isProtectedRoute(pathname: string): boolean {
     pathname === "/oto-icon-512.png" ||
     pathname.startsWith("/models/") ||
     pathname.startsWith("/mascots/") ||
+    // 批14：免登录公开名片 /u/[id] 与帮助中心 /help（服务端白名单 DTO，零 PII）
+    pathname.startsWith("/u/") ||
+    pathname === "/help" ||
     pathname === "/robots.txt" ||
     pathname === "/sitemap.xml" ||
     pathname.startsWith("/_next/")
