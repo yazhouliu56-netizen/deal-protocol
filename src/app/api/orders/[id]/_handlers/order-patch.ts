@@ -393,7 +393,7 @@ export async function handleOrderPatch(
     try {
       await supabase
         .from('contracts')
-        .update({ fund_status: "SETTLED" })
+        .update({ fund_status: "SETTLED", settled_at: new Date().toISOString() })
         .eq('id', id);
 
       await addContractEvent({

@@ -179,6 +179,7 @@ describe("/api/sos/trigger · P1-3 权威存证路由", () => {
       protocolId: "proto-1",
       latitude: 30.5,
       longitude: 120.5,
+      silent: false,
     })
     expect(json.frozenAt).toBe("2026-08-25T10:00:00.000Z")
   })

@@ -58,6 +58,18 @@ export const POST = withAuth(async (req, user, ...args: unknown[]) => {
       /* 保护判定异常放行 */
     }
   }
+  // 批15 拉黑双向屏蔽：禁报价
+  try {
+    const { isBlockedEither } = await import("@/lib/safety/blocks");
+    if (await isBlockedEither(svc, demand.demander_id, user.id)) {
+      return NextResponse.json(
+        { reason: "你们已互相拉黑，无法报价", code: "BLOCKED_PAIR" },
+        { status: 403 },
+      );
+    }
+  } catch {
+    /* 拉黑表缺席不拦报价 */
+  }
   const modeInfo = await demandQuoteMode(svc, demand.protocol_id);
   if (modeInfo.mode !== "B") {
     return NextResponse.json(

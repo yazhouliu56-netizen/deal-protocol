@@ -62,7 +62,8 @@ export async function applyReviewCredit(svc: Svc, row: ReviewRowLike): Promise<v
       delta: appliedDelta,
       previous_score: before,
       new_score: boosted,
-      reason: `合同评价 ${rating}★（揭晓时生效）`,
+      // 批15 信息迷雾：理由脱敏（不含单笔星级明文，防被评方逐笔反推）；delta 数值列保留供内部审计
+      reason: "合同评价（批次汇总）",
       category: "review",
     })
     .then(() => {}, () => {});

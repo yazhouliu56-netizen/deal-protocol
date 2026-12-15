@@ -115,7 +115,7 @@ export async function releaseSatisfactionBase(
       .eq('id', demandId)
       .single()
     if ((demand as { released_at?: string | null } | null)?.released_at != null) {
-      await supabase.from('contracts').update({ fund_status: 'SETTLED' }).eq('id', contractId)
+      await supabase.from('contracts').update({ fund_status: 'SETTLED', settled_at: new Date().toISOString() }).eq('id', contractId)
       await addContractEvent({
         contractId,
         actorId: contract.provider_id,
@@ -456,7 +456,7 @@ export async function settleSatisfactionBatch(
           .eq('released', false)
         await supabase
           .from('contracts')
-          .update({ fund_status: 'SETTLED' })
+          .update({ fund_status: 'SETTLED', settled_at: new Date(nowMs).toISOString() })
           .eq('id', h.contract_id)
         await addContractEvent({
           contractId: h.contract_id,

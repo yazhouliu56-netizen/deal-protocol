@@ -181,5 +181,5 @@ export async function buildSettleAfterDisputeUpdates(
   }
   void body;
 
-  return { fund_status: "SETTLED" };
+  return { fund_status: "SETTLED", settled_at: new Date().toISOString() };
 }

@@ -113,8 +113,10 @@ export function recentWinCoolFactor(recentWins: number): number {
  */
 export function preferenceRejectReason(
   prefs: ProviderPreference,
-  ctx: { distanceM: number; demandPriceYuan: number | null; now: Date; demandHaystack: string; providerSkills: string[] },
+  ctx: { distanceM: number; demandPriceYuan: number | null; now: Date; demandHaystack: string; providerSkills: string[]; blockedPair?: boolean },
 ): string | null {
+  // 批15 拉黑双向屏蔽优先于一切偏好
+  if (ctx.blockedPair) return "blocked_pair";
   if (prefs.isOnline === false) return "offline";
   // 批13：开关在线但心跳过期（关页未退）同样视为离线，不再空推
   if (prefs.isOnline && isProviderStale(prefs.lastSeenAt, ctx.now.getTime(), providerHeartbeatWindowMs())) return "offline";
@@ -340,15 +342,27 @@ async function processCandidates(
   const customOk = new Set<string>()
   // 批11 需求上下文：价格（偏好最低预算过滤）与海stack（专长交集判断）
   let demandPriceYuan: number | null = null
+  // 批15 拉黑配对集（我拉黑的 + 拉黑我的），推前硬过滤
+  let blockedPairIds = new Set<string>()
   let demandHaystack = `${config.category} ${category ?? ""}`
   try {
     const { data: linked } = await getServiceClient()
       .from("demands")
-      .select("id, price, budget, title")
+      .select("id, price, budget, title, demander_id")
       .eq("protocol_id", protocolId)
       .limit(1)
     const linkedRow = ((linked ?? []) as { id: string; price?: number | null; budget?: number | null; title?: string | null }[])[0]
     const demandId = linkedRow?.id
+    // 批15：加载与发单人互拉黑的候选集（拉黑任一方向即不推）
+    try {
+      const { loadBlockedPairIds } = await import("@/lib/safety/blocks")
+      const demanderIdForBlocks = (linkedRow as { demander_id?: string | null } | undefined)?.demander_id
+      if (demanderIdForBlocks) {
+        blockedPairIds = await loadBlockedPairIds(getServiceClient(), String(demanderIdForBlocks), providerIds)
+      }
+    } catch {
+      /* 拉黑表缺席不拦派单 */
+    }
     const price = linkedRow?.price ?? linkedRow?.budget ?? null
     demandPriceYuan = typeof price === "number" && Number.isFinite(price) ? price : null
     demandHaystack = `${demandHaystack} ${linkedRow?.title ?? ""}`
@@ -395,6 +409,7 @@ async function processCandidates(
       now: new Date(),
       demandHaystack,
       providerSkills: geo.skills ?? [],
+      blockedPair: blockedPairIds.has(geo.provider_id),
     })) return null
     const of = overloadFactor(activeCountMap.get(geo.provider_id) ?? 0)
     if (of <= 0) return null

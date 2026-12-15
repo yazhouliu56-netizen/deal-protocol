@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/api-auth";
 import { getRouteClient } from "@/lib/supabase-route-client";
+import { getServiceClient } from "@/lib/supabase-client";
 // D-5 Phase E：协议定义资产归位 Base
 import { getProtocol } from "@/base/order/protocol-definitions";
 // R4-2 双轨评价：勾是真相、星是翻译（用户裁决 2026-09-16，翻译表锁定本文件）
@@ -17,6 +18,8 @@ import {
 import { decayLabel } from "@/base/trust/review";
 import { subjectiveGoodRate } from "@/base/trust/bayesian-rating";
 import { getObjectiveRates } from "@/lib/matching/objective-rate";
+// 批15：明细墙只认已生效批次（乱序+月份桶），与公开名片同口径
+import { loadVisibleBatchIds, monthBucketLabel, shuffleDeterministic } from "@/lib/review/display-batch";
 
 /** 三勾→星翻译表（默认锁定：3→5 / 2→4 / 1→2 / 0→1，改一行即换）。 */
 const CHECKS_TO_STARS = [1, 2, 4, 5] as const;
@@ -205,8 +208,38 @@ export const GET = withAuth(async (req, user) => {
     console.warn("objective rate skipped:", e);
   }
   const nowMs = now;
-  const details = kGatePassed(rows.length)
-    ? rows
+  // 批15：有批次体系时明细仅已生效批次行（乱序+月份桶）；无批次存量回落旧 k 门路径
+  let details: Array<{ alias: string; when: string; passedCount: number | null; comment: string | null; tags: unknown }> = [];
+  try {
+    const svc = getServiceClient();
+    const visibleBatchIds = await loadVisibleBatchIds(svc, revieweeId, nowMs);
+    const { data: anyBatch } = await svc
+      .from("review_display_batches")
+      .select("id")
+      .eq("user_id", revieweeId)
+      .limit(1);
+    if ((anyBatch ?? []).length > 0) {
+      const { data: batchRows } = visibleBatchIds.length > 0
+        ? await svc
+            .from("order_reviews")
+            .select("passed_count, comment, tags, created_at")
+            .eq("reviewee_id", revieweeId)
+            .eq("blind_state", "revealed")
+            .is("hidden_at", null)
+            .in("display_batch_id", visibleBatchIds)
+            .limit(50)
+        : { data: [] };
+      details = shuffleDeterministic((batchRows ?? []) as typeof rows, revieweeId)
+        .slice(0, 10)
+        .map((r) => ({
+          alias: "某用户",
+          when: monthBucketLabel(r.created_at),
+          passedCount: r.passed_count,
+          comment: r.comment,
+          tags: r.tags,
+        }));
+    } else if (kGatePassed(rows.length)) {
+      details = rows
         .filter((r) => r.reveal_at != null && nowMs >= Date.parse(r.reveal_at))
         .map((r) => ({
           alias: "某用户",
@@ -214,8 +247,11 @@ export const GET = withAuth(async (req, user) => {
           passedCount: r.passed_count,
           comment: r.comment,
           tags: r.tags,
-        }))
-    : [];
+        }));
+    }
+  } catch {
+    details = [];
+  }
   // 双盲互见判定：双方都交即互见；超时揭晓由 cron 翻 blind_state（R4-3）
   return NextResponse.json({
     subjectiveGoodRate: good.rate,

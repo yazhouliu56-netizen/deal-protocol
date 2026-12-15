@@ -5,6 +5,12 @@ import { subjectiveGoodRate } from "@/base/trust/bayesian-rating";
 import { getObjectiveRates } from "@/lib/matching/objective-rate";
 import { resolvePiiPlaintext } from "@/base/safe/pii-crypto";
 import { ensurePiiKeyConfigured } from "@/lib/pii-key";
+import {
+  loadVisibleBatchIds,
+  loadVisibleReviewSnapshot,
+  monthBucketLabel,
+  shuffleDeterministic,
+} from "@/lib/review/display-batch";
 
 /**
  * 批14 公开信任名片派生（自 trust-profile 路由原位抽出，接口与公开页共用同一白名单 DTO）：
@@ -36,6 +42,9 @@ export interface PublicTrustProfileDto {
   subjectiveN: number;
   objectiveGoodRate: number | null;
   details: Array<{
+    id: string;
+    contractId: string;
+    revieweeId: string;
     alias: string;
     when: string;
     passedCount: number | null;
@@ -127,31 +136,79 @@ export async function loadPublicTrustProfile(svc: Svc, id: string): Promise<Publ
     avgRating = reviewCount > 0 ? Math.round((ratings.reduce((a, b) => a + b, 0) / reviewCount) * 10) / 10 : 0;
   }
 
-  // 匿名评价列表（复用 k 门 + reveal 到期规范；永不回 reviewer 身份）。
+  // 批15 信息迷雾：对外聚合优先读已生效批次快照（无快照时过渡回落实时聚合，首批生成后永久接管）
+  const displaySnap = await loadVisibleReviewSnapshot(svc, id);
+  if (displaySnap) {
+    avgRating = displaySnap.avgRating;
+    reviewCount = displaySnap.reviewCount;
+  }
+
+  // 匿名评价墙（批15）：有批次体系时仅已生效批次行可上墙（乱序+月份桶）；无批次存量走旧 k 门路径
   let subjectiveGoodRate: number | null = null;
   let subjectiveN = 0;
   let objectiveGoodRate: number | null = null;
   const details: PublicTrustProfileDto["details"] = [];
   try {
-    const { data: rows } = await svc
-      .from("order_reviews")
-      .select("passed_count, comment, tags, created_at, reveal_at, reviewee_reply, rating")
-      .eq("reviewee_id", id)
-      .eq("blind_state", "revealed")
-      .order("created_at", { ascending: false })
-      .limit(10);
-    const list = (rows ?? []) as Array<{
-      passed_count: number | null; comment: string | null; tags: unknown; created_at: string; reveal_at: string | null;
+    const visibleBatchIds = await loadVisibleBatchIds(svc, id);
+    const { data: anyBatch } = await svc
+      .from("review_display_batches")
+      .select("id")
+      .eq("user_id", id)
+      .limit(1);
+    const hasBatches = (anyBatch ?? []).length > 0;
+    type WallRow = {
+      id: string; contract_id?: string | null; passed_count: number | null; comment: string | null; tags: unknown; created_at: string; reveal_at?: string | null;
       reviewee_reply?: string | null; rating?: number | null;
-    }>;
+    };
+    let list: WallRow[] = [];
+    if (hasBatches) {
+      if (visibleBatchIds.length > 0) {
+        const { data: rows } = await svc
+          .from("order_reviews")
+          .select("id, contract_id, passed_count, comment, tags, created_at, reviewee_reply, rating")
+          .eq("reviewee_id", id)
+          .eq("blind_state", "revealed")
+          .is("hidden_at", null)
+          .in("display_batch_id", visibleBatchIds)
+          .limit(50);
+        list = (rows ?? []) as WallRow[];
+      }
+    } else {
+      const { data: rows } = await svc
+        .from("order_reviews")
+        .select("id, contract_id, passed_count, comment, tags, created_at, reveal_at, reviewee_reply, rating")
+        .eq("reviewee_id", id)
+        .eq("blind_state", "revealed")
+        .order("created_at", { ascending: false })
+        .limit(10);
+      list = (rows ?? []) as WallRow[];
+    }
     const good = subjectiveGoodRateFn(list);
-    subjectiveGoodRate = good.rate;
-    subjectiveN = good.n;
+    subjectiveGoodRate = displaySnap ? displaySnap.goodRate : good.rate;
+    subjectiveN = displaySnap ? displaySnap.reviewCount : good.n;
     const nowMs = Date.now();
-    if (kGatePassed(list.length)) {
+    if (hasBatches) {
+      for (const r of shuffleDeterministic(list, id).slice(0, 10)) {
+        details.push({
+          id: r.id,
+          contractId: r.contract_id ?? "",
+          revieweeId: id,
+          alias: "某用户",
+          when: monthBucketLabel(r.created_at),
+          passedCount: r.passed_count,
+          comment: r.comment,
+          tags: r.tags,
+          rating: r.rating ?? null,
+          revieweeReply: r.reviewee_reply ?? null,
+        });
+      }
+    } else if (kGatePassed(list.length)) {
       for (const r of list) {
         if (r.reveal_at != null && nowMs >= Date.parse(r.reveal_at)) {
           details.push({
+            id: r.id,
+            contractId: r.contract_id ?? "",
+            revieweeId: id,
             alias: "某用户",
             when: decayLabel(Date.parse(r.created_at), nowMs),
             passedCount: r.passed_count,
@@ -196,7 +253,8 @@ export async function loadPublicTrustProfile(svc: Svc, id: string): Promise<Publ
     displayName,
     avatarPreset: p.avatar_preset ?? "mint",
     bio: p.bio ? String(p.bio).slice(0, 200) : null,
-    creditScore: p.credit_score ?? 0,
+    // 批15：对外信用分只认已生效批次快照（内部真值 credit_score 仅供匹配/风控）
+    creditScore: displaySnap ? displaySnap.creditDisplay : (p.credit_score ?? 0),
     memberDays,
     memberSince: p.created_at,
     verified: approved,

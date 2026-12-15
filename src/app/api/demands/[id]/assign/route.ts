@@ -181,6 +181,21 @@ export const POST = withAuth(async (req, user, ...args) => {
     }
   }
 
+  // 批15 拉黑双向屏蔽：任一方拉黑即禁接单（复约定向同样走本门）
+  if (demand?.demander_id) {
+    try {
+      const { isBlockedEither } = await import("@/lib/safety/blocks")
+      if (await isBlockedEither(svc, demand.demander_id, providerId)) {
+        return NextResponse.json(
+          { reason: "你们已互相拉黑，无法接单", code: "BLOCKED_PAIR" },
+          { status: 403 },
+        )
+      }
+    } catch {
+      /* 拉黑表缺席不拦接单 */
+    }
+  }
+
   // 见面武装输入（首单＋入户；失败回落 standard，通知包兜底感知）。
   let firstOrder = false
   let cluster: string | undefined

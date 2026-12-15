@@ -583,6 +583,8 @@ export async function settleContractIfComplete(
     .update({
       fund_status: "SETTLED",
       completed_at: new Date().toISOString(),
+      // 批15：结案权威时间戳（24h 门牌隐藏 / 48h 锁聊计时起点）
+      settled_at: new Date().toISOString(),
     })
     .eq("id", contractId)
     .eq("fund_status", "HELD")

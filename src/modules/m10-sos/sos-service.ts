@@ -9,11 +9,16 @@ interface SOSInput {
   protocolId: string
   latitude: number
   longitude: number
+  /** 批15 静默 SOS：长按隐蔽触发仍全链通知亲友/值班，前端界面保持平静 */
+  silent?: boolean
 }
 
 interface SOSResult {
   success: boolean
   frozenAt: string
+  contactsFound: number
+  smsDelivered: boolean
+  sharePath: string | null
 }
 
 const SMS_API_URL = process.env.SMS_API_URL ?? 'https://api.sms-service.com/send'
@@ -45,7 +50,7 @@ export async function triggerSOS(input: SOSInput): Promise<SOSResult> {
   await notifySecurityTeam(input, 'ALERT_LEVEL_HIGH')
 
   // ======== ③ 向紧急联系人共享实时位置 ========
-  await notifyEmergencyContact(input)
+  const contactRes = await notifyEmergencyContact(input)
 
   // ======== ④ 获取服务者信息，暂停接单 ========
   const { data: protocol } = await getServiceClient()
@@ -67,6 +72,9 @@ export async function triggerSOS(input: SOSInput): Promise<SOSResult> {
   return {
     success: true,
     frozenAt: now,
+    contactsFound: contactRes.found,
+    smsDelivered: contactRes.delivered,
+    sharePath: contactRes.sharePath,
   }
 }
 
@@ -137,69 +145,106 @@ async function notifySecurityTeam(input: SOSInput, level: string): Promise<void>
   }
 }
 
-async function notifyEmergencyContact(input: SOSInput): Promise<void> {
+/** 统一短信发送（批15）：优先系统短信适配器（阿里云），回落旧 SMS_API_KEY 直连；均无则脱敏日志。返回是否真实递达。 */
+export async function sendSmsBestEffort(phone: string, text: string): Promise<boolean> {
+  try {
+    const { buildAliyunSmsChannel, executeWithFallback } = await import('@/adapters/gateway/multi-channel-gateway')
+    await executeWithFallback([buildAliyunSmsChannel()], { phone, title: 'SOS求助', content: text, code: '' }, 'sos:emergency')
+    return true
+  } catch {
+    /* 适配器未配置/失败 → 回落直连 */
+  }
+  const smsApiKey = process.env.SMS_API_KEY
+  if (smsApiKey) {
+    try {
+      const res = await fetch(SMS_API_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${smsApiKey}` },
+        body: JSON.stringify({ to: phone, text }),
+      })
+      return res.ok
+    } catch {
+      return false
+    }
+  }
+  return false
+}
+
+function maskPhone(phone: string): string {
+  return phone.length >= 7 ? `${phone.slice(0, 3)}****${phone.slice(-2)}` : '***'
+}
+
+async function notifyEmergencyContact(
+  input: SOSInput & { silent?: boolean },
+): Promise<{ found: number; delivered: boolean; sharePath: string }> {
+  const svc = getServiceClient()
+  // 批15：亲友行程页链接（最新未过期 token 优先），拼进求助短信
+  let sharePath = ''
+  try {
+    const { data: dem } = await svc.from('demands').select('id').eq('protocol_id', input.protocolId).maybeSingle()
+    const demandId = (dem as { id?: string } | null)?.id
+    if (demandId) {
+      const { data: ctr } = await svc.from('contracts').select('id').eq('demand_id', demandId).maybeSingle()
+      const contractId = (ctr as { id?: string } | null)?.id
+      if (contractId) {
+        const { data: shares } = await svc
+          .from('safety_shares')
+          .select('token, expires_at')
+          .eq('contract_id', contractId)
+          .gt('expires_at', new Date().toISOString())
+          .order('created_at', { ascending: false })
+          .limit(1)
+        const token = ((shares ?? []) as Array<{ token: string }>)[0]?.token
+        if (token) sharePath = `/safety/share/${token}`
+      }
+    }
+  } catch {
+    /* 行程页查找失败不阻断报警 */
+  }
+
+  const { data: profile } = await svc
+    .from('profiles')
+    .select('name')
+    .eq('id', input.userId)
+    .maybeSingle()
+  const userName = (profile as { name?: string | null } | null)?.name ?? '用户'
+
   const locationLink = `https://maps.google.com/?q=${input.latitude},${input.longitude}`
-  const message = `EMERGENCY: ${input.userId} triggered SOS. Location: ${input.latitude}, ${input.longitude} — ${locationLink}`
+  const message = `[OTO紧急求助] ${userName} 触发了SOS，最后位置 ${input.latitude},${input.longitude}，地图 ${locationLink}${sharePath ? `，行程守护 ${sharePath}` : ''}。请立即电话联系确认安全。`
 
-  let contacts: { name: string; phone: string }[] = []
-
-  const { data: emergencyContacts } = await getServiceClient()
+  // 批15 修复：只读真实登记的紧急联系人（原回落"发给自己"已删除——找不到联系人即如实回报未通知，由前端给复制求助文卡片）
+  const { data: emergencyContacts } = await svc
     .from('emergency_contacts')
     .select('name, phone')
     .eq('user_id', input.userId)
-
-  if (emergencyContacts && emergencyContacts.length > 0) {
-    contacts = emergencyContacts
-  } else {
-    const { data: profile } = await getServiceClient()
-      .from('profiles')
-      .select('name, phone')
-      .eq('id', input.userId)
-      .maybeSingle()
-
-    if (profile?.phone) {
-      contacts = [{ name: profile.name ?? 'User', phone: profile.phone }]
-    }
-  }
+  const contacts = ((emergencyContacts ?? []) as Array<{ name: string; phone: string }>).filter((c) => c.phone)
 
   await appendEvidence({
     protocolId: input.protocolId,
     eventType: 'location_ping',
     payload: {
       action: 'emergency_location_share',
+      silent: input.silent === true,
       latitude: input.latitude,
       longitude: input.longitude,
-      contacts_notified: contacts.length,
+      contacts_found: contacts.length,
+      share_path: sharePath || null,
     },
     capturedBy: input.userId,
   })
 
-  if (contacts.length === 0) return
-
-  const smsApiKey = process.env.SMS_API_KEY
-
-  if (smsApiKey) {
-    for (const contact of contacts) {
-      try {
-        await fetch(SMS_API_URL, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${smsApiKey}` },
-          body: JSON.stringify({ to: contact.phone, text: message }),
-        })
-      } catch {
-        // non-fatal
-      }
-    }
-  } else {
-    console.log(`
-[M10] EMERGENCY CONTACT NOTIFICATION
-  User: ${input.userId}
-  Location: ${input.latitude}, ${input.longitude}
-  Map: ${locationLink}
-  Contacts: ${contacts.map(c => `${c.name} (${c.phone})`).join(', ')}
-  Channel: FALLBACK (configure SMS_API_KEY for real SMS)
-    `)
+  if (contacts.length === 0) {
+    console.log(`[M10] EMERGENCY CONTACTS NONE for user ${input.userId} (未设置紧急联系人，亲友通知未送达)`)
+    return { found: 0, delivered: false, sharePath }
   }
+
+  let delivered = false
+  for (const contact of contacts) {
+    const ok = await sendSmsBestEffort(contact.phone, message)
+    if (ok) delivered = true
+    else console.log(`[M10] EMERGENCY SMS not delivered to ${maskPhone(contact.phone)} (gateway not configured)`)
+  }
+  return { found: contacts.length, delivered, sharePath }
 }
 
 // 查询协议的安全状态

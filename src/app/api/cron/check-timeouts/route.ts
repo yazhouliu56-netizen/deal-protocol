@@ -175,6 +175,16 @@ export async function GET(request: NextRequest) {
       results.push(`blind_reveal SKIP: ${msg}`);
     }
 
+    // 3.6 批15 评价展示批次生成（每日段）：待上墙满 5 条或超 14 天 → 生成批次快照（visible_at 随机抖动 3–7 天）
+    try {
+      const { generateDueReviewDisplayBatches } = await import("@/lib/review/display-batch");
+      const gen = await generateDueReviewDisplayBatches(supabase, now);
+      results.push(`review_display_batch: 生成 ${gen.generated} 批（涉及 ${gen.users} 位用户）`);
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : String(e);
+      results.push(`review_display_batch SKIP: ${msg}`);
+    }
+
     }
     if (runHourly) {
     // 3.5 批12 周期契约到期扫描：next_run_at 已到且当期已结算 → 生成下一期（结算钩子兜底）
@@ -256,6 +266,16 @@ export async function GET(request: NextRequest) {
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : String(e);
       results.push(`milestone_sweep SKIP: ${msg}`);
+    }
+
+    // 7. 批15 RideCheck 行程安全探询（小时段）：超时未完工未报平安 → 探询双边；+2h 未回应升级亲友与管理员
+    try {
+      const { sweepRideChecks } = await import("@/lib/safety/ridecheck");
+      const ride = await sweepRideChecks(supabase, now);
+      results.push(`ridecheck_sweep: 探询 ${ride.probed} 升级 ${ride.escalated}`);
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : String(e);
+      results.push(`ridecheck_sweep SKIP: ${msg}`);
     }
 
     }

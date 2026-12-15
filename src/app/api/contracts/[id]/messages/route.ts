@@ -8,6 +8,8 @@ import { loadComplianceContext } from "@/lib/compliance/context";
 import { detectBypassRisk, ANTI_BYPASS_NOTICE } from "@/lib/chat/anti-bypass";
 import { logComplianceHit } from "@/lib/compliance/audit-log";
 import { isAdminProfile } from "@/lib/role";
+import { isBlockedEither } from "@/lib/safety/blocks";
+import { isChatLocked } from "@/lib/safety/policy";
 
 /**
  * 13B 合同 IM：GET 增量拉取（?after= 游标）/ POST 发送（文本三级合规 + 防逃单打标 + 图片 SHA-256）。
@@ -22,10 +24,12 @@ interface ContractParty {
 async function loadParty(svc: ReturnType<typeof getServiceClient>, contractId: string) {
   const { data } = await svc
     .from("contracts")
-    .select("id, customer_id, provider_id, amount")
+    .select("id, customer_id, provider_id, amount, fund_status, dispute_status, settled_at, updated_at")
     .eq("id", contractId)
     .maybeSingle();
-  return (data ?? null) as ({ id: string } & ContractParty) | null;
+  return (data ?? null) as ({ id: string } & ContractParty & {
+    fund_status?: string | null; dispute_status?: string | null; settled_at?: string | null; updated_at?: string | null;
+  }) | null;
 }
 
 async function callerSide(svc: ReturnType<typeof getServiceClient>, userId: string, c: ContractParty): Promise<"customer" | "provider" | "admin" | null> {
@@ -127,6 +131,20 @@ export const POST = withAuth(async (req: Request, user, ...rest: unknown[]) => {
   const side = await callerSide(svc, user.id, contract);
   if (!side || side === "admin") {
     return NextResponse.json({ error: "仅合同当事双方可发送消息" }, { status: 403 });
+  }
+
+  // 批15 结案锁聊 + 拉黑锁死：SETTLED/CANCELLED 满 48h（无人决争议）或拉黑任一方 → 403 只读存档
+  const otherPartyId = side === "customer" ? contract.provider_id : contract.customer_id;
+  const blockedEither = await isBlockedEither(svc, user.id, otherPartyId).catch(() => false);
+  if (blockedEither) {
+    return NextResponse.json({ error: "你们已互相拉黑，沟通室已关闭", code: "BLOCKED_PAIR" }, { status: 403 });
+  }
+  if (isChatLocked({
+    fundStatus: contract.fund_status ?? null,
+    settledAt: contract.settled_at ?? contract.updated_at ?? null,
+    disputeStatus: contract.dispute_status ?? null,
+  })) {
+    return NextResponse.json({ error: "合同已结案，沟通室转为只读存档", code: "CHAT_CLOSED" }, { status: 403 });
   }
 
   const body = (await req.json().catch(() => ({}))) as {

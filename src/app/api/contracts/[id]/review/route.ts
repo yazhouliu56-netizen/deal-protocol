@@ -12,10 +12,10 @@ import {
 
 /**
  * 模块7 合同互评统一接口（order_reviews 唯一权威源）：
- * - POST：当事方在 SETTLED 后各评一次；提交即 blind（14 天窗口），本人只看到"待揭晓"，
- *   对方在本方提交前完全看不见星级与评语；双方齐评（或到期）立即同时揭晓并应用信用。
- * - GET：先惰性揭晓，再回已揭晓评价（含被评方回复）；本人的盲态只回状态不回对方内容。
- * - POST reply 见同目录 reply 路由（揭晓后被评方限 1 次公开回复）。
+ * - POST：当事方在 SETTLED 后各评一次；提交即 blind（14 天窗口），内部信用实时入账（matcher/贝叶斯不受影响）；
+ * - GET（批15 信息迷雾）：绝不回传对方本单星级/评语/reviewer_id——只回本人回执（星级+状态）、
+ *   对方是否已提交、本人评价是否已批次上墙、对方对本人评价的回复文本。单笔合同页零署名暴露；
+ * - POST reply 见同目录 reply 路由（被评方在匿名墙回复，合同页仅同步展示回复文本）。
  */
 
 async function loadContractParty(svc: ReturnType<typeof getServiceClient>, contractId: string, userId: string) {
@@ -38,7 +38,7 @@ async function loadContractParty(svc: ReturnType<typeof getServiceClient>, contr
 
 export const POST = withAuth(async (req: Request, user, ...args: unknown[]) => {
   const { id: contractId } = await (args[0] as { params: Promise<{ id: string }> }).params;
-  const body = (await req.json().catch(() => ({}))) as { rating?: unknown; comment?: unknown };
+  const body = (await req.json().catch(() => ({}))) as { rating?: unknown; comment?: unknown; privateFeedback?: unknown };
   const rating = Number(body.rating);
   if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
     return NextResponse.json({ error: "rating 须为 1–5 整数" }, { status: 400 });
@@ -46,6 +46,17 @@ export const POST = withAuth(async (req: Request, user, ...args: unknown[]) => {
   const comment =
     typeof body.comment === "string" ? body.comment.slice(0, 500) : null;
 
+  // 批15 私密安全/体验反馈：仅平台风控可见，绝不对外展示（独立于公开评语）
+  const privateFeedback =
+    typeof body.privateFeedback === "string" && body.privateFeedback.trim()
+      ? body.privateFeedback.trim().slice(0, 500)
+      : null;
+  if (privateFeedback) {
+    const compP = checkContentCompliance(privateFeedback, await loadComplianceContext());
+    if (compP.tier === "hard") {
+      return NextResponse.json({ error: COMPLIANCE_MESSAGE, code: "COMPLIANCE_BLOCKED" }, { status: 400 });
+    }
+  }
   if (comment) {
     const comp = checkContentCompliance(comment, await loadComplianceContext());
     if (comp.tier !== "ok") {
@@ -90,6 +101,7 @@ export const POST = withAuth(async (req: Request, user, ...args: unknown[]) => {
       reviewee_id: revieweeId,
       rating,
       comment,
+      private_feedback: privateFeedback,
       passed_count: starToPassedCount(rating),
       blind_state: "blind",
       reveal_at: reviewRevealAt(),
@@ -101,7 +113,7 @@ export const POST = withAuth(async (req: Request, user, ...args: unknown[]) => {
     return NextResponse.json({ error: insertError.message }, { status: 500 });
   }
 
-  // 双方齐评 → 立即同时揭晓并应用信用；到期同理（惰性）
+  // 双方齐评 → 内部揭晓并应用信用（对外仍走批次墙）；到期同理（惰性）
   const rows = await revealContractReviews(svc, contractId);
   const mine = rows.find((r) => r.reviewer_id === user.id);
   return NextResponse.json({
@@ -109,6 +121,7 @@ export const POST = withAuth(async (req: Request, user, ...args: unknown[]) => {
     rating,
     revieweeId,
     revealed: mine?.blind_state === "revealed",
+    peerSubmitted: rows.some((r) => r.reviewer_id !== user.id),
     reviewId: (inserted as { id?: string } | null)?.id ?? mine?.id ?? null,
   });
 });
@@ -119,23 +132,30 @@ export const GET = withAuth(async (_req: Request, user, ...args: unknown[]) => {
   const loaded = await loadContractParty(svc, contractId, user.id);
   if (loaded.error) return loaded.error;
 
-  // 读时惰性揭晓（双方齐评/到期）并同步应用信用
+  // 读时惰性揭晓（双方齐评/到期）并同步应用内部信用（批15：对外部分一律不回传对方内容）
   const rows = await revealContractReviews(svc, contractId);
-  const revealed = rows.filter((r) => r.blind_state === "revealed");
   const mine = rows.find((r) => r.reviewer_id === user.id);
-  const myState = !mine ? "none" : mine.blind_state === "revealed" ? "revealed" : "blind";
+  const peer = rows.find((r) => r.reviewer_id !== user.id);
+  const myState = !mine ? "none" : mine.blind_state === "revealed" ? "done" : "blind";
+  // 本人评价是否已批次上墙（display_batch 已生效）
+  let onWall = false;
+  const mineBatchId = (mine as { display_batch_id?: string | null } | undefined)?.display_batch_id;
+  if (mineBatchId) {
+    const { data: batch } = await svc
+      .from("review_display_batches")
+      .select("visible_at")
+      .eq("id", mineBatchId)
+      .maybeSingle();
+    const visibleAt = (batch as { visible_at?: string } | null)?.visible_at;
+    onWall = !!visibleAt && Date.parse(visibleAt) <= Date.now();
+  }
   return NextResponse.json({
-    reviews: revealed.map((r) => ({
-      id: r.id,
-      reviewer_id: r.reviewer_id,
-      reviewee_id: r.reviewee_id,
-      rating: r.rating,
-      comment: r.comment,
-      reviewee_reply: r.reviewee_reply ?? null,
-      replied_at: r.replied_at ?? null,
-      created_at: r.created_at,
-    })),
     myState,
+    myRating: mine?.rating ?? null,
+    peerSubmitted: !!peer,
+    onWall,
     myReviewId: mine?.id ?? null,
+    // 对方对本人评价的回复（无星级/身份关联信息，仅回复文本）
+    peerReplyOnMine: mine?.reviewee_reply ?? null,
   });
 });

@@ -69,9 +69,21 @@ export const POST = withAuth(async (request: Request, user) => {
 
     // 有单场景（协议键）：M10 五步链——冻结订单 + 平台值班/紧急联系人/暂停接单。
     let frozenAt: string | null = null;
+    let contactNotice: { contactsFound: number; smsDelivered: boolean; cardText: string } | null = null;
+    const silent = (body as { silent?: unknown }).silent === true;
     if (protocolId) {
-      const result = await triggerSOS({ userId, protocolId, latitude: lat, longitude: lng });
+      const result = await triggerSOS({ userId, protocolId, latitude: lat, longitude: lng, silent });
       frozenAt = result.frozenAt;
+      // 批15：未真实递达亲友时回标准求助短信卡片（前端一键复制手动发出）
+      if (!result.smsDelivered) {
+        contactNotice = {
+          contactsFound: result.contactsFound,
+          smsDelivered: false,
+          cardText: `【SOS紧急求助】我触发了安全求助，最后位置 ${lat},${lng}（地图 https://maps.google.com/?q=${lat},${lng}）${result.sharePath ? `，行程守护 ${result.sharePath}` : ""}，时间 ${new Date().toLocaleString("zh-CN", { hour12: false })}。请立即电话联系我确认安全。`,
+        };
+      } else {
+        contactNotice = { contactsFound: result.contactsFound, smsDelivered: true, cardText: "" };
+      }
     }
 
     // 权威存证哈希重算（evidence-chain SSOT 规范公式，64 位 hex 防篡改）。
@@ -124,6 +136,8 @@ export const POST = withAuth(async (request: Request, user) => {
 
     return NextResponse.json({
       success: true,
+      silent,
+      contactNotice,
       frozenAt: frozenAt ?? new Date(nowMs).toISOString(),
       crisis: {
         escalationPhase: escalation.state.phase,
