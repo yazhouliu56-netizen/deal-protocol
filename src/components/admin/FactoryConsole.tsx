@@ -155,6 +155,7 @@ export default function FactoryConsole() {
           floorYuan: num(pc.floorYuan),
           unitMinutes: num(pc.unitMinutes),
           commissionRateOverride: num(pc.commissionRateOverride),
+          warrantyDays: num(pc.warrantyDays),
           experientialTiers: {
             comfort: num(tiersIn.comfort),
             premium: num(tiersIn.premium),
@@ -383,6 +384,11 @@ export default function FactoryConsole() {
               <label className={labelCls}>
                 小时基准分钟数
                 <input aria-label="小时基准分钟数" data-testid="gov-unit" inputMode="numeric" value={String(pcOf.unitMinutes ?? "")} onChange={(e) => setPricing({ unitMinutes: e.target.value })} className={inputCls + " mt-1"} />
+              </label>
+              <label className={labelCls}>
+                质保天数（批17B，建约快照锁定）
+                <input aria-label="质保天数" data-testid="gov-warranty-days" inputMode="numeric" value={String(pcOf.warrantyDays ?? "")} onChange={(e) => setPricing({ warrantyDays: e.target.value })} placeholder="0=无质保" className={inputCls + " mt-1"} />
+                <span className="mt-1 block text-xs font-normal text-slate-500">建约时快照进合同 terms；改值只影响新单，存量合同质保期不变。</span>
               </label>
               <label className={labelCls}>
                 默认复杂分期

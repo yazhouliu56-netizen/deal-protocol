@@ -278,6 +278,16 @@ export async function GET(request: NextRequest) {
       results.push(`ridecheck_sweep SKIP: ${msg}`);
     }
 
+    // 8. 批17B 质保返修超时巡检（小时段）：pending 过 48h 响应截止 → 转超时违约 + 扣分（页面惰性检查为双路兜底）
+    try {
+      const { sweepExpiredWarrantyClaims } = await import("@/lib/warranty/service");
+      const flipped = await sweepExpiredWarrantyClaims(supabase, now);
+      results.push(`warranty_sweep: 超时处置 ${flipped} 条`);
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : String(e);
+      results.push(`warranty_sweep SKIP: ${msg}`);
+    }
+
     }
     return NextResponse.json({ checked: now.toISOString(), scope, results });
   } catch (e: unknown) {

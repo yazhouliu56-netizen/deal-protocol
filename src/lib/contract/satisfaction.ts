@@ -1,5 +1,6 @@
 import { getServiceClient } from "@/lib/supabase-client"
 import { getConfig } from "@/lib/platform/config"
+import { computeWarrantyExpiresPatch } from "@/lib/warranty/core"
 import { addContractEvent } from "./events"
 import { appendEvidence } from '@/modules/m11-evidence-log/evidence-chain'
 import { updateCredit } from "@/modules/m07-credit/credit-engine"
@@ -115,7 +116,8 @@ export async function releaseSatisfactionBase(
       .eq('id', demandId)
       .single()
     if ((demand as { released_at?: string | null } | null)?.released_at != null) {
-      await supabase.from('contracts').update({ fund_status: 'SETTLED', settled_at: new Date().toISOString() }).eq('id', contractId)
+      const settledIso = new Date().toISOString()
+      await supabase.from('contracts').update({ fund_status: 'SETTLED', settled_at: settledIso, ...(await computeWarrantyExpiresPatch(supabase, contractId, settledIso)) }).eq('id', contractId)
       await addContractEvent({
         contractId,
         actorId: contract.provider_id,
@@ -454,9 +456,10 @@ export async function settleSatisfactionBatch(
           .update({ released: true, batch_id: batchId, released_at: new Date(nowMs).toISOString() })
           .eq('contract_id', h.contract_id)
           .eq('released', false)
+        const settledIso = new Date(nowMs).toISOString()
         await supabase
           .from('contracts')
-          .update({ fund_status: 'SETTLED', settled_at: new Date(nowMs).toISOString() })
+          .update({ fund_status: 'SETTLED', settled_at: settledIso, ...(await computeWarrantyExpiresPatch(supabase, h.contract_id, settledIso)) })
           .eq('id', h.contract_id)
         await addContractEvent({
           contractId: h.contract_id,

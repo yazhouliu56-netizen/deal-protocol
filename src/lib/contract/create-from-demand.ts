@@ -84,6 +84,26 @@ export async function createContractForDemand(
 
   if (opts.sourceMode) agreement.terms.sourceMode = opts.sourceMode;
 
+  // 批17B 质保天数快照：建约时按当时模板 warrantyDays 锁进 terms（后续模板改值不追溯本单，护栏2）；
+  // 快照后确定性重生成全文使质保条款与数字同源。失败不阻断建约（回落无质保）。
+  try {
+    const { loadTemplateConfigByAmmoId, findTemplateConfigByText } = await import("@/lib/ammo/template-config");
+    const tpl =
+      (agreement.terms.ammoId ? await loadTemplateConfigByAmmoId(svc, agreement.terms.ammoId) : null) ??
+      (await findTemplateConfigByText(svc, proto?.category ?? agreement.terms.category));
+    const warrantyDays = tpl?.warrantyDays ?? 0;
+    if (warrantyDays > 0) {
+      agreement.terms.warrantyDays = warrantyDays;
+      const { buildContractMarkdownFromTerms } = await import("@/lib/contract-builder");
+      agreement.markdown = buildContractMarkdownFromTerms(
+        agreement.terms,
+        String(demand.description ?? proto?.core_fields?.description ?? ""),
+      );
+    }
+  } catch (e) {
+    console.warn("[create-from-demand] warranty snapshot skipped:", e instanceof Error ? e.message : String(e));
+  }
+
   // 批11 三维抽佣快照：按整单金额+类目+风险等级现算佣金写入条款（结算分摊/预计到账读快照同源）。
   // 计算失败不阻断建约；markdown 随快照确定性重生成（抽佣数字与结算一致）。
   try {

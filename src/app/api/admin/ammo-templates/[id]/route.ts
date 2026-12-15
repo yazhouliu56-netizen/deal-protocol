@@ -34,7 +34,7 @@ export const PATCH = withAuth(async (req: Request, user, ...args: unknown[]) => 
   if (body.pricingConfig && typeof body.pricingConfig === "object") {
     const pc = body.pricingConfig as Record<string, unknown>;
     const clean: Record<string, unknown> = {};
-    for (const k of ["minYuan", "maxYuan", "recYuan", "floorYuan", "unitMinutes", "commissionRateOverride"]) {
+    for (const k of ["minYuan", "maxYuan", "recYuan", "floorYuan", "unitMinutes", "commissionRateOverride", "warrantyDays"]) {
       const n = numOrUndef(pc[k]);
       if (n != null) clean[k] = n;
     }

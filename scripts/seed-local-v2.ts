@@ -312,7 +312,7 @@ async function main(): Promise<void> {
   const TEMPLATE_CONFIGS: Record<string, { value_type: string; pricing_config: Record<string, unknown>; guide_questions: unknown[]; aliases: string[] }> = {
     "housekeeping-v1": {
       value_type: "functional",
-      pricing_config: { minYuan: 120, maxYuan: 300, recYuan: 180, floorYuan: 60, unitMinutes: 120 },
+      pricing_config: { minYuan: 120, maxYuan: 300, recYuan: 180, floorYuan: 60, unitMinutes: 120, warrantyDays: 7 },
       aliases: ["家政", "保洁", "清洁", "收纳", "做饭", "阿姨"],
       guide_questions: [
         { key: "scope", question: "保洁范围是哪里？", options: ["厨房深度保洁", "全屋保洁", "收纳整理"], required: true, widget: "chips", step: 1 },
@@ -330,7 +330,7 @@ async function main(): Promise<void> {
     },
     "appliance-repair-v1": {
       value_type: "functional",
-      pricing_config: { minYuan: 120, maxYuan: 400, recYuan: 180, floorYuan: 60 },
+      pricing_config: { minYuan: 120, maxYuan: 400, recYuan: 180, floorYuan: 60, warrantyDays: 15 },
       aliases: ["维修", "空调", "洗衣机", "冰箱", "热水器", "故障"],
       guide_questions: [
         { key: "fault", question: "是什么故障现象？", options: [], required: true, step: 1 },
@@ -363,7 +363,7 @@ async function main(): Promise<void> {
     },
     "renovation-v1": {
       value_type: "functional",
-      pricing_config: { minYuan: 800, maxYuan: 20000, recYuan: 3000, floorYuan: 400 },
+      pricing_config: { minYuan: 800, maxYuan: 20000, recYuan: 3000, floorYuan: 400, warrantyDays: 30 },
       aliases: ["装修", "施工", "水电改造", "刷墙", "吊顶"],
       guide_questions: [
         { key: "workArea", question: "施工部位和面积大概多大？", options: [], required: true, step: 2 },

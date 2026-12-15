@@ -70,6 +70,8 @@ export interface SmartTerms {
   protocolDefId: string;
   /** 模块3 合同来源模式：A1_DIRECT 快接 / A2_QUOTE 报价接单 / B_SELECTED_QUOTE 多人选标。 */
   sourceMode?: string;
+  /** 批17B 质保天数建约快照（结算起算，模板后改不追溯）；缺席/0=无质保。 */
+  warrantyDays?: number;
 }
 
 export interface SmartAgreementResult {
@@ -237,6 +239,7 @@ ${renderRefundLines(terms.refundRules, terms.amountYuan)}
 ## 履约证据
 ${evidenceLines}
 
+${Number(terms.warrantyDays ?? 0) > 0 ? `\n## 质保期（售后保障）\n自合同结算之日起 ${Math.floor(Number(terms.warrantyDays))} 天为质保期。质保期内，原交付范围内出现不符合约定情形的，需求方可凭问题照片发起免费返修（每合同最多 2 次、同一时间仅 1 张在途），服务方应在 48 小时内响应；服务方认为超出原合同范围的，可传图申辩并经平台复核认定。\n` : ""}
 ## 争议处理
 发生争议时，平台依据本协议、履约证据与双方约定进行裁决；双方确认本协议即视为同意平台仲裁条款。
 

@@ -215,6 +215,17 @@ export async function settleDisputeByRatio(
     .eq("id", c.id)
     .in("fund_status", ["HELD", "PENDING_HELD"]);
 
+  // 批17B：争议结算同样落质保到期戳（快照天数起算；失败不回滚结案）
+  try {
+    const { computeWarrantyExpiresPatch } = await import("@/lib/warranty/core");
+    const wp = await computeWarrantyExpiresPatch(svc, c.id);
+    if (Object.keys(wp).length > 0) {
+      await svc.from("contracts").update(wp).eq("id", c.id);
+    }
+  } catch {
+    /* 质保落戳 best-effort，读取侧按 settled_at+天数现算兜底 */
+  }
+
   // 模块4 真退款：退款部分经统一退款服务原路退回并落退款流水（未托管则自动跳过）
   if (refundCents > 0) {
     try {

@@ -6,6 +6,7 @@ import {
   type Type1SubjectivePass,
 } from "@/base/money/type1-settlement";
 import { writeSystemEvent } from "@/lib/chat/system-event";
+import { computeWarrantyExpiresPatch } from "@/lib/warranty/core";
 
 /**
  * 里程碑行级流转（C 全功能 M1 · 用户裁决 2026-09-23）。
@@ -578,13 +579,16 @@ export async function settleContractIfComplete(
     }
   }
 
+  const settledIso = new Date().toISOString();
   const { data: flipped } = await svc
     .from("contracts")
     .update({
       fund_status: "SETTLED",
-      completed_at: new Date().toISOString(),
+      completed_at: settledIso,
       // 批15：结案权威时间戳（24h 门牌隐藏 / 48h 锁聊计时起点）
-      settled_at: new Date().toISOString(),
+      settled_at: settledIso,
+      // 批17B：质保到期落戳（terms.warrantyDays 快照天数起算，模板后改不追溯）
+      ...(await computeWarrantyExpiresPatch(svc, contractId, settledIso)),
     })
     .eq("id", contractId)
     .eq("fund_status", "HELD")

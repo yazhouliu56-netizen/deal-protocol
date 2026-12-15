@@ -18,6 +18,8 @@ export interface AmmoPricingConfig {
   recYuan?: number;
   floorYuan?: number;
   unitMinutes?: number;
+  /** 批17B 模板质保天数（装修30/家电15/保洁7 种子默认，缺省0=无质保）；建约时快照进 terms。 */
+  warrantyDays?: number;
   commissionRateOverride?: number;
   experientialTiers?: { comfort?: number; premium?: number; bespoke?: number };
   [k: string]: unknown;
@@ -28,6 +30,8 @@ export interface AmmoTemplateConfig {
   category: string;
   valueType: AmmoValueType;
   lifecycleStatus: string;
+  /** 批17B 模板质保天数（pricing_config.warrantyDays 归一：正整数封顶3650，缺省0）。 */
+  warrantyDays: number;
   pricingConfig: AmmoPricingConfig;
   guideQuestions: Array<Record<string, unknown>>;
   aliases: string[];
@@ -72,13 +76,21 @@ export function pricingConfigToBase(
 const ROW_COLS =
   "ammo_id, category, value_type, lifecycle_status, merged_into_ammo_id, pricing_config, guide_questions, aliases, definition, enabled";
 
+/** 模板 pricing_config → 质保天数归一（纯函数；非法归 0）。 */
+export function warrantyDaysFromPricingConfig(pc: AmmoPricingConfig | null | undefined): number {
+  const n = Number(pc?.warrantyDays);
+  return Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), 3650) : 0;
+}
+
 function toConfig(row: Record<string, unknown>): AmmoTemplateConfig {
   const vt = row.value_type === "experiential" || row.value_type === "hybrid" ? row.value_type : "functional";
+  const pc = (row.pricing_config ?? {}) as AmmoPricingConfig;
   return {
     ammoId: String(row.ammo_id ?? ""),
     category: String(row.category ?? ""),
     valueType: vt,
     lifecycleStatus: String(row.lifecycle_status ?? "official"),
+    warrantyDays: warrantyDaysFromPricingConfig(pc),
     pricingConfig: (row.pricing_config ?? {}) as AmmoPricingConfig,
     guideQuestions: Array.isArray(row.guide_questions) ? (row.guide_questions as Array<Record<string, unknown>>) : [],
     aliases: Array.isArray(row.aliases) ? (row.aliases as string[]) : [],
