@@ -7,7 +7,7 @@
 import { useEffect, useState } from "react";
 import { fireDuoConfetti } from "@/lib/duo-confetti";
 import { formatYuan } from "@/lib/format";
-import { RefreshCw, Star } from "lucide-react";
+import { Ban, RefreshCw, Star } from "lucide-react";
 
 export interface EscrowReceiptLike {
   channel: string | null;
@@ -51,8 +51,11 @@ export function ContractSettledActions(props: {
   customerId: string | null | undefined;
   providerId: string | null | undefined;
   isCustomer: boolean;
+  /** 批15 拉黑对方（父页二次确认后执行） */
+  onBlockOther?: () => void;
+  blockedOther?: boolean;
 }) {
-  const { contractId, customerId, providerId, isCustomer } = props;
+  const { contractId, customerId, providerId, isCustomer, onBlockOther, blockedOther } = props;
   const [favBusy, setFavBusy] = useState(false);
   const [favDone, setFavDone] = useState(false);
 
@@ -99,6 +102,22 @@ export function ContractSettledActions(props: {
         >
           <RefreshCw className="mr-1 inline size-4" aria-hidden="true" />再次约 TA（沿用上次协议）
         </button>
+      )}
+      {onBlockOther && (
+        blockedOther ? (
+          <span className="inline-flex min-h-[44px] items-center gap-1 rounded-full bg-zinc-100 px-4 text-sm font-bold text-zinc-500" data-testid="contract-blocked-state">
+            <Ban className="size-4" aria-hidden="true" />已拉黑 · 不再匹配
+          </span>
+        ) : (
+          <button
+            type="button"
+            data-testid="contract-block-btn"
+            onClick={onBlockOther}
+            className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-red-300 bg-white px-4 text-sm font-bold text-red-700 shadow-sm active:scale-[0.98]"
+          >
+            <Ban className="size-4" aria-hidden="true" />拉黑 TA / 不再匹配
+          </button>
+        )
       )}
     </div>
   );

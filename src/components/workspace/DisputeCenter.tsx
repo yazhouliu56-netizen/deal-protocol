@@ -9,7 +9,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useSession } from "@/components/SessionProvider";
 import { downscalePhotoToDataUrl } from "@/lib/photo";
 import ConfirmDialog from "./ConfirmDialog";
-import { Camera, Scale, Sparkles } from "lucide-react";
+import { Ban, Camera, Scale, Sparkles } from "lucide-react";
 
 interface ProposalView {
   ratio: number | null;
@@ -53,11 +53,16 @@ export default function DisputeCenter({
   amountYuan,
   stageLabel,
   onChanged,
+  otherUserId,
+  onBlockRequest,
 }: {
   contractId: string;
   amountYuan: number;
   stageLabel: string;
   onChanged?: () => void;
+  /** 批15：对方用户 id（拉黑入口） */
+  otherUserId?: string | null;
+  onBlockRequest?: () => void;
 }) {
   const { user } = useSession();
   const [dispute, setDispute] = useState<DisputeDetail | null>(null);
@@ -224,6 +229,17 @@ export default function DisputeCenter({
     <section className="space-y-4 rounded-3xl border border-amber-300 bg-amber-50 p-5" data-testid="dispute-center" id="dispute-center">
       <header className="flex flex-wrap items-center gap-2">
         <h2 className="flex items-center gap-1.5 text-base font-bold text-amber-900"><Scale className="size-5" aria-hidden="true" />争议协商与举证中心</h2>
+        {otherUserId && onBlockRequest && (
+          <button
+            type="button"
+            data-testid="dispute-block-btn"
+            onClick={onBlockRequest}
+            className="ml-auto inline-flex min-h-[36px] items-center gap-1 rounded-full border border-red-300 bg-white px-3 text-xs font-bold text-red-700 active:scale-[0.98]"
+          >
+            <Ban className="size-3.5" aria-hidden="true" />
+            拉黑对方
+          </button>
+        )}
         <span className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-bold text-amber-800 border border-amber-200">
           {dispute.status === "OPEN" ? "协商/举证中（款项冻结）" : dispute.status === "RESOLVED" ? "已结案" : dispute.status}
         </span>

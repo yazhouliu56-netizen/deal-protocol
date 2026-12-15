@@ -14,6 +14,7 @@ import { buildVerificationItems, isVerificationApproved } from '@/components/pro
 import { AVATAR_PRESETS } from '@/lib/avatar-presets';
 import AvatarPreset from '@/components/shared/AvatarPreset';
 import ShareQrPoster from "@/components/shared/ShareQrPoster";
+import ProfileSafetySettings from "@/components/workspace/ProfileSafetySettings";
 import {
   Crown, Shield,
 } from 'lucide-react';
@@ -40,6 +41,29 @@ interface UserProfile {
 /* Batch⑤-3 诚实化：旧 BILLING_HISTORY 系写死 mock 账单（资金流水造假零容忍），整段删除走 DuoEmpty；
  * 后端流水 API 到位后再接真数。STATUS_STYLES 随之删除。 */
 
+/** 批15 信息迷雾：信用明细按日聚合评价类变动并脱敏理由（防单笔星级反推；非评价类逐笔保留）。 */
+function aggregateCreditEventsForDisplay(
+  events: Array<{ id?: string; delta: number | null; reason: string | null; category?: string | null; created_at: string | null }>,
+): Array<{ id?: string; delta: number | null; reason: string | null; created_at: string | null }> {
+  const out: Array<{ id?: string; delta: number | null; reason: string | null; created_at: string | null }> = [];
+  const byDay = new Map<string, { delta: number; created_at: string | null }>();
+  for (const e of events) {
+    if (e.category === "review") {
+      const day = (e.created_at ?? "").slice(0, 10) || "unknown";
+      const cur = byDay.get(day) ?? { delta: 0, created_at: e.created_at };
+      cur.delta += Number(e.delta ?? 0);
+      if (e.created_at && (!cur.created_at || e.created_at > cur.created_at)) cur.created_at = e.created_at;
+      byDay.set(day, cur);
+    } else {
+      out.push(e);
+    }
+  }
+  for (const [day, agg] of byDay) {
+    out.push({ id: `review-agg-${day}`, delta: agg.delta, reason: "合同评价（批次汇总）", created_at: agg.created_at });
+  }
+  return out.sort((a, b) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")));
+}
+
 export default function ProfilePage() {
   const { user: session, loading: status } = useSession();
   const router = useRouter();
@@ -60,7 +84,7 @@ export default function ProfilePage() {
 
   const [avatarPreset, setAvatarPreset] = useState('mint');
   const [saveMsg, setSaveMsg] = useState('');
-  const [creditEvents, setCreditEvents] = useState<Array<{ id?: string; delta: number | null; reason: string | null; created_at: string | null }>>([]);
+  const [creditEvents, setCreditEvents] = useState<Array<{ id?: string; delta: number | null; reason: string | null; category?: string | null; created_at: string | null }>>([]);
   const [isSmsDefault, setIsSmsDefault] = useState(false);
   const [passwordSet, setPasswordSet] = useState(false);
   const [firstPw, setFirstPw] = useState('');
@@ -335,6 +359,9 @@ export default function ProfilePage() {
           </CardContent>
         </Card>
 
+        {/* 批15 安全设置：紧急联系人 + 黑名单 */}
+        <ProfileSafetySettings />
+
         {/* Verification Status（4A 诚实化：只认真实 verification_status，禁止写死徽章） */}
         <Card className="border-2 border-[var(--color-duo-swan)] bg-white">
           <CardHeader>
@@ -516,7 +543,7 @@ export default function ProfilePage() {
             <div className="mb-3 rounded-xl bg-[var(--color-duo-polar)] px-3 py-2.5 text-xs leading-5 text-[var(--color-duo-wolf)]" data-testid="credit-rules">
               <p className="font-bold text-[var(--color-duo-eel)]">信用分规则与恢复说明（满分 100）</p>
               <p>合同评价在双方揭晓时生效：5★ ＋2 · 4★ ＋1 · 3★ ±0 · 2★ −3 · 1★ −5。准时到场、按约交验与验收放款等正向履约会加分；爽约、迟到违约、争议败诉等会扣分，明细见下方逐笔记录。</p>
-              <p>修复方式：把分数丢了不要紧——继续正常完成订单、准时履约拿到好评即可逐步回升；长期没有负面事件时分数也会随时间自然修复。评价是双盲的：对方在你提交前看不到你的评分，你也看不到对方的。</p>
+              <p>修复方式：把分数丢了不要紧——继续正常完成订单、准时履约拿到好评即可逐步回升；长期没有负面事件时分数也会随时间自然修复。评价是双盲且批次匿名的：本单评分不单独亮出，累计满额或周期到期后打乱顺序统一在口碑墙展示。</p>
             </div>
             {creditEvents.length === 0 ? (
               <p className="text-sm text-[var(--color-duo-wolf)]" data-testid="credit-events-empty">
@@ -524,7 +551,7 @@ export default function ProfilePage() {
               </p>
             ) : (
               <ul className="space-y-2" data-testid="credit-events-list">
-                {creditEvents.map((e, i) => (
+                {aggregateCreditEventsForDisplay(creditEvents).map((e, i) => (
                   <li key={e.id ?? i} className="flex items-center gap-2 rounded-xl bg-[var(--color-duo-polar)] px-3 py-2 text-sm">
                     <span className={`font-black ${(e.delta ?? 0) >= 0 ? 'text-[var(--color-duo-green-ink)]' : 'text-[var(--color-duo-red-dark)]'}`}>
                       {(e.delta ?? 0) >= 0 ? `+${e.delta ?? 0}` : e.delta}

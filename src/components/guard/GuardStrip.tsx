@@ -6,8 +6,12 @@
  */
 import { useGuardWatch, type GuardSideState } from "@/hooks/useGuardWatch";
 import { useRecording } from "@/hooks/useRecording";
-import { useEffect } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { startGeoTracker, stopGeoTracker } from "@/adapters/device/geo-tracker";
+import { Copy, Phone, PhoneCall, Share2, ShieldCheck } from "lucide-react";
+
+// 批15 报警电话按地区可配（110 默认 / 112 / 911）
+const EMERGENCY_TEL = process.env.NEXT_PUBLIC_EMERGENCY_TEL || "110";
 
 export interface GuardDescription {
   tone: "standby" | "live" | "warn" | "lost" | "tamper";
@@ -85,8 +89,139 @@ const TONE_CLASS: Record<GuardDescription["tone"], string> = {
   tamper: "border-red-400 bg-red-50 text-red-800",
 };
 
-export default function GuardStrip({ demandId }: { demandId: string | null }) {
+export default function GuardStrip({
+  demandId,
+  contractId,
+  onSilentSos,
+}: {
+  demandId: string | null;
+  /** 批15：行程分享令牌所属合同（未传则仅定位复制可用） */
+  contractId?: string | null;
+  /** 批15：长按 3 秒隐蔽静默 SOS 回调（父页静默发送，不弹确认窗） */
+  onSilentSos?: () => void | Promise<void>;
+}) {
   const w = useGuardWatch(demandId);
+  // 批15 安全工具箱状态
+  const [shareUrl, setShareUrl] = useState<string | null>(null);
+  const [shareBusy, setShareBusy] = useState(false);
+  const [copiedKind, setCopiedKind] = useState<"loc" | "link" | null>(null);
+  const [contactsEmpty, setContactsEmpty] = useState(false);
+  const [fakeCallOpen, setFakeCallOpen] = useState(false);
+  const [fakeAnswered, setFakeAnswered] = useState(false);
+  const [silentFired, setSilentFired] = useState(false);
+  const longPressRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const ringRef = useRef<{ ctx: AudioContext | null; timer: ReturnType<typeof setInterval> | null }>({ ctx: null, timer: null });
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetch("/api/profile/emergency-contacts")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j: { contacts?: unknown[] } | null) => {
+        if (!cancelled && Array.isArray(j?.contacts)) setContactsEmpty(j.contacts.length === 0);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const stopRing = useCallback(() => {
+    if (ringRef.current.timer) clearInterval(ringRef.current.timer);
+    ringRef.current.timer = null;
+    void ringRef.current.ctx?.close().catch(() => {});
+    ringRef.current.ctx = null;
+  }, []);
+
+  useEffect(() => stopRing, [stopRing]);
+
+  const startRing = useCallback(() => {
+    stopRing();
+    try {
+      const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!Ctx) return;
+      const ctx = new Ctx();
+      ringRef.current.ctx = ctx;
+      const beep = () => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.frequency.value = 1046;
+        gain.gain.value = 0.05;
+        osc.connect(gain).connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.18);
+      };
+      beep();
+      ringRef.current.timer = setInterval(beep, 1400);
+    } catch {
+      /* 无声降级：纯视觉模拟来电 */
+    }
+  }, [stopRing]);
+
+  const closeFakeCall = useCallback(() => {
+    stopRing();
+    setFakeCallOpen(false);
+    setFakeAnswered(false);
+  }, [stopRing]);
+
+  const copyText = useCallback(async (text: string, kind: "loc" | "link") => {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand("copy");
+      } catch {
+        /* 复制失败保留手动路径 */
+      }
+      ta.remove();
+    }
+    setCopiedKind(kind);
+    setTimeout(() => setCopiedKind(null), 2000);
+  }, []);
+
+  const createShare = useCallback(async () => {
+    if (!contractId || shareBusy) return;
+    setShareBusy(true);
+    try {
+      const r = await fetch("/api/safety/shares", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ contractId }),
+      });
+      const j = (await r.json().catch(() => null)) as { url?: string } | null;
+      if (r.ok && j?.url) {
+        const full = `${window.location.origin}${j.url}`;
+        setShareUrl(full);
+        void copyText(full, "link");
+      }
+    } catch {
+      /* 生成失败保持按钮态可重试 */
+    } finally {
+      setShareBusy(false);
+    }
+  }, [contractId, shareBusy, copyText]);
+
+  const beginLongPress = useCallback(() => {
+    if (longPressRef.current) clearTimeout(longPressRef.current);
+    longPressRef.current = setTimeout(() => {
+      try {
+        navigator.vibrate?.(180);
+      } catch {
+        /* 无震动能力静默继续 */
+      }
+      void onSilentSos?.();
+      setSilentFired(true);
+      setTimeout(() => setSilentFired(false), 2500);
+    }, 3000);
+  }, [onSilentSos]);
+
+  const cancelLongPress = useCallback(() => {
+    if (longPressRef.current) clearTimeout(longPressRef.current);
+    longPressRef.current = null;
+  }, []);
   // 模块5：守护条挂载即开启前台轨迹采样（SOS 快照取尾点），卸载停止（不常驻耗电）
   useEffect(() => {
     if (!demandId) return;
@@ -105,6 +240,7 @@ export default function GuardStrip({ demandId }: { demandId: string | null }) {
   }
   const d = describeGuard(w.self, w.peer, w.serverNow, w.manualMode, w.batteryLow, w.batteryLevel);
   return (
+    <>
     <section
       data-testid="guard-strip"
       data-guard-tone={d.tone}
@@ -143,6 +279,126 @@ export default function GuardStrip({ demandId }: { demandId: string | null }) {
       </button>
       {r.locked && <p className="mt-1 font-semibold opacity-90">录音保护中（完工自动关）</p>}
       {r.error && <p className="mt-1 font-semibold opacity-90">{r.error}</p>}
+
+      {/* 批15 安全工具箱：一键报警 / 复制定位 / 亲友行程分享 / 隐蔽静默 SOS / 模拟来电 */}
+      <div className="mt-2 grid grid-cols-2 gap-1.5" data-testid="guard-toolbox">
+        <a
+          href={`tel:${EMERGENCY_TEL}`}
+          data-testid="guard-call-110"
+          className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-xl bg-red-600 px-2 text-xs font-extrabold text-white"
+        >
+          <Phone className="size-4" aria-hidden="true" />
+          一键拨打报警电话 {EMERGENCY_TEL}
+        </a>
+        <button
+          type="button"
+          data-testid="guard-copy-location"
+          onClick={() => {
+            const lat = w.self?.lat;
+            const lng = w.self?.lng;
+            const text = `【报警定位】当前位置 ${lat != null && lng != null ? `${lat},${lng}` : "暂无定位（请打开定位后重试）"}，时间 ${new Date().toLocaleString("zh-CN", { hour12: false })}，守护编号 ${demandId}${contractId ? `，合同 ${contractId}` : ""}。`;
+            void copyText(text, "loc");
+          }}
+          className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-xl bg-white px-2 text-xs font-extrabold text-red-700 shadow-sm active:scale-[0.98]"
+        >
+          <Copy className="size-4" aria-hidden="true" />
+          {copiedKind === "loc" ? "定位已复制" : "复制报警定位"}
+        </button>
+        <button
+          type="button"
+          data-testid="guard-share-btn"
+          disabled={shareBusy || !contractId}
+          onClick={() => void createShare()}
+          className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-xl bg-white px-2 text-xs font-extrabold text-[var(--color-duo-blue-ink)] shadow-sm disabled:opacity-50 active:scale-[0.98]"
+        >
+          <Share2 className="size-4" aria-hidden="true" />
+          {shareBusy ? "生成中…" : copiedKind === "link" ? "行程链接已复制" : "分享行程给亲友"}
+        </button>
+        <button
+          type="button"
+          data-testid="guard-fake-call-btn"
+          onClick={() => {
+            setFakeCallOpen(true);
+            setFakeAnswered(false);
+            startRing();
+          }}
+          className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-xl bg-white px-2 text-xs font-extrabold text-[var(--color-duo-blue-ink)] shadow-sm active:scale-[0.98]"
+        >
+          <PhoneCall className="size-4" aria-hidden="true" />
+          模拟家人紧急来电
+        </button>
+      </div>
+      {shareUrl && (
+        <p className="mt-1.5 break-all text-[11px] leading-4 opacity-80" data-testid="guard-share-link">{shareUrl}</p>
+      )}
+      {onSilentSos && (
+        <button
+          type="button"
+          data-testid="guard-silent-sos"
+          aria-label="长按3秒隐蔽静默求助"
+          onPointerDown={beginLongPress}
+          onPointerUp={cancelLongPress}
+          onPointerLeave={cancelLongPress}
+          onPointerCancel={cancelLongPress}
+          onContextMenu={(e) => e.preventDefault()}
+          className="mt-1.5 inline-flex min-h-[36px] w-full items-center justify-center gap-1 rounded-xl border border-zinc-300 bg-transparent px-2 text-[11px] font-bold opacity-70 active:scale-[0.99]"
+        >
+          <ShieldCheck className="size-3.5" aria-hidden="true" />
+          {silentFired ? "隐蔽求助已发出" : "隐蔽安全盾（长按 3 秒静默求助）"}
+        </button>
+      )}
+      {contactsEmpty && (
+        <a
+          href="/profile#emergency-contacts"
+          data-testid="guard-contacts-setup"
+          className="mt-1.5 inline-flex min-h-[36px] w-full items-center justify-center rounded-xl bg-amber-100 px-2 text-[11px] font-bold text-amber-800"
+        >
+          还未设置紧急联系人 · 点此设置（SOS 将通知亲友）
+        </a>
+      )}
     </section>
+
+    {fakeCallOpen && (
+      <div className="fixed inset-0 z-[95] flex flex-col items-center justify-between bg-zinc-900/95 px-6 py-14 text-white" data-testid="fake-call-overlay" role="dialog" aria-label="模拟来电">
+        <div className="text-center">
+          <div className="mx-auto flex size-24 items-center justify-center rounded-full bg-[var(--color-duo-green)] text-neutral-900">
+            <Phone className="size-10" aria-hidden="true" />
+          </div>
+          <p className="mt-4 text-2xl font-black">妈妈</p>
+          <p className="mt-1 text-sm text-white/70">{fakeAnswered ? "通话中…" : "手机 · 正在呼入…"}</p>
+          {fakeAnswered && (
+            <p className="mx-auto mt-4 max-w-xs rounded-2xl bg-white/10 px-4 py-3 text-sm leading-6" data-testid="fake-call-message">
+              喂？家里老人突然不舒服，你先回来一趟，路上注意安全。
+            </p>
+          )}
+        </div>
+        <div className="flex items-center gap-10">
+          <button
+            type="button"
+            data-testid="fake-call-hangup"
+            aria-label="挂断模拟来电"
+            onClick={closeFakeCall}
+            className="flex size-16 items-center justify-center rounded-full bg-red-500 text-white shadow-lg active:scale-95"
+          >
+            <Phone className="size-7 rotate-[135deg]" aria-hidden="true" />
+          </button>
+          {!fakeAnswered && (
+            <button
+              type="button"
+              data-testid="fake-call-answer"
+              aria-label="接听模拟来电"
+              onClick={() => {
+                stopRing();
+                setFakeAnswered(true);
+              }}
+              className="flex size-16 animate-pulse items-center justify-center rounded-full bg-[var(--color-duo-green)] text-neutral-900 shadow-lg active:scale-95"
+            >
+              <Phone className="size-7" aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      </div>
+    )}
+    </>
   );
 }

@@ -52,9 +52,14 @@ function appendText(prev: string, t: string): string {
 export default function ContractChatPanel({
   contractId,
   myRole,
+  locked = false,
+  lockReason,
 }: {
   contractId: string;
   myRole?: "customer" | "provider" | null;
+  /** 批15 结案锁聊/拉黑锁死：只读存档模式（服务端 403 双保险） */
+  locked?: boolean;
+  lockReason?: string | null;
 }) {
   const { user } = useSession();
   const voice = useVoiceConversation();
@@ -270,6 +275,7 @@ export default function ContractChatPanel({
   };
 
   const send = () => {
+    if (locked) return;
     const text = input.trim();
     if (busy || (!text && !photoDataUrl)) return;
     const t = text;
@@ -471,12 +477,17 @@ export default function ContractChatPanel({
             ))}
           </div>
 
+          {locked && (
+            <p className="mt-2 rounded-xl bg-[var(--color-duo-polar)] px-3 py-2 text-xs font-bold text-[var(--color-duo-wolf)]" data-testid="chat-locked-banner" role="status">
+              🔒 {lockReason ?? "合同已结案，沟通室转为只读存档"}
+            </p>
+          )}
           <div className="mt-3 flex items-center gap-1.5">
             <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={(e) => void onPickPhoto(e.target.files)} />
             <button
               type="button"
               aria-label="发送现场图片"
-              disabled={busy}
+              disabled={busy || locked}
               onClick={() => fileRef.current?.click()}
               className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full bg-[var(--color-duo-blue-mist)] text-lg disabled:opacity-50"
             >
@@ -485,7 +496,7 @@ export default function ContractChatPanel({
             <button
               type="button"
               aria-label="语音输入"
-              disabled={busy}
+              disabled={busy || locked}
               onClick={startVoice}
               className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full bg-[var(--color-duo-blue-mist)] text-lg disabled:opacity-50"
             >
@@ -495,7 +506,7 @@ export default function ContractChatPanel({
               aria-label="聊天输入"
               data-testid="chat-input"
               value={input}
-              disabled={busy}
+              disabled={busy || locked}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.nativeEvent.isComposing) send();
@@ -505,7 +516,7 @@ export default function ContractChatPanel({
             />
             <button
               type="button"
-              disabled={busy || (!input.trim() && !photoDataUrl)}
+              disabled={busy || locked || (!input.trim() && !photoDataUrl)}
               onClick={send}
               className="inline-flex min-h-[44px] shrink-0 items-center rounded-full bg-[var(--color-duo-green)] px-4 text-sm font-bold text-neutral-900 shadow-sm disabled:opacity-40"
               data-testid="chat-send"

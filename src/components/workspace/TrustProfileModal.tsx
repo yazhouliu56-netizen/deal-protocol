@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import AvatarPreset from "@/components/shared/AvatarPreset";
-import { RefreshCw, ShieldCheck, Star } from "lucide-react";
+import { Ban, RefreshCw, ShieldCheck, Star } from "lucide-react";
 import { useSession } from "@/components/SessionProvider";
 import { ModalShell } from "@/components/shared/ModalShell";
 import ShareQrPoster from "@/components/shared/ShareQrPoster";
@@ -25,7 +25,7 @@ interface TrustProfileData {
   reviewCount: number;
   disputeLosses: number;
   subjectiveGoodRate: number | null;
-  details: Array<{ alias: string; when: string; passedCount: number | null; comment: string | null; tags: unknown; rating?: number | null; revieweeReply?: string | null }>;
+  details: Array<{ id?: string; contractId?: string; revieweeId?: string; alias: string; when: string; passedCount: number | null; comment: string | null; tags: unknown; rating?: number | null; revieweeReply?: string | null }>;
   creditHighlights: Array<{ delta: number; reason: string | null; at: string | null }>;
 }
 
@@ -44,6 +44,15 @@ export default function TrustProfileModal({
   // 批12 收藏信赖服务者（本人视角才显示收藏/复约动作）
   const [isFav, setIsFav] = useState(false);
   const [favBusy, setFavBusy] = useState(false);
+  // 批15 拉黑 + 墙面回复/申诉
+  const [blocked, setBlocked] = useState(false);
+  const [confirmBlock, setConfirmBlock] = useState(false);
+  const [blockBusy, setBlockBusy] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+  const [appealFor, setAppealFor] = useState<string | null>(null);
+  const [appealReason, setAppealReason] = useState("");
+  const [appealMsg, setAppealMsg] = useState("");
   const isSelf = !!viewer?.id && viewer.id === userId;
   useEffect(() => {
     if (!userId || isSelf) return;
@@ -52,6 +61,12 @@ export default function TrustProfileModal({
       .then((r) => r.json().catch(() => null))
       .then((j: { favorites?: Array<{ providerId: string }> } | null) => {
         if (!cancelled) setIsFav((j?.favorites ?? []).some((f) => f.providerId === userId));
+      })
+      .catch(() => {});
+    void fetch("/api/blocks")
+      .then((r) => r.json().catch(() => null))
+      .then((j: { blocks?: Array<{ blockedId: string }> } | null) => {
+        if (!cancelled) setBlocked((j?.blocks ?? []).some((b) => b.blockedId === userId));
       })
       .catch(() => {});
     return () => { cancelled = true; };
@@ -75,6 +90,56 @@ export default function TrustProfileModal({
       /* 收藏失败保持原状态 */
     } finally {
       setFavBusy(false);
+    }
+  };
+
+  const doBlock = async () => {
+    if (!userId || blockBusy) return;
+    setBlockBusy(true);
+    try {
+      const r = await fetch("/api/blocks", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ blockedId: userId }),
+      });
+      if (r.ok) {
+        setBlocked(true);
+        setConfirmBlock(false);
+        setIsFav(false);
+      }
+    } catch {
+      /* 拉黑失败保持原状态可重试 */
+    } finally {
+      setBlockBusy(false);
+    }
+  };
+
+  const submitWallReply = async (reviewId: string, contractId?: string) => {
+    const reply = (replyDrafts[reviewId] ?? "").trim();
+    if (!reply || !contractId) return;
+    const r = await fetch(`/api/contracts/${contractId}/review/reply`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ reply }),
+    }).catch(() => null);
+    if (r?.ok) setReloadKey((k) => k + 1);
+  };
+
+  const submitAppeal = async (reviewId: string) => {
+    const reason = appealReason.trim();
+    if (!reason) return;
+    setAppealMsg("");
+    const r = await fetch(`/api/reviews/${reviewId}/appeal`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ reason }),
+    }).catch(() => null);
+    if (r && r.ok) {
+      setAppealMsg("申诉已提交，平台将结合争议与聊天记录复核，处理结果会通知您。");
+      setAppealFor(null);
+      setAppealReason("");
+    } else {
+      setAppealMsg("申诉提交失败（可能已有待处理申诉），请稍后再试。");
     }
   };
 
@@ -109,7 +174,7 @@ export default function TrustProfileModal({
     return () => {
       cancelled = true;
     };
-  }, [userId]);
+  }, [userId, reloadKey]);
 
   if (!userId) return null;
 
@@ -227,6 +292,61 @@ export default function TrustProfileModal({
                           本人回复：{r.revieweeReply}
                         </span>
                       )}
+                      {/* 批15：被评方在匿名墙回复（不暴露评价人）+ 报复差评申诉 */}
+                      {viewer?.id && r.revieweeId === viewer.id && r.id && (
+                        <span className="mt-1.5 block">
+                          {!r.revieweeReply && r.contractId && (
+                            <span className="flex flex-wrap gap-1.5">
+                              <input
+                                aria-label="回复这条评价"
+                                data-testid={`wall-reply-input-${r.id}`}
+                                value={replyDrafts[r.id] ?? ""}
+                                onChange={(e) => setReplyDrafts((prev) => ({ ...prev, [r.id as string]: e.target.value }))}
+                                placeholder="用一句话回复这条评价（限 1 次）"
+                                className="min-h-[36px] w-full max-w-[220px] rounded-lg border border-[var(--color-duo-swan)] bg-white px-2 py-1 text-[var(--color-duo-eel)]"
+                              />
+                              <button
+                                type="button"
+                                data-testid={`wall-reply-submit-${r.id}`}
+                                onClick={() => void submitWallReply(r.id as string, r.contractId)}
+                                className="inline-flex min-h-[36px] items-center rounded-full bg-[var(--color-duo-blue-mist)] px-3 font-bold text-[var(--color-duo-blue-ink)] active:scale-[0.98]"
+                              >
+                                发表回复
+                              </button>
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            data-testid={`wall-appeal-btn-${r.id}`}
+                            onClick={() => setAppealFor(appealFor === r.id ? null : (r.id as string))}
+                            className="mt-1 inline-flex min-h-[32px] items-center font-bold text-red-700 underline"
+                          >
+                            申诉此评（疑似报复差评）
+                          </button>
+                          {appealFor === r.id && (
+                            <span className="mt-1 block">
+                              <textarea
+                                aria-label="申诉理由"
+                                data-testid={`wall-appeal-input-${r.id}`}
+                                value={appealReason}
+                                onChange={(e) => setAppealReason(e.target.value)}
+                                placeholder="说明为何怀疑该评价为报复性低分（如：曾发生争议且对方败诉、履约证据已留存等）"
+                                rows={2}
+                                className="w-full rounded-lg border border-[var(--color-duo-swan)] bg-white px-2 py-1.5 text-[var(--color-duo-eel)]"
+                              />
+                              <button
+                                type="button"
+                                data-testid={`wall-appeal-submit-${r.id}`}
+                                onClick={() => void submitAppeal(r.id as string)}
+                                className="mt-1 inline-flex min-h-[36px] items-center rounded-full bg-red-600 px-3 font-bold text-white active:scale-[0.98]"
+                              >
+                                提交申诉，等待平台复核
+                              </button>
+                              {appealMsg && <span className="mt-1 block text-[var(--color-duo-blue-ink)]" role="status">{appealMsg}</span>}
+                            </span>
+                          )}
+                        </span>
+                      )}
                     </li>
                   ))}
                 </ul>
@@ -255,6 +375,32 @@ export default function TrustProfileModal({
                 >
                   <RefreshCw className="mr-1 inline size-4" aria-hidden="true" />再次约 TA
                 </button>
+                {blocked ? (
+                  <span className="inline-flex min-h-[44px] items-center rounded-full bg-zinc-100 px-4 text-sm font-bold text-zinc-500" data-testid="trust-blocked-state">
+                    <Ban className="mr-1 inline size-4" aria-hidden="true" />已拉黑 · 不再匹配
+                  </span>
+                ) : confirmBlock ? (
+                  <button
+                    type="button"
+                    data-testid="trust-block-confirm"
+                    disabled={blockBusy}
+                    onClick={() => void doBlock()}
+                    className="inline-flex min-h-[44px] items-center gap-1 rounded-full bg-red-600 px-4 text-sm font-bold text-white shadow-sm disabled:opacity-50 active:scale-[0.98]"
+                  >
+                    <Ban className="size-4" aria-hidden="true" />
+                    {blockBusy ? "拉黑中…" : "确认拉黑 TA？门牌与聊天立即互锁"}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    data-testid="trust-block-btn"
+                    onClick={() => setConfirmBlock(true)}
+                    className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-red-300 bg-white px-4 text-sm font-bold text-red-700 shadow-sm active:scale-[0.98]"
+                  >
+                    <Ban className="size-4" aria-hidden="true" />
+                    拉黑 / 不再匹配
+                  </button>
+                )}
               </div>
             )}
 

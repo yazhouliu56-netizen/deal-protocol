@@ -18,6 +18,7 @@ import {
 } from "./status-labels";
 import ConfirmDialog from "./ConfirmDialog";
 import { formatYuan } from "@/lib/format";
+import { isChatLocked, isRideOverdue } from "@/lib/safety/policy";
 import { Bot, Camera, CircleCheck, FileText, MapPin, Mic, Monitor, Phone, PhoneOff, Sparkles, TriangleAlert } from "lucide-react";
 import { LightboxShell } from "@/components/shared/ModalShell";
 import ContractReschedulePanel from "./ContractReschedulePanel";
@@ -49,6 +50,9 @@ interface ContractRow {
   fund_status: string | null;
   service_stage?: number | null;
   dispute_status?: string | null;
+  settled_at?: string | null;
+  stage_entered_at?: string | null;
+  updated_at?: string | null;
   negotiation_status: string | null;
   negotiation_round: number | null;
   terms_diff: Array<{ field: string; label: string; before: unknown; after: unknown; changeType: string }> | null;
@@ -75,15 +79,12 @@ interface MilestoneRow {
   revision_count?: number | null;
   revision_comment?: string | null;
 }
-interface ReviewRow {
-  id: string;
-  reviewer_id: string;
-  reviewee_id: string;
-  rating: number;
-  comment: string | null;
-  created_at: string;
-  reviewee_reply?: string | null;
-  replied_at?: string | null;
+/** 批15 信息迷雾：合同页只持有本人回执（对方内容永不下发本页）。 */
+interface ReviewInfo {
+  myRating: number | null;
+  peerSubmitted: boolean;
+  onWall: boolean;
+  peerReplyOnMine: string | null;
 }
 interface SplitRow {
   id: number;
@@ -197,18 +198,25 @@ export default function ContractWorkspace() {
   const [demandStatus, setDemandStatus] = useState<string | null>(null);
   const [demandProtocolId, setDemandProtocolId] = useState<string | null>(null);
   const [sosSent, setSosSent] = useState(false);
+  const [rideChecked, setRideChecked] = useState(false);
+  // 批15：短信未真实递达亲友时的标准求助卡片（手动复制发出）
+  const [sosCardText, setSosCardText] = useState<string | null>(null);
   const [demandTitle, setDemandTitle] = useState("");
   const [milestones, setMilestones] = useState<MilestoneRow[]>([]);
-  const [reviews, setReviews] = useState<ReviewRow[]>([]);
-  // 模块7 双盲：我的评价状态（none 未评 / blind 已评待揭晓 / revealed 已揭晓）、被评回复草稿
-  const [myReviewState, setMyReviewState] = useState<"none" | "blind" | "revealed">("none");
-  const [reviewReplyText, setReviewReplyText] = useState("");
+  // 批15 信息迷雾：仅本人回执（对方星级/评语永不下发本页；回复在匿名墙完成）
+  const [reviewInfo, setReviewInfo] = useState<ReviewInfo>({ myRating: null, peerSubmitted: false, onWall: false, peerReplyOnMine: null });
+  // 模块7 双盲：我的评价状态（none 未评 / blind 已评待对方 / done 双方已齐·已入匿名池）
+  const [myReviewState, setMyReviewState] = useState<"none" | "blind" | "done">("none");
   const [splits, setSplits] = useState<SplitRow[]>([]);
   const [names, setNames] = useState<Record<string, string>>({});
   const [trustUserId, setTrustUserId] = useState<string | null>(null);
   // 模块2 履约地址（精确门牌仅合同双方可见，大厅永不下发）
   const [exactAddressShow, setExactAddressShow] = useState<string | null>(null);
   const [onlineOnlyShow, setOnlineOnlyShow] = useState(false);
+  // 批15：脱敏商圈展示 + 门牌隐藏态 + 黑名单（驱动锁聊计算）
+  const [publicAreaShow, setPublicAreaShow] = useState<string | null>(null);
+  const [addressHidden, setAddressHidden] = useState(false);
+  const [blockedIds, setBlockedIds] = useState<string[]>([]);
   // 模块4 托管电子凭证 + 可用通道
   const [escrowReceipt, setEscrowReceipt] = useState<{ channel: string | null; amount: number | null; provider_payment_id: string | null; created_at: string } | null>(null);
   // 模块5 到场核验 + 原图画廊 + 退回整改
@@ -258,6 +266,7 @@ export default function ContractWorkspace() {
   const [disputeReason, setDisputeReason] = useState("");
   const [myRating, setMyRating] = useState(5);
   const [myComment, setMyComment] = useState("");
+  const [myPrivateNote, setMyPrivateNote] = useState("");
 
   const terms: TermsShape = useMemo(() => {
     try {
@@ -344,18 +353,27 @@ export default function ContractWorkspace() {
     }
     const crow = c as ContractRow;
     setContract(crow);
-    // 模块2 履约地址解锁：合同成立后经需求行找协议行读精确门牌（RLS 仅当事方）展示
-    // 注：contracts.protocol_id 是协议定义 id（如 protocol_housekeeping），非协议行 UUID
-    if (crow.demand_id) {
-      const { data: demRow } = await sb.from("demands").select("protocol_id").eq("id", crow.demand_id).maybeSingle();
-      const protoUuid = (demRow as { protocol_id?: string | null } | null)?.protocol_id;
-      const { data: protoRow } = protoUuid
-        ? await sb.from("protocols").select("category_fields").eq("id", protoUuid).maybeSingle()
-        : { data: null };
-      const bp = (((protoRow as { category_fields?: Record<string, unknown> } | null)?.category_fields?.bizParams ?? {}) as Record<string, unknown>);
-      setExactAddressShow(typeof bp.exactAddress === "string" && bp.exactAddress ? bp.exactAddress : null);
-      setOnlineOnlyShow(bp.onlineOnly === true);
+    // 批15 履约地址受控读口：结案满 24h / 拉黑后服务端永久脱敏（前端不再直查协议行）
+    try {
+      const ar = await fetch(`/api/contracts/${contractId}/fulfill-address`)
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null) as { hidden?: boolean; onlineOnly?: boolean; exactAddress?: string | null; publicArea?: string | null } | null;
+      if (ar) {
+        setExactAddressShow(ar.hidden ? null : (ar.exactAddress ?? null));
+        setPublicAreaShow(ar.publicArea ?? null);
+        setAddressHidden(ar.hidden === true);
+        setOnlineOnlyShow(ar.onlineOnly === true);
+      }
+    } catch {
+      /* 地址读取失败不阻断合同页 */
     }
+    // 批15 黑名单（我拉黑的人）：驱动门牌即时隐藏与聊天锁死
+    void fetch("/api/blocks")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j: { blocks?: Array<{ blockedId: string }> } | null) => {
+        if (j?.blocks) setBlockedIds(j.blocks.map((b) => b.blockedId));
+      })
+      .catch(() => {});
     // 模块4 托管凭证：已托管后拉支付状态读口取首笔成功流水
     if (crow.fund_status && crow.fund_status !== "PENDING_HELD" && crow.fund_status !== "PENDING") {
       try {
@@ -385,21 +403,27 @@ export default function ContractWorkspace() {
         setArrivalDistanceM(typeof dd.arrival_distance_m === "number" ? dd.arrival_distance_m : null);
       }
     }
-    // 模块7 评价统一读口：走服务端双盲接口（先评者盲态不可见、揭晓惰性翻转），不再直查旧表
+    // 模块7 评价统一读口：走服务端双盲接口（批15 起只回本人回执，对方内容永不下发本页）
     const revFetch = fetch(`/api/contracts/${contractId}/review`)
       .then((r) => (r.ok ? r.json() : null))
-      .catch(() => null) as Promise<{ reviews?: ReviewRow[]; myState?: string } | null>;
+      .catch(() => null) as Promise<{ myState?: string; myRating?: number | null; peerSubmitted?: boolean; onWall?: boolean; peerReplyOnMine?: string | null } | null>;
     const [{ data: ms }, revJson, { data: sp }] = await Promise.all([
       sb.from("milestone_schedules").select("id, title, amount, step_number, status, auto_confirm_at, submitted_at, revision_count, revision_comment").eq("contract_id", contractId).order("step_number", { ascending: true }),
       revFetch,
       sb.from("split_records").select("id, receiver_type, split_amount, status").eq("order_no", contractId),
     ]);
-    const rev = revJson?.reviews ?? [];
-    if (revJson) setMyReviewState((revJson.myState as "none" | "blind" | "revealed") ?? "none");
+    if (revJson) {
+      setMyReviewState((revJson.myState as "none" | "blind" | "done") ?? "none");
+      setReviewInfo({
+        myRating: revJson.myRating ?? null,
+        peerSubmitted: revJson.peerSubmitted === true,
+        onWall: revJson.onWall === true,
+        peerReplyOnMine: revJson.peerReplyOnMine ?? null,
+      });
+    }
     if (ms) setMilestones(ms as MilestoneRow[]);
-    setReviews(rev as ReviewRow[]);
     if (sp) setSplits(sp as SplitRow[]);
-    const pids = [crow.customer_id, crow.provider_id, crow.modified_by, ...(rev ?? []).map((r) => (r as ReviewRow).reviewer_id)]
+    const pids = [crow.customer_id, crow.provider_id, crow.modified_by]
       .filter(Boolean) as string[];
     if (pids.length > 0) {
       // 模块1：对方名字改走公开信任名片 DTO（浏览器直查他人 profiles 受 RLS 锁死恒空）。
@@ -422,7 +446,7 @@ export default function ContractWorkspace() {
     }
     setLoading(false);
     // setter 均为 useState 稳定引用，列全以满足 React Compiler 手工记忆校验（值不变）。
-  }, [contractId, setContract, setDemandStatus, setDemandTitle, setDemandProtocolId, setErr, setLoading, setMilestones, setNames, setReviews, setSplits, setExactAddressShow, setOnlineOnlyShow, setEscrowReceipt, setArrivalConfirmedAt, setArrivalCodeShow, setArrivalDistanceM, setMyReviewState]);
+  }, [contractId, setContract, setDemandStatus, setDemandTitle, setDemandProtocolId, setErr, setLoading, setMilestones, setNames, setReviewInfo, setSplits, setExactAddressShow, setPublicAreaShow, setAddressHidden, setBlockedIds, setOnlineOnlyShow, setEscrowReceipt, setArrivalConfirmedAt, setArrivalCodeShow, setArrivalDistanceM, setMyReviewState]);
 
   // 模块5 原图画廊：已交验期拉存证真图与说明（买家核对凭证第一现场）
   useEffect(() => {
@@ -871,26 +895,22 @@ export default function ContractWorkspace() {
 
   const submitReview = () =>
     act("review", async () => {
-      const r = await postJson(`/api/contracts/${contractId}/review`, { rating: myRating, comment: myComment || undefined });
-      if (r.ok) await loadAll();
+      const r = await postJson(`/api/contracts/${contractId}/review`, {
+        rating: myRating,
+        comment: myComment || undefined,
+        // 批15 私密安全/体验反馈：仅平台风控可见，绝不对外展示
+        privateFeedback: myPrivateNote.trim() || undefined,
+      });
+      if (r.ok) {
+        setMyPrivateNote("");
+        await loadAll();
+      }
       return r.ok
         ? { ok: true, msg: "" }
         : { ok: false, msg: `评价失败：${r.json.message || r.json.error || `状态码 ${r.status}`}` };
     });
 
-  // 模块7 被评方公开回复（揭晓后限 1 次）
-  const submitReviewReply = () =>
-    act("review-reply", async () => {
-      if (!reviewReplyText.trim()) return { ok: false, msg: "请先填写回复内容" };
-      const r = await postJson(`/api/contracts/${contractId}/review/reply`, { reply: reviewReplyText.trim() });
-      if (r.ok) {
-        setReviewReplyText("");
-        await loadAll();
-      }
-      return r.ok
-        ? { ok: true, msg: "" }
-        : { ok: false, msg: `回复失败：${r.json.message || r.json.error || `状态码 ${r.status}`}` };
-    });
+  // 批15：被评方回复已移至匿名口碑墙（名片弹窗内完成，合同页不再承载回复框）
 
   // 4A 二次确认发起器：不可逆动作先弹站内确认（含金额与后果复述），确认后才真正执行。
   const askPay = () => {
@@ -998,6 +1018,28 @@ export default function ContractWorkspace() {
         ? { ok: true, msg: "" }
         : { ok: false, msg: `确认失败：${r.json.message || r.json.error || `状态码 ${r.status}`}` };
     });
+  // 批15 拉黑对方：二次确认后即时互锁（门牌隐藏 + 聊天锁死 + 匹配屏蔽）
+  const askBlockOther = () => {
+    const otherId = isCustomer ? contract?.provider_id : contract?.customer_id;
+    if (!otherId) return;
+    setConfirmState({
+      title: "拉黑对方？",
+      danger: true,
+      body: "拉黑后将立即互锁：精确门牌隐藏、聊天关闭、以后不再互相匹配/接单/报价。历史合同与证据仍保留备查。确认拉黑吗？",
+      confirmLabel: "确认拉黑",
+      action: () => {
+        void (async () => {
+          const r = await fetch("/api/blocks", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ blockedId: otherId }),
+          }).catch(() => null);
+          if (r?.ok) await loadAll();
+        })();
+      },
+    });
+  };
+
   const askDispute = () =>
     setConfirmState({
       title: "发起争议",
@@ -1007,7 +1049,8 @@ export default function ContractWorkspace() {
       action: () => void openDispute(),
     });
   // 4B 原生安全守护 SOS：真实 /api/sos/trigger（冻结订单 + 值班报警 + 证据锚点），确认后发送。
-  const doSos = () =>
+  // 批15：silent=true 为隐蔽静默 SOS（长按 3 秒触发，不弹确认窗，界面保持平静）
+  const doSos = (silentMode = false) =>
     act("sos", async () => {
       if (!contract?.demand_id) return { ok: false, msg: "合同未关联需求。" };
       // 模块5 真实快照：当前定位 + 守护轨迹尾点 + 录音存证摘要（不再对 {0,0} 算空哈希）
@@ -1017,6 +1060,7 @@ export default function ContractWorkspace() {
         protocolId: demandProtocolId || undefined,
         waveId: contract.demand_id,
         note: "合同履约紧急求助（合同页安全守护区）",
+        silent: silentMode,
         level: 3,
         latitude: geo?.lat,
         longitude: geo?.lng,
@@ -1028,7 +1072,11 @@ export default function ContractWorkspace() {
           audioEvidenceSummary: { chunkCount: audioVaultCount() },
         },
       });
-      if (r.ok) setSosSent(true);
+      if (r.ok) {
+        setSosSent(true);
+        const notice = (r.json as { contactNotice?: { cardText?: string } | null }).contactNotice;
+        if (notice?.cardText) setSosCardText(notice.cardText);
+      }
       return r.ok
         ? { ok: true, msg: "" }
         : { ok: false, msg: `SOS 发送失败：${r.json.message || r.json.error || `状态码 ${r.status}`}` };
@@ -1050,9 +1098,31 @@ export default function ContractWorkspace() {
   }
 
   const fund = contract.fund_status ?? "";
+  // 批15 锁聊计算：结案满 48h（无未决争议）或与对方互拉黑 → 只读存档
+  const otherPartyId = isCustomer ? contract.provider_id : contract.customer_id;
+  const blockedEither = !!otherPartyId && blockedIds.includes(String(otherPartyId));
+  const chatLocked = isChatLocked({
+    fundStatus: fund,
+    settledAt: contract.settled_at ?? contract.updated_at ?? null,
+    disputeStatus: contract.dispute_status ?? null,
+    blockedEither,
+  });
+  // 批15 RideCheck 前端探询：已开工超时未完工且守护条无新报平安时弹复位横幅（与 cron 同一判定式）
+  const rideDurationMinutes = (() => {
+    const t = terms as unknown as Record<string, unknown>;
+    const biz = (t.bizParams ?? {}) as Record<string, unknown>;
+    const d1 = Number(t.durationMinutes);
+    const d2 = Number(biz.durationMinutes);
+    return Number.isFinite(d1) && d1 > 0 ? d1 : Number.isFinite(d2) && d2 > 0 ? d2 : null;
+  })();
+  const rideOverdue =
+    fund === "HELD" &&
+    (contract.service_stage ?? 0) >= 2 &&
+    isRideOverdue({ stageEnteredAt: contract.stage_entered_at ?? null, durationMinutes: rideDurationMinutes });
   const neg = contract.negotiation_status ?? "NONE";
   const diffs = contract.terms_diff ?? [];
-  const myReview = user ? reviews.find((r) => r.reviewer_id === user.id) : undefined;
+  // 批15：本人是否已评只由回执状态判定（对方评价内容永不下发本页）
+  const myReview = myReviewState !== "none" ? { rating: reviewInfo.myRating ?? 0 } : undefined;
   // 模块5：纯线上单免出发/到场，直接 ASSIGNED→STARTED 办理
   const nextAdvance: Record<string, string> = onlineOnlyShow
     ? {
@@ -1232,6 +1302,10 @@ export default function ContractWorkspace() {
             ) : exactAddressShow ? (
               <p className="mt-1 text-xs text-[var(--color-duo-wolf)]" data-testid="contract-exact-address">
                 履约地址（仅双方可见）：{exactAddressShow}
+              </p>
+            ) : addressHidden ? (
+              <p className="mt-1 text-xs text-[var(--color-duo-wolf)]" data-testid="contract-address-hidden">
+                履约商圈：{publicAreaShow ?? "已隐藏"}（出于隐私安全保护，精确门牌已自动隐藏）
               </p>
             ) : null}
             {isProvider && (
@@ -1713,7 +1787,13 @@ export default function ContractWorkspace() {
             })}
           />
           {/* 模块5 完整守护条接回现役合同页：双向信号/报平安/录音封存（线下重点，线上单同样可用） */}
-          {contract.demand_id && <GuardStrip demandId={contract.demand_id} />}
+          {contract.demand_id && (
+            <GuardStrip
+              demandId={contract.demand_id}
+              contractId={contract.id}
+              onSilentSos={() => void doSos(true)}
+            />
+          )}
           {/* 8A 单轨时间线：出发→到场→开工在条上推进，最后交验在下方分期卡完成（同一套凭证规则）。
               模块5：纯线上单分流为 已托管待办理→开始办理→提交交付成果，不渲染出发/到场。 */}
           <div className="rounded-2xl bg-[var(--color-duo-polar)] p-4" data-testid="fulfill-strip">
@@ -2010,6 +2090,37 @@ export default function ContractWorkspace() {
             ))}
           </div>
 
+          {/* 批15 RideCheck：超时未完工探询横幅（一键报平安复位，与 cron 扫描同口径） */}
+          {rideOverdue && !rideChecked && (
+            <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4" data-testid="ridecheck-banner" role="status">
+              <p className="text-sm font-bold text-amber-900">🛡️ 安全探询：请问目前一切平安吗？</p>
+              <p className="mt-1 text-xs leading-5 text-amber-800">
+                本次履约已超过预计结束时间且暂无新的报平安记录。若一切平安请点下方复位；若遇险情可用上方守护条一键 SOS 或拨打 110。
+              </p>
+              <button
+                type="button"
+                data-testid="ridecheck-checkin-btn"
+                onClick={() => {
+                  void (async () => {
+                    try {
+                      await fetch("/api/guard/breadcrumb", {
+                        method: "POST",
+                        headers: { "content-type": "application/json" },
+                        body: JSON.stringify({ demandId: contract.demand_id, checkin: true }),
+                      });
+                    } catch {
+                      /* 复位上报失败仍收起横幅（守护条可再报） */
+                    }
+                    setRideChecked(true);
+                  })();
+                }}
+                className="mt-2 inline-flex min-h-[44px] items-center rounded-full bg-amber-500 px-4 text-sm font-bold text-white shadow-sm active:scale-[0.98]"
+              >
+                我一切平安 · 报平安复位
+              </button>
+            </div>
+          )}
+
           {/* 4B 原生安全守护 SOS：真实报警链（冻结/值班/存证），二次确认后发送 */}
           <div className="rounded-2xl border border-red-200 bg-red-50 p-4">
             <h3 className="text-sm font-semibold text-red-800">安全守护</h3>
@@ -2029,13 +2140,30 @@ export default function ContractWorkspace() {
                 data-testid="sos-resolve-btn"
                 onClick={() => void act("sos-resolve", async () => {
                   const r = await postJson("/api/sos/resolve", { protocolId: demandProtocolId || undefined });
-                  if (r.ok) setSosSent(false);
+                  if (r.ok) {
+                    setSosSent(false);
+                    setSosCardText(null);
+                  }
                   return r.ok ? { ok: true, msg: "警报已解除，订单流转恢复" } : { ok: false, msg: `解除失败：${r.json.message || r.json.error || `状态码 ${r.status}`}` };
                 })}
                 className="mt-2 inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-swan)] bg-white px-4 py-1.5 text-sm font-bold text-[var(--color-duo-eel)] hover:bg-[var(--color-duo-polar)]"
               >
                 我已确认安全 · 解除警报
               </button>
+            )}
+            {sosSent && sosCardText && (
+              <div className="mt-3 rounded-xl bg-white p-3" data-testid="sos-card">
+                <p className="text-xs font-bold text-red-800">亲友短信未自动送达时，请复制下面这条求助信息手动发出：</p>
+                <p className="mt-1 break-words text-xs leading-5 text-[var(--color-duo-eel)]">{sosCardText}</p>
+                <button
+                  type="button"
+                  data-testid="sos-card-copy"
+                  onClick={() => void navigator.clipboard?.writeText(sosCardText).catch(() => {})}
+                  className="mt-2 inline-flex min-h-[36px] items-center rounded-full bg-red-600 px-3 text-xs font-bold text-white active:scale-[0.98]"
+                >
+                  复制求助短信
+                </button>
+              </div>
             )}
           </div>
 
@@ -2070,8 +2198,15 @@ export default function ContractWorkspace() {
             amountYuan={Number(contract?.amount ?? 0)}
             stageLabel={["尚未开始", "已接单", "已出发", "已到达现场", "服务进行中", "已完成"][Math.max(0, Math.min(5, contract?.service_stage ?? 0))]}
             onChanged={() => void loadAll()}
+            otherUserId={otherPartyId}
+            onBlockRequest={askBlockOther}
           />
-          <ContractChatPanel contractId={contractId} myRole={isProvider ? "provider" : "customer"} />
+          <ContractChatPanel
+            contractId={contractId}
+            myRole={isProvider ? "provider" : "customer"}
+            locked={chatLocked}
+            lockReason={blockedEither ? "你们已互相拉黑，沟通室已关闭" : "合同已结案满 48 小时，沟通室转为只读存档"}
+          />
           {/* 模块5 退回整改确认（填写具体意见后提交） */}
           <ConfirmDialog
             open={revisionTarget !== null}
@@ -2139,67 +2274,69 @@ export default function ContractWorkspace() {
             customerId={contract?.customer_id}
             providerId={contract?.provider_id}
             isCustomer={isCustomer}
+            onBlockOther={askBlockOther}
+            blockedOther={blockedEither}
           />
 
-          <div className="rounded-2xl bg-white p-4">
-            <h3 className="text-sm font-semibold text-[var(--color-duo-eel)]">双方互评</h3>
+          {/* 批15 信息迷雾：单笔合同页绝不亮对方评分/评语（只回本人回执 + 对方提交状态） */}
+          <div className="rounded-2xl bg-white p-4" data-testid="review-mist-zone">
+            <h3 className="text-sm font-semibold text-[var(--color-duo-eel)]">双方互评（匿名口碑池）</h3>
+            <p className="mt-1 text-xs leading-5 text-[var(--color-duo-wolf)]">
+              为防单笔对号入座报复，本单互评不单独亮分、不署名展示；评分已匿名纳入周期批次口碑池，满额或到期后在对方主页统一刷新。
+            </p>
             <div className="mt-2 space-y-1 text-sm text-[var(--color-duo-wolf)]">
-              {reviews.map((r) => (
-                <div key={r.id} className="rounded-2xl bg-[var(--color-duo-polar)] px-3 py-2">
-                  <p>
-                    {names[r.reviewer_id] ?? r.reviewer_id.slice(0, 6)} → {names[r.reviewee_id] ?? "对方"}：
-                    {"★★★★★".slice(0, r.rating)}{"☆☆☆☆☆".slice(0, 5 - r.rating)}
-                    {r.comment ? `「${r.comment}」` : ""}
-                  </p>
-                  {r.reviewee_reply && (
-                    <p className="mt-1 text-xs text-[var(--color-duo-eel)]" data-testid="review-reply-shown">
-                      被评方回复：{r.reviewee_reply}
-                    </p>
-                  )}
-                  {/* 揭晓后被评方限 1 次公开回复 */}
-                  {user && r.reviewee_id === user.id && !r.reviewee_reply && (
-                    <div className="mt-2 flex flex-wrap items-center gap-2">
-                      <input
-                        aria-label="回复评价"
-                        data-testid="review-reply-input"
-                        className="min-h-[44px] w-full max-w-xs rounded-lg border border-[var(--color-duo-swan)] bg-white px-3 py-1.5 text-base text-[var(--color-duo-eel)]"
-                        placeholder="用一句话回复这条评价（限 1 次）"
-                        value={reviewReplyText}
-                        onChange={(e) => setReviewReplyText(e.target.value)}
-                      />
-                      <button type="button" data-testid="review-reply-submit" disabled={busy === "review-reply"} onClick={() => void submitReviewReply()} className={ghostBtn}>
-                        {busy === "review-reply" ? "回复中…" : "发表回复"}
-                      </button>
-                    </div>
-                  )}
-                </div>
-              ))}
-              {reviews.length === 0 && myReviewState === "none" && <p>还没有评价，结算后双方各可评一次，评价将展示在对方主页，好评能提升接单机会。</p>}
+              {myReviewState === "none" && <p>还没有评价，结算后双方各可评一次，评价将匿名展示在对方主页，好评能提升接单机会。</p>}
               {myReviewState === "blind" && (
                 <p className="rounded-2xl bg-[var(--color-duo-blue-mist)] px-3 py-2 font-bold text-[var(--color-duo-blue-ink)]" data-testid="review-blind-note">
-                  您已评价，待对方评价或期满后同步揭晓——在对方提交前，您看不到对方的评分，对方也看不到您的。
+                  您已评价（{reviewInfo.myRating ?? myRating}★），待对方提交或期满后进入匿名口碑池——双方都看不到对方对本单的评分与评语。
                 </p>
+              )}
+              {myReviewState === "done" && (
+                <div className="space-y-1" data-testid="review-done-note">
+                  <p className="font-bold text-[var(--color-duo-green-ink)]">
+                    您已评价过本合同（{reviewInfo.myRating ?? myRating}★），{reviewInfo.peerSubmitted ? "对方也已提交" : "对方期满未评"}，评分已匿名纳入周期批次口碑池，感谢反馈。
+                  </p>
+                  {reviewInfo.onWall ? (
+                    <p className="text-xs text-[var(--color-duo-wolf)]">本单评价已进入对方主页的匿名口碑墙，可在对方名片中查看匿名展示与回复。</p>
+                  ) : (
+                    <p className="text-xs text-[var(--color-duo-wolf)]">口碑墙按批次统一刷新（累计满额或周期到后，与其他评价打乱顺序匿名上墙）。</p>
+                  )}
+                  {reviewInfo.peerReplyOnMine && (
+                    <p className="rounded-2xl bg-[var(--color-duo-polar)] px-3 py-2 text-sm text-[var(--color-duo-eel)]" data-testid="review-reply-shown">
+                      对方回复：{reviewInfo.peerReplyOnMine}
+                    </p>
+                  )}
+                </div>
               )}
             </div>
             {myReviewState === "none" && (
-              <div className="mt-3 flex flex-wrap items-center gap-2">
-                <span className="text-sm text-[var(--color-duo-wolf)]">我给对方打分：</span>
-                {[1, 2, 3, 4, 5].map((n) => (
-                  <button
-                    key={n}
-                    onClick={() => setMyRating(n)}
-                    className={`rounded-full px-2.5 py-1 text-sm ${myRating === n ? "bg-amber-500 text-white" : "border border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-wolf)]"}`}
-                  >
-                    {n}★
+              <div className="mt-3 space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-sm text-[var(--color-duo-wolf)]">我给对方打分：</span>
+                  {[1, 2, 3, 4, 5].map((n) => (
+                    <button
+                      key={n}
+                      onClick={() => setMyRating(n)}
+                      className={`rounded-full px-2.5 py-1 text-sm ${myRating === n ? "bg-amber-500 text-white" : "border border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-wolf)]"}`}
+                    >
+                      {n}★
+                    </button>
+                  ))}
+                  <input className="w-full max-w-xs rounded-lg border border-[var(--color-duo-swan)] px-3 py-1.5 text-base min-h-[44px]" placeholder="评价一句话（可选）" value={myComment} onChange={(e) => setMyComment(e.target.value)} />
+                  <button onClick={() => void submitReview()} disabled={busy === "review"} className={primaryBtn}>
+                    {busy === "review" ? "提交中…" : "提交评价"}
                   </button>
-                ))}
-                <input className="w-full max-w-xs rounded-lg border border-[var(--color-duo-swan)] px-3 py-1.5 text-base min-h-[44px]" placeholder="评价一句话（可选）" value={myComment} onChange={(e) => setMyComment(e.target.value)} />
-                <button onClick={() => void submitReview()} disabled={busy === "review"} className={primaryBtn}>
-                  {busy === "review" ? "提交中…" : "提交评价"}
-                </button>
+                </div>
+                <input
+                  aria-label="仅平台可见的私密反馈"
+                  data-testid="review-private-feedback-input"
+                  className="min-h-[44px] w-full max-w-md rounded-lg border border-dashed border-[var(--color-duo-swan)] bg-white px-3 py-1.5 text-base text-[var(--color-duo-eel)]"
+                  placeholder="仅平台风控可见的安全/体验私密反馈（可选，绝不对外展示）"
+                  value={myPrivateNote}
+                  onChange={(e) => setMyPrivateNote(e.target.value)}
+                />
               </div>
             )}
-            {myReviewState === "revealed" && myReview && <p className="mt-2 text-sm text-[var(--color-duo-green-ink)]">您已评价过本合同（{myReview.rating}★），评价已揭晓并展示在对方主页，感谢反馈。</p>}
           </div>
         </section>
       )}
