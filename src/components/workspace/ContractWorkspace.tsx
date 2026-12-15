@@ -17,6 +17,9 @@ import {
   payActionLabel,
 } from "./status-labels";
 import ConfirmDialog from "./ConfirmDialog";
+import { formatYuan } from "@/lib/format";
+import { Bot, Camera, CircleCheck, FileText, MapPin, Mic, Monitor, Phone, PhoneOff, Sparkles, TriangleAlert } from "lucide-react";
+import { LightboxShell } from "@/components/shared/ModalShell";
 import ContractReschedulePanel from "./ContractReschedulePanel";
 import { ContractEscrowReceipt, ContractSettledActions } from "./ContractSettledPanels";
 import { useVoiceConversation } from "@/adapters/ai/voice/useVoiceConversation";
@@ -164,7 +167,7 @@ function renderMarkdownSafe(md: string): string {
 const inputCls =
   "w-full rounded-lg border border-[var(--color-duo-swan)] px-3 py-2 text-base focus:border-[var(--color-duo-blue)] focus:outline-none";
 const primaryBtn =
-  "inline-flex min-h-[44px] items-center justify-center rounded-full bg-[var(--color-duo-green)] shadow-sm px-5 py-2 text-sm font-medium text-neutral-900 hover:brightness-105 disabled:opacity-50";
+  "inline-flex min-h-[44px] items-center justify-center rounded-full bg-[var(--color-duo-green)] shadow-sm px-5 py-2 text-sm font-medium text-neutral-900 hover:brightness-105 disabled:opacity-50 active:scale-[0.98]";
 const ghostBtn =
   "rounded-full border border-[var(--color-duo-swan)] bg-white px-4 py-1.5 text-sm min-h-[44px] inline-flex items-center text-[var(--color-duo-wolf)] hover:bg-[var(--color-duo-polar)] disabled:opacity-50";
 
@@ -906,7 +909,7 @@ export default function ContractWorkspace() {
             合同《{terms.title || demandTitle || "服务订单"}》全款{" "}
             <span className="font-bold text-[var(--color-duo-eel)]">¥{amountLabel}</span>
           </p>
-          <p className="rounded-xl bg-[var(--color-duo-blue-mist)] px-3 py-2 text-[var(--color-duo-blue-ink)]">
+          <p className="rounded-2xl bg-[var(--color-duo-blue-mist)] px-3 py-2 text-[var(--color-duo-blue-ink)]">
             费用明细：合同全款 ¥{amountLabel} · 无平台附加费（所见即所得，平台抽佣只在验收结算分配环节处理）
           </p>
           <ul className="list-disc pl-5 text-[var(--color-duo-eel)]">
@@ -1042,7 +1045,7 @@ export default function ContractWorkspace() {
   if (loading) return <ContractSkeleton />;
   if (!contract) {
     return (
-      <div className="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-800">{err || "合同不存在。"}</div>
+      <div className="rounded-2xl bg-red-50 px-4 py-3 text-sm text-red-800">{err || "合同不存在。"}</div>
     );
   }
 
@@ -1225,7 +1228,7 @@ export default function ContractWorkspace() {
               </button>
             </p>
             {onlineOnlyShow ? (
-              <p className="mt-1 text-xs font-bold text-[var(--color-duo-blue-ink)]" data-testid="contract-online-only">💻 纯线上远程交付（无地址履约）</p>
+              <p className="mt-1 flex items-center gap-1 text-xs font-bold text-[var(--color-duo-blue-ink)]" data-testid="contract-online-only"><Monitor className="size-4" aria-hidden="true" />纯线上远程交付（无地址履约）</p>
             ) : exactAddressShow ? (
               <p className="mt-1 text-xs text-[var(--color-duo-wolf)]" data-testid="contract-exact-address">
                 履约地址（仅双方可见）：{exactAddressShow}
@@ -1235,7 +1238,7 @@ export default function ContractWorkspace() {
               <p className="mt-1 text-xs font-medium text-[var(--color-duo-blue-ink)]">
                 接单确认与服务约定（源自需求方要约 · AI 辅助整理条款）
                 {fund === "PENDING_HELD" &&
-                  ` · 已接单，等待需求方担保付款${contract.amount ? `（完成后预计结算 ¥${(Number(contract.amount) - (terms.commission?.commissionYuan ?? Number(contract.amount) * (terms.commission?.effectiveRate ?? terms.commission?.platform ?? 0))).toFixed(2)}${terms.commission?.capped ? "，抽佣已按单笔封顶 ¥300" : ""}）` : ""}`}
+                  ` · 已接单，等待需求方担保付款${contract.amount ? `（完成后预计结算 ${formatYuan((Number(contract.amount) - (terms.commission?.commissionYuan ?? Number(contract.amount) * (terms.commission?.effectiveRate ?? terms.commission?.platform ?? 0))))}${terms.commission?.capped ? "，抽佣已按单笔封顶 ¥300" : ""}）` : ""}`}
               </p>
             )}
           </div>
@@ -1254,13 +1257,17 @@ export default function ContractWorkspace() {
               {sourceLabel}
             </span>
             <span className="rounded-full bg-[var(--color-duo-blue-mist)] px-3 py-1 text-xs font-medium text-[var(--color-duo-blue-ink)]">
-              {terms.generatedBy === "llm" ? "🤖 AI 生成协议草案" : "📋 平台标准协议"}
+              {terms.generatedBy === "llm" ? (
+                <span className="inline-flex items-center gap-1"><Bot className="size-3.5" aria-hidden="true" />AI 生成协议草案</span>
+              ) : (
+                <span className="inline-flex items-center gap-1"><FileText className="size-3.5" aria-hidden="true" />平台标准协议</span>
+              )}
             </span>
           </span>
         </div>
 
         {fund === "PENDING_HELD" && deadlineMs && (
-          <div className="mt-4 flex flex-wrap items-center gap-3 rounded-xl bg-amber-50 px-4 py-3">
+          <div className="mt-4 flex flex-wrap items-center gap-3 rounded-2xl bg-amber-50 px-4 py-3">
             <span className="text-sm text-amber-900">付款倒计时</span>
             <span className={`font-mono text-xl font-bold ${nowMs > 0 && deadlineMs - nowMs <= 0 ? "text-red-700" : "text-amber-900"}`}>
               {nowMs > 0 ? formatCountdown(deadlineMs - nowMs) : "计算中…"}
@@ -1288,7 +1295,7 @@ export default function ContractWorkspace() {
 
       {diffs.length > 0 && (
         <section className="rounded-3xl border-2 border-red-300 bg-red-50 p-5">
-          <h2 className="font-bold text-red-900">⚠️ 修改约定变更对比（限 1 次机会）</h2>
+          <h2 className="flex items-center gap-1.5 font-bold text-red-900"><TriangleAlert className="size-5" aria-hidden="true" />修改约定变更对比（限 1 次机会）</h2>
           <p className="mt-1 text-sm text-red-800">
             发起方：{contract.modified_by ? (names[contract.modified_by] ?? "对方") : "—"}
             {contract.modify_reason ? ` · 理由：${contract.modify_reason}` : ""}
@@ -1487,7 +1494,7 @@ export default function ContractWorkspace() {
             )}
           </div>
           {showNegotiate && (
-            <div className="mt-4 space-y-3 rounded-xl bg-[var(--color-duo-polar)] p-4">
+            <div className="mt-4 space-y-3 rounded-2xl bg-[var(--color-duo-polar)] p-4">
               <div className="grid gap-3 sm:grid-cols-3">
                 <div>
                   <label className="block text-sm font-medium text-[var(--color-duo-wolf)]">协议金额（元）</label>
@@ -1520,7 +1527,11 @@ export default function ContractWorkspace() {
                           : "bg-[var(--color-duo-green)] text-neutral-900 hover:brightness-105"
                       }`}
                     >
-                      {liveNegActive ? "📴 挂断口述" : "📞 语音口述微调"}
+                      {liveNegActive ? (
+                        <span className="inline-flex items-center gap-1"><PhoneOff className="size-3.5" aria-hidden="true" />挂断口述</span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1"><Phone className="size-3.5" aria-hidden="true" />语音口述微调</span>
+                      )}
                     </button>
                     <button
                       type="button"
@@ -1532,7 +1543,7 @@ export default function ContractWorkspace() {
                           : "border border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-blue-ink)] hover:bg-[var(--color-duo-blue-mist)]"
                       }`}
                     >
-                      🎙️ {voice.listening ? "正在听…" : "语音输入"}
+                      <Mic className="mr-1 inline size-4" aria-hidden="true" />{voice.listening ? "正在听…" : "语音输入"}
                     </button>
                     <button
                       type="button"
@@ -1540,7 +1551,7 @@ export default function ContractWorkspace() {
                       disabled={polishBusy}
                       className="inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-blue)] px-3 py-1 text-xs font-medium text-[var(--color-duo-blue-ink)] hover:bg-[var(--color-duo-blue-mist)] disabled:opacity-50"
                     >
-                      {polishBusy ? "AI 润色中…" : "✨ AI 一句话润色"}
+                      {polishBusy ? "AI 润色中…" : (<span className="inline-flex items-center gap-1"><Sparkles className="size-3.5" aria-hidden="true" />AI 一句话润色</span>)}
                     </button>
                   </span>
                 </div>
@@ -1705,7 +1716,7 @@ export default function ContractWorkspace() {
           {contract.demand_id && <GuardStrip demandId={contract.demand_id} />}
           {/* 8A 单轨时间线：出发→到场→开工在条上推进，最后交验在下方分期卡完成（同一套凭证规则）。
               模块5：纯线上单分流为 已托管待办理→开始办理→提交交付成果，不渲染出发/到场。 */}
-          <div className="rounded-xl bg-[var(--color-duo-polar)] p-4" data-testid="fulfill-strip">
+          <div className="rounded-2xl bg-[var(--color-duo-polar)] p-4" data-testid="fulfill-strip">
             <ol className="flex flex-wrap items-center gap-2" aria-label="履约进度">
               {(onlineOnlyShow ? ["已托管待办理", "开始办理", "提交交付成果并交验"] : ["出发", "到场", "开工", "交验"]).map((label, i) => {
                 const rank = onlineOnlyShow ? (demandStatus === "COMPLETED" ? 2 : demandStatus === "STARTED" ? 1 : 0) : fulfillRank;
@@ -1746,16 +1757,17 @@ export default function ContractWorkspace() {
                   onChange={(e) => setArrivalCodeInput(e.target.value.replace(/[^\d]/g, "").slice(0, 4))}
                   placeholder="4 位到场核销码（问买家要）"
                   inputMode="numeric"
-                  className="min-h-[44px] w-44 rounded-xl border border-[var(--color-duo-swan)] bg-white px-3 text-base text-[var(--color-duo-eel)] outline-none focus:border-[var(--color-duo-blue)]"
+                  className="min-h-[44px] w-44 rounded-2xl border border-[var(--color-duo-swan)] bg-white px-3 text-base text-[var(--color-duo-eel)] outline-none focus:border-[var(--color-duo-blue)]"
                 />
                 <span className="text-[11px] text-[var(--color-duo-wolf)]">或等买家在合同页点「确认到达」/ 在订单附近定位后直接开工</span>
               </div>
             )}
             {/* 模块5 客户确认到达（旧页双确认第二票接回新合同页） */}
             {isCustomer && demandStatus === "ARRIVED" && !arrivalConfirmedAt && contract.demand_id && (
-              <div className="mt-3 rounded-xl bg-white px-3.5 py-3 shadow-sm" data-testid="confirm-arrival-card">
-                <p className="text-sm font-bold text-[var(--color-duo-eel)]">
-                  📍 服务方已到场{arrivalDistanceM != null ? `（定位距离约 ${arrivalDistanceM} 米）` : "（定位未核验）"}
+              <div className="mt-3 rounded-2xl bg-white px-3.5 py-3 shadow-sm" data-testid="confirm-arrival-card">
+                <p className="flex items-center gap-1.5 text-sm font-bold text-[var(--color-duo-eel)]">
+                  <MapPin className="size-4 text-[var(--color-duo-blue-ink)]" aria-hidden="true" />
+                  服务方已到场{arrivalDistanceM != null ? `（定位距离约 ${arrivalDistanceM} 米）` : "（定位未核验）"}
                 </p>
                 {arrivalCodeShow && (
                   <p className="mt-1 text-sm text-[var(--color-duo-wolf)]">
@@ -1774,8 +1786,9 @@ export default function ContractWorkspace() {
               </div>
             )}
             {arrivalConfirmedAt && (
-              <p className="mt-2 text-xs font-bold text-[var(--color-duo-green-ink)]" data-testid="arrival-confirmed-note">
-                ✅ 已确认师傅到达{arrivalDistanceM != null ? `（定位距离约 ${arrivalDistanceM} 米）` : ""}
+              <p className="mt-2 flex items-center gap-1.5 text-xs font-bold text-[var(--color-duo-green-ink)]" data-testid="arrival-confirmed-note">
+                <CircleCheck className="size-4" aria-hidden="true" />
+                已确认师傅到达{arrivalDistanceM != null ? `（定位距离约 ${arrivalDistanceM} 米）` : ""}
               </p>
             )}
             {isProvider && nextStatus === "COMPLETED" && (
@@ -1790,7 +1803,7 @@ export default function ContractWorkspace() {
 
           <div className="space-y-3">
             {displayMilestones.map((m) => (
-              <div key={m.id} className="rounded-xl border border-[var(--color-duo-swan)] px-4 py-3">
+              <div key={m.id} className="rounded-2xl border border-[var(--color-duo-swan)] px-4 py-3">
                 <div className="flex flex-wrap items-center gap-2 text-sm">
                   <span className="font-medium text-[var(--color-duo-eel)]">第{m.step_number}期 · {m.title}</span>
                   <span className="text-[var(--color-duo-wolf)]">¥{m.amount}</span>
@@ -1798,7 +1811,7 @@ export default function ContractWorkspace() {
                 </div>
                 {/* 模块5 整改意见条（退回后对双方可见，驳回后重交也保留历史） */}
                 {(m.revision_count ?? 0) > 0 && m.revision_comment && (
-                  <p className="mt-2 rounded-xl bg-amber-50 px-3 py-2 text-sm leading-6 text-amber-900" data-testid="revision-bar" role="alert">
+                  <p className="mt-2 rounded-2xl bg-amber-50 px-3 py-2 text-sm leading-6 text-amber-900" data-testid="revision-bar" role="alert">
                     <b>整改意见（第{m.revision_count}次退回）：</b>{m.revision_comment}
                     {m.status === "SUBMITTED" ? " · 已按意见重新提交，待验收" : ""}
                   </p>
@@ -1824,7 +1837,7 @@ export default function ContractWorkspace() {
                           type="button"
                           aria-label={`查看完工照片 ${i + 1}`}
                           onClick={() => setLightboxUrl(u)}
-                          className="overflow-hidden rounded-xl shadow-sm"
+                          className="overflow-hidden rounded-2xl shadow-sm"
                         >
                           {/* eslint-disable-next-line @next/next/no-img-element -- 存证真图 dataURL */}
                           <img src={u} alt={`完工照片 ${i + 1}`} className="h-24 w-24 object-cover" />
@@ -1856,7 +1869,7 @@ export default function ContractWorkspace() {
                         onClick={() => void inspectMilestone(m)}
                         className="inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-blue)] bg-[var(--color-duo-blue-mist)] px-4 text-sm font-bold text-[var(--color-duo-blue-ink)] disabled:opacity-50"
                       >
-                        {inspectBusyId === m.id ? "AI 预检中…" : "✨ AI 交验前预检（防被退回）"}
+                        {inspectBusyId === m.id ? "AI 预检中…" : (<span className="inline-flex items-center gap-1"><Sparkles className="size-4" aria-hidden="true" />AI 交验前预检（防被退回）</span>)}
                       </button>
                     </div>
                     {/* 7B 交验真图：拍照/选图（自动压缩），提交后存证供买家 AI 初检真图比对 */}
@@ -1866,7 +1879,7 @@ export default function ContractWorkspace() {
                           {(proofImages[m.id] ?? []).map((p, i) => (
                             <span key={i} className="relative inline-block">
                               {/* eslint-disable-next-line @next/next/no-img-element -- 本地预览 dataURL */}
-                              <img src={p} alt={`完工照片${i + 1}`} className="h-16 w-16 rounded-xl object-cover" />
+                              <img src={p} alt={`完工照片${i + 1}`} className="h-16 w-16 rounded-2xl object-cover" />
                               <button
                                 type="button"
                                 aria-label="移除照片"
@@ -1906,12 +1919,12 @@ export default function ContractWorkspace() {
                       )}
                       {/* 模块10 交验前预检结果（只读自检，不落正式验收状态） */}
                       {inspectResults[m.id] && (
-                        <div className="mt-2 rounded-xl bg-[var(--color-duo-blue-mist)] px-3 py-2.5 text-xs leading-5 text-[var(--color-duo-blue-ink)]" data-testid="proof-precheck-result">
+                        <div className="mt-2 rounded-2xl bg-[var(--color-duo-blue-mist)] px-3 py-2.5 text-xs leading-5 text-[var(--color-duo-blue-ink)]" data-testid="proof-precheck-result">
                           <p className="font-bold">预检结论：{inspectResults[m.id].verdictHint}</p>
                           {(inspectResults[m.id].riskPoints ?? []).length > 0 && (
                             <ul className="mt-1 space-y-0.5 font-bold text-amber-800">
                               {(inspectResults[m.id].riskPoints ?? []).map((r, i) => (
-                                <li key={i}>⚠️ {r}</li>
+                                <li key={i} className="flex items-start gap-1"><TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />{r}</li>
                               ))}
                             </ul>
                           )}
@@ -1941,7 +1954,7 @@ export default function ContractWorkspace() {
                         disabled={inspectBusyId === m.id}
                         className={`${ghostBtn} border-[var(--color-duo-blue)] text-[var(--color-duo-blue-ink)]`}
                       >
-                        {inspectBusyId === m.id ? "AI 初检中…" : "✨ AI 帮我看一眼凭证"}
+                        {inspectBusyId === m.id ? "AI 初检中…" : (<span className="inline-flex items-center gap-1"><Sparkles className="size-4" aria-hidden="true" />AI 帮我看一眼凭证</span>)}
                       </button>
                       <button
                         onClick={() => { setRevisionTarget(m); setRevisionText(""); }}
@@ -1955,12 +1968,12 @@ export default function ContractWorkspace() {
                     {inspectResults[m.id] && (
                       <div className="duo-rise mt-2 rounded-2xl bg-[var(--color-duo-blue-mist)] px-4 py-3 text-sm leading-6 text-[var(--color-duo-blue-ink)]" data-testid="inspect-panel">
                         <p className="font-bold">
-                          🤖 AI 初检参考：{inspectResults[m.id].verdictHint || "已生成核对清单"}
+                          <Bot className="mr-1 inline size-4" aria-hidden="true" />AI 初检参考：{inspectResults[m.id].verdictHint || "已生成核对清单"}
                           {inspectResults[m.id].degraded ? "（降级模式）" : ""}
                         </p>
                         {(inspectResults[m.id].usedStoredImages || (inspectResults[m.id].imageCount ?? 0) > 0) && (
                           <p className="text-xs">
-                            📷 已用本期真实完工图 ×{inspectResults[m.id].imageCount ?? 0} 做多模态比对
+                            <Camera className="mr-1 inline size-3.5" aria-hidden="true" />已用本期真实完工图 ×{inspectResults[m.id].imageCount ?? 0} 做多模态比对
                           </p>
                         )}
                         {(inspectResults[m.id].matchedPoints ?? []).length > 0 && (
@@ -1998,7 +2011,7 @@ export default function ContractWorkspace() {
           </div>
 
           {/* 4B 原生安全守护 SOS：真实报警链（冻结/值班/存证），二次确认后发送 */}
-          <div className="rounded-xl border border-red-200 bg-red-50 p-4">
+          <div className="rounded-2xl border border-red-200 bg-red-50 p-4">
             <h3 className="text-sm font-semibold text-red-800">安全守护</h3>
             <p className="mt-1 text-xs leading-5 text-red-700">
               履约中遇到人身安全威胁时，可一键触发 SOS：平台值班将立即收到报警，相关订单将被冻结并留存证据。
@@ -2026,7 +2039,7 @@ export default function ContractWorkspace() {
             )}
           </div>
 
-          <div className="rounded-xl bg-[var(--color-duo-polar)] p-4">
+          <div className="rounded-2xl bg-[var(--color-duo-polar)] p-4">
             <h3 className="text-sm font-semibold text-[var(--color-duo-eel)]">取消 / 争议</h3>
             <p className="mt-1 text-xs text-[var(--color-duo-wolf)]">付款前可由需求方按统一规则取消；履约争议建议通过下方入口发起，平台按证据与协议裁决。</p>
             <div className="mt-2 flex flex-wrap gap-2">
@@ -2077,24 +2090,20 @@ export default function ContractWorkspace() {
                   onChange={(e) => setRevisionText(e.target.value)}
                   placeholder="例如：厨房水槽下方接口还有渗水，请重新缠生料带并拍照确认"
                   rows={3}
-                  className="w-full rounded-xl border border-[var(--color-duo-swan)] bg-white px-3 py-2 text-base text-[var(--color-duo-eel)] outline-none focus:border-[var(--color-duo-blue)]"
+                  className="w-full rounded-2xl border border-[var(--color-duo-swan)] bg-white px-3 py-2 text-base text-[var(--color-duo-eel)] outline-none focus:border-[var(--color-duo-blue)]"
                 />
               </div>
             }
           />
-          {/* 模块5 原图灯箱 */}
-          {lightboxUrl && (
-            <div
-              className="fixed inset-0 z-[90] flex items-center justify-center bg-black/70 p-4"
-              role="dialog"
-              aria-label="完工照片大图"
-              data-testid="proof-lightbox"
-              onClick={() => setLightboxUrl(null)}
-            >
-              {/* eslint-disable-next-line @next/next/no-img-element -- 存证真图 dataURL */}
-              <img src={lightboxUrl} alt="完工照片大图" className="max-h-[88dvh] max-w-full rounded-2xl object-contain shadow-2xl" />
-            </div>
-          )}
+          {/* 模块5 原图灯箱（批14 收编 LightboxShell） */}
+          <LightboxShell open={!!lightboxUrl} onClose={() => setLightboxUrl(null)} label="完工照片大图" testId="proof-lightbox">
+            {lightboxUrl && (
+              <>
+                {/* eslint-disable-next-line @next/next/no-img-element -- 存证真图 dataURL */}
+                <img src={lightboxUrl} alt="完工照片大图" className="max-h-[88dvh] max-w-full rounded-2xl object-contain shadow-2xl" />
+              </>
+            )}
+          </LightboxShell>
           <TrustProfileModal userId={trustUserId} onClose={() => setTrustUserId(null)} />
         </>
       )}
@@ -2118,7 +2127,7 @@ export default function ContractWorkspace() {
               {splits.map((s) => (
                 <li key={s.id}>
                   {s.receiver_type === "PROVIDER" ? "服务方实得" : s.receiver_type === "PLATFORM" ? "平台（含佣金/通道/质管）" : s.receiver_type}
-                  ：¥{(s.split_amount / 100).toFixed(2)}
+                  ：{formatYuan((s.split_amount / 100))}
                 </li>
               ))}
             </ul>
@@ -2132,11 +2141,11 @@ export default function ContractWorkspace() {
             isCustomer={isCustomer}
           />
 
-          <div className="rounded-xl bg-white p-4">
+          <div className="rounded-2xl bg-white p-4">
             <h3 className="text-sm font-semibold text-[var(--color-duo-eel)]">双方互评</h3>
             <div className="mt-2 space-y-1 text-sm text-[var(--color-duo-wolf)]">
               {reviews.map((r) => (
-                <div key={r.id} className="rounded-xl bg-[var(--color-duo-polar)] px-3 py-2">
+                <div key={r.id} className="rounded-2xl bg-[var(--color-duo-polar)] px-3 py-2">
                   <p>
                     {names[r.reviewer_id] ?? r.reviewer_id.slice(0, 6)} → {names[r.reviewee_id] ?? "对方"}：
                     {"★★★★★".slice(0, r.rating)}{"☆☆☆☆☆".slice(0, 5 - r.rating)}
@@ -2167,7 +2176,7 @@ export default function ContractWorkspace() {
               ))}
               {reviews.length === 0 && myReviewState === "none" && <p>还没有评价，结算后双方各可评一次，评价将展示在对方主页，好评能提升接单机会。</p>}
               {myReviewState === "blind" && (
-                <p className="rounded-xl bg-[var(--color-duo-blue-mist)] px-3 py-2 font-bold text-[var(--color-duo-blue-ink)]" data-testid="review-blind-note">
+                <p className="rounded-2xl bg-[var(--color-duo-blue-mist)] px-3 py-2 font-bold text-[var(--color-duo-blue-ink)]" data-testid="review-blind-note">
                   您已评价，待对方评价或期满后同步揭晓——在对方提交前，您看不到对方的评分，对方也看不到您的。
                 </p>
               )}

@@ -4,8 +4,9 @@ import { useEffect, type ReactNode, type Ref } from "react";
 
 /** 暗色弹层三处壳正典（P9-3 收敛值；z 由调用方按原层级透传，行为零漂移） */
 export const DARK_SHEET_CSS = `
-.dsheet-mask{position:fixed;inset:0;background:rgba(5,6,15,.62);
-  backdrop-filter:blur(5px);-webkit-backdrop-filter:blur(5px);
+/* 批14 与 ModalShell 同源遮罩 token（eel 45% + 轻毛玻璃），面板拖拽 dismiss 行为不变 */
+.dsheet-mask{position:fixed;inset:0;background:rgba(15,23,42,.45);
+  backdrop-filter:blur(2px);-webkit-backdrop-filter:blur(2px);
   -webkit-tap-highlight-color:transparent}
 .dsheet-panel{position:fixed;inset-inline:0;bottom:0;max-width:520px;margin:0 auto;
   transition:transform .2s cubic-bezier(.16,1,.3,1),opacity .2s cubic-bezier(.16,1,.3,1)}

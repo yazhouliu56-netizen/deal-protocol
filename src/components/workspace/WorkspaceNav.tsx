@@ -15,7 +15,7 @@ import { useSession } from "@/components/SessionProvider";
 import { isAdminProfile } from "@/lib/role";
 import { useNotifications } from "@/components/providers/NotificationProvider";
 import { getBrowserSupabase } from "@/lib/supabase-browser";
-import { Scroll } from "lucide-react";
+import { Bell, BellOff, Scale, Scroll, ShieldCheck, Volume2, VolumeX, Wallet } from "lucide-react";
 import { stopSpeaking } from "@/lib/speak";
 import { readVoiceBroadcastPref, writeVoiceBroadcastPref } from "@/lib/voice-pref";
 import { readNotifAlertPref, writeNotifAlertPref, requestNotifyPermission } from "@/adapters/notify/systemNotify";
@@ -269,7 +269,7 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
               onClick={() => void quickLogin("admin.local@oto.test", "LocalAdmin123!")}
               className="inline-flex min-h-[36px] items-center rounded-full border border-[var(--color-duo-blue)] bg-white px-3 text-xs text-[var(--color-duo-blue-ink)]"
             >
-              🛡️ 一键登录：测试管理员（13000000003）
+              <ShieldCheck className="mr-1 inline size-4" aria-hidden="true" />一键登录：测试管理员（13000000003）
             </button>
             {quickError && <span className="text-xs text-red-600">{quickError}</span>}
           </div>
@@ -325,7 +325,7 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
               onClick={() => void quickLogin("admin.local@oto.test", "LocalAdmin123!")}
               className="inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-blue)] bg-white px-4 py-1.5 text-sm text-[var(--color-duo-blue-ink)] hover:bg-[var(--color-duo-blue-mist)]"
             >
-              🛡️ 一键登录：测试管理员（13000000003）
+              <ShieldCheck className="mr-1 inline size-4" aria-hidden="true" />一键登录：测试管理员（13000000003）
             </button>
             {quickError && <p className="text-sm text-red-600">{quickError}</p>}
           </div>
@@ -365,7 +365,7 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
               aria-pressed={voiceOn}
               className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[var(--color-duo-swan)] bg-white px-3 py-1 text-sm text-[var(--color-duo-wolf)] hover:bg-[var(--color-duo-polar)]"
             >
-              <span aria-hidden>{voiceOn ? "🔊" : "🔇"}</span>
+              <span aria-hidden>{voiceOn ? <Volume2 className="size-4" aria-hidden="true" /> : <VolumeX className="size-4" aria-hidden="true" />}</span>
               <span className="hidden sm:inline">语音播报</span>
               <span>{voiceOn ? "：开" : "：关"}</span>
             </button>
@@ -376,7 +376,7 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
               data-testid="notif-alert-toggle"
               className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[var(--color-duo-swan)] bg-white px-3 py-1 text-sm text-[var(--color-duo-wolf)] hover:bg-[var(--color-duo-polar)]"
             >
-              <span aria-hidden>{notifAlertOn ? "🔔" : "🔕"}</span>
+              <span aria-hidden>{notifAlertOn ? <Bell className="size-4" aria-hidden="true" /> : <BellOff className="size-4" aria-hidden="true" />}</span>
               <span className="hidden sm:inline">新消息提醒</span>
               <span>：{notifAlertOn ? "开" : "关"}</span>
             </button>
@@ -387,7 +387,7 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
                 className="relative inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-swan)] bg-white px-3 py-1 hover:bg-[var(--color-duo-polar)]"
                 aria-label="通知铃铛"
               >
-                🔔 通知
+                <Bell className="mr-1 inline size-4" aria-hidden="true" />通知
                 {unread > 0 && (
                   <span className="absolute -right-1 -top-1 min-w-5 rounded-full bg-red-600 px-1 text-center text-[11px] font-bold text-white">
                     {unread}
@@ -395,7 +395,7 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
                 )}
               </button>
               {bellOpen && (
-                <div className="absolute right-0 top-full z-50 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-[var(--color-duo-swan)] bg-white shadow-xl">
+                <div className="absolute right-0 top-full z-50 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-2xl border border-[var(--color-duo-swan)] bg-white shadow-xl">
                   <div className="flex items-center justify-between border-b border-[var(--color-duo-swan)] px-3 py-2">
                     <span className="text-sm font-medium">我的通知（真实数据库）</span>
                     <button onClick={() => void markAllRead()} className="text-xs text-[var(--color-duo-blue-ink)] hover:underline">
@@ -486,11 +486,12 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
       <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-2 px-4 py-2">
         <Link href="/" className={quickBtn}>工作台大厅</Link>
         <Link href="/workspace/skills" className={quickBtn}>我的技能档案（AI 预审）</Link>
-        <Link href="/workspace/wallet" className={quickBtn} data-testid="nav-wallet">💰 我的钱包</Link>
-        <Link href="/workspace/disputes" className={quickBtn} data-testid="nav-disputes">⚖️ 我的争议</Link>
+        <Link href="/workspace/wallet" className={quickBtn} data-testid="nav-wallet"><Wallet className="mr-1 inline size-4" aria-hidden="true" />我的钱包</Link>
+        <Link href="/workspace/disputes" className={quickBtn} data-testid="nav-disputes"><Scale className="mr-1 inline size-4" aria-hidden="true" />我的争议</Link>
+        <Link href="/help" className={quickBtn} data-testid="nav-help">帮助中心</Link>
         {isAdminProfile(user) && (
           <Link href="/admin/dashboard" className={`${quickBtn} border-[var(--color-duo-blue)] text-[var(--color-duo-blue-ink)]`} data-testid="nav-admin">
-            🛡️ 管理后台
+            <ShieldCheck className="mr-1 inline size-4" aria-hidden="true" />管理后台
           </Link>
         )}
         <button onClick={() => void logout()} className={`${quickBtn} ml-auto`}>退出登录</button>

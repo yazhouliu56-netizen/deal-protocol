@@ -4,6 +4,7 @@
  * 批13 拆分：对话舱两条状态横幅（合规申诉入口 / AI 修改建议条）。
  * 纯结构搬移：文案、data-testid、请求口径逐字不变；状态仍由 AiDemandCabin 持有。
  */
+import { Lightbulb } from "lucide-react";
 
 /** 模块10 合规申诉入口（被拦截后可一键提交复核）。 */
 export function ComplianceAppealBanner(props: {
@@ -60,7 +61,7 @@ export function PatchSuggestionBanner(props: {
   return (
     <div className="mb-2 flex flex-wrap items-center gap-2 rounded-2xl bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900" data-testid="patch-suggestion" role="status">
       <span>
-        💡 AI 建议把{suggestion.label}改为「{suggestion.valueText}」，已保留您的手改。
+        <Lightbulb className="mr-1 inline size-4" aria-hidden="true" />AI 建议把{suggestion.label}改为「{suggestion.valueText}」，已保留您的手改。
       </span>
       <button
         type="button"

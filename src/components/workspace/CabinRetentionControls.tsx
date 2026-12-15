@@ -5,6 +5,7 @@
  * 纯结构搬移，状态仍由 AiDemandCabin 持有，data-testid 与文案逐字不变。
  */
 import ConfirmDialog from "./ConfirmDialog";
+import { Calendar, Target, Zap } from "lucide-react";
 import type { QuoteMode } from "@/lib/demand/draft-to-demand";
 
 export interface CabinRetentionControlsProps {
@@ -37,7 +38,7 @@ export default function CabinRetentionControls(props: CabinRetentionControlsProp
       <section className="rounded-3xl border border-[var(--color-duo-swan)] bg-white p-4 shadow-sm" data-testid="cabin-retention-controls">
         {rebookTarget && (
           <div className="mb-3 flex flex-wrap items-center gap-2 rounded-2xl bg-[var(--color-duo-blue-mist)] px-3 py-2 text-sm text-[var(--color-duo-blue-ink)]" data-testid="rebook-target-banner" role="status">
-            <span className="font-bold">🎯 正在定向预约：{rebookTarget.name}，优先推送给 TA（24 小时保护期）</span>
+            <span className="inline-flex items-center gap-1 font-bold"><Target className="size-4" aria-hidden="true" />正在定向预约：{rebookTarget.name}，优先推送给 TA（24 小时保护期）</span>
             <button
               type="button"
               data-testid="rebook-cancel-target"
@@ -58,7 +59,7 @@ export default function CabinRetentionControls(props: CabinRetentionControlsProp
               onChange={(e) => onPreAuthorizedChange(e.target.checked)}
               className="size-4"
             />
-            ⚡ 接单即自动担保生效（预授权快签）
+            <Zap className="size-4 text-amber-500" aria-hidden="true" />接单即自动担保生效（预授权快签）
           </label>
           <label className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[var(--color-duo-swan)] bg-white px-3 text-xs font-bold text-[var(--color-duo-eel)]">
             <input
@@ -68,7 +69,7 @@ export default function CabinRetentionControls(props: CabinRetentionControlsProp
               onChange={(e) => onRecurringOnChange(e.target.checked)}
               className="size-4"
             />
-            📅 周期重复服务
+            <Calendar className="size-4 text-[var(--color-duo-blue-ink)]" aria-hidden="true" />周期重复服务
           </label>
           {recurringOn && (
             <>

@@ -9,6 +9,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useSession } from "@/components/SessionProvider";
 import { downscalePhotoToDataUrl } from "@/lib/photo";
 import ConfirmDialog from "./ConfirmDialog";
+import { Camera, Scale, Sparkles } from "lucide-react";
 
 interface ProposalView {
   ratio: number | null;
@@ -222,7 +223,7 @@ export default function DisputeCenter({
   return (
     <section className="space-y-4 rounded-3xl border border-amber-300 bg-amber-50 p-5" data-testid="dispute-center" id="dispute-center">
       <header className="flex flex-wrap items-center gap-2">
-        <h2 className="text-base font-bold text-amber-900">⚖️ 争议协商与举证中心</h2>
+        <h2 className="flex items-center gap-1.5 text-base font-bold text-amber-900"><Scale className="size-5" aria-hidden="true" />争议协商与举证中心</h2>
         <span className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-bold text-amber-800 border border-amber-200">
           {dispute.status === "OPEN" ? "协商/举证中（款项冻结）" : dispute.status === "RESOLVED" ? "已结案" : dispute.status}
         </span>
@@ -269,7 +270,7 @@ export default function DisputeCenter({
             <div className="mt-2 flex flex-wrap items-center gap-2">
               <input ref={photoInputRef} type="file" accept="image/*" multiple className="hidden" onChange={(e) => void onPickPhotos(e.target.files)} />
               <button type="button" className={ghostCls} onClick={() => photoInputRef.current?.click()}>
-                📷 加图片（最多 3 张）
+                <Camera className="mr-1 inline size-4" aria-hidden="true" />加图片（最多 3 张）
               </button>
               {counterPhotos.length > 0 && <span className="text-xs text-[var(--color-duo-wolf)]">已选 {counterPhotos.length} 张</span>}
             </div>
@@ -305,7 +306,7 @@ export default function DisputeCenter({
               </p>
               <div className="mt-2 flex flex-wrap items-center gap-2">
                 <button type="button" disabled={judgeBusy} onClick={() => void askJudge()} className={ghostCls}>
-                  {judgeBusy ? "AI 思考中…" : "✨ 问问 AI 小法官"}
+                  {judgeBusy ? "AI 思考中…" : (<span className="inline-flex items-center gap-1"><Sparkles className="size-4" aria-hidden="true" />问问 AI 小法官</span>)}
                 </button>
                 {dispute.aiSuggestion?.ratio != null && (
                   <span className="flex flex-wrap items-center gap-1.5 text-xs text-[var(--color-duo-blue-ink)]">
@@ -320,7 +321,7 @@ export default function DisputeCenter({
                       onClick={() => void submitProposal(dispute.aiSuggestion?.ratio ?? undefined)}
                       className="inline-flex min-h-[32px] items-center rounded-full bg-[var(--color-duo-blue)] px-3 font-bold text-white disabled:opacity-50"
                     >
-                      ✨ 采纳 AI 调解方案（退 {dispute.aiSuggestion.ratio}%）
+                      <Sparkles className="mr-1 inline size-4" aria-hidden="true" />采纳 AI 调解方案（退 {dispute.aiSuggestion.ratio}%）
                     </button>
                   </span>
                 )}

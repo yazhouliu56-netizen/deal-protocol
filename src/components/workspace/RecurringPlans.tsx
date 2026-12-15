@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useSession } from "@/components/SessionProvider";
 import ConfirmDialog from "./ConfirmDialog";
+import { CalendarDays } from "lucide-react";
 
 interface RecurringPlan {
   id: string;
@@ -88,7 +89,7 @@ export default function RecurringPlans() {
 
   return (
     <section className="mt-6 rounded-3xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm" data-testid="recurring-plans-section">
-      <h2 className="text-lg font-bold text-[var(--color-duo-eel)]">📅 我的周期契约</h2>
+      <h2 className="flex items-center gap-1.5 text-lg font-bold text-[var(--color-duo-eel)]"><CalendarDays className="size-5 text-[var(--color-duo-blue-ink)]" aria-hidden="true" />我的周期契约</h2>
       <p className="mt-1 text-sm text-[var(--color-duo-wolf)]">按次托管、不捆绑巨款：每期结算后自动生成下一期合同，确认托管后履约；随时可暂停或终止后续周期。</p>
       {msg && <p className="mt-2 text-sm text-[var(--color-duo-blue-ink)]" role="status">{msg}</p>}
       <div className="mt-3 space-y-3">

@@ -8,6 +8,9 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSession } from "@/components/SessionProvider";
 import { useRealtimeSync } from "@/lib/realtime/useRealtimeSync";
 import ConfirmDialog from "./ConfirmDialog";
+import DuoEmpty from "@/components/shared/DuoEmpty";
+import { Inbox, Wallet } from "lucide-react";
+import { formatYuan } from "@/lib/format";
 
 interface FlowItem {
   id: string;
@@ -243,7 +246,7 @@ export default function WalletView() {
   return (
     <div className="space-y-4" data-testid="wallet-view">
       <header>
-        <h2 className="text-lg font-bold text-[var(--color-duo-eel)]">💰 我的钱包</h2>
+        <h2 className="flex items-center gap-1.5 text-lg font-bold text-[var(--color-duo-eel)]"><Wallet className="size-5 text-[var(--color-duo-blue-ink)]" aria-hidden="true" />我的钱包</h2>
         <p className="mt-0.5 text-xs text-[var(--color-duo-wolf)]">
           合同款由平台担保托管，验收放款后实时进入可提现余额；提现经管理员审核后打款，手续费从到账金额中扣除。
         </p>
@@ -350,15 +353,15 @@ export default function WalletView() {
                 inputMode="decimal"
                 value={amountText}
                 onChange={(e) => setAmountText(e.target.value.replace(/[^\d.]/g, ""))}
-                placeholder={overview ? `最多可提 ¥${overview.availableBalance.toFixed(2)}（最低 ¥10）` : "输入金额（最低 ¥10）"}
+                placeholder={overview ? `最多可提 ${formatYuan(overview.availableBalance)}（最低 ¥10）` : "输入金额（最低 ¥10）"}
                 className={inputCls + " mt-1"}
               />
             </label>
             <p className="text-[11px] text-[var(--color-duo-hare)]">单笔最低 ¥10、上限 ¥50,000；需选择已绑定的收款账号。</p>
             {fee && amount > 0 && (
               <p className="rounded-2xl bg-[var(--color-duo-polar)] px-3 py-2 text-xs leading-5 text-[var(--color-duo-wolf)]" data-testid="fee-preview" role="status">
-                提现 ¥{amount.toFixed(2)} − 手续费 ¥{fee.fee.toFixed(2)}（{fee.desc}）= 预计到账{" "}
-                <b className="text-[var(--color-duo-green-ink)]">¥{fee.net.toFixed(2)}</b>
+                提现 {formatYuan(amount)} − 手续费 {formatYuan(fee.fee)}（{fee.desc}）= 预计到账{" "}
+                <b className="text-[var(--color-duo-green-ink)]">{formatYuan(fee.net)}</b>
                 {selectedAccount?.channel === "BANK" ? "，银行卡预计 1–3 个工作日到账" : "，审核通过后预计 1–2 个工作日到账"}
               </p>
             )}
@@ -443,7 +446,7 @@ export default function WalletView() {
             <li key={f.id} className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--color-duo-polar)] pb-1.5">
               <span>
                 <b className={f.amount >= 0 ? "text-[var(--color-duo-green-ink)]" : "text-red-600"}>
-                  {f.amount >= 0 ? "+" : ""}¥{f.amount.toFixed(2)}
+                  {f.amount >= 0 ? "+" : ""}{formatYuan(f.amount)}
                 </b>{" "}
                 {f.contractTitle ? `· ${f.contractTitle}` : ""} {f.description ?? f.type}
               </span>
@@ -454,7 +457,7 @@ export default function WalletView() {
             <li key={w.id} className="border-b border-[var(--color-duo-polar)] pb-2" data-testid="withdrawal-row">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <span>
-                  提现 ¥{w.amount.toFixed(2)} · {CHANNEL_LABEL[w.channel] ?? w.channel} {w.account} ·
+                  提现 {formatYuan(w.amount)} · {CHANNEL_LABEL[w.channel] ?? w.channel} {w.account} ·
                   <span className={w.status === "approved" ? "font-bold text-[var(--color-duo-green-ink)]" : w.status === "rejected" ? "font-bold text-red-600" : "font-bold text-amber-700"}>
                     {w.status === "approved" ? "已打款" : w.status === "rejected" ? "已驳回" : "审核中"}
                   </span>
@@ -482,7 +485,7 @@ export default function WalletView() {
             </li>
           ))}
           {overview && overview.flows.length === 0 && overview.withdrawals.length === 0 && (
-            <li className="py-3 text-center text-[var(--color-duo-hare)]">暂无收支记录，完成一单后这里会显示明细</li>
+            <li><DuoEmpty icon={Inbox} desc="暂无收支记录，完成一单后这里会显示明细" action="去大厅接单" onAction={() => { window.location.href = "/?view=provider"; }} testId="wallet-flows-empty" launchTestId="wallet-flows-empty-action" /></li>
           )}
         </ul>
       </section>
@@ -518,7 +521,7 @@ export default function WalletView() {
             <li key={f.id} className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--color-duo-polar)] pb-1.5">
               <span>
                 <b className={f.signedAmount >= 0 ? "text-[var(--color-duo-green-ink)]" : "text-red-600"}>
-                  {f.signedAmount >= 0 ? "+" : ""}¥{f.signedAmount.toFixed(2)}
+                  {f.signedAmount >= 0 ? "+" : ""}{formatYuan(f.signedAmount)}
                 </b>{" "}
                 {f.label}
                 {f.title ? ` · ${f.title}` : ""}
@@ -529,7 +532,7 @@ export default function WalletView() {
             </li>
           ))}
           {overview && (overview.buyer?.flows.length ?? 0) === 0 && (
-            <li className="py-3 text-center text-[var(--color-duo-hare)]">暂无消费记录，付款托管后这里会逐笔显示</li>
+            <li><DuoEmpty icon={Inbox} desc="暂无消费记录，付款托管后这里会逐笔显示" action="去发布需求" onAction={() => { window.location.href = "/"; }} testId="wallet-buyer-empty" launchTestId="wallet-buyer-empty-action" /></li>
           )}
         </ul>
       </section>
@@ -538,7 +541,7 @@ export default function WalletView() {
       <ConfirmDialog
         open={confirmOpen}
         title="确认提交提现？"
-        body={`提现 ¥${amount > 0 ? amount.toFixed(2) : "0"} 到 ${selectedAccount ? `${CHANNEL_LABEL[selectedAccount.channel] ?? selectedAccount.channel} ${selectedAccount.maskedAccount}` : ""}${fee ? `，手续费 ¥${fee.fee.toFixed(2)}，预计到账 ¥${fee.net.toFixed(2)}` : ""}。提交后冻结对应余额，等待管理员审核打款。`}
+        body={`提现 ¥${amount > 0 ? amount.toFixed(2) : "0"} 到 ${selectedAccount ? `${CHANNEL_LABEL[selectedAccount.channel] ?? selectedAccount.channel} ${selectedAccount.maskedAccount}` : ""}${fee ? `，手续费 ${formatYuan(fee.fee)}，预计到账 ${formatYuan(fee.net)}` : ""}。提交后冻结对应余额，等待管理员审核打款。`}
         confirmLabel="确认提现"
         cancelLabel="再想想"
         onConfirm={() => void submitWithdraw()}

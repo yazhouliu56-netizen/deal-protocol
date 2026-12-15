@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import DuoEmpty from "@/components/shared/DuoEmpty";
+import { Scale } from "lucide-react";
 
 interface DisputeListItem {
   id: string;
@@ -83,9 +85,14 @@ export default function MyDisputesPage() {
       {loading ? (
         <p className="rounded-2xl bg-white px-4 py-8 text-center text-sm text-[var(--color-duo-wolf)] shadow-sm">正在加载争议列表…</p>
       ) : items.length === 0 ? (
-        <p className="rounded-2xl bg-white px-4 py-8 text-center text-sm text-[var(--color-duo-wolf)] shadow-sm">
-          暂无争议记录。履约遇到问题时，可在合同详情页发起争议，平台会冻结款项并按证据裁决。
-        </p>
+        <DuoEmpty
+          icon={Scale}
+          desc="暂无争议记录。履约遇到问题时，可在合同详情页发起争议，平台会冻结款项并按证据裁决。"
+          action="回到工作台"
+          onAction={() => { window.location.href = "/"; }}
+          testId="disputes-empty"
+          launchTestId="disputes-empty-action"
+        />
       ) : (
         <ul className="space-y-3">
           {items.map((d) => (

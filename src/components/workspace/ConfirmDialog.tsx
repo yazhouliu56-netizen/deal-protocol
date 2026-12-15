@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, type ReactNode } from "react";
+import type { ReactNode } from "react";
+import { ModalShell } from "@/components/shared/ModalShell";
 
 export interface ConfirmDialogProps {
   open: boolean;
@@ -29,32 +30,9 @@ export default function ConfirmDialog({
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !busy) onCancel();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, busy, onCancel]);
-
-  if (!open) return null;
-
+  // 批14：外壳收编 ModalShell（统一遮罩/入场/ESC/92dvh），本组件只负责标题与双钮契约
   return (
-    <div
-      className="fixed inset-0 z-[90] flex items-end justify-center bg-[var(--color-duo-eel)]/45 p-0 sm:items-center sm:p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-label={title}
-      data-testid="confirm-dialog"
-      onClick={() => {
-        if (!busy) onCancel();
-      }}
-    >
-      <div
-        className="max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-3xl bg-white p-5 shadow-2xl sm:rounded-3xl"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <ModalShell open={open} onClose={onCancel} label={title} testId="confirm-dialog" lockOnBusy={busy} panelClassName="max-w-md p-5">
         <h2 className={`text-base font-bold ${danger ? "text-red-700" : "text-[var(--color-duo-eel)]"}`}>{title}</h2>
         {body && <div className="mt-2 text-sm leading-6 text-[var(--color-duo-wolf)]">{body}</div>}
         <div className="mt-5 flex gap-2">
@@ -79,7 +57,6 @@ export default function ConfirmDialog({
             {busy ? "处理中…" : confirmLabel}
           </button>
         </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 }

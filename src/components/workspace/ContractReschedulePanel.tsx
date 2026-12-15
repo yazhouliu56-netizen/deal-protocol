@@ -6,6 +6,7 @@
  * 提交与响应仍由父页经回调执行（文案、data-testid、二次确认口径逐字不变）。
  */
 import { useState } from "react";
+import { CalendarDays } from "lucide-react";
 
 export interface RescheduleRequestLike {
   requestedBy?: string;
@@ -39,7 +40,7 @@ export default function ContractReschedulePanel(props: {
   if (pending) {
     return (
       <div className="rounded-xl bg-[var(--color-duo-blue-mist)] px-4 py-3 text-sm leading-6 text-[var(--color-duo-blue-ink)]" data-testid="reschedule-pending-card">
-        <p className="font-bold">📅 改期申请待确认</p>
+        <p className="flex items-center gap-1.5 font-bold"><CalendarDays className="size-4" aria-hidden="true" />改期申请待确认</p>
         <p className="mt-1">
           原约定时间：<b>{startsAt ? new Date(startsAt).toLocaleString("zh-CN", { hour12: false }) : "未约定"}</b>
           {" → "}
@@ -83,7 +84,7 @@ export default function ContractReschedulePanel(props: {
           onClick={() => setReschedOpen(true)}
           className="inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-blue)] bg-[var(--color-duo-blue-mist)] px-4 text-sm font-bold text-[var(--color-duo-blue-ink)]"
         >
-          📅 协商改期（行前友好通道{count > 0 ? ` · 已改期 ${count}/2 次` : ""}）
+          <CalendarDays className="mr-1 inline size-4" aria-hidden="true" />协商改期（行前友好通道{count > 0 ? ` · 已改期 ${count}/2 次` : ""}）
         </button>
       ) : (
         <div className="space-y-2 rounded-xl bg-[var(--color-duo-polar)] p-3" data-testid="reschedule-panel">

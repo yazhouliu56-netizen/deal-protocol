@@ -5,6 +5,7 @@ import { useState } from "react";
 import type { INormalizedCustomIntent } from "@/types/ammo-schema";
 import ProofCamera, { type IProofCaptureResult } from "@/components/shared/ProofCamera";
 import DuoButton from "@/components/ui/DuoButton";
+import { ModalShell } from "@/components/shared/ModalShell";
 import DuoCardShell from "@/components/ui/DuoCardShell";
 import DuoPill, { type DuoPillTone } from "@/components/ui/DuoPill";
 
@@ -149,7 +150,7 @@ export default function HousekeepingSlot({
     forgeryTestId: string
   ) => (
     <div
-      className="relative flex flex-col items-center justify-center gap-1.5 overflow-hidden rounded-xl border-2 border-dashed border-[var(--color-duo-swan)] bg-[var(--color-duo-polar)] text-xs font-bold text-[var(--color-duo-wolf)]"
+      className="relative flex flex-col items-center justify-center gap-1.5 overflow-hidden rounded-2xl border-2 border-dashed border-[var(--color-duo-swan)] bg-[var(--color-duo-polar)] text-xs font-bold text-[var(--color-duo-wolf)]"
       style={{ aspectRatio: "4/3" }}
       data-photo={phase}
     >
@@ -200,7 +201,7 @@ export default function HousekeepingSlot({
       {hasBase && capYuan !== null && (
         <section
           data-cap-meta
-          className={`rounded-xl border-2 px-2.5 py-1.5 text-xs font-bold leading-relaxed ${
+          className={`rounded-2xl border-2 px-2.5 py-1.5 text-xs font-bold leading-relaxed ${
             overCap
               ? "bg-[var(--color-duo-red-mist)] border-[var(--color-duo-red)]/40 text-[var(--color-duo-red-dark)]"
               : quote
@@ -257,7 +258,7 @@ export default function HousekeepingSlot({
       {twinVerified && !twinCritical && beforeResult && afterResult && (
         <div
           data-testid="hk-sha-chain"
-          className="rounded-xl border-2 border-[var(--color-duo-green-dark)]/50 bg-[var(--color-duo-green)]/10 px-2.5 py-1.5"
+          className="rounded-2xl border-2 border-[var(--color-duo-green-dark)]/50 bg-[var(--color-duo-green)]/10 px-2.5 py-1.5"
         >
           <div className="text-[11px] text-[var(--color-duo-green-ink)]" style={{ fontFamily: "ui-monospace, monospace", wordBreak: "break-all" }}>
             SHA-256 Before {beforeResult.sha256.slice(0, 12)}… · After {afterResult.sha256.slice(0, 12)}…
@@ -270,14 +271,9 @@ export default function HousekeepingSlot({
         </DuoButton>
       )}
 
-      {capturing && (
-        <div
-          data-testid="hk-proof-modal"
-          onClick={() => setCapturing(null)}
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4"
-          style={{ backdropFilter: "blur(4px)" }}
-        >
-          <div onClick={(e) => e.stopPropagation()} className="w-full max-w-[420px] overflow-auto rounded-3xl border-2 border-[var(--color-duo-swan)] bg-white p-3.5" style={{ maxHeight: "88vh" }}>
+      <ModalShell open={!!capturing} onClose={() => setCapturing(null)} label="拍照存证" testId="hk-proof-modal" panelClassName="max-w-[420px] border-2 border-[var(--color-duo-swan)] p-3.5">
+        {capturing && (
+          <>
             <div className="mb-2 flex items-center justify-between">
               <strong className="text-[13px] text-[var(--color-duo-eel)]">📷 {capturing === "before" ? "服务前" : "服务后"} 拍照存证 · 水印相机</strong>
               <button type="button" aria-label="关闭" onClick={() => setCapturing(null)} className="cursor-pointer border-none bg-none text-sm text-[var(--color-duo-hare)]">✕</button>
@@ -287,9 +283,9 @@ export default function HousekeepingSlot({
               geo={geo}
               onCaptured={(result) => handleCaptured(capturing, result)}
             />
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </ModalShell>
     </DuoCardShell>
   );
 }

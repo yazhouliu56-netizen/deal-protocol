@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useCallback } from "react"
 import { toast, updateToast } from "@/base/platform/toast";
 import { ShieldAlert, Scale, CheckCircle2, AlertTriangle, ArrowRight, RefreshCw, Image as ImageIcon } from "lucide-react"
+import { LightboxShell, ModalShell } from "@/components/shared/ModalShell"
 
 interface DisputeItem {
   id: string
@@ -504,22 +505,16 @@ export default function AdminDisputesWorkspace() {
       </div>
 
       {/* 模块7 证据灯箱 */}
-      {lightboxUrl && (
-        <div
-          className="fixed inset-0 z-[90] flex items-center justify-center bg-black/70 p-4"
-          role="dialog"
-          aria-label="证据大图"
-          data-testid="admin-evidence-lightbox"
-          onClick={() => setLightboxUrl(null)}
-        >
-          {/* eslint-disable-next-line @next/next/no-img-element -- 存证图 */}
-          <img src={lightboxUrl} alt="证据大图" className="max-h-[88dvh] max-w-full rounded-2xl object-contain shadow-2xl" />
-        </div>
-      )}
+      <LightboxShell open={!!lightboxUrl} onClose={() => setLightboxUrl(null)} label="证据大图" testId="admin-evidence-lightbox">
+        {lightboxUrl && (
+          <>
+            {/* eslint-disable-next-line @next/next/no-img-element -- 存证图 */}
+            <img src={lightboxUrl} alt="证据大图" className="max-h-[88dvh] max-w-full rounded-2xl object-contain shadow-2xl" />
+          </>
+        )}
+      </LightboxShell>
 
-      {showModal.active && showModal.type && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm transition-all">
-          <div className="w-full max-w-md rounded-2xl border border-[var(--color-duo-swan)] bg-white p-6 text-left shadow-2xl mx-4">
+      <ModalShell open={showModal.active && !!showModal.type} onClose={() => setShowModal({ active: false, type: null })} label="管理员裁决确认" panelClassName="max-w-md p-6 text-left">
             <h3 className="text-base font-bold text-[var(--color-duo-eel)] flex items-center gap-2">
               <AlertTriangle className="w-5 h-5 text-red-500" />
               触发最高管理员上帝裁决权？
@@ -549,9 +544,7 @@ export default function AdminDisputesWorkspace() {
                 签署最高判决指令 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>
-          </div>
-        </div>
-      )}
+      </ModalShell>
     </div>
   )
 }

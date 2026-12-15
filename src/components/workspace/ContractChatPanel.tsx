@@ -12,6 +12,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useSession } from "@/components/SessionProvider";
 import { useVoiceConversation } from "@/adapters/ai/voice/useVoiceConversation";
 import { downscalePhotoToDataUrl } from "@/lib/photo";
+import { LightboxShell } from "@/components/shared/ModalShell";
 import { ANTI_BYPASS_NOTICE } from "@/lib/chat/anti-bypass";
 import { useRealtimeSync } from "@/lib/realtime/useRealtimeSync";
 
@@ -390,7 +391,7 @@ export default function ContractChatPanel({
                           className="mb-1 block"
                         >
                           {/* eslint-disable-next-line @next/next/no-img-element -- 压缩存证 dataUrl，无需 next/image */}
-                          <img src={m.attachment_meta.dataUrl} alt="发送的图片" className="max-h-48 w-auto rounded-xl" />
+                          <img src={m.attachment_meta.dataUrl} alt="发送的图片" className="max-h-48 w-auto rounded-2xl" />
                         </button>
                       )}
                       {m.content && <p className="whitespace-pre-wrap break-words">{m.content}</p>}
@@ -437,19 +438,19 @@ export default function ContractChatPanel({
           {photoDataUrl && (
             <div className="mt-2 flex items-center gap-2" data-testid="chat-photo-preview">
               {/* eslint-disable-next-line @next/next/no-img-element -- 发送前本地预览 */}
-              <img src={photoDataUrl} alt="待发送图片预览" className="h-14 w-14 rounded-xl object-cover" />
+              <img src={photoDataUrl} alt="待发送图片预览" className="h-14 w-14 rounded-2xl object-cover" />
               <button type="button" className="min-h-[44px] rounded-full px-2 text-xs text-red-600 underline" onClick={() => setPhotoDataUrl(null)}>
                 移除图片
               </button>
             </div>
           )}
           {err && (
-            <p className="mt-2 rounded-xl bg-red-50 px-3 py-2 text-xs text-red-700" role="alert" data-testid="chat-error">
+            <p className="mt-2 rounded-2xl bg-red-50 px-3 py-2 text-xs text-red-700" role="alert" data-testid="chat-error">
               {err}
             </p>
           )}
           {notice && (
-            <p className="mt-2 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800" role="status">
+            <p className="mt-2 rounded-2xl bg-amber-50 px-3 py-2 text-xs text-amber-800" role="status">
               {notice}
             </p>
           )}
@@ -515,19 +516,15 @@ export default function ContractChatPanel({
         </div>
       )}
 
-      {/* 聊天图片灯箱（与交验图同款全屏预览） */}
-      {lightboxUrl && (
-        <div
-          className="fixed inset-0 z-[90] flex items-center justify-center bg-black/70 p-4"
-          role="dialog"
-          aria-label="聊天图片大图"
-          data-testid="chat-lightbox"
-          onClick={() => setLightboxUrl(null)}
-        >
-          {/* eslint-disable-next-line @next/next/no-img-element -- 存证 dataUrl */}
-          <img src={lightboxUrl} alt="聊天图片大图" className="max-h-[88dvh] max-w-full rounded-2xl object-contain shadow-2xl" />
-        </div>
-      )}
+      {/* 聊天图片灯箱（批14 收编 LightboxShell） */}
+      <LightboxShell open={!!lightboxUrl} onClose={() => setLightboxUrl(null)} label="聊天图片大图" testId="chat-lightbox">
+        {lightboxUrl && (
+          <>
+            {/* eslint-disable-next-line @next/next/no-img-element -- 存证 dataUrl */}
+            <img src={lightboxUrl} alt="聊天图片大图" className="max-h-[88dvh] max-w-full rounded-2xl object-contain shadow-2xl" />
+          </>
+        )}
+      </LightboxShell>
     </section>
   );
 }

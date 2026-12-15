@@ -34,6 +34,12 @@ function ensureStyle(): void {
 
 export function fireDuoConfetti(): void {
   if (typeof document === "undefined" || typeof window === "undefined") return;
+  // 批14：尊重系统减动效偏好（轻盈不打扰）
+  try {
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+  } catch {
+    /* 媒体查询不可用按常态继续 */
+  }
   try {
     ensureStyle();
     const count = 36;

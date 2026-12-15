@@ -54,21 +54,23 @@ describe("DynamicAmmoSlot 毛玻璃参数胶囊 + 拟物图标", () => {
   });
 });
 
-describe("paramIconOf 拟物图标规则", () => {
-  it("键名子串命中（大小写不敏感）→ 拟物图标", () => {
-    expect(paramIconOf("fieldAreaMu")).toBe("🌾");
-    expect(paramIconOf("pesticideType")).toBe("🧪");
-    expect(paramIconOf("CROP_KIND")).toBe("🌱");
-    expect(paramIconOf("carModel")).toBe("🔧");
-    expect(paramIconOf("droneAltitudeM")).toBe("🚁");
-    expect(paramIconOf("waterVolumeL")).toBe("💧");
-    expect(paramIconOf("startTime")).toBe("⏰");
-    expect(paramIconOf("address")).toBe("📍");
-    expect(paramIconOf("amountYuan")).toBe("💰");
+describe("paramIconOf 拟物图标规则（批14 lucide 组件）", () => {
+  it("键名子串命中（大小写不敏感）→ 对应矢量图标组件", async () => {
+    const icons = await import("lucide-react");
+    expect(paramIconOf("fieldAreaMu")).toBe(icons.Wheat);
+    expect(paramIconOf("pesticideType")).toBe(icons.FlaskConical);
+    expect(paramIconOf("CROP_KIND")).toBe(icons.Sprout);
+    expect(paramIconOf("carModel")).toBe(icons.Wrench);
+    expect(paramIconOf("droneAltitudeM")).toBe(icons.Send);
+    expect(paramIconOf("waterVolumeL")).toBe(icons.Droplets);
+    expect(paramIconOf("startTime")).toBe(icons.Clock);
+    expect(paramIconOf("address")).toBe(icons.MapPin);
+    expect(paramIconOf("amountYuan")).toBe(icons.Wallet);
   });
 
-  it("无规则键 → ⚙️ 兜底", () => {
-    expect(paramIconOf("randomParamXyz")).toBe("⚙️");
+  it("无规则键 → Settings 兜底", async () => {
+    const icons = await import("lucide-react");
+    expect(paramIconOf("randomParamXyz")).toBe(icons.Settings);
   });
 });
 

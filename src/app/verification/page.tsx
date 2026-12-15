@@ -10,6 +10,7 @@ import { validateIdCardNumber } from "@/base/safe/verification"
 import { sanitizeAuthNext } from "@/lib/auth-next"
 import { Shield, ShieldCheck, ShieldX, Clock, Upload, X, ChevronRight, Loader2, ArrowRight } from "lucide-react"
 import StagedVerification from "./_components/StagedVerification"
+import { fireDuoConfetti } from "@/lib/duo-confetti"
 
 function VerificationForm({
   status,
@@ -247,6 +248,20 @@ export default function VerificationPage() {
   const [maskedName, setMaskedName] = useState<string | null>(null)
   const [maskedIdNumber, setMaskedIdNumber] = useState<string | null>(null)
   const [submittedAt, setSubmittedAt] = useState<string | null>(null)
+  // 批14 克制庆祝：实名首次通过瞬间轻盈彩带（同会话仅一次，尊重 reduced-motion）
+  const celebratedRef = useRef(false)
+  useEffect(() => {
+    if (status !== "approved" || celebratedRef.current) return
+    celebratedRef.current = true
+    try {
+      if (!sessionStorage.getItem("duo-confetti-verified")) {
+        fireDuoConfetti()
+        sessionStorage.setItem("duo-confetti-verified", "1")
+      }
+    } catch {
+      fireDuoConfetti()
+    }
+  }, [status])
   // 模块1 全链路回跳：读取并消毒 next（复用 sanitizeAuthNext 防开放重定向）。
   const [nextPath, setNextPath] = useState<string | null>(null)
   useEffect(() => {

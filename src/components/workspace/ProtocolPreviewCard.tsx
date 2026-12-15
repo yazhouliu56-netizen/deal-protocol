@@ -9,6 +9,7 @@ import type {
   TalkDraft,
 } from "@/base/order/publish-draft";
 import { classifyBudget, type PriceSuggestion } from "@/base/pricing/suggest-price";
+import { Camera, Sparkles, TrendingUp } from "lucide-react";
 import {
   checkTextsCompliance,
   COMPLIANCE_MESSAGE,
@@ -140,7 +141,7 @@ function EditableRow({
               setEditing(false);
             }
           }}
-          className={`min-h-[44px] w-44 rounded-xl border bg-white px-3 py-2 text-base text-[var(--color-duo-eel)] focus:outline-none ${highlight ? "border-[var(--color-duo-blue)] ring-4 ring-[var(--color-duo-blue)]/50" : "border-[var(--color-duo-blue)]"}`}
+          className={`min-h-[44px] w-44 rounded-2xl border bg-white px-3 py-2 text-base text-[var(--color-duo-eel)] focus:outline-none ${highlight ? "border-[var(--color-duo-blue)] ring-4 ring-[var(--color-duo-blue)]/50" : "border-[var(--color-duo-blue)]"}`}
         />
       ) : (
         <button
@@ -151,7 +152,7 @@ function EditableRow({
           }}
           aria-label={`修改${label}`}
           title="点击直接改"
-          className={`min-h-[44px] max-w-[65%] rounded-xl px-2 text-right transition hover:bg-[var(--color-duo-polar)] ${
+          className={`min-h-[44px] max-w-[65%] rounded-2xl px-2 text-right transition hover:bg-[var(--color-duo-polar)] ${
             done ? "font-medium text-[var(--color-duo-eel)]" : "text-[var(--color-duo-blue-ink)]"
           }`}
         >
@@ -361,7 +362,7 @@ export default function ProtocolPreviewCard({
                           aria-label={`交付要求${i + 1}`}
                           value={r}
                           onChange={(e) => editPreviewList("responsibilities", i, e.target.value)}
-                          className="min-h-[44px] min-w-0 flex-1 resize-y whitespace-normal break-words rounded-xl border border-transparent bg-transparent px-2 py-1.5 text-base leading-6 text-[var(--color-duo-eel)] focus:border-[var(--color-duo-blue)] focus:outline-none"
+                          className="min-h-[44px] min-w-0 flex-1 resize-y whitespace-normal break-words rounded-2xl border border-transparent bg-transparent px-2 py-1.5 text-base leading-6 text-[var(--color-duo-eel)] focus:border-[var(--color-duo-blue)] focus:outline-none"
                         />
                         <button
                           type="button"
@@ -390,7 +391,7 @@ export default function ProtocolPreviewCard({
             )}
             {facts.length > 0 && (
               <p className="mt-2 rounded-2xl bg-[var(--color-duo-blue-mist)] px-3 py-2 text-xs leading-5 text-[var(--color-duo-blue-ink)]">
-                📷 已识别现场：{facts.join("；")}
+                <Camera className="mr-1 inline size-4" aria-hidden="true" />已识别现场：{facts.join("；")}
                 {privacySensitive
                   ? "（隐私服务以时间打卡/完成确认核销，不拍对比照）。"
                   : "。验收时须提供完工现场对比照片。"}
@@ -450,7 +451,7 @@ export default function ProtocolPreviewCard({
                   }}
                   aria-label="修改预算"
                   title="点击直接改预算"
-                  className="min-h-[44px] rounded-xl px-2 text-base font-bold text-[var(--color-duo-eel)] hover:bg-[var(--color-duo-polar)]"
+                  className="min-h-[44px] rounded-2xl px-2 text-base font-bold text-[var(--color-duo-eel)] hover:bg-[var(--color-duo-polar)]"
                 >
                   {draft.budgetYuan > 0 ? `¥${draft.budgetYuan}` : "预算待补充 ✎"}
                 </button>
@@ -467,7 +468,7 @@ export default function ProtocolPreviewCard({
                     if (e.key === "Enter" && !e.nativeEvent.isComposing) commitBudget();
                     if (e.key === "Escape") setEditingBudget(false);
                   }}
-                  className={`min-h-[44px] w-32 rounded-xl border bg-white px-3 py-2 text-base focus:outline-none ${budgetHighlight ? "border-[var(--color-duo-blue)] ring-4 ring-[var(--color-duo-blue)]/50" : "border-[var(--color-duo-blue)]"}`}
+                  className={`min-h-[44px] w-32 rounded-2xl border bg-white px-3 py-2 text-base focus:outline-none ${budgetHighlight ? "border-[var(--color-duo-blue)] ring-4 ring-[var(--color-duo-blue)]/50" : "border-[var(--color-duo-blue)]"}`}
                 />
               ) : (
                 <span className="text-base font-bold text-[var(--color-duo-eel)]">
@@ -486,7 +487,7 @@ export default function ProtocolPreviewCard({
                   aria-expanded={showBasis}
                   className="inline-flex min-h-[44px] items-center gap-1 rounded-full bg-[var(--color-duo-blue-mist)] px-3 text-xs font-medium text-[var(--color-duo-blue-ink)]"
                 >
-                  ✨ AI 参考价：¥{priceSuggestion.minYuan} ~ ¥{priceSuggestion.maxYuan}
+                  <Sparkles className="mr-1 inline size-4" aria-hidden="true" />AI 参考价：¥{priceSuggestion.minYuan} ~ ¥{priceSuggestion.maxYuan}
                   <span aria-hidden>{showBasis ? "▴" : "▾"}</span>
                 </button>
                 {showBasis && (
@@ -569,7 +570,7 @@ export default function ProtocolPreviewCard({
                 )}
                 {priceSuggestion.marketNote && (
                   <p className="mt-1.5 text-[11px] font-bold text-[var(--color-duo-blue-ink)]" data-testid="market-note">
-                    📈 {priceSuggestion.marketNote}
+                    <TrendingUp className="mr-1 inline size-4" aria-hidden="true" />{priceSuggestion.marketNote}
                   </p>
                 )}
               </div>
@@ -650,7 +651,7 @@ export default function ProtocolPreviewCard({
                       aria-label={`阶段${i + 1}名称`}
                       value={s.title}
                       onChange={(e) => setStage(i, { title: e.target.value })}
-                      className="min-h-[44px] w-full rounded-xl border border-transparent bg-transparent px-2 py-1.5 text-base font-medium text-[var(--color-duo-eel)] focus:border-[var(--color-duo-blue)] focus:outline-none"
+                      className="min-h-[44px] w-full rounded-2xl border border-transparent bg-transparent px-2 py-1.5 text-base font-medium text-[var(--color-duo-eel)] focus:border-[var(--color-duo-blue)] focus:outline-none"
                     />
                     <div className="flex items-center gap-2 text-sm">
                       <span className="shrink-0 text-xs font-medium text-[var(--color-duo-wolf)]">{amountOf(Number(s.weightPct) || 0)}</span>
@@ -686,7 +687,7 @@ export default function ProtocolPreviewCard({
                       value={s.acceptance}
                       onChange={(e) => setStage(i, { acceptance: e.target.value })}
                       placeholder="验收凭证，如：完工对比照片"
-                      className="mt-1 min-h-[44px] w-full rounded-xl border border-transparent bg-transparent px-2 py-1.5 text-sm text-[var(--color-duo-wolf)] focus:border-[var(--color-duo-blue)] focus:outline-none"
+                      className="mt-1 min-h-[44px] w-full rounded-2xl border border-transparent bg-transparent px-2 py-1.5 text-sm text-[var(--color-duo-wolf)] focus:border-[var(--color-duo-blue)] focus:outline-none"
                     />
                   </div>
                 ))}
@@ -732,7 +733,7 @@ export default function ProtocolPreviewCard({
                           aria-label={`违约说明${i + 1}`}
                           value={b}
                           onChange={(e) => editPreviewList("breachNotes", i, e.target.value)}
-                          className="min-h-[44px] min-w-0 flex-1 resize-y whitespace-normal break-words rounded-xl border border-transparent bg-transparent px-2 py-1.5 text-base leading-6 text-[var(--color-duo-eel)] focus:border-[var(--color-duo-blue)] focus:outline-none"
+                          className="min-h-[44px] min-w-0 flex-1 resize-y whitespace-normal break-words rounded-2xl border border-transparent bg-transparent px-2 py-1.5 text-base leading-6 text-[var(--color-duo-eel)] focus:border-[var(--color-duo-blue)] focus:outline-none"
                         />
                         <button
                           type="button"
@@ -866,7 +867,7 @@ export default function ProtocolPreviewCard({
                 ? `预算低于平台最低保障价 ¥${priceSuggestion?.floorYuan}`
                 : undefined
           }
-          className="inline-flex min-h-[48px] w-full items-center justify-center rounded-full bg-[var(--color-duo-green)] px-5 py-2.5 text-sm font-bold text-neutral-900 shadow-sm transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-40"
+          className="inline-flex min-h-[48px] w-full items-center justify-center rounded-full bg-[var(--color-duo-green)] px-5 py-2.5 text-sm font-bold text-neutral-900 shadow-sm transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-40 active:scale-[0.98]"
         >
           {publishing ? "发布中…" : "确认协议草案并发布匹配 →"}
         </button>

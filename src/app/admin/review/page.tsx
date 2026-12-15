@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, useEffect } from "react"
+import { LightboxShell } from "@/components/shared/ModalShell"
 import { useSession } from "@/components/SessionProvider"
 import { toast } from "@/base/platform/toast";
 import { Button } from "@/components/ui/button"
@@ -353,18 +354,14 @@ export default function AdminReviewPage() {
       )}
       </div>
       {/* 模块7 证书灯箱 */}
-      {lightboxUrl && (
-        <div
-          className="fixed inset-0 z-[90] flex items-center justify-center bg-black/70 p-4"
-          role="dialog"
-          aria-label="证书大图"
-          data-testid="cert-lightbox"
-          onClick={() => setLightboxUrl(null)}
-        >
-          {/* eslint-disable-next-line @next/next/no-img-element -- 证书存图 */}
-          <img src={lightboxUrl} alt="资质证书大图" className="max-h-[88dvh] max-w-full rounded-2xl object-contain shadow-2xl" />
-        </div>
-      )}
+      <LightboxShell open={!!lightboxUrl} onClose={() => setLightboxUrl(null)} label="证书大图" testId="cert-lightbox">
+        {lightboxUrl && (
+          <>
+            {/* eslint-disable-next-line @next/next/no-img-element -- 证书存图 */}
+            <img src={lightboxUrl} alt="资质证书大图" className="max-h-[88dvh] max-w-full rounded-2xl object-contain shadow-2xl" />
+          </>
+        )}
+      </LightboxShell>
     </>
   )
 }

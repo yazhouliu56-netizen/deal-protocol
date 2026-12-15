@@ -27,6 +27,7 @@ import { buildDemandBodyFromDraft, type QuoteMode } from "@/lib/demand/draft-to-
 import { useCabinHabitMemory } from "./useCabinHabitMemory";
 import { maskPublicArea } from "@/lib/demand/public-area";
 import { downscaleImageDataUrl, downscalePhotoToDataUrl } from "@/lib/photo";
+import { Camera, Hand, HeartPulse, Truck, Wrench, type LucideIcon } from "lucide-react";
 import { WebGeoSrc } from "@/adapters/geo/geoAdapter";
 import dynamic from "next/dynamic";
 
@@ -75,26 +76,26 @@ interface ChatMsg {
 }
 
 const EXAMPLES: Array<{
-  icon: string;
+  icon: LucideIcon;
   label: string;
   sentence: string;
   /** 模块1 游客零成本冷启动：胶囊首轮本地预设草案（0 LLM Token）。 */
   preset: { category: string; time: string; area: string; budgetYuan: number; note: string };
 }> = [
   {
-    icon: "🚚", label: "同城急件跑腿", sentence: "明天下午帮我跑腿取一份文件送到国贸，文件比较贵重，预算40元",
+    icon: Truck, label: "同城急件跑腿", sentence: "明天下午帮我跑腿取一份文件送到国贸，文件比较贵重，预算40元",
     preset: { category: "跑腿代办", time: "明天下午", area: "国贸", budgetYuan: 40, note: "明天下午帮我跑腿取一份文件送到国贸，文件比较贵重，预算40元" },
   },
   {
-    icon: "🏥", label: "医院陪护看护", sentence: "明天下午陪我妈去协和复查，需要护工陪同，腿脚不便，预算300元",
+    icon: HeartPulse, label: "医院陪护看护", sentence: "明天下午陪我妈去协和复查，需要护工陪同，腿脚不便，预算300元",
     preset: { category: "陪护看护", time: "明天下午", area: "协和医院", budgetYuan: 300, note: "明天下午陪我妈去协和复查，需要护工陪同，腿脚不便，预算300元" },
   },
   {
-    icon: "🔧", label: "卫生间/厨房装修", sentence: "家里厨房水电改造加刷墙，十平米左右，需要包工包料，预算5000元",
+    icon: Wrench, label: "卫生间/厨房装修", sentence: "家里厨房水电改造加刷墙，十平米左右，需要包工包料，预算5000元",
     preset: { category: "装修施工", time: "", area: "", budgetYuan: 5000, note: "家里厨房水电改造加刷墙，十平米左右，需要包工包料，预算5000元" },
   },
   {
-    icon: "💆", label: "90分钟上门按摩", sentence: "上门按摩做全身推拿90分钟，女性技师优先，预算150元",
+    icon: Hand, label: "90分钟上门按摩", sentence: "上门按摩做全身推拿90分钟，女性技师优先，预算150元",
     preset: { category: "上门按摩", time: "", area: "", budgetYuan: 150, note: "上门按摩做全身推拿90分钟，女性技师优先，预算150元" },
   },
 ];
@@ -1312,7 +1313,7 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
           className="mb-3 flex w-full items-center gap-3 rounded-3xl border border-[var(--color-duo-blue)]/40 bg-gradient-to-r from-[var(--color-duo-blue-mist)] to-white px-4 py-3 text-left shadow-sm transition hover:brightness-105"
           data-testid="photo-publish-entry"
         >
-          <span aria-hidden className="text-2xl">📷</span>
+          <span aria-hidden className="text-[var(--color-duo-blue-ink)]"><Camera className="size-7" aria-hidden="true" /></span>
           <span className="min-w-0">
             <span className="block text-sm font-bold text-[var(--color-duo-eel)]">拍现场照发单</span>
             <span className="block text-xs leading-5 text-[var(--color-duo-wolf)]">
@@ -1337,7 +1338,7 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
               }}
               className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[var(--color-duo-swan)] bg-white px-3.5 py-1.5 text-sm text-[var(--color-duo-eel)] shadow-sm transition hover:border-[var(--color-duo-blue)] hover:bg-[var(--color-duo-blue-mist)] disabled:opacity-50"
             >
-              <span aria-hidden>{ex.icon}</span>
+              <span aria-hidden><ex.icon className="size-5 text-[var(--color-duo-blue-ink)]" aria-hidden="true" /></span>
               {ex.label}
             </button>
           ))}
@@ -1495,7 +1496,7 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
             {photos.map((p, i) => (
               <span key={i} className="relative inline-block">
                 {/* eslint-disable-next-line @next/next/no-img-element -- 本地预览 dataURL，无需 next/image */}
-                <img src={p} alt={`待发送图片${i + 1}`} className="h-14 w-14 rounded-xl object-cover" />
+                <img src={p} alt={`待发送图片${i + 1}`} className="h-14 w-14 rounded-2xl object-cover" />
                 <button
                   type="button"
                   aria-label="移除图片"

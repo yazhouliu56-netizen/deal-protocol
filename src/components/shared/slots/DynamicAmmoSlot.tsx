@@ -11,6 +11,13 @@ import type { IFuzePolicy } from "@/types/fuze-policy";
 import type { ScenarioTheme } from "@/types/ui-viewport";
 import ProofCamera, { type IProofCaptureResult } from "@/components/shared/ProofCamera";
 import DuoButton from "@/components/ui/DuoButton";
+import {
+  Calendar, Camera, Clock, Droplets, Factory, FlaskConical, Hash, Hourglass, Layers, Leaf,
+  CircleCheck, Lock, MapPin, Microscope, NotebookPen, Package, Palette, Phone, Repeat, Ruler, Scale, Send, Settings,
+  ShieldCheck, Signal, Siren, Sprout, Tag, Timer, TriangleAlert, Wallet, Wheat, Wrench, Zap,
+  type LucideIcon,
+} from "lucide-react";
+import { ModalShell } from "@/components/shared/ModalShell";
 import DuoPill, { type DuoPillTone } from "@/components/ui/DuoPill";
 
 /**
@@ -54,16 +61,27 @@ export interface DynamicAmmoSlotProps {
   geo?: { lat: number; lng: number; accuracyMeters?: number };
 }
 
-/** 引信策略 → 安全徽标（DynamicAmmoSlot 自有投影，对齐 describeSafetyBadges 语义的子集）。 */
+/** 引信策略 → 安全徽标（DynamicAmmoSlot 自有投影，对齐 describeSafetyBadges 语义的子集；批14 文案去 emoji，图标由 fuzeBadgeIconOf 渲染）。 */
 export function describeFuzeBadges(fuze: IFuzePolicy): string[] {
   const badges: string[] = [];
-  if (fuze.propertyInsurance) badges.push("🛡️财产险");
-  if (fuze.deposit.strategy !== "NONE") badges.push("🔒定金托管");
-  if (fuze.advanceFreeze.enabled) badges.push("⏳预付冻结");
-  if (fuze.geoFence.enabled) badges.push(`📍LBS围栏${fuze.geoFence.radiusM ? ` ${fuze.geoFence.radiusM}m` : ""}`);
-  if (fuze.privacy.virtualNumber) badges.push("📞虚拟号");
-  if (fuze.sos.enabled) badges.push("🆘SOS联动");
+  if (fuze.propertyInsurance) badges.push("财产险");
+  if (fuze.deposit.strategy !== "NONE") badges.push("定金托管");
+  if (fuze.advanceFreeze.enabled) badges.push("预付冻结");
+  if (fuze.geoFence.enabled) badges.push(`LBS围栏${fuze.geoFence.radiusM ? ` ${fuze.geoFence.radiusM}m` : ""}`);
+  if (fuze.privacy.virtualNumber) badges.push("虚拟号");
+  if (fuze.sos.enabled) badges.push("SOS联动");
   return badges;
+}
+
+/** 徽标文案 → 矢量图标（批14：emoji 徽标统一升级 lucide 线性图标）。 */
+export function fuzeBadgeIconOf(badge: string): LucideIcon {
+  if (badge.includes("财产险")) return ShieldCheck;
+  if (badge.includes("定金")) return Lock;
+  if (badge.includes("预付")) return Hourglass;
+  if (badge.includes("围栏")) return MapPin;
+  if (badge.includes("虚拟号")) return Phone;
+  if (badge.includes("SOS")) return Siren;
+  return ShieldCheck;
 }
 
 /** 弹药声明的物理传感器清单（8 维镜像只读投影；缺省 = 纯软件履约）。 */
@@ -113,61 +131,61 @@ export function describeBizParamRows(bizParams: Record<string, unknown> | undefi
   });
 }
 
-/** 拟物参数图标映射（键名子串匹配，大小写不敏感；缺省 ⚙️ 兜底）。 */
-const PARAM_ICON_RULES: Array<[string, string]> = [
-  ["area", "🌾"],
-  ["mu", "📐"],
-  ["crop", "🌱"],
-  ["plant", "🌿"],
-  ["pesticide", "🧪"],
-  ["fertilizer", "🧫"],
-  ["drone", "🚁"],
-  ["height", "📏"],
-  ["model", "🔧"],
-  ["brand", "🏭"],
-  ["count", "🔢"],
-  ["times", "🔁"],
-  ["duration", "⏱"],
-  ["hours", "⏱"],
-  ["distance", "📏"],
-  ["date", "📅"],
-  ["time", "⏰"],
-  ["address", "📍"],
-  ["location", "📍"],
-  ["amount", "💰"],
-  ["price", "💰"],
-  ["size", "📦"],
-  ["level", "📶"],
-  ["color", "🎨"],
-  ["material", "🧱"],
-  ["power", "⚡"],
-  ["water", "💧"],
-  ["type", "🏷"],
-  ["remark", "📝"],
-  ["note", "📝"],
-  ["name", "🏷"],
+/** 拟物参数图标映射（键名子串匹配，大小写不敏感；批14 全量升级 lucide 矢量图标，缺省 Settings 兜底）。 */
+const PARAM_ICON_RULES: Array<[string, LucideIcon]> = [
+  ["area", Wheat],
+  ["mu", Ruler],
+  ["crop", Sprout],
+  ["plant", Leaf],
+  ["pesticide", FlaskConical],
+  ["fertilizer", FlaskConical],
+  ["drone", Send],
+  ["height", Ruler],
+  ["model", Wrench],
+  ["brand", Factory],
+  ["count", Hash],
+  ["times", Repeat],
+  ["duration", Timer],
+  ["hours", Clock],
+  ["distance", Ruler],
+  ["date", Calendar],
+  ["time", Clock],
+  ["address", MapPin],
+  ["location", MapPin],
+  ["amount", Wallet],
+  ["price", Wallet],
+  ["size", Package],
+  ["level", Signal],
+  ["color", Palette],
+  ["material", Layers],
+  ["power", Zap],
+  ["water", Droplets],
+  ["type", Tag],
+  ["remark", NotebookPen],
+  ["note", NotebookPen],
+  ["name", Tag],
 ];
 
-/** 参数键 → 拟物图标（毛玻璃标签左置；无规则命中 → ⚙️）。 */
-export function paramIconOf(key: string): string {
+/** 参数键 → 拟物图标组件（毛玻璃标签左置；无规则命中 → Settings）。 */
+export function paramIconOf(key: string): LucideIcon {
   const lower = key.toLowerCase();
   for (const [rule, icon] of PARAM_ICON_RULES) {
     if (lower.includes(rule)) return icon;
   }
-  return "⚙️";
+  return Settings;
 }
 
 /** Duo 白底卡（`dyn-slot` 首类名保留作身份钩）+ polar 参数行。 */
 const SLOT_CARD =
   "dyn-slot flex flex-col gap-2.5 p-3.5 rounded-2xl bg-white border-2 border-[var(--color-duo-swan)] border-b-[5px] text-sm leading-relaxed text-[var(--color-duo-eel)] shadow-sm";
 const PARAM_ROW =
-  "dyn-param flex items-center gap-2 text-[13px] px-2.5 py-2 rounded-xl bg-[var(--color-duo-polar)] border-2 border-[var(--color-duo-swan)]";
+  "dyn-param flex items-center gap-2 text-[13px] px-2.5 py-2 rounded-2xl bg-[var(--color-duo-polar)] border-2 border-[var(--color-duo-swan)]";
 const PARAM_ICON =
   "dyn-param-icon w-7 h-7 rounded-lg flex items-center justify-center text-[15px] shrink-0 bg-white border-2 border-[var(--color-duo-swan)]";
 const SECTION_POLAR =
-  "flex flex-col gap-1.5 p-2.5 rounded-xl bg-[var(--color-duo-polar)] border-2 border-[var(--color-duo-swan)]";
+  "flex flex-col gap-1.5 p-2.5 rounded-2xl bg-[var(--color-duo-polar)] border-2 border-[var(--color-duo-swan)]";
 const PHOTO_CELL =
-  "relative aspect-[4/3] rounded-xl border-2 border-dashed border-[var(--color-duo-swan)] bg-[var(--color-duo-polar)] flex flex-col items-center justify-center gap-1.5 text-xs font-bold text-[var(--color-duo-wolf)] overflow-hidden";
+  "relative aspect-[4/3] rounded-2xl border-2 border-dashed border-[var(--color-duo-swan)] bg-[var(--color-duo-polar)] flex flex-col items-center justify-center gap-1.5 text-xs font-bold text-[var(--color-duo-wolf)] overflow-hidden";
 
 /** 长尾动态弹药通用履约插槽：参数快照 + 存证打卡 + 引信徽标 + 申诉入口。 */
 const DRESS_LABEL_DYN: Record<string, string> = {
@@ -250,7 +268,7 @@ export default function DynamicAmmoSlot({
 
   return (
     <div className={`${SLOT_CARD} ${themeClass}`} data-slot="dynamic-ammo" data-theme={normalizeAmmoTheme(ammo.holographic?.theme)}>
-      <h4 className="m-0 mb-1 text-[15px] font-extrabold text-[var(--color-duo-eel)]">⚙️ 动态履约 · {ammo.category}</h4>
+      <h4 className="m-0 mb-1 flex items-center gap-1.5 text-[15px] font-extrabold text-[var(--color-duo-eel)]"><Settings className="size-4" aria-hidden="true" />动态履约 · {ammo.category}</h4>
       <div className="text-xs font-bold text-[var(--color-duo-wolf)]">
         {ammo.ammoId} · v{ammo.version}
       </div>
@@ -270,7 +288,10 @@ export default function DynamicAmmoSlot({
           paramRows.map((row) => (
             <div key={row.key} className={PARAM_ROW} data-param={row.key}>
               <span className={PARAM_ICON} data-param-icon aria-hidden="true">
-                {paramIconOf(row.key)}
+                {(() => {
+                  const ParamIcon = paramIconOf(row.key);
+                  return <ParamIcon className="size-4 text-[var(--color-duo-blue-ink)]" aria-hidden="true" />;
+                })()}
               </span>
               <b className="flex-1 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-[13px] font-bold text-[var(--color-duo-eel)]">{row.key}</b>
               <span className="text-right font-bold text-[var(--color-duo-eel)] break-all">{row.display}</span>
@@ -278,7 +299,7 @@ export default function DynamicAmmoSlot({
           ))
         ) : (
           <div className={PARAM_ROW} data-empty-params>
-            <span className={PARAM_ICON} aria-hidden="true">⚙️</span>
+            <span className={PARAM_ICON} aria-hidden="true"><Settings className="size-4 text-[var(--color-duo-blue-ink)]" aria-hidden="true" /></span>
             <b className="flex-1 text-[13px] font-bold text-[var(--color-duo-eel)]">自定义参数</b>
             <span className="font-bold text-[var(--color-duo-wolf)]">未固化</span>
           </div>
@@ -298,15 +319,15 @@ export default function DynamicAmmoSlot({
                     testId="dyn-before-forgery"
                     className="absolute bottom-1.5 left-1.5 right-1.5 justify-center"
                   >
-                    🔬 {Math.round(beforeResult.forgeryReport.overallConfidence * 100)}% · {beforeResult.forgeryReport.riskLevel}
+                    <Microscope className="mr-1 inline size-3.5" aria-hidden="true" />{Math.round(beforeResult.forgeryReport.overallConfidence * 100)}% · {beforeResult.forgeryReport.riskLevel}
                   </DuoPill>
                 )}
               </>
             ) : (
               <>
-                <span>📷 Before 待拍摄</span>
+                <span className="inline-flex items-center gap-1"><Camera className="size-4" aria-hidden="true" />Before 待拍摄</span>
                 <DuoButton variant="secondary" size="sm" sound="click" data-action="proof-before" data-testid="proof-camera-trigger" onClick={() => openCapture("before")} className="rounded-2xl">
-                  📸 拍照打卡
+                  <Camera className="mr-1 inline size-4" aria-hidden="true" />拍照打卡
                 </DuoButton>
               </>
             )}
@@ -322,15 +343,15 @@ export default function DynamicAmmoSlot({
                     testId="dyn-after-forgery"
                     className="absolute bottom-1.5 left-1.5 right-1.5 justify-center"
                   >
-                    🔬 {Math.round(afterResult.forgeryReport.overallConfidence * 100)}% · {afterResult.forgeryReport.riskLevel}
+                    <Microscope className="mr-1 inline size-3.5" aria-hidden="true" />{Math.round(afterResult.forgeryReport.overallConfidence * 100)}% · {afterResult.forgeryReport.riskLevel}
                   </DuoPill>
                 )}
               </>
             ) : (
               <>
-                <span>📷 After 待拍摄</span>
+                <span className="inline-flex items-center gap-1"><Camera className="size-4" aria-hidden="true" />After 待拍摄</span>
                 <DuoButton variant="secondary" size="sm" sound="click" data-action="proof-after" data-testid="proof-camera-trigger" onClick={() => openCapture("after")} className="rounded-2xl">
-                  📸 拍照打卡
+                  <Camera className="mr-1 inline size-4" aria-hidden="true" />拍照打卡
                 </DuoButton>
               </>
             )}
@@ -341,13 +362,14 @@ export default function DynamicAmmoSlot({
         <div data-testid="dyn-proof-status">
           {twinVerified ? (
             twinCritical ? (
-              <span className="text-[12px] font-bold text-[var(--color-duo-red-dark)]">⚠️ 伪造拦截：CRITICAL 照片已被系统标记，请重拍真实照片</span>
+              <span className="inline-flex items-center gap-1 text-[12px] font-bold text-[var(--color-duo-red-dark)]"><TriangleAlert className="size-4" aria-hidden="true" />伪造拦截：CRITICAL 照片已被系统标记，请重拍真实照片</span>
             ) : (
-              <span className="text-[12px] font-bold text-[var(--color-duo-green-ink)]">✅ 双拍验真已通过（水印相机存证 + 🔬 {beforeResult && afterResult ? `${Math.round(((beforeResult.forgeryReport.overallConfidence + afterResult.forgeryReport.overallConfidence)/2)*100)}%` : ""} 鉴真）</span>
+              <span className="inline-flex flex-wrap items-center gap-1 text-[12px] font-bold text-[var(--color-duo-green-ink)]"><CircleCheck className="size-4" aria-hidden="true" />双拍验真已通过（水印相机存证 + <Microscope className="inline size-3.5" aria-hidden="true" />{beforeResult && afterResult ? `${Math.round(((beforeResult.forgeryReport.overallConfidence + afterResult.forgeryReport.overallConfidence)/2)*100)}%` : ""} 鉴真）</span>
             )
           ) : (
-            <span className="text-[12px] text-[var(--color-duo-wolf)]">
-              ⚠️ 完成 Before/After 双拍后按弹药契约核销（红线 4 零信任物理感知）
+            <span className="inline-flex items-center gap-1 text-[12px] text-[var(--color-duo-wolf)]">
+              <TriangleAlert className="size-4" aria-hidden="true" />
+              完成 Before/After 双拍后按弹药契约核销（红线 4 零信任物理感知）
             </span>
           )}
         </div>
@@ -362,11 +384,17 @@ export default function DynamicAmmoSlot({
 
       {badges.length > 0 && (
         <div className="flex flex-wrap gap-1.5" data-testid="dyn-badges">
-          {badges.map((badge) => (
-            <DuoPill key={badge} tone="neutral" variant="soft">
-              {badge}
-            </DuoPill>
-          ))}
+          {badges.map((badge) => {
+            const BadgeIcon = fuzeBadgeIconOf(badge);
+            return (
+              <DuoPill key={badge} tone="neutral" variant="soft">
+                <span className="inline-flex items-center gap-1">
+                  <BadgeIcon className="size-3.5" aria-hidden="true" />
+                  {badge}
+                </span>
+              </DuoPill>
+            );
+          })}
         </div>
       )}
 
@@ -380,14 +408,15 @@ export default function DynamicAmmoSlot({
         onClick={() => onActionClick?.("dispute")}
         className="rounded-2xl"
       >
-        ⚖️ 申请调解 / 申诉
+        <Scale className="mr-1 inline size-4" aria-hidden="true" />
+        申请调解 / 申诉
       </DuoButton>
 
-      {capturing && (
-        <div className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4" data-testid="dyn-proof-modal" onClick={() => setCapturing(null)}>
-          <div className="w-full max-w-[420px] max-h-[88vh] overflow-auto bg-white border-2 border-[var(--color-duo-swan)] border-b-[6px] rounded-3xl p-3.5" onClick={(e) => e.stopPropagation()}>
+      <ModalShell open={!!capturing} onClose={() => setCapturing(null)} label="拍照存证" testId="dyn-proof-modal" panelClassName="max-w-[420px] border-2 border-[var(--color-duo-swan)] p-3.5">
+        {capturing && (
+          <>
             <div className="flex justify-between items-center mb-2">
-              <strong className="text-[13px] text-[var(--color-duo-eel)]">📷 {capturing === "before" ? "服务前" : "服务后"} 拍照存证 · 水印相机</strong>
+              <strong className="flex items-center gap-1.5 text-[13px] text-[var(--color-duo-eel)]"><Camera className="size-4" aria-hidden="true" />{capturing === "before" ? "服务前" : "服务后"} 拍照存证 · 水印相机</strong>
               <button type="button" aria-label="关闭" onClick={() => setCapturing(null)} className="text-[var(--color-duo-wolf)] hover:text-[var(--color-duo-eel)] bg-none border-none text-sm cursor-pointer">✕</button>
             </div>
             <ProofCamera
@@ -395,9 +424,9 @@ export default function DynamicAmmoSlot({
               geo={geo}
               onCaptured={(result) => handleCaptured(capturing, result)}
             />
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </ModalShell>
     </div>
   );
 }

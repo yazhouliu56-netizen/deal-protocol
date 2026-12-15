@@ -225,12 +225,14 @@ export default function OrderFulfillmentClient({
                 拨打电话（暂无号码）
               </span>
             )}
-            <button
-              onClick={() => alert(`唤起导航至: [${targetPoint.lat}, ${targetPoint.lng}]`)}
+            <a
+              href={`https://uri.amap.com/navigation?to=${targetPoint.lng},${targetPoint.lat}`}
+              target="_blank"
+              rel="noreferrer"
               className="touch-target flex items-center justify-center gap-2 border border-zinc-200 py-3 rounded-xl text-xs font-medium bg-zinc-50 hover:bg-zinc-100 active:scale-95 transition-transform"
             >
               开启导航
-            </button>
+            </a>
             <span
               title="在线聊天即将上线，当前请电话联系"
               aria-disabled="true"
