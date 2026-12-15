@@ -111,6 +111,15 @@ export default function RootLayout({
             <NotificationProvider>
             <UXProvider>
               <main className="flex-1">{children}</main>
+              {/* 批14 全局页脚：帮助中心登录内外均可点达 */}
+              <footer className="border-t border-[var(--color-duo-swan)] bg-white px-4 py-4 text-center text-xs text-[var(--color-duo-wolf)]">
+                <nav className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1" aria-label="页脚导航">
+                  <a href="/help" className="font-bold text-[var(--color-duo-blue-ink)] underline-offset-2 hover:underline" data-testid="footer-help">帮助中心</a>
+                  <a href="/legal" className="hover:underline">平台服务协议</a>
+                  <a href="/rights" className="hover:underline">用户权益</a>
+                  <span>Deal Protocol · 全款担保托管 · 验收后放款</span>
+                </nav>
+              </footer>
               {/* P9-1 Toast 单轨：全路由唯一挂载（zustand store + Duo 样式） */}
               <ToastHost />
               {/* 模块1：登录抽屉全局单挂载（此前仅考卷挂载、生产端 ?auth=open 无人应答） */}
