@@ -1,7 +1,7 @@
 /**
  * Step 2 · 统一调度入口（Agent/人只记这一句）：
- *   npm run check          默认 ~70s：tsc + lint:changed + npm test（日常自检核心入口）
- *   npm run check --quick  ~25s：tsc + lint:changed（pre-commit 专用）
+ *   npm run check          默认 ~95-110s（批16 实测）：tsc + lint:changed + npm test（日常自检核心入口）
+ *   npm run check --quick  ~20-38s（批16 实测）：tsc + lint:changed（pre-commit 专用）
  *   npm run check --full   按 Tier 跑满：T1 +build，T2 +verify-scoped（本地预演 pre-push）
  *   npm run check --only=e2e-match.mjs  静态门禁 + 指定 e2e（逃生舱）
  * 行为铁律：永远先打印 Tier/Reason 头再执行；fail-fast；秒级分段计时收尾。

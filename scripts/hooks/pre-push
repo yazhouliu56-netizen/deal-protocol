@@ -57,6 +57,10 @@ esac
 command -v npm >/dev/null 2>&1 || { echo "[pre-push] BLOCKED: npm not found in hook PATH."; exit 1; }
 rank_ok() { [ "$(tier_rank "$TOP_TIER")" -ge "$(tier_rank "$1")" ]; }
 
+# 批16：收敛历史全量扫描只在 push 跑（commit 时走快速路径）
+echo "[pre-push] convergence full scan ..."
+node scripts/convergence-check.mjs --full </dev/null || { echo "[pre-push] BLOCKED: convergence full scan failed."; exit 1; }
+
 if rank_ok T0; then
   echo "[pre-push] npm test ..."
   npm test </dev/null || { echo "[pre-push] BLOCKED: npm test failed."; exit 1; }

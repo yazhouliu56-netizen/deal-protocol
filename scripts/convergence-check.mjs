@@ -10,7 +10,8 @@
  *   2. 扫描最近 N 次提交中的 rename，核对提交说明是否含「宪法收敛」标记；
  *   3. 校验登记表每行的 commit 确实存在于 git 历史。
  *
- * 用法：node scripts/convergence-check.mjs [--since=<ref>]
+ * 用法：node scripts/convergence-check.mjs [--full] [--since=<ref>]
+ *   默认快速模式（批16）：只查暂存区 rename（秒级，pre-commit 用）；--full 跑 HEAD~20 历史全量扫描（pre-push/收官用）。
  * 退出码：0 通过 / 1 拦截（违背宪法收敛契约）。
  */
 import { execSync } from "node:child_process";
@@ -78,7 +79,18 @@ if (exoticStaged.length > 0) {
   }
 }
 
-// ---------- 2. 最近提交中的 rename：已登记放行，未登记拦截 ----------
+// 批16 快速路径：默认只查暂存集（第 1 段已跑）；历史全量扫描仅 --full（pre-push/收官）
+const FULL_SCAN = process.argv.includes("--full");
+if (!FULL_SCAN) {
+  if (issues > 0) {
+    console.error(`\n=== 宪法收敛门禁：${issues} 项违规，禁止合入 ===\n`);
+    process.exit(1);
+  }
+  console.log("=== 宪法收敛门禁：通过（快速模式：仅暂存 rename 检查；历史全量用 --full）===");
+  process.exit(0);
+}
+
+// ---------- 2. 最近提交中的 rename：已登记放行，未登记拦截（--full 全量）----------
 const since = process.argv.find((a) => a.startsWith("--since="))?.split("=")[1] ?? "HEAD~20";
 const renameCommits = sh(
   `git log ${since}..HEAD --name-status --format=COMMIT%x09%h%x09%s -M`
