@@ -54,6 +54,8 @@ export interface PublicTrustProfileDto {
     revieweeReply: string | null;
   }>;
   creditHighlights: Array<{ delta: number; reason: string | null; at: string | null }>;
+  /** 批17B 质保履约统计：只认已定案单（完成 vs 认定违约），无记录 total=0 不展示。 */
+  warranty: { fulfilled: number; breached: number; total: number; rate: number | null };
 }
 
 const PUBLIC_PROFILE_COLUMNS =
@@ -170,6 +172,7 @@ export async function loadPublicTrustProfile(svc: Svc, id: string): Promise<Publ
           .eq("blind_state", "revealed")
           .is("hidden_at", null)
           .in("display_batch_id", visibleBatchIds)
+          .order("created_at", { ascending: false })
           .limit(50);
         list = (rows ?? []) as WallRow[];
       }
@@ -245,6 +248,21 @@ export async function loadPublicTrustProfile(svc: Svc, id: string): Promise<Publ
     /* 明细链路缺席不阻断名片 */
   }
 
+  // 批17B：质保履约率（已定案口径，与 computeWarrantyRate 单测同源；表缺席按零记录降级）
+  let warranty = { fulfilled: 0, breached: 0, total: 0, rate: null as number | null };
+  try {
+    const { computeWarrantyRate } = await import("@/lib/warranty/core");
+    const { data: wRows } = await svc
+      .from("warranty_claims")
+      .select("status")
+      .eq("provider_id", p.id)
+      .in("status", ["completed", "rejected_unjustified", "expired_no_response"])
+      .limit(500);
+    warranty = computeWarrantyRate(((wRows ?? []) as Array<{ status: string }>).map((r) => r.status));
+  } catch {
+    /* 质保表缺席（旧环境）按无记录降级，不虚标 */
+  }
+
   const createdMs = p.created_at ? Date.parse(p.created_at) : NaN;
   const memberDays = Number.isFinite(createdMs) ? Math.max(0, Math.floor((Date.now() - createdMs) / 86_400_000)) : 0;
 
@@ -272,5 +290,6 @@ export async function loadPublicTrustProfile(svc: Svc, id: string): Promise<Publ
     objectiveGoodRate,
     details,
     creditHighlights,
+    warranty,
   };
 }

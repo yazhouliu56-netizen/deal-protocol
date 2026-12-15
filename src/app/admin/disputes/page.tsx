@@ -4,6 +4,7 @@ import React, { useState, useEffect, useCallback } from "react"
 import { toast, updateToast } from "@/base/platform/toast";
 import { ShieldAlert, Scale, CheckCircle2, AlertTriangle, ArrowRight, RefreshCw, Image as ImageIcon } from "lucide-react"
 import { LightboxShell, ModalShell } from "@/components/shared/ModalShell"
+import WarrantyReviewSection from "@/components/admin/WarrantyReviewSection"
 
 interface DisputeItem {
   id: string
@@ -199,6 +200,9 @@ export default function AdminDisputesWorkspace() {
           <RefreshCw className="w-3.5 h-3.5" /> 刷新队列
         </button>
       </div>
+
+      {/* 批17B 质保超范围申辩复核区（AI 初审建议 + 一键裁定，申辩期间免扣分） */}
+      <WarrantyReviewSection />
 
       {/* 模块5 安全告警只读区：SOS 事件与守护轨迹摘要（坐标脱敏至 3 位小数） */}
       <section className="rounded-2xl border border-red-200 bg-red-50/60 p-4" data-testid="admin-sos-section">

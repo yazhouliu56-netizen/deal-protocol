@@ -22,7 +22,7 @@ import { isChatLocked, isRideOverdue } from "@/lib/safety/policy";
 import { Bot, Camera, CircleCheck, FileText, MapPin, Mic, Monitor, Phone, PhoneOff, Sparkles, TriangleAlert } from "lucide-react";
 import { LightboxShell } from "@/components/shared/ModalShell";
 import ContractReschedulePanel from "./ContractReschedulePanel";
-import { ContractEscrowReceipt, ContractSettledActions } from "./ContractSettledPanels";
+import { ContractEscrowReceipt, ContractSettledActions, ContractWarrantyPanel } from "./ContractSettledPanels";
 import { useVoiceConversation } from "@/adapters/ai/voice/useVoiceConversation";
 import { useGeminiLiveSession } from "@/lib/live/useGeminiLiveSession";
 import { downscalePhotoToDataUrl } from "@/lib/photo";
@@ -51,6 +51,7 @@ interface ContractRow {
   service_stage?: number | null;
   dispute_status?: string | null;
   settled_at?: string | null;
+  warranty_expires_at?: string | null;
   stage_entered_at?: string | null;
   updated_at?: string | null;
   negotiation_status: string | null;
@@ -1119,6 +1120,18 @@ export default function ContractWorkspace() {
     fund === "HELD" &&
     (contract.service_stage ?? 0) >= 2 &&
     isRideOverdue({ stageEnteredAt: contract.stage_entered_at ?? null, durationMinutes: rideDurationMinutes });
+  // 批17B 质保窗：只读合同快照（terms.warrantyDays + 结算落戳 warranty_expires_at），禁读当前模板
+  const warrantyDays = (() => {
+    const n = Number((terms as unknown as Record<string, unknown>)?.warrantyDays);
+    return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+  })();
+  const warrantyExpiresAt: string | null = (() => {
+    if (contract.warranty_expires_at) return contract.warranty_expires_at;
+    const settledIso = contract.settled_at ?? null;
+    if (!settledIso || warrantyDays <= 0) return null;
+    const ms = Date.parse(settledIso);
+    return Number.isFinite(ms) ? new Date(ms + warrantyDays * 86_400_000).toISOString() : null;
+  })();
   const neg = contract.negotiation_status ?? "NONE";
   const diffs = contract.terms_diff ?? [];
   // 批15：本人是否已评只由回执状态判定（对方评价内容永不下发本页）
@@ -2277,6 +2290,17 @@ export default function ContractWorkspace() {
             onBlockOther={askBlockOther}
             blockedOther={blockedEither}
           />
+
+          {/* 批17B 质保窗：已结算且快照天数>0 时呈现徽章/返修面板（当事双方可见） */}
+          {isParty && fund === "SETTLED" && warrantyDays > 0 && (
+            <ContractWarrantyPanel
+              contractId={contractId}
+              isCustomer={isCustomer}
+              isProvider={isProvider}
+              warrantyDays={warrantyDays}
+              expiresAtIso={warrantyExpiresAt}
+            />
+          )}
 
           {/* 批15 信息迷雾：单笔合同页绝不亮对方评分/评语（只回本人回执 + 对方提交状态） */}
           <div className="rounded-2xl bg-white p-4" data-testid="review-mist-zone">

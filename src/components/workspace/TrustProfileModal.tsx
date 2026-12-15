@@ -27,6 +27,7 @@ interface TrustProfileData {
   subjectiveGoodRate: number | null;
   details: Array<{ id?: string; contractId?: string; revieweeId?: string; alias: string; when: string; passedCount: number | null; comment: string | null; tags: unknown; rating?: number | null; revieweeReply?: string | null }>;
   creditHighlights: Array<{ delta: number; reason: string | null; at: string | null }>;
+  warranty?: { fulfilled: number; breached: number; total: number; rate: number | null } | null;
 }
 
 /** 模块1 对方公开信任名片抽屉：只渲染公开白名单 DTO（无联系方式/证件/余额等 PII）。 */
@@ -257,6 +258,11 @@ export default function TrustProfileModal({
                 {goodPct && <span className="text-[var(--color-duo-wolf)]"> · 好评勾选率 {goodPct}</span>}
               </p>
               <p className="text-xs text-[var(--color-duo-wolf)]">{data.verifiedLabel} · 争议败诉 {data.disputeLosses} 次</p>
+              {data.warranty && data.warranty.total > 0 && (
+                <p className="text-xs font-bold text-[var(--color-duo-eel)]" data-testid="trust-warranty-rate">
+                  🛡️ 质保履约 {data.warranty.rate}%（{data.warranty.fulfilled}/{data.warranty.total}）
+                </p>
+              )}
             </div>
 
             {data.creditHighlights.length > 0 && (

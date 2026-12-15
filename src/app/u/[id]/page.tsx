@@ -97,6 +97,11 @@ export default async function PublicTrustPage({ params }: { params: Promise<{ id
             {goodPct && <span className="text-[var(--color-duo-wolf)]"> · 好评勾选率 {goodPct}</span>}
           </p>
           <p className="text-xs text-[var(--color-duo-wolf)]">{dto.verifiedLabel} · 争议败诉 {dto.disputeLosses} 次</p>
+          {dto.warranty && dto.warranty.total > 0 && (
+            <p className="text-xs font-bold text-[var(--color-duo-eel)]" data-testid="public-warranty-rate">
+              🛡️ 质保履约 {dto.warranty.rate}%（{dto.warranty.fulfilled}/{dto.warranty.total}）
+            </p>
+          )}
         </div>
         {dto.creditHighlights.length > 0 && (
           <div className="mt-4">
