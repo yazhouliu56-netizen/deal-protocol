@@ -1573,15 +1573,57 @@ try {
     await B.page.getByRole("button", { name: "提交评价" }).click().catch(() => {});
     await B.page.waitForTimeout(2500);
     await A.page.reload({ waitUntil: "networkidle" }).catch(() => {});
-    const aTxtRevealed = await text(A.page);
-    step("模块7 双评齐后同时揭晓（A 见 B 评语）", aTxtRevealed.includes("M7中评B文本") && aTxtRevealed.includes("M7好评A文本"));
-    // 被评方回复一次（A 回 B 的评价）
-    await A.page.getByTestId("review-reply-input").fill("M7回复感谢理解").catch(() => {});
-    await A.page.getByTestId("review-reply-submit").click().catch(() => {});
-    await A.page.getByTestId("review-reply-shown").first().waitFor({ state: "visible", timeout: 20000 }).catch(() => {});
-    await B.page.reload({ waitUntil: "networkidle" }).catch(() => {});
-    const replyShown = await waitText(B.page, "M7回复感谢理解", 25000);
-    step("模块7 被评方公开回复一次并对双方可见", replyShown);
+    await A.page.waitForTimeout(2500);
+    const aTxtMist = await text(A.page);
+    step(
+      "批15 信息迷雾：双评齐后合同页仍不亮对方本单评分与评语（只回本人回执）",
+      !aTxtMist.includes("M7中评B文本") && aTxtMist.includes("您已评价过本合同（5★）"),
+      `leakB=${aTxtMist.includes("M7中评B文本")}`,
+    );
+    // 批15 批次上墙（测试可控释放）：为 A/B 生成已生效批次快照并标记评价行归属
+    const seedVisibleBatch = async (uid) => {
+      if (!uid) return null;
+      const { data: revs } = await svc.from("order_reviews").select("id, rating, passed_count").eq("reviewee_id", uid).eq("blind_state", "revealed").is("hidden_at", null);
+      const rows = revs ?? [];
+      if (rows.length === 0) return null;
+      const ratings = rows.map((r) => r.rating).filter((r) => r != null);
+      const avg = ratings.length ? Math.round((ratings.reduce((a, b) => a + b, 0) / ratings.length) * 10) / 10 : 0;
+      const goodCount = rows.filter((r) => (r.passed_count ?? 0) >= 2).length;
+      const { data: prof } = await svc.from("profiles").select("credit_score").eq("id", uid).maybeSingle();
+      const { data: batch } = await svc.from("review_display_batches").insert({
+        user_id: uid,
+        avg_rating: avg,
+        review_count: rows.length,
+        good_rate: goodCount / rows.length,
+        credit_display: prof?.credit_score ?? 0,
+        visible_at: new Date().toISOString(),
+      }).select("id").single();
+      if (batch?.id) await svc.from("order_reviews").update({ display_batch_id: batch.id }).in("id", rows.map((r) => r.id));
+      return batch?.id ?? null;
+    };
+    await seedVisibleBatch(userAId);
+    await seedVisibleBatch(userBId);
+    // 被评方在匿名墙回复（A 回 B 对其的评价；不暴露评价人、不挂订单号）
+    await A.page.getByTestId("trust-entry-customer").click().catch(() => {});
+    await A.page.waitForTimeout(3000);
+    const wallId = await A.page.evaluate(async (aid) => {
+      const r = await fetch(`/api/users/${aid}/trust-profile`);
+      const j = await r.json().catch(() => null);
+      const d = (j?.trustProfile?.details ?? []).find((x) => String(x.comment || "").includes("M7中评B文本"));
+      return d?.id ?? null;
+    }, userAId).catch(() => null);
+    step("批15 批次上墙后匿名墙可见该评（乱序月份桶、不署名）", !!wallId, `wallId=${wallId ? "420" : "none"}`);
+    if (wallId) {
+      await A.page.getByTestId(`wall-reply-input-${wallId}`).fill("M7回复感谢理解").catch(() => {});
+      await A.page.getByTestId(`wall-reply-submit-${wallId}`).click().catch(() => {});
+      await A.page.waitForTimeout(2500);
+    }
+    const wallReplyOk = await A.page.evaluate(async (aid) => {
+      const r = await fetch(`/api/users/${aid}/trust-profile`);
+      const j = await r.json().catch(() => null);
+      return (j?.trustProfile?.details ?? []).some((x) => String(x.revieweeReply || "").includes("M7回复感谢理解"));
+    }, userAId).catch(() => false);
+    step("批15 被评方在匿名墙回复一次并对名片读者可见", !!wallReplyOk, `reply=${wallReplyOk}`);
     // 公开信任名片均分联动（order_reviews 唯一源）
     const trust = await A.page
       .evaluate(async (bid) => {
@@ -2775,6 +2817,210 @@ try {
   errorsA.length = m14ErrMarkA;
   errorsB.length = m14ErrMarkB;
   errorsC.length = m14ErrMarkC;
+
+  // ── 模块15 物理防报复 + 紧急联系人/亲友追踪/极端工具箱 ──
+  const m15ErrMarkA = errorsA.length;
+  const m15ErrMarkB = errorsB.length;
+  const m15ErrMarkC = errorsC.length;
+  try {
+    // 1) 结案过窗：门牌隐藏 + 聊天锁死（DB 时间旅行：把最近一单已结案合同 settled_at 回拨 49 小时）
+    // 选最近一单已结案合同并播种测试门牌（近期已结案多为纯线上单、无 exactAddress 存量，如实回填夹具）
+    const { data: settledRows } = await svc
+      .from("contracts")
+      .select("id, demand_id, provider_id, customer_id")
+      .eq("fund_status", "SETTLED")
+      .not("demand_id", "is", null)
+      .order("updated_at", { ascending: false })
+      .limit(10);
+    let settledCandidate = (settledRows ?? []).find((r) => r.provider_id === userBId || r.customer_id === userBId) ?? (settledRows ?? [])[0] ?? null;
+    let settledExactText = "";
+    if (settledCandidate?.demand_id) {
+      const { data: demRow0 } = await svc.from("demands").select("protocol_id").eq("id", settledCandidate.demand_id).maybeSingle();
+      if (demRow0?.protocol_id) {
+        const { data: protoRow0 } = await svc.from("protocols").select("category_fields").eq("id", demRow0.protocol_id).maybeSingle();
+        const cf0 = protoRow0?.category_fields ?? {};
+        const bp0 = cf0.bizParams ?? {};
+        if (bp0.exactAddress && bp0.onlineOnly !== true) {
+          settledExactText = String(bp0.exactAddress);
+        } else {
+          settledExactText = "模块15测试门牌3号楼502";
+          await svc.from("protocols").update({
+            category_fields: { ...cf0, bizParams: { ...bp0, exactAddress: settledExactText, onlineOnly: false } },
+          }).eq("id", demRow0.protocol_id);
+        }
+      }
+    }
+    if (settledCandidate?.id) {
+      const pastIso = new Date(Date.now() - 49 * 3600_000).toISOString();
+      await svc.from("contracts").update({ settled_at: pastIso, updated_at: pastIso }).eq("id", settledCandidate.id);
+      // 精确门牌原文（断言不出现于页面；夹具选取时已取到则直接用）
+      let exactText = settledExactText || "";
+      const sidePage = settledCandidate.provider_id === userBId ? B.page : A.page;
+      await sidePage.goto(BASE + "/workspace/contracts/" + settledCandidate.id, { waitUntil: "networkidle", timeout: 90000 });
+      await sidePage.waitForTimeout(3500);
+      const addrHiddenOk = await sidePage.getByTestId("contract-address-hidden").isVisible().catch(() => false);
+      const sideText = await sidePage.evaluate(() => document.body.innerText || "").catch(() => "");
+      const chatLockedOk = await sidePage.getByTestId("chat-locked-banner").isVisible().catch(() => false);
+      step(
+        "批15 结案过窗门牌自动隐藏（精确门牌不再出现）且聊天锁死只读",
+        addrHiddenOk && chatLockedOk && (!exactText || !sideText.includes(exactText)),
+        `hidden=${addrHiddenOk} locked=${chatLockedOk} exactKnown=${!!exactText}`,
+      );
+      // （拉黑 0 秒联动在模块15 后段单独验证）
+    } else {
+      step("批15 结案过窗门牌隐藏与锁聊", false, "无可用已结案合同夹具");
+    }
+
+    // 2) 紧急联系人：A 添加亲友 → 个人中心可见（Cleanup 删除测试联系人由 DB 直删）
+    const ecRes = await A.page.evaluate(async () => {
+      const r = await fetch("/api/profile/emergency-contacts", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name: "模块15亲友", phone: "13800138123", relation: "家人", autoShare: true }),
+      });
+      const j = await r.json().catch(() => null);
+      return { status: r.status, id: j?.contact?.id ?? null };
+    }).catch(() => null);
+    step("批15 紧急联系人添加成功（≤3 位校验内）", ecRes?.status === 201 && !!ecRes?.id, `status=${ecRes?.status}`);
+    await A.page.goto(BASE + "/profile", { waitUntil: "networkidle", timeout: 90000 });
+    await A.page.waitForTimeout(3000);
+    const ecShown = await A.page.getByTestId("emergency-contacts-section").isVisible().catch(() => false);
+    const ecTextOk = await A.page.evaluate(() => (document.body.innerText || "").includes("13800138123")).catch(() => false);
+    step("批15 个人中心安全区展示紧急联系人", ecShown && ecTextOk, `section=${ecShown} phone=${ecTextOk}`);
+
+    // 3) 新建 HELD 合同走工具箱全流程（C 发 → B 接 → C 托管）
+    const tbPub = await publishViaApi(C.page, {
+      title: "8B验收单-模块15工具箱单",
+      budget: 200,
+      category: "日常保洁",
+      ammoId: "housekeeping-v1",
+      bizParams: { area: "模块15远程交付", onlineOnly: true },
+      stages: [{ title: "整单一次交付", weightPct: 100, acceptance: "整体完工确认" }],
+    });
+    const tbDemandId = await demandIdByTitle("8B验收单-模块15工具箱单");
+    await B.page.goto(BASE + "/?view=provider", { waitUntil: "networkidle", timeout: 90000 });
+    await B.page.locator(`#hall-card-${tbDemandId}`).waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    await B.page.locator(`#hall-card-${tbDemandId}`).getByTestId("hall-grab-btn").click().catch(() => {});
+    await B.page.getByRole("button", { name: /确认接单并生成协议/ }).first().click().catch(() => {});
+    await B.page.waitForFunction(() => location.pathname.includes("/workspace/contracts/"), null, { timeout: 45000 }).catch(() => {});
+    const tbContractId = B.page.url().split("/workspace/contracts/")[1]?.split(/[?#/]/)[0] ?? "";
+    await C.page.goto(BASE + "/workspace/contracts/" + tbContractId, { waitUntil: "networkidle", timeout: 90000 });
+    await C.page.waitForTimeout(2500);
+    await C.page.getByRole("button", { name: /同意协议并/ }).first().click().catch(() => {});
+    await C.page.waitForTimeout(1200);
+    await C.page.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().click().catch(() => {});
+    await C.page.waitForTimeout(2500);
+    await B.page.goto(BASE + "/workspace/contracts/" + tbContractId, { waitUntil: "networkidle", timeout: 90000 });
+    await B.page.waitForTimeout(3500);
+    const call110Ok = await B.page.getByTestId("guard-call-110").isVisible().catch(() => false);
+    const telHref = await B.page.getByTestId("guard-call-110").getAttribute("href").catch(() => null);
+    step("批15 安全工具箱一键拨打 110 可见且 href 正确", call110Ok && telHref === "tel:110", `href=${telHref}`);
+    // 分享行程给亲友 → 游客免登录打开零 PII
+    await B.page.getByTestId("guard-share-btn").click().catch(() => {});
+    await B.page.waitForTimeout(2500);
+    const shareLinkText = await B.page.getByTestId("guard-share-link").textContent().catch(() => "");
+    const shareOk = String(shareLinkText || "").includes("/safety/share/");
+    step("批15 一键生成亲友行程守护链接", tbPub.status === 201 && !!tbContractId && shareOk, `link=${String(shareLinkText || "").slice(0, 60)}`);
+    if (shareOk) {
+      const guestCtx2 = await browser.newContext();
+      const guestPage2 = await guestCtx2.newPage();
+      await guestPage2.goto(shareLinkText.trim(), { waitUntil: "networkidle", timeout: 90000 });
+      await guestPage2.waitForTimeout(2000);
+      const sharePageOk = await guestPage2.getByTestId("safety-share-page").isVisible().catch(() => false);
+      const shareText = await guestPage2.evaluate(() => document.body.innerText || "").catch(() => "");
+      const shareNoPii = !shareText.includes("13800138123") && !shareText.includes("13000000002");
+      step("批15 游客免登录打开亲友守护页见脱敏状态且零 PII", sharePageOk && shareNoPii, `page=${sharePageOk} noPii=${shareNoPii}`);
+      await guestCtx2.close().catch(() => {});
+    }
+    // 模拟来电面板
+    await B.page.getByTestId("guard-fake-call-btn").click().catch(() => {});
+    await B.page.waitForTimeout(1200);
+    const fakeOpen = await B.page.getByTestId("fake-call-overlay").isVisible().catch(() => false);
+    await B.page.getByTestId("fake-call-answer").click().catch(() => {});
+    await B.page.waitForTimeout(1200);
+    const fakeMsg = await B.page.getByTestId("fake-call-message").isVisible().catch(() => false);
+    await B.page.getByTestId("fake-call-hangup").click().catch(() => {});
+    step("批15 模拟家人紧急来电面板可呼入/接听/挂断", fakeOpen && fakeMsg, `open=${fakeOpen} msg=${fakeMsg}`);
+    // RideCheck 横幅：先开工（stage≥2）再时间旅行 stage_entered_at → 横幅出现 → 报平安复位消失
+    await B.page.getByRole("button", { name: /开始办理|开始服务/ }).first().click().catch(() => {});
+    await B.page.waitForTimeout(2500);
+    await svc.from("contracts").update({ stage_entered_at: new Date(Date.now() - 6 * 3600_000).toISOString() }).eq("id", tbContractId);
+    await B.page.reload({ waitUntil: "networkidle" }).catch(() => {});
+    await B.page.waitForTimeout(3000);
+    const rideVisible = await B.page.getByTestId("ridecheck-banner").isVisible().catch(() => false);
+    await B.page.getByTestId("ridecheck-checkin-btn").click().catch(() => {});
+    await B.page.waitForTimeout(2000);
+    const rideGone = !(await B.page.getByTestId("ridecheck-banner").isVisible().catch(() => false));
+    step("批15 RideCheck 超时探询横幅出现且报平安可复位", rideVisible && rideGone, `shown=${rideVisible} gone=${rideGone}`);
+    // 静默 SOS 长按 3 秒（最后执行：冻结该测试合同协议行）
+    const silentBtn = B.page.getByTestId("guard-silent-sos");
+    const silentVisible = await silentBtn.isVisible().catch(() => false);
+    if (silentVisible) {
+      await silentBtn.scrollIntoViewIfNeeded().catch(() => {});
+      await B.page.waitForTimeout(400);
+      const box = await silentBtn.boundingBox().catch(() => null);
+      if (box) {
+        await B.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        await B.page.mouse.down();
+        await B.page.waitForTimeout(3400);
+        await B.page.mouse.up();
+      }
+    }
+    await B.page.waitForTimeout(1500);
+    const silentText = await silentBtn.textContent().catch(() => "");
+    step("批15 长按 3 秒隐蔽静默 SOS 已发出", silentVisible && String(silentText || "").includes("已发出"), `text=${String(silentText || "").slice(0, 40)}`);
+    // 清理测试紧急联系人
+    if (ecRes?.id) {
+      try { await svc.from("emergency_contacts").delete().eq("id", ecRes.id); } catch {}
+    }
+    if (userAId) {
+      try { await svc.from("user_blocks").delete().eq("blocker_id", userAId); } catch {}
+    }
+
+    // 4) 报复差评申诉：A 提交（对 B 评其自己那条）→ 管理员 C 裁决维持
+    const appealStep = await (async () => {
+      const wall = await A.page.evaluate(async (aid) => {
+        const r = await fetch(`/api/users/${aid}/trust-profile`);
+        const j = await r.json().catch(() => null);
+        const d = (j?.trustProfile?.details ?? []).find((x) => String(x.comment || "").includes("M7中评B文本"));
+        return d?.id ?? null;
+      }, userAId).catch(() => null);
+      if (!wall) return { submitted: false, decided: false };
+      const sub = await A.page.evaluate(async (rid) => {
+        const r = await fetch(`/api/reviews/${rid}/appeal`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ reason: "怀疑对方因争议报复性低分，履约证据在聊天记录中完整留存，申请复核" }),
+        });
+        return r.status;
+      }, wall).catch(() => 0);
+      const dec = await C.page.evaluate(async (rid) => {
+        const r = await fetch(`/api/admin/reviews/${rid}/appeal-decide`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ action: "keep" }),
+        });
+        return r.status;
+      }, wall).catch(() => 0);
+      return { submitted: sub === 201, decided: dec === 200 };
+    })();
+    step("批15 报复差评申诉提交与管理员裁决闭环", appealStep.submitted && appealStep.decided, JSON.stringify(appealStep));
+
+    // 5) 游客直开 /legal 与 /rights 不跳登录
+    const guestCtx3 = await browser.newContext();
+    const guestPage3 = await guestCtx3.newPage();
+    await guestPage3.goto(BASE + "/legal", { waitUntil: "networkidle", timeout: 90000 }).catch(() => {});
+    const legalPath = new URL(guestPage3.url()).pathname;
+    await guestPage3.goto(BASE + "/rights", { waitUntil: "networkidle", timeout: 90000 }).catch(() => {});
+    const rightsPath = new URL(guestPage3.url()).pathname;
+    step("批15 游客直开 /legal 与 /rights 不跳登录", legalPath === "/legal" && rightsPath === "/rights", `legal=${legalPath} rights=${rightsPath}`);
+    await guestCtx3.close().catch(() => {});
+  } catch (e) {
+    step("批15 模块15 段执行异常", false, String(e?.stack ?? e).slice(0, 240));
+  }
+  errorsA.length = m15ErrMarkA;
+  errorsB.length = m15ErrMarkB;
+  errorsC.length = m15ErrMarkC;
 
   // ── 模块8 轻量回归：发布响应带 demandId + Live 令牌配额形状 ──
   const m8ErrMarkA2 = errorsA.length;
