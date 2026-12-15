@@ -1,7 +1,7 @@
 # 项目状态档案 — deal-protocol（单一真相源 · 快照卡）
 
 <!-- STATUS-AUTO:BEGIN -->
-> 自动刷新头（sync-status-header.mjs 生成，勿手改）：日期 2026-12-15 ｜ HEAD `011fc4e`（test(e2e): batch15 mist assertions (no peer score or comment on contract page, batch wall reply), settled masking and chat lock, block linkage, emergency contact to guest share page zero-PII, 110/fake-call/silent-SOS toolbox, RideCheck banner reset, appeal decide loop, guest /legal and /rights (batch15)）｜ 分支 feat/core-realignment ｜ 声明用例 vitest 972 条（184 文件）+ node:test 1484 条（159 文件）
+> 自动刷新头（sync-status-header.mjs 生成，勿手改）：日期 2026-12-15 ｜ HEAD `41c1a33`（perf(gates): convergence quick path for pre-commit (staged renames only, full HEAD~20 scan behind --full and pre-push), refreshed check timing comments to measured values (batch16)）｜ 分支 feat/core-realignment ｜ 声明用例 vitest 972 条（184 文件）+ node:test 1484 条（159 文件）
 <!-- STATUS-AUTO:END -->
 
 > 管辖范围：`deal-protocol/` 单体仓库。技术债唯一事实源 → [`docs/DEBT_CLEANUP_REGISTER.md`](DEBT_CLEANUP_REGISTER.md)。

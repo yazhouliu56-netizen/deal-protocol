@@ -97,6 +97,14 @@ npm run test:verify
 - verify_and_optimize 不再是强制步骤，todowrite 无需包含它
 
 - 豁免：仅 T-Doc（纯文档/注释/格式化）跳过门禁；其余一律按 Tier 执行。
+## 极速切片验证规范（批16 · 耗时实测后立规）
+
+> 实测基线（批16）：tsc 热缓存 6.8s / lint:changed 9–16s / 双跑道单测 71.8s / build 51.7s / 舱 E2E ~137s / 旅程 E2E ~1200s（等待策略改造后以当次实测为准）。分级安全门禁不变，本节只规范"何时跑哪一套"。
+
+- **日常单点/切片开发**：优先 `npm run check:quick` + 定向受影响单测文件（`npm run test:units -- <path>`）+ `node scripts/e2e-user-journey.mjs --only=<mN|别名>` 做快速反馈；不要每改一个小环节就重复跑全套单测与全量 `build`。
+- **提交流程**：同一连贯任务的修改尽量合并为 1~2 次干净提交（pre-commit 每次约 15s：tsc + convergence 快速路径；convergence 历史全量仅 `--full`/pre-push 跑）。
+- **仅整批收官或准备提交验收时**：统一跑 1 次完整 `npm run check` + `npm run build` + 全量 E2E 收口验证；失败先用 `--only` 切片定位，再全量复跑确认。
+
 <!-- BEGIN:nextjs-agent-upgrade -->
 
 ## Next.js upgrade reminders
