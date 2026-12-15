@@ -7,6 +7,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { LiveSessionState } from "@/lib/live/useGeminiLiveSession";
+import { canvasToJpegDataUrl } from "@/lib/photo";
 
 export interface LiveCallDockProps {
   state: LiveSessionState;
@@ -90,7 +91,7 @@ export default function LiveCallDock({
       const cctx = canvas.getContext("2d");
       if (!cctx) return;
       cctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-      const dataUrl = canvas.toDataURL("image/jpeg", 0.7);
+      const dataUrl = canvasToJpegDataUrl(canvas, 0.7);
       lastFrameRef.current = dataUrl;
       sendFrameRef.current?.(dataUrl);
     } catch {

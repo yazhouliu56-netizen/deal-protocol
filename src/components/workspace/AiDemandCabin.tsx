@@ -23,7 +23,10 @@ import {
   isPrivacySensitiveText,
 } from "@/base/safe/content-compliance";
 import { buildDemandBodyFromDraft, type QuoteMode } from "@/lib/demand/draft-to-demand";
+// 批13 脑记忆插电：实现已抽至 useCabinHabitMemory（纯函数三键 + 本地画像 + 云端同步）
+import { useCabinHabitMemory } from "./useCabinHabitMemory";
 import { maskPublicArea } from "@/lib/demand/public-area";
+import { downscaleImageDataUrl, downscalePhotoToDataUrl } from "@/lib/photo";
 import { WebGeoSrc } from "@/adapters/geo/geoAdapter";
 import dynamic from "next/dynamic";
 
@@ -43,7 +46,8 @@ import { sanitizeLiveToolCall, type PatchContractDraftDelta } from "@/base/live/
 const BUSY_STAGES = ["① 理解需求要素…", "② 梳理行业侧重点…", "③ 同步更新协议与参考价…"];
 import { assembleInterpret } from "@/base/ai/publish-interpret";
 import ProtocolPreviewCard from "./ProtocolPreviewCard";
-import ConfirmDialog from "./ConfirmDialog";
+import CabinRetentionControls from "./CabinRetentionControls";
+import { ComplianceAppealBanner, PatchSuggestionBanner } from "./CabinBanners";
 import { getBrowserSupabase } from "@/lib/supabase-browser";
 import GuidedWidget from "./GuidedWidget";
 import LiveCallDock from "./LiveCallDock";
@@ -104,50 +108,14 @@ const FIELD_LABELS: Record<DraftField, string> = {
 
 const WELCOME = "今天需要找人帮什么忙？直接打字或按住说话，AI 帮你梳理事前保障并拟定专属协议。";
 
+// 批13：压缩实现统一收编 lib/photo（1024px 原图档，quality 0.82 保持原画质口径）
 async function downscalePhoto(file: File): Promise<string | null> {
-  try {
-    const bitmap = await createImageBitmap(file);
-    const maxSide = 1024;
-    const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return null;
-    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    return canvas.toDataURL("image/jpeg", 0.82);
-  } catch {
-    // 位图不支持时回落原图直读（服务端仍有体积守卫）。
-    return new Promise((resolve) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : null);
-      reader.onerror = () => resolve(null);
-      reader.readAsDataURL(file);
-    });
-  }
+  return downscalePhotoToDataUrl(file, { maxSide: 1024, quality: 0.82 });
 }
 
 /** 模块2 现场缩略图：480px 压缩 dataURL（仅非隐私类目发单时随单落库供大厅预览）。 */
 async function makeThumbFromDataUrl(dataUrl: string): Promise<string | null> {
-  try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const im = new Image();
-      im.onload = () => resolve(im);
-      im.onerror = () => reject(new Error("img load failed"));
-      im.src = dataUrl;
-    });
-    const maxSide = 480;
-    const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(img.width * scale));
-    canvas.height = Math.max(1, Math.round(img.height * scale));
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return null;
-    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-    return canvas.toDataURL("image/jpeg", 0.72);
-  } catch {
-    return null;
-  }
+  return downscaleImageDataUrl(dataUrl, { maxSide: 480, quality: 0.72 });
 }
 
 /**
@@ -373,6 +341,9 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
   const appendMsg = useCallback((role: ChatMsg["role"], text: string) => {
     setMessages((prev) => [...prev.slice(-11), { role, text }]);
   }, []);
+
+  // 批13 跨会话习惯记忆已抽至 useCabinHabitMemory（本地画像先行 + 云端双向合并 + 手改学习）
+  const { learnFromEdit } = useCabinHabitMemory({ isAuthed, draftRef, setDraft, appendMsg });
 
   // 模块8 文字模式三态等待：busy 期间每 2.6s 前进一步（重置点在 send() 事件路径）
   useEffect(() => {
@@ -964,11 +935,15 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
       setPublishMsg({ ok: false, message: COMPLIANCE_MESSAGE });
       return;
     }
+    // 批13 脑记忆学习：手改即学（仅时段/价格倾向/备注习惯三键；学习失败绝不阻断手改）
+    learnFromEdit("time", patch.time, draftRef.current.budgetYuan);
+    if ("budgetYuan" in patch) learnFromEdit("budget", patch.budgetYuan != null ? String(patch.budgetYuan) : "", draftRef.current.budgetYuan);
+    if ("note" in patch) learnFromEdit("note", patch.note, draftRef.current.budgetYuan);
     Object.keys(patch).forEach((k) => manualDirtyRef.current.add(k));
     // 同步双写 ref：手改后同 tick 点芯片发请求时，乐观合并读到的必须是最新草案（与 answerGuided 同口径）。
     draftRef.current = { ...draftRef.current, ...patch };
     setDraft((prev) => ({ ...prev, ...patch }));
-  }, []);
+  }, [learnFromEdit]);
 
   const handleGuidedChange = useCallback((key: string, value: string) => {
     if (checkContentCompliance(value, { category: draftRef.current.category }).tier === "hard") {
@@ -1557,69 +1532,22 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
           </p>
         )}
 
-        {/* 模块10 合规申诉入口（被拦截后可一键提交复核） */}
-        {appealText && (
-          <div className="mb-2 flex flex-wrap items-center gap-2 rounded-2xl bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900" data-testid="compliance-appeal" role="status">
-            <span>如果是正常行业用语被误拦，可以提交复核：</span>
-            <button
-              type="button"
-              data-testid="compliance-appeal-btn"
-              onClick={() => {
-                void (async () => {
-                  try {
-                    const r = await fetch("/api/compliance/appeal", {
-                      method: "POST",
-                      headers: { "content-type": "application/json" },
-                      body: JSON.stringify({ text: appealText }),
-                    });
-                    if (r.ok) {
-                      appendMsg("assistant", "✅ 申诉已提交，管理员会在合规台复核，确认误判后会自动放行同类表述。");
-                      setAppealText(null);
-                    }
-                  } catch {
-                    /* 网络异常静默，保留入口可再点 */
-                  }
-                })();
-              }}
-              className="inline-flex min-h-[32px] items-center rounded-full bg-amber-600 px-3 font-bold text-white"
-            >
-              提交申诉复核
-            </button>
-            <button
-              type="button"
-              aria-label="关闭申诉入口"
-              onClick={() => setAppealText(null)}
-              className="inline-flex min-h-[32px] items-center rounded-full px-2 font-bold text-amber-700 underline"
-            >
-              不用了
-            </button>
-          </div>
-        )}
+        {/* 模块10 合规申诉入口（被拦截后可一键提交复核）——批13 拆分至 CabinBanners */}
+        <ComplianceAppealBanner
+          appealText={appealText}
+          onAppealSuccess={() => {
+            appendMsg("assistant", "✅ 申诉已提交，管理员会在合规台复核，确认误判后会自动放行同类表述。");
+            setAppealText(null);
+          }}
+          onDismiss={() => setAppealText(null)}
+        />
 
         {/* 模块8 AI 修改建议条（手改锁挡下时展示，可一键采纳） */}
-        {patchSuggestion && (
-          <div className="mb-2 flex flex-wrap items-center gap-2 rounded-2xl bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900" data-testid="patch-suggestion" role="status">
-            <span>
-              💡 AI 建议把{patchSuggestion.label}改为「{patchSuggestion.valueText}」，已保留您的手改。
-            </span>
-            <button
-              type="button"
-              data-testid="patch-suggestion-apply"
-              onClick={applyPatchSuggestion}
-              className="inline-flex min-h-[32px] items-center rounded-full bg-amber-600 px-3 font-bold text-white"
-            >
-              采纳
-            </button>
-            <button
-              type="button"
-              aria-label="忽略建议"
-              onClick={() => setPatchSuggestion(null)}
-              className="inline-flex min-h-[32px] items-center rounded-full px-2 font-bold text-amber-700 underline"
-            >
-              保留我的
-            </button>
-          </div>
-        )}
+        <PatchSuggestionBanner
+          suggestion={patchSuggestion}
+          onApply={applyPatchSuggestion}
+          onDismiss={() => setPatchSuggestion(null)}
+        />
 
         {/* ChatGPT 式底部输入胶囊 */}
         <div className="flex items-center gap-1.5 rounded-full border border-[var(--color-duo-swan)] bg-white p-1.5 shadow-[0_6px_24px_-8px_rgba(15,23,42,0.18)]">
@@ -1806,97 +1734,25 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
             <p className="mt-1.5 text-xs text-[var(--color-duo-blue-ink)]" role="status">{addrMsg}</p>
           )}
         </section>
-        {/* 批12 发单进阶开关：预授权直签 / 周期重复 / 复约定向横幅 */}
-        <section className="rounded-3xl border border-[var(--color-duo-swan)] bg-white p-4 shadow-sm" data-testid="cabin-retention-controls">
-          {rebookTarget && (
-            <div className="mb-3 flex flex-wrap items-center gap-2 rounded-2xl bg-[var(--color-duo-blue-mist)] px-3 py-2 text-sm text-[var(--color-duo-blue-ink)]" data-testid="rebook-target-banner" role="status">
-              <span className="font-bold">🎯 正在定向预约：{rebookTarget.name}，优先推送给 TA（24 小时保护期）</span>
-              <button
-                type="button"
-                data-testid="rebook-cancel-target"
-                onClick={() => setRebookTarget(null)}
-                className="inline-flex min-h-[36px] items-center rounded-full bg-white px-3 text-xs font-bold text-[var(--color-duo-blue-ink)]"
-              >
-                取消定向，改为公开大厅
-              </button>
-            </div>
-          )}
-          <div className="flex flex-wrap items-center gap-2">
-            <label className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[var(--color-duo-swan)] bg-white px-3 text-xs font-bold text-[var(--color-duo-eel)]">
-              <input
-                type="checkbox"
-                data-testid="preauth-toggle"
-                checked={preAuthorized}
-                disabled={quoteMode !== "A1"}
-                onChange={(e) => setPreAuthorized(e.target.checked)}
-                className="size-4"
-              />
-              ⚡ 接单即自动担保生效（预授权快签）
-            </label>
-            <label className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[var(--color-duo-swan)] bg-white px-3 text-xs font-bold text-[var(--color-duo-eel)]">
-              <input
-                type="checkbox"
-                data-testid="recurring-toggle"
-                checked={recurringOn}
-                onChange={(e) => setRecurringOn(e.target.checked)}
-                className="size-4"
-              />
-              📅 周期重复服务
-            </label>
-            {recurringOn && (
-              <>
-                <select
-                  aria-label="周期重复频率"
-                  data-testid="recurring-freq"
-                  value={recurringFreq}
-                  onChange={(e) => setRecurringFreq(e.target.value as "weekly" | "biweekly" | "monthly")}
-                  className="min-h-[44px] rounded-full border border-[var(--color-duo-swan)] bg-white px-3 text-xs font-medium text-[var(--color-duo-eel)]"
-                >
-                  <option value="weekly">每周一次</option>
-                  <option value="biweekly">每两周一次</option>
-                  <option value="monthly">每月一次</option>
-                </select>
-                <label className="inline-flex min-h-[44px] items-center gap-1.5 text-xs font-bold text-[var(--color-duo-wolf)]">
-                  共
-                  <input
-                    aria-label="周期总次数"
-                    data-testid="recurring-cycles"
-                    type="number"
-                    min={2}
-                    max={12}
-                    value={recurringCycles}
-                    onChange={(e) => setRecurringCycles(Math.max(2, Math.min(12, Number(e.target.value) || 2)))}
-                    className="min-h-[44px] w-16 rounded-full border border-[var(--color-duo-swan)] bg-white px-2 text-center text-base text-[var(--color-duo-eel)]"
-                  />
-                  期
-                </label>
-              </>
-            )}
-          </div>
-          <p className="mt-2 text-xs leading-5 text-[var(--color-duo-wolf)]">
-            {preAuthorized && quoteMode === "A1"
-              ? "⚡ 预授权快签：发布时暂不扣款，有人接单瞬间自动完成全款托管生效；无人接单取消或过期不产生真实交易。¥1 诚意发布金（如适用）仍按既有规则独立校验，成交托管后自动退回。"
-              : "预授权快签仅适用于「快接直签」模式：有人接单瞬间自动托管生效，跳过二次付款。"}
-            {recurringOn ? " 📅 按次托管付款，绝不提前一次性扣完，随时可暂停或停止后续周期。" : ""}
-          </p>
-        </section>
-        <ConfirmDialog
-          open={preauthConfirmOpen}
-          title="确认开启极速预授权直签？"
-          confirmLabel="确认发布（暂不扣款）"
-          onCancel={() => setPreauthConfirmOpen(false)}
-          onConfirm={() => {
+        <CabinRetentionControls
+          rebookTarget={rebookTarget}
+          onClearRebookTarget={() => setRebookTarget(null)}
+          preAuthorized={preAuthorized}
+          onPreAuthorizedChange={setPreAuthorized}
+          quoteMode={quoteMode}
+          recurringOn={recurringOn}
+          onRecurringOnChange={setRecurringOn}
+          recurringFreq={recurringFreq}
+          onRecurringFreqChange={setRecurringFreq}
+          recurringCycles={recurringCycles}
+          onRecurringCyclesChange={setRecurringCycles}
+          preauthConfirmOpen={preauthConfirmOpen}
+          onPreauthConfirmCancel={() => setPreauthConfirmOpen(false)}
+          onPreauthConfirm={() => {
             setPreauthConfirmOpen(false);
             preauthConfirmedRef.current = true;
             void handleConfirmPublish();
           }}
-          body={
-            <div className="space-y-2 text-sm leading-6 text-[var(--color-duo-eel)]">
-              <p><b>暂不扣款</b>：现在不会产生任何真实交易（本地测试通道预锁定）。</p>
-              <p>有人<b>接单瞬间</b>将自动完成全款托管生效，服务方直接开始履约，无需你再手动付款一次。</p>
-              <p>无人接单时取消或过期，不产生真实交易；¥1 诚意发布金（如适用）按既有规则独立校验，成交托管后自动原路退回。</p>
-            </div>
-          }
         />
         <ProtocolPreviewCard
           draft={draft}

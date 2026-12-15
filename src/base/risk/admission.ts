@@ -36,7 +36,7 @@ export interface IPublishAdmissionInput {
   deviceId: string;
   /** roam-guard 引信参数（弹药层驱动；缺省 = 家庭共机容忍线）。 */
   roamRuleParams?: RoamRuleParams;
-  /** 身份上下文（useIdentityStore 显式注入）。 */
+  /** 身份上下文（会话显式注入）。 */
   birthYear?: number;
   guardianConsent?: boolean;
   /** 需求方信用分 0-1000（creditTier×200 由调用方映射后注入）。 */

@@ -17,6 +17,8 @@ import {
   payActionLabel,
 } from "./status-labels";
 import ConfirmDialog from "./ConfirmDialog";
+import ContractReschedulePanel from "./ContractReschedulePanel";
+import { ContractEscrowReceipt, ContractSettledActions } from "./ContractSettledPanels";
 import { useVoiceConversation } from "@/adapters/ai/voice/useVoiceConversation";
 import { useGeminiLiveSession } from "@/lib/live/useGeminiLiveSession";
 import { downscalePhotoToDataUrl } from "@/lib/photo";
@@ -218,11 +220,8 @@ export default function ContractWorkspace() {
   const [revisionBusy, setRevisionBusy] = useState(false);
   const [payChannels, setPayChannels] = useState<Array<{ channel: string; label: string }>>([]);
   // 批12 行前改期 + 已结算收藏/复约
-  const [reschedOpen, setReschedOpen] = useState(false);
-  const [reschedAt, setReschedAt] = useState("");
-  const [reschedReason, setReschedReason] = useState("");
-  const [favBusy, setFavBusy] = useState(false);
-  const [favDone, setFavDone] = useState(false);
+  // 批13：改期面板开窗/时间/原因状态已收归 ContractReschedulePanel
+  // 批13：收藏切换状态已收归 ContractSettledActions
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState("");
@@ -508,48 +507,29 @@ export default function ContractWorkspace() {
     return { ok: res.ok, status: res.status, json: j };
   };
 
-  // 批12 行前改期：发起 / 响应（同意经 ConfirmDialog 二次确认在渲染处触发）
-  const submitReschedule = () =>
-    act("reschedule", async () => {
-      if (!reschedAt) return { ok: false, msg: "请选择新的约定时间。" };
-      if (!reschedReason.trim()) return { ok: false, msg: "请填写改期原因，方便对方理解。" };
+  // 批12 行前改期：发起 / 响应（同意经 ConfirmDialog 二次确认在渲染处触发；面板 UI 已抽至 ContractReschedulePanel）
+  const submitReschedule = async (atLocal: string, reasonText: string): Promise<boolean> => {
+    let succeeded = false;
+    await act("reschedule", async () => {
+      if (!atLocal) return { ok: false, msg: "请选择新的约定时间。" };
+      if (!reasonText.trim()) return { ok: false, msg: "请填写改期原因，方便对方理解。" };
       const r = await postJson(`/api/contracts/${contractId}/reschedule`, {
-        newStartsAt: new Date(reschedAt).toISOString(),
-        reason: reschedReason.trim(),
+        newStartsAt: new Date(atLocal).toISOString(),
+        reason: reasonText.trim(),
       });
       if (!r.ok) return { ok: false, msg: (r.json as { error?: string }).error || "改期申请失败，请稍后重试。" };
-      setReschedOpen(false);
-      setReschedReason("");
+      succeeded = true;
       return { ok: true, msg: "" };
     });
+    return succeeded;
+  };
   const respondReschedule = (action: "agree" | "reject") =>
     act(`reschedule-${action}`, async () => {
       const r = await postJson(`/api/contracts/${contractId}/reschedule/respond`, { action });
       if (!r.ok) return { ok: false, msg: (r.json as { error?: string }).error || "响应失败，请稍后重试。" };
       return { ok: true, msg: "" };
     });
-  const toggleContractFav = async () => {
-    const otherId = isCustomer ? contract?.provider_id : contract?.customer_id;
-    if (!otherId || favBusy) return;
-    setFavBusy(true);
-    try {
-      if (favDone) {
-        const r = await fetch(`/api/favorites?providerId=${encodeURIComponent(otherId)}`, { method: "DELETE" });
-        if (r.ok) setFavDone(false);
-      } else {
-        const r = await fetch("/api/favorites", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ providerId: otherId, lastContractId: contractId }),
-        });
-        if (r.ok) setFavDone(true);
-      }
-    } catch {
-      /* 收藏失败保持原状 */
-    } finally {
-      setFavBusy(false);
-    }
-  };
+  // 批13：toggleContractFav 已随 ContractSettledActions 抽出（收藏状态自持）
 
   const openNegotiate = () => {
     setNegAmount(String(terms.amountYuan ?? contract?.amount ?? ""));
@@ -876,11 +856,11 @@ export default function ContractWorkspace() {
 
   const openDispute = () =>
     act("dispute", async () => {
-      const r = await postJson(`/api/orders/${contractId}`, {
+      // 批13：争议创建走正规合同路由（原 PATCH /api/orders/[id] 已收编委托，正规端点带深链通知）
+      const r = await postJson(`/api/contracts/${contractId}/disputes`, {
         action: "open_dispute",
         reason: disputeReason || "履约争议（工作台发起）",
-        role: isCustomer ? "CUSTOMER" : "PROVIDER",
-      }, "PATCH");
+      });
       return r.ok
         ? { ok: true, msg: "" }
         : { ok: false, msg: `发起争议失败：${r.json.message || r.json.error || r.json.detail || `状态码 ${r.status}`}` };
@@ -1694,120 +1674,33 @@ export default function ContractWorkspace() {
         </section>
       )}
 
-      {isParty && fund === "HELD" && escrowReceipt && (
-        <section className="rounded-3xl border border-[var(--color-duo-green)]/40 bg-[var(--color-duo-green)]/5 p-5 shadow-sm" data-testid="escrow-receipt">
-          <h2 className="font-bold text-[var(--color-duo-eel)]">《平台资金担保电子凭证》</h2>
-          <div className="mt-2 grid gap-1.5 text-sm leading-6 sm:grid-cols-2">
-            <p><span className="font-medium text-[var(--color-duo-wolf)]">托管流水号：</span>{escrowReceipt.provider_payment_id ?? "—"}</p>
-            <p><span className="font-medium text-[var(--color-duo-wolf)]">实付金额：</span><b className="text-[var(--color-duo-eel)]">¥{Number(escrowReceipt.amount ?? 0).toFixed(2)}</b>（与合同全款一致）</p>
-            <p><span className="font-medium text-[var(--color-duo-wolf)]">支付渠道：</span>{escrowReceipt.channel === "mock" ? "本地测试通道（模拟托管）" : (escrowReceipt.channel ?? "—")}</p>
-            <p><span className="font-medium text-[var(--color-duo-wolf)]">托管时间：</span>{escrowReceipt.created_at ? new Date(escrowReceipt.created_at).toLocaleString("zh-CN", { hour12: false }) : "—"}</p>
-          </div>
-          <p className="mt-1.5 text-[11px] text-[var(--color-duo-hare)]">本凭证由平台支付台账生成，流水号可在「我的钱包 · 消费与退款账单」中核对。</p>
-        </section>
-      )}
+      {isParty && fund === "HELD" && escrowReceipt && <ContractEscrowReceipt receipt={escrowReceipt} />}
 
       {isParty && fund === "HELD" && (
         <section className="space-y-4 rounded-3xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm">
           <h2 className="font-bold text-[var(--color-duo-eel)]">履约进度与分期验收</h2>
-          {/* 批12 行前友好改期：已托管、开工前、改期 <2 次时可发起；待处理时对方见对比卡 */}
-          {(() => {
-            const rr = contract?.reschedule_request;
-            const pending = rr && rr.status === "pending" ? rr : null;
-            const stage = contract?.service_stage ?? 0;
-            const count = contract?.reschedule_count ?? 0;
-            const mine = pending && user?.id && pending.requestedBy === user.id;
-            if (pending) {
-              return (
-                <div className="rounded-xl bg-[var(--color-duo-blue-mist)] px-4 py-3 text-sm leading-6 text-[var(--color-duo-blue-ink)]" data-testid="reschedule-pending-card">
-                  <p className="font-bold">📅 改期申请待确认</p>
-                  <p className="mt-1">
-                    原约定时间：<b>{terms.startsAt ? new Date(terms.startsAt).toLocaleString("zh-CN", { hour12: false }) : "未约定"}</b>
-                    {" → "}
-                    申请改为：<b>{pending.newStartsAt ? new Date(pending.newStartsAt).toLocaleString("zh-CN", { hour12: false }) : "—"}</b>
-                  </p>
-                  {pending.reason && <p className="mt-0.5">原因：{pending.reason}</p>}
-                  {mine ? (
-                    <p className="mt-1 text-xs">已发送给对方，等待确认；对方同意后将免违约金同步更新。</p>
-                  ) : (
-                    <div className="mt-2 flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        data-testid="reschedule-agree-btn"
-                        disabled={!!busy}
-                        onClick={() => setConfirmState({
-                          title: "同意改期？",
-                          body: <p className="text-sm leading-6 text-[var(--color-duo-eel)]">同意后约定时间将更新为新时间（免违约金），合同条款与法律全文同步刷新。</p>,
-                          confirmLabel: "同意改期",
-                          action: () => void respondReschedule("agree"),
-                        })}
-                        className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-green)] px-4 text-sm font-bold text-neutral-900 shadow-sm disabled:opacity-50"
-                      >
-                        同意改期
-                      </button>
-                      <button
-                        type="button"
-                        data-testid="reschedule-reject-btn"
-                        disabled={!!busy}
-                        onClick={() => setConfirmState({
-                          title: "保持原时间？",
-                          body: <p className="text-sm leading-6 text-[var(--color-duo-eel)]">拒绝后保持原约定时间不变，本次改期申请作废。</p>,
-                          confirmLabel: "保持原时间",
-                          action: () => void respondReschedule("reject"),
-                        })}
-                        className="inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-swan)] bg-white px-4 text-sm font-bold text-[var(--color-duo-eel)] disabled:opacity-50"
-                      >
-                        保持原时间
-                      </button>
-                    </div>
-                  )}
-                </div>
-              );
-            }
-            if (stage > 1 || count >= 2) return null;
-            return (
-              <div data-testid="reschedule-entry">
-                {!reschedOpen ? (
-                  <button
-                    type="button"
-                    data-testid="reschedule-open-btn"
-                    onClick={() => setReschedOpen(true)}
-                    className="inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-blue)] bg-[var(--color-duo-blue-mist)] px-4 text-sm font-bold text-[var(--color-duo-blue-ink)]"
-                  >
-                    📅 协商改期（行前友好通道{count > 0 ? ` · 已改期 ${count}/2 次` : ""}）
-                  </button>
-                ) : (
-                  <div className="space-y-2 rounded-xl bg-[var(--color-duo-polar)] p-3" data-testid="reschedule-panel">
-                    <p className="text-sm font-bold text-[var(--color-duo-eel)]">申请改到新时间（对方同意后免违约金生效）</p>
-                    <input
-                      type="datetime-local"
-                      aria-label="新约定时间"
-                      data-testid="reschedule-at-input"
-                      value={reschedAt}
-                      onChange={(e) => setReschedAt(e.target.value)}
-                      className="min-h-[44px] w-full max-w-sm rounded-xl border border-[var(--color-duo-swan)] bg-white px-3 text-base text-[var(--color-duo-eel)] outline-none focus:border-[var(--color-duo-blue)]"
-                    />
-                    <input
-                      aria-label="改期原因"
-                      data-testid="reschedule-reason-input"
-                      value={reschedReason}
-                      onChange={(e) => setReschedReason(e.target.value)}
-                      placeholder="改期原因（如：航班延误，上午到不了）"
-                      className="min-h-[44px] w-full rounded-xl border border-[var(--color-duo-swan)] bg-white px-3 text-base text-[var(--color-duo-eel)] outline-none focus:border-[var(--color-duo-blue)]"
-                    />
-                    <div className="flex flex-wrap gap-2">
-                      <button type="button" data-testid="reschedule-submit-btn" disabled={busy === "reschedule"} onClick={() => void submitReschedule()} className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-green)] px-4 text-sm font-bold text-neutral-900 shadow-sm disabled:opacity-50">
-                        {busy === "reschedule" ? "提交中…" : "发送改期申请"}
-                      </button>
-                      <button type="button" onClick={() => setReschedOpen(false)} className="inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-swan)] bg-white px-4 text-sm font-bold text-[var(--color-duo-wolf)]">
-                        取消
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            );
-          })()}
+          {/* 批12 行前友好改期：已托管、开工前、改期 <2 次时可发起；待处理时对方见对比卡（批13 抽至 ContractReschedulePanel） */}
+          <ContractReschedulePanel
+            rescheduleRequest={contract?.reschedule_request}
+            rescheduleCount={contract?.reschedule_count}
+            serviceStage={contract?.service_stage}
+            startsAt={terms.startsAt}
+            myUserId={user?.id}
+            busy={busy}
+            onSubmit={submitReschedule}
+            onAgreeRequest={() => setConfirmState({
+              title: "同意改期？",
+              body: <p className="text-sm leading-6 text-[var(--color-duo-eel)]">同意后约定时间将更新为新时间（免违约金），合同条款与法律全文同步刷新。</p>,
+              confirmLabel: "同意改期",
+              action: () => void respondReschedule("agree"),
+            })}
+            onRejectRequest={() => setConfirmState({
+              title: "保持原时间？",
+              body: <p className="text-sm leading-6 text-[var(--color-duo-eel)]">拒绝后保持原约定时间不变，本次改期申请作废。</p>,
+              confirmLabel: "保持原时间",
+              action: () => void respondReschedule("reject"),
+            })}
+          />
           {/* 模块5 完整守护条接回现役合同页：双向信号/报平安/录音封存（线下重点，线上单同样可用） */}
           {contract.demand_id && <GuardStrip demandId={contract.demand_id} />}
           {/* 8A 单轨时间线：出发→到场→开工在条上推进，最后交验在下方分期卡完成（同一套凭证规则）。
@@ -2231,28 +2124,13 @@ export default function ContractWorkspace() {
             </ul>
           )}
 
-          {/* 批12 留存：收藏信赖对方 + 一键复约老熟人（买家复约带上次协议预填） */}
-          <div className="flex flex-wrap gap-2" data-testid="settled-retention-actions">
-            <button
-              type="button"
-              data-testid="contract-favorite-btn"
-              disabled={favBusy}
-              onClick={() => void toggleContractFav()}
-              className={`inline-flex min-h-[44px] items-center rounded-full px-4 text-sm font-bold shadow-sm disabled:opacity-50 ${favDone ? "bg-amber-400 text-neutral-900" : "bg-white text-[var(--color-duo-blue-ink)]"}`}
-            >
-              {favDone ? "⭐ 已收藏 TA" : "⭐ 收藏 TA"}
-            </button>
-            {isCustomer && contract?.provider_id && (
-              <button
-                type="button"
-                data-testid="contract-rebook-btn"
-                onClick={() => { window.location.href = `/?rebook=${contractId}`; }}
-                className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-green)] px-4 text-sm font-bold text-neutral-900 shadow-sm"
-              >
-                🔁 再次约 TA（沿用上次协议）
-              </button>
-            )}
-          </div>
+          {/* 批12 留存：收藏信赖对方 + 一键复约老熟人（买家复约带上次协议预填）——批13 抽至 ContractSettledActions */}
+          <ContractSettledActions
+            contractId={contractId}
+            customerId={contract?.customer_id}
+            providerId={contract?.provider_id}
+            isCustomer={isCustomer}
+          />
 
           <div className="rounded-xl bg-white p-4">
             <h3 className="text-sm font-semibold text-[var(--color-duo-eel)]">双方互评</h3>

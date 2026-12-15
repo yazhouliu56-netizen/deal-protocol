@@ -138,6 +138,16 @@ export default function ProviderView() {
   const [quoteAdvice, setQuoteAdvice] = useState<{ minYuan: number; maxYuan: number; recommendedYuan: number; floorYuan: number } | null>(null);
   const [quoteWriteBusy, setQuoteWriteBusy] = useState(false);
   const quoteAdviceForRef = useRef<string | null>(null);
+  // 批13 在线心跳：挂载即续期 + 每 5 分钟续期（关页后由 matcher 按窗口过滤僵尸在线）
+  useEffect(() => {
+    if (!user?.id) return;
+    const beat = () => {
+      void fetch("/api/provider/heartbeat", { method: "POST" }).catch(() => {});
+    };
+    beat();
+    const t = setInterval(beat, 5 * 60_000);
+    return () => clearInterval(t);
+  }, [user?.id]);
   useEffect(() => {
     if (!quoteForId || quoteAdviceForRef.current === quoteForId) return;
     const demand = hall.find((x) => x.id === quoteForId);
