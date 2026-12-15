@@ -25,6 +25,8 @@ import { loadComplianceContext } from "@/lib/compliance/context";
 import { checkRateLimit, rateLimitResponse } from "@/lib/rate-limit";
 import { checkTextsCompliance, COMPLIANCE_MESSAGE } from "@/base/safe/content-compliance";
 import { consumeGuestInterpretQuota, GUEST_INTERPRET_MAX_TEXT } from "@/lib/guest-interpret-quota";
+import { resolveDefaults } from "@/base/memory/profile";
+import { outcomeOfError, recordAiHealth } from "@/lib/ai-health";
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 
@@ -55,8 +57,13 @@ function validPhoto(v: unknown): v is string {
 }
 
 async function visionFacts(photoDataUrl: string): Promise<string[]> {
+  // 批13：直连视觉健康日志（长尾可观测；best-effort 不加关键路径延迟）
+  const startedAt = Date.now();
   const key = process.env.GEMINI_API_KEY;
-  if (!key) return [];
+  if (!key) {
+    void recordAiHealth("vision_facts", "skipped", 0, { reason: "no_key" });
+    return [];
+  }
   try {
     const res = await fetch("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", {
       method: "POST",
@@ -80,7 +87,10 @@ async function visionFacts(photoDataUrl: string): Promise<string[]> {
       }),
       signal: AbortSignal.timeout(20000),
     });
-    if (!res.ok) return [];
+    if (!res.ok) {
+      void recordAiHealth("vision_facts", "fail", Date.now() - startedAt, { status: String(res.status) });
+      return [];
+    }
     const data = (await res.json().catch(() => null)) as {
       choices?: Array<{ message?: { content?: unknown } }>;
     } | null;
@@ -88,21 +98,24 @@ async function visionFacts(photoDataUrl: string): Promise<string[]> {
     if (typeof content !== "string") return [];
     const parsed = JSON.parse(content) as { facts?: unknown };
     if (!Array.isArray(parsed.facts)) return [];
-    return parsed.facts
+    const facts = parsed.facts
       .filter((f): f is string => typeof f === "string" && f.trim().length > 0)
       .map((f) => f.trim().slice(0, 60))
       .slice(0, MAX_PHOTO_FACTS);
-  } catch {
+    void recordAiHealth("vision_facts", facts.length > 0 ? "ok" : "empty", Date.now() - startedAt);
+    return facts;
+  } catch (e) {
+    void recordAiHealth("vision_facts", outcomeOfError(e), Date.now() - startedAt);
     return [];
   }
 }
 
-/** 可选鉴权：游客放行但走配额与零 vision 降级；登录态走原链路。会话解析失败按游客处理。 */
-async function resolveOptionalUser(): Promise<boolean> {
+/** 可选鉴权：游客放行但走配额与零 vision 降级；登录态走原链路。会话解析失败按游客处理。返回用户 id 或 null。 */
+async function resolveOptionalUser(): Promise<string | null> {
   try {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
     const anon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-    if (!url || !anon) return false;
+    if (!url || !anon) return null;
     const cookieStore = await cookies();
     const supabase = createServerClient(url, anon, {
       cookies: {
@@ -111,9 +124,9 @@ async function resolveOptionalUser(): Promise<boolean> {
       },
     });
     const { data } = await supabase.auth.getUser();
-    return !!data.user;
+    return data.user?.id ?? null;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -160,7 +173,8 @@ async function applyTemplateGuides<T extends { draft: { category?: string }; gui
 export async function POST(req: Request) {
   const lim = checkRateLimit(`publish:interpret:${clientIp(req)}`, RULE_INTERPRET);
   if (!lim.allowed) return rateLimitResponse(lim.resetAt);
-  const isAuthed = await resolveOptionalUser();
+  const authedUserId = await resolveOptionalUser();
+  const isAuthed = !!authedUserId;
   const isGuest = !isAuthed;
 
   let body: {
@@ -219,7 +233,7 @@ export async function POST(req: Request) {
   // 模块1 游客配额：按 IP 每 24h 最多 3 次真实 AI 调用；超额走本地规则应答，零 LLM 消耗。
   let guestRemaining: number | undefined;
   if (isGuest) {
-    const q = consumeGuestInterpretQuota(clientIp(req));
+    const q = await consumeGuestInterpretQuota(clientIp(req));
     guestRemaining = q.remaining;
     if (!q.allowed) {
       const guidedStatus0 = normalizeGuidedFields(body.guidedFields);
@@ -268,10 +282,30 @@ export async function POST(req: Request) {
         }
       : null;
   const assembled = assembleInterpret(prev, patchPack.patch, facts, patchPack.json, guidedStatus, lastAskedText, switchInfo);
-  const result = await applyTemplateGuides(assembled, `${text} ${assembled.draft?.category ?? ""} ${assembled.draft?.note ?? ""}`);
+  // 批13 跨会话习惯记忆注入：登录用户且草案时间为空时，按其历史时段习惯温柔默认（不覆盖手改/已填）
+  let habitDefaultsApplied: string[] = [];
+  let assembledWithHabit = assembled;
+  if (authedUserId && assembled.draft && !assembled.draft.time?.trim()) {
+    try {
+      const { loadHabitMemory } = await import("@/lib/habit-memory");
+      const habit = await loadHabitMemory(getServiceClient(), authedUserId);
+      const resolved = resolveDefaults(
+        { time: assembled.draft.time ?? "" },
+        { ...habit, updatedAt: Date.now() },
+      );
+      if (resolved.defaulted.length > 0) {
+        assembledWithHabit = { ...assembled, draft: { ...assembled.draft, time: resolved.time } };
+        habitDefaultsApplied = resolved.defaulted;
+      }
+    } catch {
+      /* 习惯记忆读取失败不阻断解读主链 */
+    }
+  }
+  const result = await applyTemplateGuides(assembledWithHabit, `${text} ${assembledWithHabit.draft?.category ?? ""} ${assembledWithHabit.draft?.note ?? ""}`);
   return NextResponse.json({
     ...result,
     photoFacts: facts,
+    ...(habitDefaultsApplied.length > 0 ? { habitDefaultsApplied } : {}),
     ...(isGuest ? { guestQuotaExceeded: false, guestRemaining: guestRemaining ?? 0 } : {}),
   });
 }

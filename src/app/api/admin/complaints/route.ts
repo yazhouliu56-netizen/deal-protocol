@@ -24,12 +24,13 @@ export const GET = withAuth(async (req, user) => {
   const orderIds = [...new Set((complaints ?? []).map(c => c.order_id).filter(Boolean) as string[])]
   const userIds = [...new Set((complaints ?? []).map(c => c.captured_by).filter(Boolean) as string[])]
 
+  // 批13：证据链 order_id 现行写入合同 id（SLA 存证同口径），回退读 contracts 不再查 legacy orders 表
   const [protocolsRes, ordersRes, usersRes] = await Promise.all([
     protocolIds.length > 0
       ? svc.from('protocols').select('id, category, status').in('id', protocolIds)
       : { data: [] },
     orderIds.length > 0
-      ? svc.from('orders').select('id, status, amount').in('id', orderIds)
+      ? svc.from('contracts').select('id, fund_status, amount').in('id', orderIds)
       : { data: [] },
     userIds.length > 0
       ? svc.from('profiles').select('id, name').in('id', userIds)
@@ -37,7 +38,7 @@ export const GET = withAuth(async (req, user) => {
   ])
 
   const protocolMap = new Map((protocolsRes.data ?? []).map(p => [p.id, p]))
-  const orderMap = new Map((ordersRes.data ?? []).map(o => [o.id, o]))
+  const orderMap = new Map(((ordersRes.data ?? []) as Array<{ id: string; fund_status?: string | null; amount?: number | null }>).map(o => [o.id, { id: o.id, status: o.fund_status ?? "", amount: o.amount ?? 0 }]))
   const userMap = new Map((usersRes.data ?? []).map(u => [u.id, u]))
 
   const result = (complaints ?? []).map(c => {

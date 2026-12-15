@@ -162,6 +162,9 @@ async function main(): Promise<void> {
         skills_risk_tier: acc.presetRiskTier,
         skills_gate: acc.presetRiskTier === "high" ? "CERT_REQUIRED" : "OPEN",
         skills_audited_at: nowIso,
+        // 批13 心跳：服务方账号置在线并落活跃时刻（matcher 僵尸过滤窗口内可命中）；其余账号不触碰 is_online
+        ...(acc.email.startsWith("provider") ? { is_online: true } : {}),
+        last_seen_at: nowIso,
       },
       { onConflict: "id" },
     );
@@ -417,6 +420,7 @@ async function main(): Promise<void> {
         category: "家政",
         skills: providerAcc.presetSkills,
         is_online: true,
+        last_seen_at: nowIso,
         current_location: "POINT(116.407 39.904)",
       });
       if (pcErr) throw new Error(`provider_categories 插入失败: ${pcErr.message}`);

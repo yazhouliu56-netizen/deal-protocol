@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   isInQuietWindow,
+  isProviderStale,
   overloadFactor,
   parseQuietWindow,
   preferenceRejectReason,
+  providerHeartbeatWindowMs,
   recentWinCoolFactor,
   staticMatchScore,
 } from "./matcher";
@@ -45,6 +47,23 @@ describe("批11 matcher 纯函数：静默窗/过载/连中冷却/偏好/新算�
     expect(preferenceRejectReason({ preferredOnly: true, skills: ["家电维修"] }, base)).toBe("not_preferred_category");
     expect(preferenceRejectReason({ preferredOnly: true, skills: ["日常保洁"] }, base)).toBeNull();
     expect(preferenceRejectReason({}, base)).toBeNull();
+  });
+
+  it("批13 心跳过期过滤：在线但超时窗未续期 → offline；窗内/无心跳值 → 放行", () => {
+    const now = new Date(2026, 0, 1, 12, 0);
+    const base = { distanceM: 1000, demandPriceYuan: 200, now, demandHaystack: "日常保洁", providerSkills: [] };
+    const staleIso = new Date(now.getTime() - 31 * 60_000).toISOString();
+    const freshIso = new Date(now.getTime() - 5 * 60_000).toISOString();
+    expect(preferenceRejectReason({ isOnline: true, lastSeenAt: staleIso }, base)).toBe("offline");
+    expect(preferenceRejectReason({ isOnline: true, lastSeenAt: freshIso }, base)).toBeNull();
+    // 存量兼容：lastSeenAt 缺失/非法不判过期（未迁移环境不误伤）
+    expect(preferenceRejectReason({ isOnline: true, lastSeenAt: null }, base)).toBeNull();
+    expect(preferenceRejectReason({ isOnline: true, lastSeenAt: "garbage" }, base)).toBeNull();
+    expect(isProviderStale(staleIso, now.getTime(), providerHeartbeatWindowMs("30"))).toBe(true);
+    expect(isProviderStale(freshIso, now.getTime(), providerHeartbeatWindowMs("30"))).toBe(false);
+    expect(providerHeartbeatWindowMs("45")).toBe(45 * 60_000);
+    expect(providerHeartbeatWindowMs("bad")).toBe(30 * 60_000);
+    expect(providerHeartbeatWindowMs(null)).toBe(30 * 60_000);
   });
 
   it("staticMatchScore：距离权重显著（5km 差距超过 10 信用分差距的旧碾压）", () => {

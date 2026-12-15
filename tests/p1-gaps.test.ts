@@ -165,14 +165,7 @@ describe('P1-05: anti-fraud migration', () => {
   })
 })
 
-describe('P1-05: checkFraudRisk', () => {
-  it('exports checkFraudRisk and return type', async () => {
-    const mod = await import('@/lib/fraud-detection')
-    expect(typeof mod.checkFraudRisk).toBe('function')
-    const { FraudCheckReport } = await import('@/lib/fraud-detection')
-    expect(FraudCheckReport).toBeUndefined() // interface-only, no runtime value
-  })
-})
+// 批13：lib/fraud-detection 已退休删除（风控收编 base/risk + adapters/risk），其专属考卷同步移除
 
 // ─── StaticRanker 使用 tier weight (§5.4) ──────────────────
 

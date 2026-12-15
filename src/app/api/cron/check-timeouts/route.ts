@@ -19,9 +19,18 @@ export async function GET(request: NextRequest) {
   const supabase = getServiceClient();
   const results: string[] = [];
 
+  // 批13 节拍拆分：?scope=hourly 只跑小时级任务（里程碑自动放款/未匹配作废/周期下期），
+  // ?scope=daily 只跑每日任务（自动完成/满足度/盲评揭晓/SLA）；缺省 all 全跑（手动与测试兼容）。
+  const scopeParam = request.nextUrl.searchParams.get("scope") ?? "all";
+  const scope = scopeParam === "hourly" || scopeParam === "daily" ? scopeParam : "all";
+  const runHourly = scope !== "daily";
+  const runDaily = scope !== "hourly";
+  results.push(`scope: ${scope}`);
+
   try {
-    // 1. Auto-complete: contracts where autoCompleteAt has passed (engine validates per protocol)
     const now = new Date();
+    if (runDaily) {
+    // 1. Auto-complete: contracts where autoCompleteAt has passed (engine validates per protocol)
 
     const { data: autoCompletable, error: fetchError } = await supabase
       .from('contracts')
@@ -166,6 +175,8 @@ export async function GET(request: NextRequest) {
       results.push(`blind_reveal SKIP: ${msg}`);
     }
 
+    }
+    if (runHourly) {
     // 3.5 批12 周期契约到期扫描：next_run_at 已到且当期已结算 → 生成下一期（结算钩子兜底）
     try {
       const { sweepDueRecurringPlans } = await import("@/lib/recurring/plans");
@@ -176,6 +187,8 @@ export async function GET(request: NextRequest) {
       results.push(`recurring_sweep SKIP: ${msg}`);
     }
 
+    }
+    if (runDaily) {
     // 4. SLA 违约扫描（D-5 Phase D：自 sla-enforcer 进程内 setInterval 轮询迁入，60s→cron 权威节拍）
     try {
       const enforced = await checkAndEnforceSLA();
@@ -186,6 +199,8 @@ export async function GET(request: NextRequest) {
       results.push(`sla_enforce FAILED: ${msg}`);
     }
 
+    }
+    if (runHourly) {
     // 5. P5b 匹配失败作废（用户裁决 2026-09-18）：OPEN 超 24h 无人接 →
     // CANCELLED＋定制作废（发布费不退／未收作废；已收场景不可达，见 unmatched.ts）。
     try {
@@ -243,7 +258,8 @@ export async function GET(request: NextRequest) {
       results.push(`milestone_sweep SKIP: ${msg}`);
     }
 
-    return NextResponse.json({ checked: now.toISOString(), results });
+    }
+    return NextResponse.json({ checked: now.toISOString(), scope, results });
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);
     results.push(`FATAL: ${msg}`);

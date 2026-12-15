@@ -4,6 +4,7 @@ import { getRouteClient } from "@/lib/supabase-route-client";
 import { maskPhone } from "@/lib/privacy-guard";
 import { isAvatarPreset } from "@/lib/avatar-presets";
 import { capCoreSkillTags } from "@/base/safe/skills-audit";
+import { mergeHabitMemory } from "@/base/memory/profile";
 import { syncProviderCategoriesForUser } from "@/lib/provider/supply-sync";
 
 /**
@@ -15,7 +16,7 @@ import { syncProviderCategoriesForUser } from "@/lib/provider/supply-sync";
 const BASIC_PROFILE_COLUMNS =
   'id, name, phone, role, credit_score, balance, created_at, verification_status, verification_rejected_reason, verification_submitted_at, verification_reviewed_at, verification_reviewed_by, accepts_custom' as const;
 const PROFILE_LIVE_COLUMNS =
-  `${BASIC_PROFILE_COLUMNS}, bio, skills, service_areas, skills_risk_tier, skills_gate, skills_audited_at, avatar_preset, password_set_at, roles, accept_radius_km, min_budget_yuan, quiet_hours, preferred_only, is_online` as const;
+  `${BASIC_PROFILE_COLUMNS}, bio, skills, service_areas, skills_risk_tier, skills_gate, skills_audited_at, avatar_preset, password_set_at, roles, accept_radius_km, min_budget_yuan, quiet_hours, preferred_only, is_online, habit_memory, last_seen_at` as const;
 
 /** 短信默认账号判定：合成邮箱 @sms.local（随机密码建号、从未自主设密）。 */
 export function isSmsDefaultEmail(email: string | null | undefined): boolean {
@@ -93,7 +94,7 @@ export const GET = withAuth(async (req, user) => {
 export const PATCH = withAuth(async (req, user) => {
   const svc = await getRouteClient()
   const body = await req.json();
-  const { name, phone, currentPassword, newPassword, bio, skills, service_areas, accepts_custom, vehicle, certificateNote, avatar_preset, firstSetPassword, accept_radius_km, min_budget_yuan, quiet_hours, preferred_only, is_online } = body;
+  const { name, phone, currentPassword, newPassword, bio, skills, service_areas, accepts_custom, vehicle, certificateNote, avatar_preset, firstSetPassword, accept_radius_km, min_budget_yuan, quiet_hours, preferred_only, is_online, habitMemory } = body;
 
   const updateData: Record<string, unknown> = {};
 
@@ -163,6 +164,18 @@ export const PATCH = withAuth(async (req, user) => {
   if (is_online !== undefined) {
     extendedTouched = true;
     updateData.is_online = !!is_online;
+    // 批13 心跳：切到在线即刷新活跃时刻（关页僵尸由心跳窗口在匹配侧过滤）
+    if (is_online) updateData.last_seen_at = new Date().toISOString();
+  }
+  // 批13 跨设备习惯记忆：白名单三键合并写（不存地址/金额明细，净化在 base 纯函数）
+  if (habitMemory !== undefined) {
+    extendedTouched = true;
+    const { data: cur } = await svc
+      .from('profiles')
+      .select('habit_memory')
+      .eq('id', user.id)
+      .maybeSingle();
+    updateData.habit_memory = mergeHabitMemory((cur as { habit_memory?: unknown } | null)?.habit_memory, habitMemory);
   }
   // 3C：资质登记（模拟补证）——追加进 verification_certificates 供 assign 高敏门禁放行核验。
   if (typeof certificateNote === "string" && certificateNote.trim()) {

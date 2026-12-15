@@ -1,4 +1,6 @@
 import { NextResponse } from 'next/server'
+import type { SupabaseClient } from "@supabase/supabase-js"
+import { getServiceClient } from "@/lib/supabase-client"
 
 interface WindowEntry {
   count: number
@@ -46,6 +48,38 @@ export function checkRateLimit(
 
   entry.count++
   return { allowed: true, remaining: config.maxRequests - entry.count, resetAt: entry.resetAt }
+}
+
+/**
+ * 批13 DB 原子限流（consume_rate_limit RPC）：多实例共享计数，生产有库时必走 DB；
+ * 无库沙盒/单测/ RPC 异常 → 回落上方进程内 Map（行为与旧实现逐字一致，不阻断主链）。
+ */
+export async function checkRateLimitDb(
+  key: string,
+  config: RateLimitConfig = RULE_DEFAULT,
+  svc?: SupabaseClient,
+): Promise<{ allowed: boolean; remaining: number; resetAt: number }> {
+  try {
+    const client = svc ?? getServiceClient();
+    const { data, error } = await client.rpc("consume_rate_limit", {
+      p_key: key,
+      p_window_ms: config.windowMs,
+      p_max: config.maxRequests,
+    });
+    if (error) throw error;
+    const row = (Array.isArray(data) ? data[0] : data) as
+      | { allowed?: unknown; current_count?: unknown; reset_at?: unknown }
+      | undefined;
+    if (!row || typeof row.allowed !== "boolean") throw new Error("consume_rate_limit empty result");
+    const resetMs = Date.parse(String(row.reset_at ?? ""));
+    return {
+      allowed: row.allowed,
+      remaining: Math.max(0, config.maxRequests - Number(row.current_count ?? 0)),
+      resetAt: Number.isFinite(resetMs) ? resetMs : Date.now() + config.windowMs,
+    };
+  } catch {
+    return checkRateLimit(key, config);
+  }
 }
 
 export function rateLimitResponse(resetAt: number): NextResponse {

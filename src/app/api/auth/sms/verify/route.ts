@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import { getServiceClient } from "@/lib/supabase-client";
-import { checkSmsCode } from "@/lib/sms-code-store";
+import { checkSmsCodeDb } from "@/lib/sms-code-store";
 import { maskPhone } from "@/lib/privacy-guard";
 import { createHash } from "node:crypto";
 
@@ -26,7 +26,7 @@ export async function POST(request: Request) {
   }
 
   // 批11：恒定时间比对 + 连续错 5 次作废锁定（checkSmsCode 内部计数；命中即删码一次性）
-  const codeCheck = checkSmsCode(phone, String(code));
+  const codeCheck = await checkSmsCodeDb(phone, String(code));
   if (codeCheck === "locked") {
     return NextResponse.json(
       { success: false, error: "验证码错误次数过多，已作废，请重新获取验证码", code: "SMS_CODE_LOCKED" },

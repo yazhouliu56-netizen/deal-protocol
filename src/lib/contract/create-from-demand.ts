@@ -148,7 +148,8 @@ export async function createContractForDemand(
   }
   const contractId = (contractRow as { id: string }).id;
   try {
-    await svc.from("contracts").update({ service_stage: 1 }).eq("id", contractId);
+    // 批13 SLA 复活：接单即落阶段起始时刻（stage 1 = ACCEPTED），sla-enforcer 据此计时
+    await svc.from("contracts").update({ service_stage: 1, stage_entered_at: new Date().toISOString() }).eq("id", contractId);
   } catch (stageErr) {
     console.warn("[create-from-demand] service_stage init failed (non-blocking):", stageErr);
   }

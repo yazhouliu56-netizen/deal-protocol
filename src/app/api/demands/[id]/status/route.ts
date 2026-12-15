@@ -178,7 +178,8 @@ export const PATCH = withAuth(async (req, user, ...args) => {
     const { demandStatusToServiceStage } = await import("@/base/money/refund-unified")
     await supabase
       .from("contracts")
-      .update({ service_stage: demandStatusToServiceStage(nextStatus) })
+      // 批13：阶段推进同步刷新 stage_entered_at（SLA 计时起点）
+      .update({ service_stage: demandStatusToServiceStage(nextStatus), stage_entered_at: new Date().toISOString() })
       .eq("demand_id", demandId)
   } catch (syncErr) {
     console.warn("[demands/status] service_stage sync failed (non-blocking):", syncErr)

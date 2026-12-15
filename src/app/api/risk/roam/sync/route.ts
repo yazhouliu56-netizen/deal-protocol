@@ -2,16 +2,16 @@ import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/api-auth";
 import { getServiceClient } from "@/lib/supabase-client";
 import { createHash } from "node:crypto";
+import { checkRateLimitDb } from "@/lib/rate-limit";
 
 function hashIp(ip: string | undefined): string | null {
   if (!ip || typeof ip !== "string") return null;
   return createHash("sha256").update(ip).digest("hex").slice(0, 16);
 }
 
-// 轻量级频控：单实例内存 LRU 60s 滑动窗，10 次/分钟（多实例不共享，单节点 prod 足够）
+// 批13：频控收编统一 DB 原子限流（rate_limit_buckets，多实例共享；无库回落进程内）；E2E 白名单直通不变
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX = 10;
-const rateLimitMap = new Map<string, number[]>();
 function isE2EBypass(req: Request): boolean {
   if (process.env.E2E_BYPASS_RATELIMIT === "1") return true;
   try {
@@ -20,18 +20,10 @@ function isE2EBypass(req: Request): boolean {
     return false;
   }
 }
-function isRateLimited(userId: string, req: Request): boolean {
+async function isRateLimited(userId: string, req: Request): Promise<boolean> {
   if (isE2EBypass(req)) return false;
-  const now = Date.now();
-  const arr = rateLimitMap.get(userId) ?? [];
-  const recent = arr.filter((t) => now - t < RATE_LIMIT_WINDOW_MS);
-  if (recent.length >= RATE_LIMIT_MAX) {
-    rateLimitMap.set(userId, recent);
-    return true;
-  }
-  recent.push(now);
-  rateLimitMap.set(userId, recent);
-  return false;
+  const r = await checkRateLimitDb(`roam-sync:${userId}`, { windowMs: RATE_LIMIT_WINDOW_MS, maxRequests: RATE_LIMIT_MAX });
+  return !r.allowed;
 }
 
 export const GET = withAuth(async (_req, user) => {
@@ -66,7 +58,7 @@ export const POST = withAuth(async (req, user) => {
   const ip_hash = ipHashRaw ? String(ipHashRaw).slice(0, 64) : null;
 
   // 限流防刷：10 次/分钟，E2E 白名单直通（红线 5：429 亦返回已知设备与等级，不抛）
-  if (isRateLimited(user.id, req)) {
+  if (await isRateLimited(user.id, req)) {
     const { data: curDevices } = await supabase
       .from("roam_devices")
       .select("device_id")

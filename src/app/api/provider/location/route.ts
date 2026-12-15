@@ -22,7 +22,8 @@ export const POST = withAuth(async (req, user) => {
   const svc = getServiceClient();
   const { error } = await svc
     .from("profiles")
-    .update({ latitude: lat, longitude: lng })
+    // 批13：上报位置即活跃证明，同步刷新心跳时刻
+    .update({ latitude: lat, longitude: lng, last_seen_at: new Date().toISOString() })
     .eq("id", user.id);
   if (error) return NextResponse.json({ error: "位置保存失败", code: "LOCATION_SAVE_FAILED" }, { status: 500 });
 

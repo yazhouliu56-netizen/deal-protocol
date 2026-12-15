@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { randomInt } from "node:crypto";
-import { setSmsCode } from "@/lib/sms-code-store";
-import { checkRateLimit, rateLimitResponse, RULE_SMS } from "@/lib/rate-limit";
+import { setSmsCodeDb } from "@/lib/sms-code-store";
+import { checkRateLimitDb, rateLimitResponse, RULE_SMS } from "@/lib/rate-limit";
 import {
   buildAliyunSmsChannel,
   executeWithFallback,
@@ -30,10 +30,10 @@ export async function POST(request: Request) {
   }
 
   const ip = request.headers.get("x-forwarded-for") ?? request.headers.get("x-real-ip") ?? "unknown"
-  const ipResult = checkRateLimit(`sms:ip:${ip}`, RULE_SMS)
+  const ipResult = await checkRateLimitDb(`sms:ip:${ip}`, RULE_SMS)
   if (!ipResult.allowed) return rateLimitResponse(ipResult.resetAt)
 
-  const phoneResult = checkRateLimit(`sms:phone:${phone}`, RULE_SMS)
+  const phoneResult = await checkRateLimitDb(`sms:phone:${phone}`, RULE_SMS)
   if (!phoneResult.allowed) return rateLimitResponse(phoneResult.resetAt)
 
   // 轨道 B（非白名单真实号）：阿里云真发，fail-closed。
@@ -44,7 +44,7 @@ export async function POST(request: Request) {
   }
 
   const code = "888888";
-  setSmsCode(phone, code);
+  await setSmsCodeDb(phone, code);
 
   return NextResponse.json({
     success: true,
@@ -92,6 +92,6 @@ async function sendRealSmsCode(phone: string) {
     );
   }
 
-  setSmsCode(phone, code);
+  await setSmsCodeDb(phone, code);
   return NextResponse.json({ success: true, message: "验证码已发送" });
 }

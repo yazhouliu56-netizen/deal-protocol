@@ -27,20 +27,7 @@ function buildFallbackDoc(baseUrl: string) {
     },
     servers: [{ url: baseUrl, description: "Current server" }],
     paths: {
-      "/api/orders": {
-        post: {
-          tags: ["orders"],
-          summary: "发布订单（弹药自描述多态）",
-          responses: { "200": { description: "发布成功" } },
-        },
-      },
-      "/api/orders/{id}/transition": {
-        post: {
-          tags: ["orders"],
-          summary: "订单五态跃迁（AtomicFiveState）",
-          responses: { "200": { description: "跃迁成功" } },
-        },
-      },
+      // 批13：legacy /api/orders 发布与 transition 已退役（零产品调用），兜底文档同步移除
       "/api/openapi.json": {
         get: {
           tags: ["system"],

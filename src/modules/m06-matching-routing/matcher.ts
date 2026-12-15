@@ -48,6 +48,8 @@ export class StaticRanker implements Ranker {
 
 export interface ProviderPreference {
   isOnline?: boolean | null;
+  /** 批13 心跳：最近活跃时刻（ISO）；null=未迁移/从未心跳（兼容放行，见 isProviderStale） */
+  lastSeenAt?: string | null;
   acceptRadiusKm?: number | null;
   minBudgetYuan?: number | null;
   quietHours?: string | null;
@@ -81,6 +83,23 @@ export function overloadFactor(activeCount: number): number {
   return 0;
 }
 
+/** 批13 在线窗口：心跳过期多久视为僵尸在线（分钟，环境变量可调，默认 30）。 */
+export function providerHeartbeatWindowMs(envMinutes?: string | null): number {
+  const n = Number(envMinutes ?? process.env.PROVIDER_HEARTBEAT_WINDOW_MIN);
+  return Number.isFinite(n) && n > 0 ? n * 60_000 : 30 * 60_000;
+}
+
+/**
+ * 批13 僵尸在线判定：last_seen_at 缺失/不可解析 → 不判过期（存量兼容：未迁移环境全放行）；
+ * 有值且超时窗 → 过期（关页未下线者被过滤，活跃师傅心跳续期后正常命中）。
+ */
+export function isProviderStale(lastSeenAt: string | null | undefined, nowMs: number, windowMs: number): boolean {
+  if (!lastSeenAt) return false;
+  const t = Date.parse(lastSeenAt);
+  if (!Number.isFinite(t)) return false;
+  return nowMs - t > windowMs;
+}
+
 /** 近期连中冷却：7 天内成交越多乘子越低，与新人保护互补防大户垄断。 */
 export function recentWinCoolFactor(recentWins: number): number {
   if (!Number.isFinite(recentWins) || recentWins < 3) return 1;
@@ -97,6 +116,8 @@ export function preferenceRejectReason(
   ctx: { distanceM: number; demandPriceYuan: number | null; now: Date; demandHaystack: string; providerSkills: string[] },
 ): string | null {
   if (prefs.isOnline === false) return "offline";
+  // 批13：开关在线但心跳过期（关页未退）同样视为离线，不再空推
+  if (prefs.isOnline && isProviderStale(prefs.lastSeenAt, ctx.now.getTime(), providerHeartbeatWindowMs())) return "offline";
   const radius = prefs.acceptRadiusKm;
   if (typeof radius === "number" && radius > 0 && ctx.distanceM > radius * 1000) return "beyond_radius";
   const minBudget = prefs.minBudgetYuan;
@@ -267,12 +288,13 @@ async function processCandidates(
   try {
     const { data: prefRows } = await getServiceClient()
       .from("profiles")
-      .select("id, is_online, accept_radius_km, min_budget_yuan, quiet_hours, preferred_only, skills")
+      .select("id, is_online, last_seen_at, accept_radius_km, min_budget_yuan, quiet_hours, preferred_only, skills")
       .in("id", providerIds)
     for (const r of ((prefRows ?? []) as Array<Record<string, unknown>>)) {
       const skillsRaw = r.skills;
       prefsMap.set(String(r.id), {
         isOnline: typeof r.is_online === "boolean" ? r.is_online : null,
+        lastSeenAt: typeof r.last_seen_at === "string" ? r.last_seen_at : null,
         acceptRadiusKm: typeof r.accept_radius_km === "number" ? r.accept_radius_km : null,
         minBudgetYuan: typeof r.min_budget_yuan === "number" ? r.min_budget_yuan : null,
         quietHours: typeof r.quiet_hours === "string" ? r.quiet_hours : null,

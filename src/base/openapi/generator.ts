@@ -327,88 +327,8 @@ export function buildOpenApiDoc(
   }
   const sortedTags = [...tags].sort((a, b) => a.name.localeCompare(b.name));
 
-  // 构建 oneOf 展开（POST /api/orders 发布多态）
-  const oneOfRefs: Array<Record<string, string>> = [];
-  for (const ammo of sorted) {
-    try {
-      const ammoId = stableKeyOf(ammo);
-      const safeAmmoId = ammoId.replace(/[^a-zA-Z0-9-_]/g, "-");
-      oneOfRefs.push({ $ref: `#/components/schemas/${safeAmmoId}PublishRequest` });
-    } catch {
-      continue;
-    }
-  }
-
+  // 批13：legacy POST /api/orders 与 /transition 已退役删除（零产品调用），文档不再advertise
   const paths: Record<string, unknown> = {
-    "/api/orders": {
-      post: {
-        tags: ["orders"],
-        summary: "发布订单（弹药自描述多态）",
-        description:
-          "按弹药全息配置动态派生的发布接口；x-ammo-id 指定目标弹药，bizParams 由各弹药 D8 formSchema 派生（publish via ammo registry, holographic.formSchema → JSON Schema）。",
-        operationId: "publishOrder",
-        parameters: [
-          {
-            name: "x-ammo-id",
-            in: "header",
-            required: false,
-            schema: { type: "string", enum: sorted.map((a) => stableKeyOf(a)) },
-            description: "目标弹药标识（ammoId），缺省按 category 自动路由",
-          },
-        ],
-        requestBody: {
-          required: true,
-          content: {
-            "application/json": {
-              schema:
-                oneOfRefs.length > 0
-                  ? { oneOf: oneOfRefs, discriminator: { propertyName: "ammoId" } }
-                  : { type: "object" },
-            },
-          },
-        },
-        responses: {
-          "200": { description: "发布成功", content: { "application/json": { schema: { type: "object" } } } },
-          "400": { description: "参数校验失败" },
-        },
-        "x-ammo-ids": sorted.map((a) => stableKeyOf(a)),
-      },
-    },
-    "/api/orders/{id}/transition": {
-      post: {
-        tags: ["orders"],
-        summary: "订单五态跃迁（AtomicFiveState）",
-        description:
-          "通用五态机跃迁：PUBLISHED→MATCHED→IN_SERVICE→INSPECTED→SETTLED，经 AmmoRunner + CAS 乐观锁校验（advanceLifecycle）。",
-        operationId: "transitionOrder",
-        parameters: [
-          { name: "id", in: "path", required: true, schema: { type: "string" }, description: "订单 ID / order_no" },
-        ],
-        requestBody: {
-          required: true,
-          content: {
-            "application/json": {
-              schema: {
-                type: "object",
-                properties: {
-                  to: {
-                    type: "string",
-                    enum: ["PUBLISHED", "MATCHED", "IN_SERVICE", "INSPECTED", "SETTLED"],
-                  },
-                  expectedVersion: { type: "number" },
-                  payload: { type: "object" },
-                },
-                required: ["to"],
-              },
-            },
-          },
-        },
-        responses: {
-          "200": { description: "跃迁成功" },
-          "409": { description: "版本冲突 / 状态漂移" },
-        },
-      },
-    },
     "/api/openapi.json": {
       get: {
         tags: ["system"],

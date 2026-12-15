@@ -1,12 +1,13 @@
 /**
- * 订单争议子处理器（P2-7 巨石控制器瘦身 · 自 route.ts PATCH 争议域原位平移）。
- * 覆盖三动作：开争议（DISPUTE_OPS）/ 仲裁结案（resolve_dispute）/
- * 争议后结算（settle_after_dispute）。HTTP 行为与状态码逐字守恒。
+ * 争议子处理器（仲裁结案/争议后结算；开争议已于批13 收编正规库 open-dispute 并委托）。
+ * HTTP 行为与状态码逐字守恒。
  */
 import { getServiceClient } from "@/lib/supabase-client";
 import { calculateMultiPartySplit } from "@/base/money/escrow";
 import { appendEvidence } from "@/modules/m11-evidence-log/evidence-chain";
-import { getProtocol } from "@/base/order/protocol-definitions";
+import type { getProtocol } from "@/base/order/protocol-definitions";
+// 批13：开争议逻辑收编于此（content 深链通知修复 P0 静默丢失），legacy PATCH 仅委托兼容
+import { openDisputeForContract } from "@/lib/dispute/open-dispute";
 
 /** 通知写入回调（由 PATCH 主链注入，保持单一实现）。 */
 export type NotifyFn = (n: { userId: string; title: string; body: string; type: string }) => Promise<void>;
@@ -40,77 +41,26 @@ export interface DisputeContext {
 type Updates = Record<string, unknown>;
 
 /**
- * 开争议（open_dispute / open_dispute_after_complete / report_no_show）：
- * 三级仲裁通道分派 + disputes 建单 + 对方通知。
- * 返回 null 表示建单失败（调用方直接透传既有 500 响应）。
+ * 开争议（open_dispute / open_dispute_after_complete / report_no_show）：批13 起委托正规库
+ * openDisputeForContract（金额分级通道 + AI 小法官比例 + disputes 建单 + content 深链通知）。
+ * 返回 null 表示建单失败（调用方透传既有 500）。
  */
 export async function applyDisputeOpen(
   ctx: DisputeContext,
   action: string,
   insertNotification: NotifyFn,
 ): Promise<Updates | null> {
-  const protocolDef = getProtocol(ctx.contract.protocol_id);
-  const channels = protocolDef?.dispute.channels;
-  let channel = "red";
-  if (channels) {
-    if (ctx.contract.amount <= channels.green.maxAmount) {
-      channel = "green";
-    } else if (channels.yellow && ctx.contract.amount <= channels.yellow.maxAmount) {
-      channel = "yellow";
-    }
-  }
-
-  // 模块10 争议触发即自动生成 AI 调解建议（确定性规则小法官；失败不阻断开争议，双方可在中心一键采纳走和解结算）
-  let aiSuggestedRatio: number | null = null;
-  let aiRationale: string | null = null;
-  try {
-    const { ruleJudge } = await import("@/base/ai/judge");
-    const { mapReasonEnum } = await import("@/lib/dispute/proposal-settle");
-    const reasonText = ctx.reason || (action === "open_dispute_after_complete" ? "质保争议" : action === "report_no_show" ? "对方未到" : "服务争议");
-    const verdict = ruleJudge({
-      reason: mapReasonEnum(reasonText),
-      evidence: typeof ctx.evidence === "string" ? ctx.evidence : JSON.stringify(ctx.evidence ?? ""),
-      responderText: "",
-      amountYuan: Number(ctx.contract.amount ?? 0),
-      promiseHints: [],
-    });
-    aiSuggestedRatio = verdict.refundPct;
-    aiRationale = verdict.rationale;
-  } catch {
-    /* AI 建议缺席不阻断开争议 */
-  }
-
+  void insertNotification; // 通知由正规库以 content+深链发送（旧 legacy notify 误写 body 列已随之退役）
   const svc = getServiceClient();
-  const { error: disputeCreateError } = await svc
-    .from('disputes')
-    .insert({
-      contract_id: ctx.id,
-      initiator_id: ctx.userId,
-      protocol_id: ctx.contract.protocol_id,
-      channel,
-      reason: ctx.reason || (action === "open_dispute_after_complete" ? "质保争议" : action === "report_no_show" ? "对方未到" : "服务争议"),
-      evidence: ctx.evidence || null,
-      ai_suggested_ratio: aiSuggestedRatio,
-      ai_rationale: aiRationale,
-    });
-
-  if (disputeCreateError) {
-    console.warn("Failed to create dispute:", JSON.stringify(disputeCreateError));
-    return null;
-  }
-
-  const otherPartyId = ctx.contract.customer_id === ctx.userId ? ctx.contract.provider_id : ctx.contract.customer_id;
-  await insertNotification({ userId: otherPartyId, title: "纠纷已开启", body: `订单 ${ctx.id.slice(0, 8)}... 发起了纠纷，请及时处理`, type: "dispute" });
-
-  // 13B 系统事件：争议动态进沟通室时间轴（失败不阻塞开争议主流程）。
-  try {
-    const { writeSystemEvent } = await import("@/lib/chat/system-event");
-    await writeSystemEvent(ctx.id, "一方已发起争议，款项冻结，等待双方举证与协商。");
-  } catch (eventErr) {
-    console.warn("[dispute/open] system event skipped:", eventErr);
-  }
-
-  return { dispute_status: "OPEN", auto_complete_at: null };
+  const opened = await openDisputeForContract(svc, {
+    contract: { ...ctx.contract, id: ctx.id },
+    userId: ctx.userId,
+    action,
+    reason: ctx.reason ?? null,
+    evidence: ctx.evidence ?? null,
+  });
+  if (!opened.ok) return null;
+  return opened.updates;
 }
 
 /**

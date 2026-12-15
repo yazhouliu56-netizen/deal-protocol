@@ -3,6 +3,7 @@ import { withAuth } from "@/lib/api-auth";
 import { getServiceClient } from "@/lib/supabase-client";
 import { isAdminProfile } from "@/lib/role";
 import { completeText } from "@/adapters/ai/gateway/engine";
+import { timeoutRejection } from "@/lib/with-timeout";
 
 /**
  * 模块10 AI 合规二审助手（管理员台）：对某条审计命中做上下文复核，
@@ -54,7 +55,7 @@ export const POST = withAuth(async (req: Request, user) => {
         maxTokens: 200,
         timeoutMs: 6000,
       }) as Promise<{ content?: string } | string>,
-      new Promise((_, reject) => setTimeout(() => reject(new Error("AI_RECHECK_TIMEOUT")), 7000)),
+      timeoutRejection(7000, "AI_RECHECK_TIMEOUT"),
     ]) as { content?: string } | string;
     const text = typeof raw === "string" ? raw : (raw?.content ?? "");
     const m = text.match(/\{[\s\S]*\}/);

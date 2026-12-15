@@ -36,7 +36,7 @@ import {
   type NotifyFn,
 } from "./order-dispute";
 
-/** 通知写入（原 route.ts insertNotification 原位平移）。 */
+/** 通知写入（原 route.ts insertNotification 原位平移；批13 修复：notifications 无 body 列，原写法静默全丢）。 */
 async function insertNotification({
   userId, title, body, type,
 }: {
@@ -46,12 +46,15 @@ async function insertNotification({
   type: string;
 }) {
   const svc = getServiceClient();
-  await svc.from('notifications').insert({
+  const { error } = await svc.from('notifications').insert({
     user_id: userId,
     title,
-    body,
+    content: body,
     type,
   });
+  if (error) {
+    console.error("[orders-notify] notification insert failed:", error.message ?? error);
+  }
 }
 
 const notify: NotifyFn = insertNotification;
@@ -208,6 +211,8 @@ export async function handleOrderPatch(
   }
   if (nextStage !== null) {
     updates.service_stage = nextStage;
+    // 批13：阶段变更刷新 SLA 计时起点（stage_entered_at）
+    if (nextStage !== contract.service_stage) updates.stage_entered_at = new Date().toISOString();
   }
 
   // Payment: any action that transitions to HELD（P1-5 改道 PaymentRegistry）

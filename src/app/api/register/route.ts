@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { createHash } from "crypto";
 import { createIsolatedServiceClient } from "@/lib/supabase-client";
-import { checkRateLimit, rateLimitResponse } from "@/lib/rate-limit";
+import { checkRateLimitDb, rateLimitResponse } from "@/lib/rate-limit";
 import { maskPhone } from "@/lib/privacy-guard";
 
 // 批11 注册频控：IP 每小时 30 次 + 邮箱每小时 5 次（双维）。本地 confirmations 关闭的
@@ -27,9 +27,9 @@ export async function POST(request: Request) {
 
     // 批11 双维限流（IP + 邮箱）——必须在任何建号路径（signUp 与 admin 兜底共用）之前。
     const clientIp = (request.headers.get("x-forwarded-for") ?? "").split(",")[0]?.trim() || request.headers.get("x-real-ip") || "unknown";
-    const ipLim = checkRateLimit(`register:ip:${clientIp}`, REGISTER_IP_RULE);
+    const ipLim = await checkRateLimitDb(`register:ip:${clientIp}`, REGISTER_IP_RULE);
     if (!ipLim.allowed) return rateLimitResponse(ipLim.resetAt);
-    const emailLim = checkRateLimit(`register:email:${String(email).trim().toLowerCase()}`, REGISTER_EMAIL_RULE);
+    const emailLim = await checkRateLimitDb(`register:email:${String(email).trim().toLowerCase()}`, REGISTER_EMAIL_RULE);
     if (!emailLim.allowed) return rateLimitResponse(emailLim.resetAt);
 
     // role 白名单（users 表 CHECK 合法）：CUSTOMER/user/client 一律拒绝。

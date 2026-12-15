@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/api-auth";
 import { getServiceClient } from "@/lib/supabase-client";
 import { completeText } from "@/adapters/ai/gateway/engine";
+import { withTimeout } from "@/lib/with-timeout";
 import {
   assessSkillsRiskByRules,
   capCoreSkillTags,
@@ -83,7 +84,8 @@ export const POST = withAuth(async (req: Request, user) => {
   let riskTier: SkillsRiskTier = ruleTier;
   let source: "llm" | "rules" = "rules";
   try {
-    const outcome = await completeText({
+    // 批13：统一外层超时包装（内层网关 15s + 外层 16s 兜底，与其余 AI 路由同构）
+    const outcome = await withTimeout(completeText({
       task: "classify",
       messages: [
         { role: "system", content: AUDIT_SYSTEM_PROMPT },
@@ -92,7 +94,7 @@ export const POST = withAuth(async (req: Request, user) => {
       temperature: 0.1,
       maxTokens: 512,
       timeoutMs: 15_000,
-    });
+    }), 16_000, "SKILLS_AUDIT_TIMEOUT");
     if (outcome.ok) {
       const parsed = parseLlmAudit(outcome.content);
       if (parsed) {

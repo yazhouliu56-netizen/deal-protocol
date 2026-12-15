@@ -3,6 +3,7 @@ import { withAuth } from "@/lib/api-auth";
 import { getServiceClient } from "@/lib/supabase-client";
 import { extractDomainFocus } from "@/lib/demand/domain-focus";
 import { completeText } from "@/adapters/ai/gateway/engine";
+import { timeoutRejection } from "@/lib/with-timeout";
 
 /**
  * 模块10 服务方 AI 报价方案帮写：结合需求要点（标题/类目侧重点/描述）生成专业接单说明草稿。
@@ -60,7 +61,7 @@ export const POST = withAuth(async (req: Request, user) => {
         maxTokens: 200,
         timeoutMs: 5000,
       }) as Promise<{ content?: string } | string>,
-      new Promise((_, reject) => setTimeout(() => reject(new Error("QUOTE_ADVICE_TIMEOUT")), 5500)),
+      timeoutRejection(5500, "QUOTE_ADVICE_TIMEOUT"),
     ]) as { content?: string } | string;
     const text = (typeof raw === "string" ? raw : (raw?.content ?? "")).trim().slice(0, 500);
     if (text.length >= 20) return NextResponse.json({ message: text, source: "llm" });

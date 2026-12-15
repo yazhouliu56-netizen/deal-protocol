@@ -111,8 +111,9 @@ describe("base/openapi — buildOpenApiDoc 官方 5 弹全量解析", () => {
     assert.equal(doc.openapi, "3.0.3");
     assert.equal(doc.info.version, "3.9.0");
     assert.equal(doc.info.title, "deal-protocol O2O Universal API");
-    assert.ok(doc.paths["/api/orders"], "缺 /api/orders");
-    assert.ok(doc.paths["/api/orders/{id}/transition"], "缺 /api/orders/{id}/transition");
+    // 批13：legacy orders 发布/跃迁路径已退役，文档不得再 advertise
+    assert.equal(doc.paths["/api/orders"], undefined, "legacy /api/orders 应已退役");
+    assert.equal(doc.paths["/api/orders/{id}/transition"], undefined, "legacy transition 应已退役");
     assert.ok(doc.paths["/api/openapi.json"], "缺 /api/openapi.json");
     // 每枚弹药对应 PublishRequest + PricingModel + FuzePolicy 三组件（5×3=15 基数，pet 额外 settlement 等）
     const schemaKeys = Object.keys(doc.components.schemas);
@@ -161,12 +162,8 @@ describe("base/openapi — 动态热注弹药即时反射", () => {
       assert.ok(doc.components.schemas[schemaKey], `缺动态弹药 schema ${schemaKey}`);
       const ammoIds = (doc["x-ammo-registry"] as { ammoIds: string[] }).ammoIds;
       assert.ok(ammoIds.includes(testAmmoId), "x-ammo-registry 未反射动态弹药");
-      // oneOf 应包含新弹药
-      const orderPath = doc.paths["/api/orders"] as {
-        post: { requestBody: { content: { "application/json": { schema: { oneOf: Array<{ $ref: string }> } } } } };
-      };
-      const refs = orderPath.post.requestBody.content["application/json"].schema.oneOf.map((o) => o.$ref);
-      assert.ok(refs.some((r) => r.includes(testAmmoId)), "oneOf 未包含动态弹药");
+      // 批13：oneOf 随 legacy 发布路径退役；动态弹药以组件 schema + registry 反射为准
+      assert.equal(doc.paths["/api/orders"], undefined, "legacy 发布路径应已退役");
     } finally {
       // 清理动态池，避免污染后续用例（listRegisteredAmmos 去重聚合，删除即消失）
       DYNAMIC_AMMO_POOL.delete(testAmmoId);
@@ -186,8 +183,9 @@ describe("base/openapi — 异常隔离与空池兜底", () => {
       holographicSource: "IAmmoDefinition.holographic (D1~D9)",
     });
     assert.equal((doc["x-ammo-registry"] as { count: number }).count, 0);
-    // paths 三件套仍在（空 oneOf 回落为 type:object）
-    assert.ok(doc.paths["/api/orders"]);
+    // paths 骨架仍在；legacy orders 路径已退役（批13）
+    assert.ok(doc.paths["/api/openapi.json"]);
+    assert.equal(doc.paths["/api/orders"], undefined);
   });
 
   it("单弹药 formSchema 异常仅隔离该弹药，不污染全局", () => {

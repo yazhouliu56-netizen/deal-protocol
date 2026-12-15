@@ -1,76 +1,8 @@
 import { describe, it, expect } from 'vitest'
+// -- P0-03: tiered commission retired in batch13 --
+// lib/contract/commission (dead tiered rates) deleted; live authority is
+// src/base/pricing/commission.ts (3-dim commission, tested there).
 
-// ─── P0-03: 阶梯佣金计算 (§14.2) ─────────────────────────────
-
-describe('P0-03: calculateTieredCommission', () => {
-  it('≤ ¥500 → 15% rate', async () => {
-    const { calculateTieredCommission } = await import('@/lib/contract/commission')
-    const result = calculateTieredCommission(100)
-    expect(result.rate).toBe(0.15)
-    expect(result.commissionFee).toBe(15)
-    expect(result.providerPayout).toBe(85)
-    expect(result.tier).toBe('<500')
-  })
-
-  it('¥500 – ¥5,000 → 12% rate', async () => {
-    const { calculateTieredCommission } = await import('@/lib/contract/commission')
-    const result = calculateTieredCommission(1000)
-    expect(result.rate).toBe(0.12)
-    expect(result.commissionFee).toBe(120)
-    expect(result.providerPayout).toBe(880)
-    expect(result.tier).toBe('500-5000')
-  })
-
-  it('¥5,000 – ¥50,000 → 10% rate', async () => {
-    const { calculateTieredCommission } = await import('@/lib/contract/commission')
-    const result = calculateTieredCommission(10000)
-    expect(result.rate).toBe(0.10)
-    expect(result.commissionFee).toBe(1000)
-    expect(result.providerPayout).toBe(9000)
-    expect(result.tier).toBe('5000-50000')
-  })
-
-  it('> ¥50,000 → 8% rate', async () => {
-    const { calculateTieredCommission } = await import('@/lib/contract/commission')
-    const result = calculateTieredCommission(100000)
-    expect(result.rate).toBe(0.08)
-    expect(result.commissionFee).toBe(8000)
-    expect(result.providerPayout).toBe(92000)
-    expect(result.tier).toBe('>50000')
-  })
-
-  it('¥500 boundary → 15%', async () => {
-    const { calculateTieredCommission } = await import('@/lib/contract/commission')
-    const r1 = calculateTieredCommission(500)
-    expect(r1.rate).toBe(0.15)
-    const r2 = calculateTieredCommission(500.01)
-    expect(r2.rate).toBe(0.12)
-  })
-
-  it('¥5,000 boundary → 12%', async () => {
-    const { calculateTieredCommission } = await import('@/lib/contract/commission')
-    const r1 = calculateTieredCommission(5000)
-    expect(r1.rate).toBe(0.12)
-    const r2 = calculateTieredCommission(5000.01)
-    expect(r2.rate).toBe(0.10)
-  })
-
-  it('¥50,000 boundary → 10%', async () => {
-    const { calculateTieredCommission } = await import('@/lib/contract/commission')
-    const r1 = calculateTieredCommission(50000)
-    expect(r1.rate).toBe(0.10)
-    const r2 = calculateTieredCommission(50000.01)
-    expect(r2.rate).toBe(0.08)
-  })
-
-  it('zero amount → 15%', async () => {
-    const { calculateTieredCommission } = await import('@/lib/contract/commission')
-    const result = calculateTieredCommission(0)
-    expect(result.rate).toBe(0.15)
-    expect(result.commissionFee).toBe(0)
-    expect(result.providerPayout).toBe(0)
-  })
-})
 
 // ─── P0-04: 保险池 1% 计提 (§12.9) ─────────────────────────
 

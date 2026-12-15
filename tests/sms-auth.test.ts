@@ -58,6 +58,25 @@ vi.mock("@/lib/sms-code-store", () => ({
   deleteSmsCode: (phone: string) => {
     smsStore.delete(phone);
   },
+  // 批13：DB 版同语义别名（路由已切 setSmsCodeDb/checkSmsCodeDb，落在同一假存储上）
+  setSmsCodeDb: async (phone: string, code: string) => {
+    smsStore.set(phone, { code, expiresAt: Date.now() + 300000, attempts: 0 });
+    return true;
+  },
+  checkSmsCodeDb: async (phone: string, code: string) => {
+    const entry = smsStore.get(phone);
+    if (!entry || entry.expiresAt < Date.now()) return "expired";
+    if (entry.code === code) {
+      smsStore.delete(phone);
+      return "ok";
+    }
+    entry.attempts += 1;
+    if (entry.attempts >= 5) {
+      smsStore.delete(phone);
+      return "locked";
+    }
+    return "wrong";
+  },
   // 批11：与真实 checkSmsCode 同语义（恒定比对不可测部分从简，计数锁定口径一致）
   checkSmsCode: (phone: string, code: string) => {
     const entry = smsStore.get(phone);

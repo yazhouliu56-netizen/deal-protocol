@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/api-auth";
 import { checkRateLimit, rateLimitResponse } from "@/lib/rate-limit";
+import { timeoutRejection } from "@/lib/with-timeout";
 import { suggestPrice, type PricingContext } from "@/base/pricing/suggest-price";
 import {
   checkTextsCompliance,
@@ -125,7 +126,7 @@ export const POST = withAuth(async (req: Request, user) => {
           maxTokens: 200,
           timeoutMs: 4000,
         }),
-        new Promise((_, reject) => setTimeout(() => reject(new Error("AI_ESTIMATE_TIMEOUT")), 4500)),
+        timeoutRejection(4500, "AI_ESTIMATE_TIMEOUT"),
       ]) as { content?: string } | string;
       const text = typeof raw === "string" ? raw : (raw?.content ?? "");
       const m = text.match(/\{[\s\S]*\}/);

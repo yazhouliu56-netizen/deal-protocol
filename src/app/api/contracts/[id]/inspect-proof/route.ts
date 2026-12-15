@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/api-auth";
 import { getServiceClient } from "@/lib/supabase-client";
 import { checkRateLimit, rateLimitResponse } from "@/lib/rate-limit";
+import { outcomeOfError, recordAiHealth } from "@/lib/ai-health";
 import {
   buildInspectPrompt,
   INSPECT_FALLBACK_HINT,
@@ -46,8 +47,13 @@ async function visionInspect(args: {
   images: string[];
   prompt: string;
 }): Promise<string | null> {
+  // 批13：直连视觉健康日志（与 visionFacts 同口径落 metric_events）
+  const startedAt = Date.now();
   const key = process.env.GEMINI_API_KEY;
-  if (!key || key === "mock" || args.images.length === 0) return null;
+  if (!key || key === "mock" || args.images.length === 0) {
+    void recordAiHealth("inspect_proof", "skipped", 0);
+    return null;
+  }
   try {
     const res = await fetch("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", {
       method: "POST",
@@ -68,13 +74,18 @@ async function visionInspect(args: {
       }),
       signal: AbortSignal.timeout(20000),
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      void recordAiHealth("inspect_proof", "fail", Date.now() - startedAt, { status: String(res.status) });
+      return null;
+    }
     const data = (await res.json().catch(() => null)) as {
       choices?: Array<{ message?: { content?: unknown } }>;
     } | null;
     const content = data?.choices?.[0]?.message?.content;
+    void recordAiHealth("inspect_proof", typeof content === "string" && content ? "ok" : "empty", Date.now() - startedAt);
     return typeof content === "string" ? content : null;
-  } catch {
+  } catch (e) {
+    void recordAiHealth("inspect_proof", outcomeOfError(e), Date.now() - startedAt);
     return null;
   }
 }
