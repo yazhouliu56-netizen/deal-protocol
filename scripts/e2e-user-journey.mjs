@@ -414,7 +414,7 @@ try {
     const rtCatchup = await waitText(A.page, "切后台期间的消息请查收", 30000);
     step("13B 切后台回来补拉到遗漏消息", rtCatchup);
     const bellText = await A.page.evaluate(() => {
-      const btn = [...document.querySelectorAll("button")].find((b) => (b.textContent || "").includes("🔔"));
+      const btn = [...document.querySelectorAll("button")].find((b) => (b.getAttribute("aria-label") || "").includes("通知铃铛"));
       return btn ? btn.textContent : "";
     }).catch(() => "");
     step("13B 顶栏铃铛红点实时同步", /\d/.test(bellText), bellText.trim().slice(0, 30));
@@ -2706,6 +2706,75 @@ try {
   errorsA.length = m13ErrMarkA;
   errorsB.length = m13ErrMarkB;
   errorsC.length = m13ErrMarkC;
+
+  // ── 模块14 公开名片/二维码海报/档期/帮助/需求分享 ──
+  const m14ErrMarkA = errorsA.length;
+  const m14ErrMarkB = errorsB.length;
+  const m14ErrMarkC = errorsC.length;
+  try {
+    // 1) 游客免登录公开名片 + 二维码海报 + 零 PII
+    const guestCtx = await browser.newContext();
+    const guestPage = await guestCtx.newPage();
+    await guestPage.goto(BASE + "/u/" + userBId, { waitUntil: "networkidle", timeout: 90000 });
+    await guestPage.waitForTimeout(2000);
+    const guestText = await guestPage.evaluate(() => document.body.innerText || "").catch(() => "");
+    const guestCardOk = guestText.includes("信用分") && guestText.includes("实名已核验");
+    const guestNoPii = !guestText.includes("13000000002") && !guestText.includes("provider.local@oto.test") && !guestText.includes("130****0002");
+    step("批14 游客免登录打开公开名片见脱敏信任信息且零 PII", guestCardOk && guestNoPii, `card=${guestCardOk} noPii=${guestNoPii}`);
+    await guestPage.getByTestId("public-share-qr-btn").click().catch(() => {});
+    await guestPage.waitForTimeout(3000);
+    const qrOk = await guestPage.getByTestId("share-qr-img").count().then((n) => n > 0).catch(() => false);
+    step("批14 二维码分享海报弹窗真实生成二维码", qrOk, `qr=${qrOk}`);
+    await guestPage.keyboard.press("Escape").catch(() => {});
+    await guestCtx.close().catch(() => {});
+
+    // 2) 服务方我的档期 7 天视图（深链 ?view=schedule 直达）
+    await B.page.goto(BASE + "/?view=schedule", { waitUntil: "networkidle", timeout: 90000 });
+    await B.page.waitForTimeout(3500);
+    const scheduleVisible = await B.page.getByTestId("schedule-week-view").isVisible().catch(() => false);
+    const scheduleDay0 = await B.page.getByTestId("schedule-day-0").isVisible().catch(() => false);
+    step("批14 服务方档期周视图深链直达（7 天时间轴在场）", scheduleVisible && scheduleDay0, `view=${scheduleVisible} day0=${scheduleDay0}`);
+    await B.page.getByTestId("provider-hall-tab").click().catch(() => {});
+    await B.page.waitForTimeout(1500);
+
+    // 3) 帮助中心
+    await A.page.goto(BASE + "/help", { waitUntil: "networkidle", timeout: 90000 });
+    await A.page.waitForTimeout(1500);
+    const helpOk = await A.page.getByTestId("help-page").isVisible().catch(() => false);
+    const helpText = await A.page.evaluate(() => document.body.innerText || "").catch(() => "");
+    step(
+      "批14 帮助中心 /help 200 且五段规则齐全",
+      helpOk && helpText.includes("全款担保怎么保安全") && helpText.includes("防刷诚意金何时退") && helpText.includes("SOS 安全守护"),
+      `page=${helpOk}`,
+    );
+
+    // 4) OPEN 需求分享按钮（C 发布一单不接单，卡片上分享给熟人）
+    const sharePub = await publishViaApi(C.page, {
+      title: "8B验收单-模块14分享单",
+      budget: 200,
+      category: "日常保洁",
+      ammoId: "housekeeping-v1",
+      bizParams: { area: "模块14远程交付", onlineOnly: true },
+      stages: [{ title: "整单一次交付", weightPct: 100, acceptance: "整体完工确认" }],
+    });
+    await C.page.goto(BASE + "/?view=demander", { waitUntil: "networkidle", timeout: 90000 });
+    await C.page.waitForTimeout(3000);
+    const shareBtn = C.page.getByTestId("demand-share-btn").first();
+    const shareVisible = await shareBtn.isVisible().catch(() => false);
+    await shareBtn.click().catch(() => {});
+    await C.page.waitForTimeout(1500);
+    const copiedOk = await C.page.evaluate(() => (document.body.innerText || "").includes("已复制链接")).catch(() => false);
+    step(
+      "批14 OPEN 需求卡分享给熟人接单按钮可点且复制反馈成立",
+      sharePub.status === 201 && shareVisible && copiedOk,
+      `pub=${sharePub.status} btn=${shareVisible} copied=${copiedOk}`,
+    );
+  } catch (e) {
+    step("批14 模块14 段执行异常", false, String(e?.stack ?? e).slice(0, 240));
+  }
+  errorsA.length = m14ErrMarkA;
+  errorsB.length = m14ErrMarkB;
+  errorsC.length = m14ErrMarkC;
 
   // ── 模块8 轻量回归：发布响应带 demandId + Live 令牌配额形状 ──
   const m8ErrMarkA2 = errorsA.length;

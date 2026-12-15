@@ -826,6 +826,21 @@ try {
   } catch (e) {
     step("模块13 舱习惯记忆段执行异常", false, String(e?.stack ?? e).slice(0, 200));
   }
+  // ── 模块14 舱迎宾清单按完成度呈现 + 帮助入口 ──
+  try {
+    await page.goto(BASE + "/?view=demander", { waitUntil: "networkidle", timeout: 90000 });
+    await page.waitForTimeout(3500);
+    const doneVisible = await page.getByTestId("onboarding-done-bar").isVisible().catch(() => false);
+    const checklistVisible = await page.getByTestId("onboarding-checklist").isVisible().catch(() => false);
+    const navHelpVisible = await page.getByTestId("nav-help").isVisible().catch(() => false);
+    step(
+      "模块14 迎宾清单按完成度收拢或展开且帮助入口可达",
+      (doneVisible || checklistVisible) && navHelpVisible,
+      `done=${doneVisible} checklist=${checklistVisible} help=${navHelpVisible}`,
+    );
+  } catch (e) {
+    step("模块14 舱迎宾段执行异常", false, String(e?.stack ?? e).slice(0, 200));
+  }
   bag.length = m12cErrMark;
 
   await page.reload({ waitUntil: "networkidle" }).catch(() => {});
