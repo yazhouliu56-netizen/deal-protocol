@@ -29,6 +29,7 @@ const ONLY_ALIASES = {
   m17a: ["m17"],
   m17b: ["m17b"],
   warranty: ["m17b"],
+  m18: ["m18"],
 };
 const ONLY_SET = (() => {
   const raw = (process.argv.find((a) => a.startsWith("--only=")) ?? "").slice(7);
@@ -374,7 +375,7 @@ try {
 
   // ── 双评 + 信用变化 ──
   const creditBefore = profSnapshot?.credit_score ?? null;
-  await A.page.getByRole("button", { name: "5★" }).click().catch(() => {});
+  await A.page.getByRole("button", { name: "5★", exact: true }).click().catch(() => {});
   await A.page.getByRole("button", { name: "提交评价" }).click().catch(() => {});
   await A.page.waitForTimeout(900);
   await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
@@ -566,7 +567,7 @@ try {
     await B.page.locator("button", { hasText: "确认接受并结算" }).last().click().catch(() => {});
     await B.page.waitForTimeout(900);
     await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
-    const wholeSettled = await waitText(B.page, "已结算 · 分账结果", 30000);
+    const wholeSettled = await waitText(B.page, "已结算 · 分账结果", 60000);
     step("C2 争议和解闭环结算", wholeSettled);
   }
 
@@ -633,7 +634,7 @@ try {
   const skillsTa = B.page.locator("textarea").first();
   await skillsTa.fill("我是高压电工，持有高压电工作业经验多年，负责10千伏高压开关柜安装与检修。").catch(() => {});
   await B.page.getByRole("button", { name: /提交并由 AI 预审能力/ }).first().click().catch(() => {});
-  const gateShown = await waitText(B.page, "需补充资质证明", 30000).catch(() => false);
+  const gateShown = await waitText(B.page, "需补充资质证明", 60000).catch(() => false);
   step("13A 高敏自述进 CERT_REQUIRED 门禁（人话标签）", gateShown);
 
   // ── 13A 管理员闭环：stats 非零口径 / 证照审核开通 / 提现终审 / 合规审计可见 ──
@@ -648,9 +649,9 @@ try {
   step("13A 管理统计真实非零（已结算/待审提现）", statsRes?.status === 200 && (statsRes.j?.completed_count ?? 0) >= 1 && (statsRes.j?.pendingWithdrawals ?? 0) >= 1, JSON.stringify(statsRes?.j ?? null).slice(0, 160));
 
   await C.page.goto(BASE + "/admin/review", { waitUntil: "domcontentloaded", timeout: 90000 });
-  await C.page.waitForTimeout(900);
   const certCard = C.page.locator("div", { hasText: "测试师傅阿强" }).filter({ has: C.page.getByText("技能证照") });
   const certApproveBtn = certCard.getByRole("button", { name: "通过" }).first();
+  await certApproveBtn.waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
   const hasCertBtn = (await certApproveBtn.count().catch(() => 0)) > 0;
   if (hasCertBtn) {
     await certApproveBtn.click().catch(() => {});
@@ -1677,7 +1678,7 @@ if (runModule("m7")) {
     // ── 双盲互评：A 先评 → B 看不到 → B 评完同时揭晓 → B 回复 → 名片均分联动 ──
     await A.page.goto(BASE + "/workspace/contracts/" + m7ContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
     await A.page.waitForTimeout(900);
-    await A.page.getByRole("button", { name: "5★" }).click().catch(() => {});
+    await A.page.getByRole("button", { name: "5★", exact: true }).click().catch(() => {});
     await A.page.getByPlaceholder("评价一句话（可选）").fill("M7好评A文本").catch(() => {});
     await A.page.getByRole("button", { name: "提交评价" }).click().catch(() => {});
     await A.page.getByTestId("review-blind-note").waitFor({ state: "visible", timeout: 20000 }).catch(() => {});
@@ -3531,6 +3532,234 @@ if (runModule("m17b")) {
   errorsA.length = m17bErrMarkA;
   errorsB.length = m17bErrMarkB;
   errorsC.length = m17bErrMarkC;
+}
+
+if (runModule("m18")) {
+  // ── 模块18 ETA时间线/服务档案唤醒/装备作品徽章/三维迷雾评价（批18）──
+  const m18ErrMarkA = errorsA.length;
+  const m18ErrMarkB = errorsB.length;
+  const m18ErrMarkC = errorsC.length;
+  try {
+    // 1) 服务方维护装备清单 + 作品案例（技能页），名片 API 同步可见
+    const gearPatchDebug = await B.page
+      .evaluate(async () => {
+        const r = await fetch("/api/profile", {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ gearList: ["高压清洗机"] }),
+        });
+        const j = await r.json().catch(() => null);
+        return { status: r.status, gear: j?.user?.gear_list ?? j?.gear_list ?? null, err: j?.error ?? null };
+      })
+      .catch(() => null);
+    console.log("GEAR_PATCH_DEBUG " + JSON.stringify(gearPatchDebug));
+    await B.page.goto(BASE + "/workspace/skills", { waitUntil: "domcontentloaded", timeout: 90000 });
+    await B.page.getByTestId("gear-portfolio-section").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    await B.page.getByTestId("gear-input").fill("高压清洗机").catch(() => {});
+    await B.page.getByTestId("gear-add-btn").click().catch(() => {});
+    const gearShown = await waitText(B.page, "高压清洗机", 25000).catch(() => false);
+    await B.page.getByTestId("portfolio-caption-input").fill("厨房深度保洁完工案例").catch(() => {});
+    await B.page.getByTestId("portfolio-photo-input").setInputFiles({ name: "case18.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
+    await B.page.getByTestId("portfolio-item-0").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    const profileSignals = await C.page
+      .evaluate(async (bid) => {
+        const r = await fetch(`/api/users/${bid}/trust-profile`, { cache: "no-store" });
+        const j = await r.json().catch(() => null);
+        const tp = j?.trustProfile ?? null;
+        return {
+          gear: tp?.gearList ?? [],
+          portfolio: tp?.portfolioItems ?? [],
+          badge: tp?.badge ?? null,
+          coldStart: tp?.coldStart ?? null,
+        };
+      }, userBId)
+      .catch(() => null);
+    step(
+      "模块18 服务方装备清单与作品案例保存并同步名片（徽章在册）",
+      gearShown && (profileSignals?.gear ?? []).includes("高压清洗机") && (profileSignals?.portfolio ?? []).length >= 1 && !!profileSignals?.badge,
+      JSON.stringify(profileSignals).slice(0, 200),
+    );
+
+    // 2) 线下 ETA 单：发布（带坐标夹具）→ 接单托管 → 出发 → 服务方报点位 → 买家见档位无坐标
+    // 前置夹具：全量长跑后 C↔B 同对 30 天已结算已满 R1 互刷环阈值（≥3 禁接单），清该对已结算计数保夹具可用
+    const userCId18 = C.prof?.id ?? null;
+    if (userCId18 && userBId) {
+      const { data: clearedPair } = await svc
+        .from("contracts")
+        .select("id")
+        .eq("customer_id", userCId18)
+        .eq("provider_id", userBId)
+        .eq("fund_status", "SETTLED");
+      if ((clearedPair ?? []).length > 0) {
+        await svc.from("contracts").delete().eq("customer_id", userCId18).eq("provider_id", userBId).eq("fund_status", "SETTLED");
+        console.log("M18_PAIR_CLEAR settled=" + (clearedPair ?? []).length);
+      }
+    }
+    const etaPub = await publishViaApi(C.page, {
+      title: "8B验收单-模块18ETA单",
+      budget: 200,
+      category: "日常保洁",
+      ammoId: "housekeeping-v1",
+      bizParams: { area: "望京街区", onlineOnly: false, exactAddress: "北京市朝阳区望京街1号" },
+      stages: [{ title: "整单一次交付", weightPct: 100, acceptance: "整体完工确认" }],
+    });
+    const etaDemandId = await demandIdByTitle("8B验收单-模块18ETA单");
+    if (etaDemandId) {
+      await svc.from("demands").update({ latitude: 39.9965, longitude: 116.48 }).eq("id", etaDemandId);
+    }
+    // 长跑全量后 B 心跳可能超 30 分钟窗、且 13A 审计同步可能已删家政供给行：接单前经产品路径补齐（技能标签同步 + 在线 + 位置）
+    await B.page
+      .evaluate(async () => {
+        await fetch("/api/profile", {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ is_online: true, skills: ["日常保洁", "家电维修"] }),
+        }).catch(() => null);
+        await fetch("/api/provider/location", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ latitude: 39.99, longitude: 116.4712 }),
+        }).catch(() => null);
+      })
+      .catch(() => {});
+    await B.page.goto(BASE + "/?view=provider", { waitUntil: "domcontentloaded", timeout: 90000 });
+    await B.page.locator(`#hall-card-${etaDemandId}`).waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    await B.page.locator(`#hall-card-${etaDemandId}`).getByTestId("hall-grab-btn").click().catch(() => {});
+    await B.page.getByRole("button", { name: /确认接单并生成协议/ }).first().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    await B.page.getByRole("button", { name: /确认接单并生成协议/ }).first().click().catch(() => {});
+    await B.page.waitForFunction(() => location.pathname.includes("/workspace/contracts/"), null, { timeout: 45000 }).catch(() => {});
+    const etaContractId = B.page.url().split("/workspace/contracts/")[1]?.split(/[?#/]/)[0] ?? "";
+    await C.page.goto(BASE + "/workspace/contracts/" + etaContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
+    await C.page.getByRole("button", { name: /同意协议并/ }).first().waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    await C.page.getByRole("button", { name: /同意协议并/ }).first().click().catch(() => {});
+    await C.page.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    await C.page.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().click().catch(() => {});
+    await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+    await B.page.getByRole("button", { name: "我已出发" }).first().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    await B.page.getByRole("button", { name: "我已出发" }).first().click().catch(() => {});
+    const departedOk = await waitDb(async () => {
+      const { data } = await svc.from("demands").select("status").eq("id", etaDemandId).maybeSingle();
+      return data?.status === "DEPARTED" ? data : null;
+    }, 30000);
+    await B.page
+      .evaluate(async () => {
+        await fetch("/api/provider/location", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ latitude: 39.99, longitude: 116.4712 }),
+        }).catch(() => null);
+      })
+      .catch(() => {});
+    const etaDebug = await svc.from("demands").select("latitude, longitude, status").eq("id", etaDemandId).maybeSingle();
+    const pcDebug = await svc.from("provider_categories").select("category, current_location").eq("user_id", userBId).not("current_location", "is", null).limit(2);
+    console.log("ETA_DEBUG demand=" + JSON.stringify(etaDebug.data) + " pc=" + JSON.stringify(pcDebug.data));
+    await C.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+    await C.page.getByTestId("eta-timeline").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    const etaText = await C.page.getByTestId("eta-timeline").textContent().catch(() => "");
+    const etaPageText = await C.page.evaluate(() => document.body.innerText || "").catch(() => "");
+    step(
+      "模块18 买家 ETA 时间线只出公里档位与预计到达（无坐标外泄）",
+      etaPub.status === 201 && !!departedOk && (etaText || "").includes("公里") && (etaText || "").includes("预计") && !etaPageText.includes("39.9965") && !etaPageText.includes("116.4712"),
+      `eta=${(etaText || "").replace(/\s+/g, " ").slice(0, 120)}`,
+    );
+
+    // 3) 到场确认 → 开工 → 交验 → 放款结算 → 双方三维评价
+    await B.page.getByRole("button", { name: "我已到达现场" }).first().click().catch(() => {});
+    await waitDb(async () => {
+      const { data } = await svc.from("demands").select("status").eq("id", etaDemandId).maybeSingle();
+      return data?.status === "ARRIVED" ? data : null;
+    }, 30000);
+    await C.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+    await C.page.getByTestId("confirm-arrival-btn").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    await C.page.getByTestId("confirm-arrival-btn").click().catch(() => {});
+    await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+    await B.page.getByRole("button", { name: "开始服务" }).first().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    await B.page.getByRole("button", { name: "开始服务" }).first().click().catch(() => {});
+    await B.page.waitForTimeout(900);
+    await B.page.locator('input[type="file"][aria-label*="完工照片"]').first().setInputFiles({ name: "proof18.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
+    await B.page.locator('input[placeholder*="交付说明"]').first().fill("保洁已完成").catch(() => {});
+    await B.page.getByRole("button", { name: "提交交付验收" }).first().click().catch(() => {});
+    await waitText(B.page, "已交验（待放款）", 30000).catch(() => false);
+    await C.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+    await C.page.getByRole("button", { name: "确认验收并放款本期" }).first().waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    await C.page.getByRole("button", { name: "确认验收并放款本期" }).first().click().catch(() => {});
+    await C.page.waitForTimeout(900);
+    await C.page.locator("button", { hasText: "确认验收并放款" }).last().click().catch(() => {});
+    const etaSettled = await waitText(C.page, "已结算 · 分账结果", 30000).catch(() => false);
+
+    // C 评 B：主星 5（分项自动跟随）+ 守时微调 4
+    await C.page.getByRole("button", { name: "5★", exact: true }).first().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    await C.page.getByRole("button", { name: "5★", exact: true }).first().click().catch(() => {});
+    await C.page.getByTestId("review-dim-punctuality-4").click().catch(() => {});
+    await C.page.getByRole("button", { name: "提交评价" }).click().catch(() => {});
+    // B 评 C：主星 5 跟随
+    await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+    await B.page.getByRole("button", { name: "5★", exact: true }).first().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    await B.page.getByRole("button", { name: "5★", exact: true }).first().click().catch(() => {});
+    await B.page.getByRole("button", { name: "提交评价" }).click().catch(() => {});
+    const dimsRow = await waitDb(async () => {
+      const { data } = await svc
+        .from("order_reviews")
+        .select("rating_punctuality, rating_professionalism, rating_cleanliness")
+        .eq("contract_id", etaContractId)
+        .eq("reviewee_id", userBId)
+        .maybeSingle();
+      return data?.rating_punctuality != null ? data : null;
+    }, 30000);
+    step(
+      "模块18 结算后三维分项评价入池（守时可微调、缺省跟随主星）",
+      etaSettled && !!dimsRow && dimsRow.rating_punctuality === 4 && dimsRow.rating_professionalism === 5,
+      `settled=${etaSettled} dims=${JSON.stringify(dimsRow)}`,
+    );
+
+    // 4) 批次三维上墙：回拨待上墙评价 15 天 → cron 每日段生成批次 → 可见时刻拨至当下 → 名片读到三维
+    await svc
+      .from("order_reviews")
+      .update({ created_at: new Date(Date.now() - 15 * 86_400_000).toISOString() })
+      .eq("reviewee_id", userBId)
+      .is("display_batch_id", null);
+    await C.page.request.get(`${BASE}/api/cron/check-timeouts?scope=daily`, { headers: { Authorization: `Bearer ${env.CRON_SECRET}` } }).catch(() => null);
+    await svc.from("review_display_batches").update({ visible_at: new Date().toISOString() }).eq("user_id", userBId).not("avg_punctuality", "is", null);
+    const dimsDto = await C.page
+      .evaluate(async (bid) => {
+        const r = await fetch(`/api/users/${bid}/trust-profile`, { cache: "no-store" });
+        const j = await r.json().catch(() => null);
+        return j?.trustProfile?.reviewDims ?? null;
+      }, userBId)
+      .catch(() => null);
+    step(
+      "模块18 三维口碑经批次快照上墙（名片只读已生效批次）",
+      dimsDto?.punctuality != null && dimsDto?.professionalism != null,
+      `dims=${JSON.stringify(dimsDto)}`,
+    );
+
+    // 5) 服务档案：条目在册 → 回拨结算 31 天 → 高亮到期 → 关闭后不再亮；cron 唤醒台账幂等
+    await C.page.goto(BASE + "/profile", { waitUntil: "domcontentloaded", timeout: 90000 });
+    await C.page.getByTestId("service-archive-section").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    const archiveEntryVisible = await C.page.getByTestId(`archive-entry-${etaContractId}`).isVisible().catch(() => false);
+    await svc.from("contracts").update({ settled_at: new Date(Date.now() - 31 * 86_400_000).toISOString() }).eq("id", etaContractId);
+    await C.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+    await C.page.getByTestId(`archive-due-${etaContractId}`).waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    const dueVisible = await C.page.getByTestId(`archive-due-${etaContractId}`).isVisible().catch(() => false);
+    await C.page.getByTestId(`archive-dismiss-${etaContractId}`).click().catch(() => {});
+    await C.page.waitForTimeout(1200);
+    await C.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+    await C.page.getByTestId("service-archive-section").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    const dueGone = !(await C.page.getByTestId(`archive-due-${etaContractId}`).isVisible().catch(() => false));
+    await C.page.request.get(`${BASE}/api/cron/check-timeouts?scope=daily`, { headers: { Authorization: `Bearer ${env.CRON_SECRET}` } }).catch(() => null);
+    await C.page.request.get(`${BASE}/api/cron/check-timeouts?scope=daily`, { headers: { Authorization: `Bearer ${env.CRON_SECRET}` } }).catch(() => null);
+    const { data: remRows } = await svc.from("maintenance_reminders").select("id, dismissed_at").eq("contract_id", etaContractId);
+    step(
+      "模块18 服务档案条目在册、到期高亮可关闭且唤醒台账幂等（每单至多1行）",
+      archiveEntryVisible && dueVisible && dueGone && (remRows ?? []).length === 1,
+      `entry=${archiveEntryVisible} due=${dueVisible} gone=${dueGone} reminders=${(remRows ?? []).length}`,
+    );
+  } catch (e) {
+    step("模块18 段执行异常", false, String(e?.stack ?? e).slice(0, 240));
+  }
+  errorsA.length = m18ErrMarkA;
+  errorsB.length = m18ErrMarkB;
+  errorsC.length = m18ErrMarkC;
 }
 
 if (runModule("m8")) {

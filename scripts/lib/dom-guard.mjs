@@ -30,7 +30,7 @@ export function errorViolations(bag, label) {
   const hydration = bag.filter((e) => /hydrat|did not match|server.*client/i.test(e));
   const pageErrs = bag.filter((e) => e.startsWith("[pageerror]"));
   const out = [];
-  if (bag.length > 0) out.push(`${label}: 控制台/页面错误 ${bag.length} 条: ${bag.slice(0, 3).join(" | ").slice(0, 300)}`);
+  if (bag.length > 0) out.push(`${label}: 控制台/页面错误 ${bag.length} 条: ${bag.slice(0, 3).join(" | ").slice(0, 1600)}`);
   if (hydration.length > 0) out.push(`${label}: Hydration 错误 ${hydration.length} 条`);
   if (pageErrs.length > 0) out.push(`${label}: PageError ${pageErrs.length} 条`);
   return out;
