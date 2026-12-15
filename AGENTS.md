@@ -27,7 +27,7 @@ The single source of truth is `docs/DESIGN_CONSTITUTION.md`.
 - Every new ADR / feature design MUST contain the two mandatory fields from §4: 「六圈定位声明」 and 「宪法条文对照」.
 - Conflicts with a constitution article: NEVER decide silently — file a 「⚠️ 宪法冲突上报」 (§3) and let the USER rule. Feature cannot merge without the ruling.
 - Structural refactors must converge one legacy violation per change and annotate 「宪法收敛：条文 #n」.
-- **宪法收敛门禁（必执行）**：任何结构性改动（文件 rename/抽层/契约修订）提交前，先在该 commit 的说明里写「宪法收敛：条文 #n」并到 docs/CONVERGENCE-LOG.md 登记该 commit，再运行 npm run check:convergence（或 node scripts/convergence-check.mjs），exit 0 才能 commit。门禁检测 git rename，未登记即拦截。
+- **宪法收敛门禁（必执行）**：任何结构性改动（文件 rename/抽层/契约修订）提交前，先在该 commit 的说明里写「宪法收敛：条文 #n」并到 docs/CONVERGENCE-LOG.md 登记该 commit，再运行 npm run check:convergence（或 node scripts/convergence-check.mjs），exit 0 才能 commit。门禁检测 git rename，未登记即拦截。注意：docs/CONVERGENCE-LOG.md 已超过 95KB，登记时严禁整文件 Read，仅用工具读取末尾最后 30 行后追加。
 <!-- END:design-constitution -->
 
 ## 命令速查（先看这张表）
@@ -91,10 +91,7 @@ npm run test:verify
 - 档位：`npm run check:quick`（tsc + lint:changed + wild-tables + frozen-ledgers，供 pre-commit）；`npm run check:full`（按 Tier 跑满，本地预演 pre-push）。
 - test-only 改动恒 T0；重命名改动恒 ≥T1（真 rename 恒 T3），不豁免。
 
-**LLM 审查降级为可选工具：**
-- 仅当 ≥3 文件的结构性重构时，可手动触发一次外部 review（单次、非采样竞赛），只问「有无更简单且不破坏契约的结构」
-- critique 仅供参考；采纳与否必须在汇报中注明理由并核仓对照——bestCode/critique 含幻觉契约时以磁盘代码为准
-- verify_and_optimize 不再是强制步骤，todowrite 无需包含它
+- **外部审校仅作可选参考**：确定性管线是唯一质量守门员；仅当 ≥3 文件的结构性重构时可按需做一次人工触发审校，采纳前必须以磁盘代码为准。
 
 - 豁免：仅 T-Doc（纯文档/注释/格式化）跳过门禁；其余一律按 Tier 执行。
 ## 极速切片验证规范（批16 · 耗时实测后立规）
