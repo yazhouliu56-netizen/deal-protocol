@@ -26,6 +26,7 @@ const ONLY_ALIASES = {
   review: ["m7", "m15"],
   payment: ["m4"],
   share: ["m14"],
+  m17a: ["m17"],
 };
 const ONLY_SET = (() => {
   const raw = (process.argv.find((a) => a.startsWith("--only=")) ?? "").slice(7);
@@ -184,7 +185,8 @@ try {
 
   // ── B 大厅：地点/预算/筛选/无脏单 ──
   await B.page.goto(BASE + "/?view=provider", { waitUntil: "domcontentloaded", timeout: 90000 });
-  await B.page.waitForTimeout(900);
+  await B.page.locator('[data-testid="hall-filters"]').waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+  await waitText(B.page, "幸福家园", 45000).catch(() => false);
   let tb = await text(B.page);
   step("大厅见地点", tb.includes("地点：幸福家园") || tb.includes("幸福家园"));
   step("大厅单价标注需求方预算", tb.includes("需求方预算 ¥200"));
@@ -203,6 +205,8 @@ try {
 
   // 按标题精准点卡内接单钮（祖先容器定位易抓错单——8B 实测教训）
   async function grabByTitle(page, title) {
+    // 批17A：等目标卡片标题真实出现再点（大厅数据未到时瞬间点击必落空）
+    await page.getByText(title).first().waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     return page.evaluate((t) => {
       const btns = [...document.querySelectorAll("button")].filter((b) => (b.textContent || "").includes("立即接单"));
       for (const b of btns) {
@@ -430,10 +434,21 @@ try {
       });
     }
     await B.page.locator('input[type="file"][aria-label*="完工照片"]').first().setInputFiles({ name: "whole.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
-    await B.page.locator('[data-testid="proof-upload"] img').first().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    const proofImgOk = await B.page.locator('[data-testid="proof-upload"] img').first().waitFor({ state: "visible", timeout: 30000 }).then(() => true).catch(() => false);
     await B.page.locator('input[placeholder*="交付说明"]').first().fill("整单完工").catch(() => {});
     await B.page.getByRole("button", { name: "提交交付验收" }).first().click();
-    await waitText(B.page, "已交验（待放款）", 30000).catch(() => false);
+    let wholeSubmitted = await waitText(B.page, "已交验（待放款）", 30000).catch(() => false);
+    if (!wholeSubmitted) {
+      // 交验未生效（照片压缩状态未就绪时点提交会就地红字拦截）：带诊断重试一次完整上传+提交链
+      const bTextDbg = await text(B.page).catch(() => "");
+      const subIdx = bTextDbg.lastIndexOf("提交交付验收");
+      console.log("WHOLE_RETRY_DEBUG imgOk=" + proofImgOk + " around=" + bTextDbg.slice(Math.max(0, subIdx - 80), subIdx + 260).replace(/\s+/g, " "));
+      await B.page.locator('input[type="file"][aria-label*="完工照片"]').first().setInputFiles({ name: "whole2.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
+      await B.page.locator('[data-testid="proof-upload"] img').first().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+      await B.page.getByRole("button", { name: "提交交付验收" }).first().click().catch(() => {});
+      wholeSubmitted = await waitText(B.page, "已交验（待放款）", 30000).catch(() => false);
+      console.log("WHOLE_RETRY_RESULT submitted=" + wholeSubmitted);
+    }
     await A.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
     await A.page.waitForTimeout(900);
 
@@ -476,6 +491,11 @@ try {
     step("13B 顶栏铃铛红点实时同步", /\d/.test(bellText), bellText.trim().slice(0, 30));
 
     const hasRelease = await waitText(A.page, "确认验收并放款本期", 15000);
+    if (!hasRelease) {
+      const aTextDbg = await text(A.page).catch(() => "");
+      const relIdx = aTextDbg.indexOf("放款");
+      console.log("RELEASE_DEBUG aAround=" + aTextDbg.slice(Math.max(0, relIdx - 60), relIdx + 220).replace(/\s+/g, " "));
+    }
     step("整单合成行出现放款按钮", hasRelease);
 
     // ── 13A 争议和解路径替代直放：A 发起争议（迟到）→ B 反证 → A 提议退 30% → B 接受结算 ──
@@ -3159,6 +3179,77 @@ if (runModule("m15")) {
   errorsA.length = m15ErrMarkA;
   errorsB.length = m15ErrMarkB;
   errorsC.length = m15ErrMarkC;
+}
+
+if (runModule("m17")) {
+  // ── 模块17 获客目录/城市攻略/首屏信任外显（批17A）──
+  const m17ErrMarkA = errorsA.length;
+  const m17ErrMarkB = errorsB.length;
+  const m17ErrMarkC = errorsC.length;
+  try {
+    const guestCtx17 = await browser.newContext();
+    const guestPage17 = await guestCtx17.newPage();
+    const idxResp = await guestPage17.goto(BASE + "/services", { waitUntil: "domcontentloaded", timeout: 90000 }).catch(() => null);
+    await guestPage17.getByTestId("services-index-page").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    const idxText = await guestPage17.evaluate(() => document.body.innerText || "").catch(() => "");
+    step(
+      "模块17 游客免登录打开服务目录 200 且含参考起价锚",
+      idxResp?.status() === 200 && idxText.includes("参考起价"),
+      `status=${idxResp?.status()}`,
+    );
+    const cityResp = await guestPage17.goto(BASE + "/services/beijing/errand-v1", { waitUntil: "domcontentloaded", timeout: 90000 }).catch(() => null);
+    await guestPage17.getByTestId("service-city-page").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    const cityText = await guestPage17.evaluate(() => document.body.innerText || "").catch(() => "");
+    step(
+      "模块17 城市攻略页有数据组合 200 且价格口径防穿仓",
+      cityResp?.status() === 200 && cityText.includes("以 AI 定制确认价签约") && cityText.includes("合同价即实付价"),
+      `status=${cityResp?.status()}`,
+    );
+    const emptyResp = await guestPage17.goto(BASE + "/services/nowhere-city/errand-v1", { waitUntil: "domcontentloaded", timeout: 90000 }).catch(() => null);
+    step("模块17 空荒城市无信号返回 404（防空壳 SEO 页）", emptyResp?.status() === 404, `status=${emptyResp?.status()}`);
+    await guestPage17.goto(BASE + "/services/beijing/errand-v1", { waitUntil: "domcontentloaded", timeout: 90000 }).catch(() => {});
+    await guestPage17.getByTestId("service-cta-ai").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    await guestPage17.getByTestId("service-cta-ai").click().catch(() => {});
+    await guestPage17.waitForFunction(() => location.pathname === "/" && location.search.includes("preset=errand-v1"), null, { timeout: 45000 }).catch(() => {});
+    const presetOk = await waitText(guestPage17, "参考方案预填", 30000).catch(() => false);
+    step("模块17 攻略页 CTA 导流回首页对话舱并带出预填场景", presetOk, `url=${guestPage17.url().slice(0, 140)}`);
+    await guestPage17.goto(BASE + "/", { waitUntil: "domcontentloaded", timeout: 90000 }).catch(() => {});
+    await guestPage17.getByTestId("home-trust-bar").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    const trustText = await guestPage17.getByTestId("home-trust-bar").textContent().catch(() => "");
+    const capsulePrice = guestPage17.locator('[data-testid^="capsule-price-"]').first();
+    await capsulePrice.waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    const capsuleText = await capsulePrice.textContent().catch(() => "");
+    step(
+      "模块17 首页信任条四承诺齐且无歧义词、胶囊起价锚服务端注入可见",
+      (trustText || "").includes("全款托管担保") &&
+        (trustText || "").includes("实名 AES 加密") &&
+        (trustText || "").includes("结案 24h 自动隐门牌") &&
+        (trustText || "").includes("线下履约行程守护") &&
+        !(trustText || "").includes("平台担保") &&
+        !(trustText || "").includes("先行赔付") &&
+        (capsuleText || "").includes("起"),
+      `capsule=${capsuleText}`,
+    );
+    await guestPage17.getByTestId("draft-privacy-note").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    const privacyVisible = await guestPage17.getByTestId("draft-privacy-note").isVisible().catch(() => false);
+    const privacyText = await guestPage17.getByTestId("draft-privacy-note").textContent().catch(() => "");
+    step(
+      "模块17 草案卡发布确认上方门牌隐私明示可见（线下口径）",
+      privacyVisible && (privacyText || "").includes("精确门牌仅在履约期间"),
+      `text=${(privacyText || "").slice(0, 40)}`,
+    );
+    await guestPage17.setViewportSize({ width: 375, height: 812 }).catch(() => {});
+    await guestPage17.goto(BASE + "/services", { waitUntil: "domcontentloaded", timeout: 90000 }).catch(() => {});
+    await guestPage17.waitForTimeout(900);
+    const overflow17 = await guestPage17.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1).catch(() => true);
+    step("模块17 375px 服务目录页无横向溢出", !overflow17, `overflow=${overflow17}`);
+    await guestCtx17.close().catch(() => {});
+  } catch (e) {
+    step("模块17 段执行异常", false, String(e?.stack ?? e).slice(0, 240));
+  }
+  errorsA.length = m17ErrMarkA;
+  errorsB.length = m17ErrMarkB;
+  errorsC.length = m17ErrMarkC;
 }
 
 if (runModule("m8")) {
