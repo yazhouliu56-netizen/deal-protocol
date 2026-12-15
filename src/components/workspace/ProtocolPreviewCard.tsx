@@ -63,6 +63,8 @@ export interface ProtocolPreviewCardProps {
   onQuoteModeChange?: (m: "A1" | "A2" | "B") => void;
   /** 缺失芯片点击定位信号（卡片据此打开对应内联编辑并高亮 2 秒）。 */
   focusSignal?: FocusSignal | null;
+  /** 批17A：纯线上单标志（发布确认上方隐私明示双文案；缺省按线下口径）。 */
+  privacyOnlineOnly?: boolean;
 }
 
 const chipCls =
@@ -201,6 +203,7 @@ export default function ProtocolPreviewCard({
   quoteMode = "A1",
   onQuoteModeChange,
   focusSignal,
+  privacyOnlineOnly,
 }: ProtocolPreviewCardProps) {
   const [showFull, setShowFull] = useState(false);
   const [showBasis, setShowBasis] = useState(false);
@@ -857,6 +860,11 @@ export default function ProtocolPreviewCard({
             {SOFT_COMPLIANCE_MESSAGE}
           </p>
         )}
+        <p className="mb-2 text-xs leading-5 text-[var(--color-duo-hare)]" data-testid="draft-privacy-note" role="note">
+          {privacyOnlineOnly
+            ? "本单为纯线上履约，服务在云端交付，不涉及门牌展示。"
+            : "精确门牌仅在履约期间向接单服务方展示，结案 24 小时后自动脱敏隐藏。"}
+        </p>
         <button
           onClick={onConfirm}
           disabled={!ready || !stagesValid || publishing || budgetGap?.kind === "belowFloor" || compliance.tier === "hard"}

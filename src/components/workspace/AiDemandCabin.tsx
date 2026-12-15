@@ -61,6 +61,8 @@ export interface CabinPublishResult {
 }
 
 export interface AiDemandCabinProps {
+  /** 批17A：服务端注入的模板起价表（类目/别名 → 起价元；前端零写死价，缺省不显锚）。 */
+  capsuleStartPrices?: Record<string, number>;
   /** 真实发单执行方（DemanderView 负责 POST /api/demands + 结果回收）。 */
   onPublish: (body: Record<string, unknown>) => Promise<CabinPublishResult>;
   /** 库内既有模板直查（命中免生成）。 */
@@ -123,7 +125,7 @@ async function makeThumbFromDataUrl(dataUrl: string): Promise<string | null> {
  * AI 语音对话需求舱（5B）：一句话进 → 多轮引导 → 协议草案实时生长 → 一键真实发单。
  * 语音双通道：原生 Web Speech 实时出字（hook 内优先）/ 录音转写兜底；播报受右上角开关控制。
  */
-export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = true, onRequestLogin }: AiDemandCabinProps) {
+export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmoIdFor, isAuthed = true, onRequestLogin }: AiDemandCabinProps) {
   const voice = useVoiceConversation();
   const [messages, setMessages] = useState<ChatMsg[]>([{ role: "assistant", text: WELCOME }]);
   const [input, setInput] = useState("");
@@ -151,6 +153,13 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
   const [addrLabel, setAddrLabel] = useState("");
   const [addrMsg, setAddrMsg] = useState("");
   const [mapOpen, setMapOpen] = useState(false);
+  /** 批17A 胶囊起价查价：精确类目优先，其次预设类目包含别名键（如「跑腿代办」命中「跑腿」）。 */
+  const capsulePriceFor = (category: string): number | null => {
+    if (!capsuleStartPrices) return null;
+    if (capsuleStartPrices[category] != null) return capsuleStartPrices[category];
+    const hit = Object.entries(capsuleStartPrices).find(([k]) => k && category.includes(k));
+    return hit ? hit[1] : null;
+  };
   const [rebookTarget, setRebookTarget] = useState<{ providerId: string; name: string; contractId: string } | null>(null);
   const rebookAppliedRef = useRef(false);
 
@@ -203,6 +212,34 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
       }
     })();
   }, [isAuthed]);
+
+  // 批17A SEO 导流预填：?preset=&category=&city=&rec= 纯本地参数装配草案（不查库，游客/登录同），价格为模板推荐参考档位
+  const presetAppliedRef = useRef(false);
+  useEffect(() => {
+    if (presetAppliedRef.current) return;
+    const search = new URLSearchParams(window.location.search);
+    const preset = search.get("preset");
+    const category = search.get("category");
+    if (!preset || !category) return;
+    presetAppliedRef.current = true;
+    const city = search.get("city") ?? "";
+    const rec = Number(search.get("rec") ?? 0);
+    queueMicrotask(() => {
+      setDraft((prev) => ({
+        ...prev,
+        category,
+        area: city || prev.area,
+        budgetYuan: Number.isFinite(rec) && rec > 0 ? rec : prev.budgetYuan,
+      }));
+      setMessages((prev) => [
+        ...prev,
+        {
+          role: "assistant" as const,
+          text: `已按「${category}」参考方案预填${city ? `（${city}）` : ""}，价格为推荐参考档位——在右侧草案补齐细节即可确认发布。`,
+        },
+      ]);
+    });
+  }, []);
   const [previewVersion, setPreviewVersion] = useState(0);
   // 7B Live 实时通话状态（微件推送/相机建议/错误行）
   const [liveWidgets, setLiveWidgets] = useState<GuidedField[]>([]);
@@ -1323,7 +1360,7 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
           <span aria-hidden className="ml-auto shrink-0 text-[var(--color-duo-blue-ink)]">→</span>
         </button>
         <div className="flex flex-wrap gap-2 pb-3" aria-label="情境示例">
-          {EXAMPLES.map((ex) => (
+          {EXAMPLES.map((ex, exIdx) => (
             <button
               key={ex.label}
               type="button"
@@ -1340,6 +1377,11 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
             >
               <span aria-hidden><ex.icon className="size-5 text-[var(--color-duo-blue-ink)]" aria-hidden="true" /></span>
               {ex.label}
+              {capsulePriceFor(ex.preset.category) != null && (
+                <span aria-hidden="true" data-testid={`capsule-price-${exIdx}`} className="text-xs font-bold text-[var(--color-duo-blue-ink)]">
+                  · ¥{capsulePriceFor(ex.preset.category)} 起
+                </span>
+              )}
             </button>
           ))}
         </div>
@@ -1790,6 +1832,7 @@ export default function AiDemandCabin({ onPublish, knownAmmoIdFor, isAuthed = tr
             setAllowProviderQuote(m !== "A1");
           }}
           focusSignal={focusSignal}
+          privacyOnlineOnly={onlineOnly}
         />
       </div>
 

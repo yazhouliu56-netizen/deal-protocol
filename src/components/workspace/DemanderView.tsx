@@ -48,7 +48,7 @@ const labelCls = "block text-sm font-medium text-[var(--color-duo-wolf)]";
 const primaryBtn =
   "inline-flex min-h-[44px] items-center justify-center rounded-full bg-[var(--color-duo-green)] shadow-sm px-5 py-2 text-sm font-medium text-neutral-900 hover:brightness-105 disabled:opacity-50";
 
-export default function DemanderView() {
+export default function DemanderView({ capsulePrices }: { capsulePrices?: Record<string, number> } = {}) {
   const router = useRouter();
   const { user } = useSession();
   const [templates, setTemplates] = useState<TemplateRow[]>([]);
@@ -493,6 +493,7 @@ export default function DemanderView() {
           </button>
         </div>
         <AiDemandCabin
+          capsuleStartPrices={capsulePrices}
           onPublish={publishFromCabin}
           knownAmmoIdFor={(category) => templates.find((t) => t.category === category)?.ammo_id ?? null}
           isAuthed={!!user}
