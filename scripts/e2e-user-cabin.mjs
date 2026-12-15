@@ -796,6 +796,36 @@ try {
   } catch (e) {
     step("模块12 舱开关段执行异常", false, String(e?.stack ?? e).slice(0, 200));
   }
+  // ── 模块13 舱内习惯记忆：本地画像预填时段（老用户回首页被温柔记起）──
+  try {
+    // 本考卷前段手改已把云端习惯学成别的值：双写云端+本地为目标值再重载（确定性 setup）
+    await page.evaluate(async () => {
+      try {
+        await fetch("/api/profile", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ habitMemory: { timePref: "周日下午2点" } }) });
+      } catch {}
+      try { localStorage.setItem("deal-profile-v1", JSON.stringify({ timePref: "周日下午2点", updatedAt: Date.now() })); } catch {}
+      try { sessionStorage.removeItem("oto:cabin:v1"); } catch {}
+    }).catch(() => {});
+    await page.reload({ waitUntil: "networkidle" }).catch(() => {});
+    await page.waitForTimeout(4000);
+    const habitBodyOk = (await bodyText()).includes("周日下午2点");
+    // 冷启动时预览卡尚未渲染时间行：以草案快照 draft.time 为准（习惯预填的确定性落点）
+    const habitDraftOk = await page.evaluate(() => {
+      try {
+        const snap = JSON.parse(sessionStorage.getItem("oto:cabin:v1") || "{}");
+        return snap?.draft?.time === "周日下午2点";
+      } catch { return false; }
+    }).catch(() => false);
+    const habitDiag = await page.evaluate(() => ({
+      saved: (() => { try { return localStorage.getItem("deal-profile-v1"); } catch { return null; } })(),
+      snapTime: (() => { try { return JSON.parse(sessionStorage.getItem("oto:cabin:v1") || "{}")?.draft?.time ?? null; } catch { return null; } })(),
+    })).catch(() => null);
+    if (!habitBodyOk && !habitDraftOk) console.log("HABIT_DIAG=" + JSON.stringify(habitDiag).slice(0, 500));
+    step("模块13 老用户习惯记忆默认生效（本地画像预填时段）", habitBodyOk || habitDraftOk, `body=${habitBodyOk} draft=${habitDraftOk}`);
+    await page.evaluate(() => { try { localStorage.removeItem("deal-profile-v1"); } catch {} }).catch(() => {});
+  } catch (e) {
+    step("模块13 舱习惯记忆段执行异常", false, String(e?.stack ?? e).slice(0, 200));
+  }
   bag.length = m12cErrMark;
 
   await page.reload({ waitUntil: "networkidle" }).catch(() => {});

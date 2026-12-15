@@ -431,6 +431,28 @@ try {
     await A.page.reload({ waitUntil: "networkidle" }).catch(() => {});
     const centerShown = await waitText(A.page, "争议协商与举证中心", 30000);
     step("13A 争议发起后合同页显现争议中心", centerShown);
+    // 批13 P0 回归：争议创建（正规端点）后对方（B）铃铛必须真实收到带深链的争议通知（content 列，曾静默丢失）
+    {
+      let disputeNote = null;
+      for (let i = 0; i < 15 && !disputeNote; i++) {
+        const { data: notes } = userBId
+          ? await svc.from("notifications").select("title, content, link_url, type").eq("user_id", userBId).eq("link_url", `/workspace/contracts/${contract2Id}`).order("created_at", { ascending: false }).limit(3)
+          : { data: [] };
+        disputeNote = (notes ?? []).find((n) => String(n.content ?? "").includes("发起了纠纷")) ?? null;
+        if (!disputeNote) await sleep(1000);
+      }
+      step(
+        "批13 争议通知真实送达对方且带合同深链（P0 静默丢失已修复）",
+        !!disputeNote,
+        disputeNote ? `type=${disputeNote.type} link=${disputeNote.link_url}` : "notifications 无对应行",
+      );
+      const { data: ctrStage } = await svc.from("contracts").select("stage_entered_at").eq("id", contract2Id).maybeSingle();
+      step(
+        "批13 阶段时间戳落库（SLA 计时起点 stage_entered_at 非空）",
+        !!ctrStage?.stage_entered_at && Number.isFinite(Date.parse(String(ctrStage.stage_entered_at))),
+        `stage_entered_at=${ctrStage?.stage_entered_at ?? "null"}`,
+      );
+    }
     // B 合同页提交反证
     await B.page.goto(BASE + "/workspace/contracts/" + contract2Id, { waitUntil: "networkidle", timeout: 90000 });
     await B.page.getByTestId("dispute-center").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
@@ -2627,6 +2649,63 @@ try {
   errorsA.length = m12ErrMarkA;
   errorsB.length = m12ErrMarkB;
   errorsC.length = m12ErrMarkC;
+
+  // ── 模块13 习惯记忆跨设备 / 在线心跳 / 阶段时间戳 ──
+  const m13ErrMarkA = errorsA.length;
+  const m13ErrMarkB = errorsB.length;
+  const m13ErrMarkC = errorsC.length;
+  try {
+    // 1) 习惯记忆：PATCH 落库 + 红线（area/金额键不入记忆）+ 页面合并回本地画像
+    const habitPatchRes = await A.page
+      .evaluate(async () => {
+        const r = await fetch("/api/profile", {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ habitMemory: { timePref: "周六上午10点", priceSense: "save", area: "不应存储的地点", budgetYuan: 9999 } }),
+        });
+        const g = await fetch("/api/profile");
+        const gj = await g.json().catch(() => null);
+        return { status: r.status, habit: gj?.user?.habit_memory ?? null };
+      })
+      .catch(() => null);
+    const habitOk =
+      habitPatchRes?.status === 200 &&
+      habitPatchRes?.habit?.timePref === "周六上午10点" &&
+      habitPatchRes?.habit?.priceSense === "save" &&
+      !("area" in (habitPatchRes?.habit ?? {})) &&
+      !("budgetYuan" in (habitPatchRes?.habit ?? {}));
+    step("批13 习惯记忆落库且位置/金额键被红线拒绝", habitOk, `status=${habitPatchRes?.status} habit=${JSON.stringify(habitPatchRes?.habit ?? null)}`);
+    await A.page.evaluate(() => { try { sessionStorage.removeItem("oto:cabin:v1"); } catch {} }).catch(() => {});
+    await A.page.goto(BASE + "/", { waitUntil: "networkidle", timeout: 90000 });
+    await A.page.waitForTimeout(4000);
+    const habitLocalOk = await A.page
+      .evaluate(() => { try { return (localStorage.getItem("deal-profile-v1") || "").includes("周六上午10点"); } catch { return false; } })
+      .catch(() => false);
+    step("批13 老用户回首页云端习惯合并回本地画像", habitLocalOk, `local=${habitLocalOk}`);
+    // 复位：清云端习惯与本地画像，避免污染后续考卷（合并写入不可逆关闭，只能清行）
+    if (userAId) {
+      try { await svc.from("profiles").update({ habit_memory: {} }).eq("id", userAId); } catch {}
+    }
+    await A.page.evaluate(() => { try { localStorage.removeItem("deal-profile-v1"); } catch {} }).catch(() => {});
+
+    // 2) 在线心跳：B 进入服务方工作台即续期 last_seen_at（挂载心跳）
+    await B.page.goto(BASE + "/?view=provider", { waitUntil: "networkidle", timeout: 90000 });
+    await B.page.waitForTimeout(3000);
+    const { data: bSeen } = userBId
+      ? await svc.from("profiles").select("last_seen_at, is_online").eq("id", userBId).maybeSingle()
+      : { data: null };
+    const seenMs = bSeen?.last_seen_at ? Date.parse(String(bSeen.last_seen_at)) : NaN;
+    step(
+      "批13 服务方在线心跳落库（last_seen_at 新鲜）",
+      Number.isFinite(seenMs) && Date.now() - seenMs < 120_000,
+      `last_seen_at=${bSeen?.last_seen_at ?? "null"} is_online=${bSeen?.is_online ?? "null"}`,
+    );
+  } catch (e) {
+    step("批13 模块13 段执行异常", false, String(e?.stack ?? e).slice(0, 240));
+  }
+  errorsA.length = m13ErrMarkA;
+  errorsB.length = m13ErrMarkB;
+  errorsC.length = m13ErrMarkC;
 
   // ── 模块8 轻量回归：发布响应带 demandId + Live 令牌配额形状 ──
   const m8ErrMarkA2 = errorsA.length;
