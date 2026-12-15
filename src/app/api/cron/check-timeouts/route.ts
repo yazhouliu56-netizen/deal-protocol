@@ -185,6 +185,16 @@ export async function GET(request: NextRequest) {
       results.push(`review_display_batch SKIP: ${msg}`);
     }
 
+    // 3.7 批18 服务档案到期唤醒（每日段）：满保养周期且未提醒未关闭 → 每合同至多 1 次站内提醒（台账唯一键幂等）
+    try {
+      const { sweepMaintenanceReminders } = await import("@/lib/profile/service-archive");
+      const sent = await sweepMaintenanceReminders(supabase, now);
+      results.push(`maintenance_sweep: 新发唤醒 ${sent} 条`);
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : String(e);
+      results.push(`maintenance_sweep SKIP: ${msg}`);
+    }
+
     }
     if (runHourly) {
     // 3.5 批12 周期契约到期扫描：next_run_at 已到且当期已结算 → 生成下一期（结算钩子兜底）

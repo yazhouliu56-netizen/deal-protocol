@@ -156,6 +156,7 @@ export default function FactoryConsole() {
           unitMinutes: num(pc.unitMinutes),
           commissionRateOverride: num(pc.commissionRateOverride),
           warrantyDays: num(pc.warrantyDays),
+          maintenanceCycleDays: num(pc.maintenanceCycleDays),
           experientialTiers: {
             comfort: num(tiersIn.comfort),
             premium: num(tiersIn.premium),
@@ -389,6 +390,11 @@ export default function FactoryConsole() {
                 质保天数（批17B，建约快照锁定）
                 <input aria-label="质保天数" data-testid="gov-warranty-days" inputMode="numeric" value={String(pcOf.warrantyDays ?? "")} onChange={(e) => setPricing({ warrantyDays: e.target.value })} placeholder="0=无质保" className={inputCls + " mt-1"} />
                 <span className="mt-1 block text-xs font-normal text-slate-500">建约时快照进合同 terms；改值只影响新单，存量合同质保期不变。</span>
+              </label>
+              <label className={labelCls}>
+                保养周期（天，批18档案唤醒）
+                <input aria-label="保养周期天数" data-testid="gov-maintenance-days" inputMode="numeric" value={String(pcOf.maintenanceCycleDays ?? "")} onChange={(e) => setPricing({ maintenanceCycleDays: e.target.value })} placeholder="0=不唤醒" className={inputCls + " mt-1"} />
+                <span className="mt-1 block text-xs font-normal text-slate-500">结案满周期后在买家服务档案高亮提醒并每日发一次站内唤醒（每单至多1次）。</span>
               </label>
               <label className={labelCls}>
                 默认复杂分期

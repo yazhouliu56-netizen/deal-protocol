@@ -20,6 +20,8 @@ export interface AmmoPricingConfig {
   unitMinutes?: number;
   /** 批17B 模板质保天数（装修30/家电15/保洁7 种子默认，缺省0=无质保）；建约时快照进 terms。 */
   warrantyDays?: number;
+  /** 批18 保养推荐周期天数（保洁30/家电180/看护30/按摩30/装修365 种子默认，缺省0=不唤醒）。 */
+  maintenanceCycleDays?: number;
   commissionRateOverride?: number;
   experientialTiers?: { comfort?: number; premium?: number; bespoke?: number };
   [k: string]: unknown;
@@ -32,6 +34,8 @@ export interface AmmoTemplateConfig {
   lifecycleStatus: string;
   /** 批17B 模板质保天数（pricing_config.warrantyDays 归一：正整数封顶3650，缺省0）。 */
   warrantyDays: number;
+  /** 批18 保养推荐周期天数（pricing_config.maintenanceCycleDays 归一，缺省0=不唤醒）。 */
+  maintenanceCycleDays: number;
   pricingConfig: AmmoPricingConfig;
   guideQuestions: Array<Record<string, unknown>>;
   aliases: string[];
@@ -82,6 +86,12 @@ export function warrantyDaysFromPricingConfig(pc: AmmoPricingConfig | null | und
   return Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), 3650) : 0;
 }
 
+/** 模板 pricing_config → 保养周期天数归一（纯函数；非法归 0）。 */
+export function maintenanceCycleDaysFromPricingConfig(pc: AmmoPricingConfig | null | undefined): number {
+  const n = Number(pc?.maintenanceCycleDays);
+  return Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), 3650) : 0;
+}
+
 function toConfig(row: Record<string, unknown>): AmmoTemplateConfig {
   const vt = row.value_type === "experiential" || row.value_type === "hybrid" ? row.value_type : "functional";
   const pc = (row.pricing_config ?? {}) as AmmoPricingConfig;
@@ -91,6 +101,7 @@ function toConfig(row: Record<string, unknown>): AmmoTemplateConfig {
     valueType: vt,
     lifecycleStatus: String(row.lifecycle_status ?? "official"),
     warrantyDays: warrantyDaysFromPricingConfig(pc),
+    maintenanceCycleDays: maintenanceCycleDaysFromPricingConfig(pc),
     pricingConfig: (row.pricing_config ?? {}) as AmmoPricingConfig,
     guideQuestions: Array.isArray(row.guide_questions) ? (row.guide_questions as Array<Record<string, unknown>>) : [],
     aliases: Array.isArray(row.aliases) ? (row.aliases as string[]) : [],

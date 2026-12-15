@@ -312,7 +312,7 @@ async function main(): Promise<void> {
   const TEMPLATE_CONFIGS: Record<string, { value_type: string; pricing_config: Record<string, unknown>; guide_questions: unknown[]; aliases: string[] }> = {
     "housekeeping-v1": {
       value_type: "functional",
-      pricing_config: { minYuan: 120, maxYuan: 300, recYuan: 180, floorYuan: 60, unitMinutes: 120, warrantyDays: 7 },
+      pricing_config: { minYuan: 120, maxYuan: 300, recYuan: 180, floorYuan: 60, unitMinutes: 120, warrantyDays: 7, maintenanceCycleDays: 30 },
       aliases: ["家政", "保洁", "清洁", "收纳", "做饭", "阿姨"],
       guide_questions: [
         { key: "scope", question: "保洁范围是哪里？", options: ["厨房深度保洁", "全屋保洁", "收纳整理"], required: true, widget: "chips", step: 1 },
@@ -330,7 +330,7 @@ async function main(): Promise<void> {
     },
     "appliance-repair-v1": {
       value_type: "functional",
-      pricing_config: { minYuan: 120, maxYuan: 400, recYuan: 180, floorYuan: 60, warrantyDays: 15 },
+      pricing_config: { minYuan: 120, maxYuan: 400, recYuan: 180, floorYuan: 60, warrantyDays: 15, maintenanceCycleDays: 180 },
       aliases: ["维修", "空调", "洗衣机", "冰箱", "热水器", "故障"],
       guide_questions: [
         { key: "fault", question: "是什么故障现象？", options: [], required: true, step: 1 },
@@ -351,7 +351,7 @@ async function main(): Promise<void> {
     },
     "care-companion-v1": {
       value_type: "hybrid",
-      pricing_config: { minYuan: 180, maxYuan: 380, recYuan: 240, floorYuan: 90, unitMinutes: 240 },
+      pricing_config: { minYuan: 180, maxYuan: 380, recYuan: 240, floorYuan: 90, unitMinutes: 240, maintenanceCycleDays: 30 },
       aliases: ["陪诊", "护工", "看护", "照护", "陪护"],
       guide_questions: [
         { key: "careType", question: "是日常照护、病人陪护还是术后康复？", options: ["日常照护", "病人陪护", "术后康复护理"], required: true, widget: "chips", step: 1 },
@@ -363,7 +363,7 @@ async function main(): Promise<void> {
     },
     "renovation-v1": {
       value_type: "functional",
-      pricing_config: { minYuan: 800, maxYuan: 20000, recYuan: 3000, floorYuan: 400, warrantyDays: 30 },
+      pricing_config: { minYuan: 800, maxYuan: 20000, recYuan: 3000, floorYuan: 400, warrantyDays: 30, maintenanceCycleDays: 365 },
       aliases: ["装修", "施工", "水电改造", "刷墙", "吊顶"],
       guide_questions: [
         { key: "workArea", question: "施工部位和面积大概多大？", options: [], required: true, step: 2 },
@@ -374,7 +374,7 @@ async function main(): Promise<void> {
     },
     "massage-v1": {
       value_type: "experiential",
-      pricing_config: { minYuan: 120, maxYuan: 240, recYuan: 160, floorYuan: 60, unitMinutes: 60, experientialTiers: { comfort: 160, premium: 220, bespoke: 320 } },
+      pricing_config: { minYuan: 120, maxYuan: 240, recYuan: 160, floorYuan: 60, unitMinutes: 60, maintenanceCycleDays: 30, experientialTiers: { comfort: 160, premium: 220, bespoke: 320 } },
       aliases: ["按摩", "推拿", "理疗"],
       guide_questions: [
         { key: "serviceItem", question: "想做哪个项目？", options: ["肩颈调理", "全身推拿", "运动放松", "全身SPA"], required: true, widget: "chips", step: 1 },

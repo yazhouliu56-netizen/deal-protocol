@@ -19,6 +19,10 @@ export interface ReviewDisplaySnapshot {
   goodRate: number | null;
   creditDisplay: number;
   visibleAt: string;
+  /** 批18 三维口碑均值（守时守约/专业技能/规范整洁；无分项数据为 null）。 */
+  avgPunctuality: number | null;
+  avgProfessionalism: number | null;
+  avgCleanliness: number | null;
 }
 
 function randomJitterDays(): number {
@@ -33,7 +37,7 @@ export async function loadVisibleReviewSnapshot(
   try {
     const { data } = await svc
       .from("review_display_batches")
-      .select("avg_rating, review_count, good_rate, credit_display, visible_at")
+      .select("avg_rating, review_count, good_rate, credit_display, visible_at, avg_punctuality, avg_professionalism, avg_cleanliness")
       .eq("user_id", userId)
       .lte("visible_at", new Date(nowMs).toISOString())
       .order("visible_at", { ascending: false })
@@ -46,6 +50,9 @@ export async function loadVisibleReviewSnapshot(
       goodRate: row.good_rate == null ? null : Number(row.good_rate),
       creditDisplay: Number(row.credit_display ?? 0),
       visibleAt: String(row.visible_at),
+      avgPunctuality: row.avg_punctuality == null ? null : Number(row.avg_punctuality),
+      avgProfessionalism: row.avg_professionalism == null ? null : Number(row.avg_professionalism),
+      avgCleanliness: row.avg_cleanliness == null ? null : Number(row.avg_cleanliness),
     };
   } catch {
     return null;
@@ -98,11 +105,25 @@ export async function generateDueReviewDisplayBatches(
       // 累计快照口径：全部已揭晓未隐藏评价（跨批次累计均分，与墙面总数一致）
       const { data: allRows } = await svc
         .from("order_reviews")
-        .select("rating, passed_count")
+        .select("rating, passed_count, rating_punctuality, rating_professionalism, rating_cleanliness")
         .eq("reviewee_id", userId)
         .eq("blind_state", "revealed")
         .is("hidden_at", null);
-      const all = (allRows ?? []) as Array<{ rating: number | null; passed_count: number | null }>;
+      const all = (allRows ?? []) as Array<{
+        rating: number | null;
+        passed_count: number | null;
+        rating_punctuality?: number | null;
+        rating_professionalism?: number | null;
+        rating_cleanliness?: number | null;
+      }>;
+      // 批18 三维均值（只认已填分项行；内部定档不读此列）
+      const avgDim = (key: "rating_punctuality" | "rating_professionalism" | "rating_cleanliness") => {
+        const nums = all.map((r) => r[key]).filter((v): v is number => typeof v === "number" && Number.isFinite(v));
+        return nums.length > 0 ? Math.round((nums.reduce((a, b) => a + b, 0) / nums.length) * 10) / 10 : null;
+      };
+      const avgPunctuality = avgDim("rating_punctuality");
+      const avgProfessionalism = avgDim("rating_professionalism");
+      const avgCleanliness = avgDim("rating_cleanliness");
       const ratings = all.map((r) => r.rating).filter((r): r is number => r != null);
       const avgRating = ratings.length > 0 ? Math.round((ratings.reduce((a, b) => a + b, 0) / ratings.length) * 10) / 10 : 0;
       const good = subjectiveGoodRate(all.map((r) => r.passed_count ?? 0));
@@ -119,6 +140,9 @@ export async function generateDueReviewDisplayBatches(
         good_rate: good.rate,
         credit_display: creditDisplay,
         visible_at: visibleAt,
+        avg_punctuality: avgPunctuality,
+        avg_professionalism: avgProfessionalism,
+        avg_cleanliness: avgCleanliness,
       });
       if (batchErr) {
         console.warn("[review-display] batch insert failed:", batchErr.message ?? batchErr);

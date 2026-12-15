@@ -18,6 +18,12 @@ import {
  * - POST reply 见同目录 reply 路由（被评方在匿名墙回复，合同页仅同步展示回复文本）。
  */
 
+/** 批18 三维分项清洗：1–5 整数，否则 null（不拦截主评；内部定档不读此列）。 */
+function cleanDim(v: unknown): number | null {
+  const n = Number(v);
+  return Number.isInteger(n) && n >= 1 && n <= 5 ? n : null;
+}
+
 async function loadContractParty(svc: ReturnType<typeof getServiceClient>, contractId: string, userId: string) {
   const { data: contract } = await svc
     .from("contracts")
@@ -38,7 +44,15 @@ async function loadContractParty(svc: ReturnType<typeof getServiceClient>, contr
 
 export const POST = withAuth(async (req: Request, user, ...args: unknown[]) => {
   const { id: contractId } = await (args[0] as { params: Promise<{ id: string }> }).params;
-  const body = (await req.json().catch(() => ({}))) as { rating?: unknown; comment?: unknown; privateFeedback?: unknown };
+  const body = (await req.json().catch(() => ({}))) as {
+    rating?: unknown;
+    comment?: unknown;
+    privateFeedback?: unknown;
+    // 批18 三维分项（守时守约/专业技能/规范整洁）：缺省跟随主星由前端写入；非法值归 null 不拦截主评
+    ratingPunctuality?: unknown;
+    ratingProfessionalism?: unknown;
+    ratingCleanliness?: unknown;
+  };
   const rating = Number(body.rating);
   if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
     return NextResponse.json({ error: "rating 须为 1–5 整数" }, { status: 400 });
@@ -103,6 +117,10 @@ export const POST = withAuth(async (req: Request, user, ...args: unknown[]) => {
       comment,
       private_feedback: privateFeedback,
       passed_count: starToPassedCount(rating),
+      // 批18 三维分项：1–5 整数校验后落库（内部定档不读此列，仅批次聚合展示）
+      rating_punctuality: cleanDim(body.ratingPunctuality),
+      rating_professionalism: cleanDim(body.ratingProfessionalism),
+      rating_cleanliness: cleanDim(body.ratingCleanliness),
       blind_state: "blind",
       reveal_at: reviewRevealAt(),
       credit_applied: false,

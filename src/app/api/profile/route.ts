@@ -6,6 +6,10 @@ import { isAvatarPreset } from "@/lib/avatar-presets";
 import { capCoreSkillTags } from "@/base/safe/skills-audit";
 import { mergeHabitMemory } from "@/base/memory/profile";
 import { syncProviderCategoriesForUser } from "@/lib/provider/supply-sync";
+import { checkContentCompliance, COMPLIANCE_MESSAGE } from "@/base/safe/content-compliance";
+import { loadComplianceContext } from "@/lib/compliance/context";
+import { logComplianceHit } from "@/lib/compliance/audit-log";
+import { cleanGearList, cleanPortfolioItems } from "@/lib/profile/portfolio";
 
 /**
  * profiles 列白名单（2026-12-11 3A 扩列后）：基础列 + 技能档案扩展列。
@@ -16,7 +20,7 @@ import { syncProviderCategoriesForUser } from "@/lib/provider/supply-sync";
 const BASIC_PROFILE_COLUMNS =
   'id, name, phone, role, credit_score, balance, created_at, verification_status, verification_rejected_reason, verification_submitted_at, verification_reviewed_at, verification_reviewed_by, accepts_custom' as const;
 const PROFILE_LIVE_COLUMNS =
-  `${BASIC_PROFILE_COLUMNS}, bio, skills, service_areas, skills_risk_tier, skills_gate, skills_audited_at, avatar_preset, password_set_at, roles, accept_radius_km, min_budget_yuan, quiet_hours, preferred_only, is_online, habit_memory, last_seen_at` as const;
+  `${BASIC_PROFILE_COLUMNS}, bio, skills, service_areas, skills_risk_tier, skills_gate, skills_audited_at, avatar_preset, password_set_at, roles, accept_radius_km, min_budget_yuan, quiet_hours, preferred_only, is_online, habit_memory, last_seen_at, gear_list, portfolio_items` as const;
 
 /** 短信默认账号判定：合成邮箱 @sms.local（随机密码建号、从未自主设密）。 */
 export function isSmsDefaultEmail(email: string | null | undefined): boolean {
@@ -94,7 +98,7 @@ export const GET = withAuth(async (req, user) => {
 export const PATCH = withAuth(async (req, user) => {
   const svc = await getRouteClient()
   const body = await req.json();
-  const { name, phone, currentPassword, newPassword, bio, skills, service_areas, accepts_custom, vehicle, certificateNote, avatar_preset, firstSetPassword, accept_radius_km, min_budget_yuan, quiet_hours, preferred_only, is_online, habitMemory } = body;
+  const { name, phone, currentPassword, newPassword, bio, skills, service_areas, accepts_custom, vehicle, certificateNote, avatar_preset, firstSetPassword, accept_radius_km, min_budget_yuan, quiet_hours, preferred_only, is_online, habitMemory, gearList, portfolioItems } = body;
 
   const updateData: Record<string, unknown> = {};
 
@@ -176,6 +180,38 @@ export const PATCH = withAuth(async (req, user) => {
       .eq('id', user.id)
       .maybeSingle();
     updateData.habit_memory = mergeHabitMemory((cur as { habit_memory?: unknown } | null)?.habit_memory, habitMemory);
+  }
+  // 批18 装备清单/作品案例：结构清洗（上限10/6）+ 文案逐条过三级合规（硬拦截）
+  if (gearList !== undefined) {
+    extendedTouched = true;
+    const cleaned = cleanGearList(gearList);
+    const ctx = await loadComplianceContext();
+    for (const item of cleaned) {
+      const comp = checkContentCompliance(item, { ...ctx, category: "自带装备" });
+      if (comp.tier !== "ok") {
+        await logComplianceHit({ userId: user.id, source: "profile.gear", tier: comp.tier, reasons: comp.reasons, text: item, categoryKey: "自带装备" });
+      }
+      if (comp.tier === "hard") {
+        return NextResponse.json({ error: COMPLIANCE_MESSAGE, code: "COMPLIANCE_BLOCKED" }, { status: 400 });
+      }
+    }
+    updateData.gear_list = cleaned;
+  }
+  if (portfolioItems !== undefined) {
+    extendedTouched = true;
+    const cleaned = cleanPortfolioItems(portfolioItems);
+    const ctx = await loadComplianceContext();
+    for (const item of cleaned) {
+      if (!item.caption) continue;
+      const comp = checkContentCompliance(item.caption, { ...ctx, category: "作品说明" });
+      if (comp.tier !== "ok") {
+        await logComplianceHit({ userId: user.id, source: "profile.portfolio", tier: comp.tier, reasons: comp.reasons, text: item.caption, categoryKey: "作品说明" });
+      }
+      if (comp.tier === "hard") {
+        return NextResponse.json({ error: COMPLIANCE_MESSAGE, code: "COMPLIANCE_BLOCKED" }, { status: 400 });
+      }
+    }
+    updateData.portfolio_items = cleaned;
   }
   // 3C：资质登记（模拟补证）——追加进 verification_certificates 供 assign 高敏门禁放行核验。
   if (typeof certificateNote === "string" && certificateNote.trim()) {
