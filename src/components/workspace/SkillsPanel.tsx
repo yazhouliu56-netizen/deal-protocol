@@ -8,6 +8,8 @@ import { RISK_LABELS, UNKNOWN_STATUS_LABEL, skillGateLabel } from "./status-labe
 import AiProgressCard from "./AiProgress";
 import { useVoiceConversation } from "@/adapters/ai/voice/useVoiceConversation";
 import { ListSkeleton } from "./Skeletons";
+import { Camera, Plus, Trash2, Wrench } from "lucide-react";
+import { downscalePhotoToDataUrl } from "@/lib/photo";
 
 interface ProfileArchive {
   bio: string | null;
@@ -18,6 +20,8 @@ interface ProfileArchive {
   skills_audited_at: string | null;
   verification_certificates: unknown;
   verification_status: string | null;
+  gear_list?: string[] | null;
+  portfolio_items?: Array<{ url: string; caption: string }> | null;
 }
 
 const inputCls =
@@ -55,6 +59,11 @@ export default function SkillsPanel() {
   const [serviceAreas, setServiceAreas] = useState("");
   const [bio, setBio] = useState("");
   const [certNote, setCertNote] = useState("");
+  // 批18 装备清单与作品案例（本地草稿态，点保存经 PATCH 落库）
+  const [gearDraft, setGearDraft] = useState("");
+  const [gearMsg, setGearMsg] = useState("");
+  const [portfolioCaption, setPortfolioCaption] = useState("");
+  const [portfolioMsg, setPortfolioMsg] = useState("");
   const [busy, setBusy] = useState(false);
   const [certBusy, setCertBusy] = useState(false);
   const [auditMsg, setAuditMsg] = useState("");
@@ -73,7 +82,7 @@ export default function SkillsPanel() {
     if (!sb || !user) { setArchiveLoaded(true); return; }
     const { data } = await sb
       .from("profiles")
-      .select("bio, skills, service_areas, skills_risk_tier, skills_gate, skills_audited_at, verification_certificates, verification_status")
+      .select("bio, skills, service_areas, skills_risk_tier, skills_gate, skills_audited_at, verification_certificates, verification_status, gear_list, portfolio_items")
       .eq("id", user.id)
       .maybeSingle();
     if (data) {
@@ -157,6 +166,46 @@ export default function SkillsPanel() {
       setAuditMsg("预审请求失败，请检查网络后重试。");
     } finally {
       setBusy(false);
+    }
+  };
+
+  const saveGear = async (next: string[]) => {
+    setGearMsg("");
+    try {
+      const res = await fetch("/api/profile", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ gearList: next }),
+      });
+      const j = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        setGearMsg(`保存失败：${j.error ?? "请稍后重试"}`);
+        return;
+      }
+      setArchive((a) => (a ? { ...a, gear_list: next } : a));
+      setGearMsg("装备清单已保存到名片展示。");
+    } catch {
+      setGearMsg("保存失败，请稍后再试。");
+    }
+  };
+
+  const savePortfolio = async (next: Array<{ url: string; caption: string }>) => {
+    setPortfolioMsg("");
+    try {
+      const res = await fetch("/api/profile", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ portfolioItems: next }),
+      });
+      const j = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        setPortfolioMsg(`保存失败：${j.error ?? "请稍后重试"}`);
+        return;
+      }
+      setArchive((a) => (a ? { ...a, portfolio_items: next } : a));
+      setPortfolioMsg("作品案例已保存到名片展示。");
+    } catch {
+      setPortfolioMsg("保存失败，请稍后再试。");
     }
   };
 
@@ -341,6 +390,121 @@ export default function SkillsPanel() {
         <p className="mt-3 text-sm">
           <Link href="/workspace?view=provider" className="font-medium text-[var(--color-duo-blue-ink)] underline">去服务方大厅验证门禁 →</Link>
         </p>
+      </section>
+
+      {/* 批18 装备清单与作品案例：公开信任信号（名片/报价展示），文案过合规、图片自动压缩 */}
+      <section className="rounded-3xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm" data-testid="gear-portfolio-section">
+        <h2 className="flex items-center gap-2 text-lg font-bold text-[var(--color-duo-eel)]">
+          <Wrench className="size-5 text-[var(--color-duo-blue-ink)]" aria-hidden="true" /> 自带装备与过往作品
+        </h2>
+        <p className="mt-1 text-sm leading-6 text-[var(--color-duo-wolf)]">
+          写清你自带什么工具（最多 10 项），再放上最多 6 张代表作品图——买家在名片与报价里能直接看到，和 Urban Company 的「自带装备」信任信号一致。
+        </p>
+
+        <div className="mt-3">
+          <label className={labelCls} htmlFor="ws-gear-input">自带装备（每项一行短词）</label>
+          <ul className="mt-2 flex flex-wrap gap-1.5" data-testid="gear-list">
+            {(archive?.gear_list ?? []).map((g, gi) => (
+              <li key={`gear-${gi}-${g}`} className="inline-flex items-center gap-1 rounded-full bg-[var(--color-duo-blue-mist)] px-2.5 py-1 text-xs font-medium text-[var(--color-duo-blue-ink)]">
+                {g}
+                <button
+                  type="button"
+                  aria-label={`删除装备${g}`}
+                  data-testid={`gear-remove-${gi}`}
+                  onClick={() => void saveGear((archive?.gear_list ?? []).filter((_, i) => i !== gi))}
+                  className="inline-flex size-5 items-center justify-center rounded-full hover:bg-white"
+                >
+                  <Trash2 className="size-3" aria-hidden="true" />
+                </button>
+              </li>
+            ))}
+          </ul>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <input
+              id="ws-gear-input"
+              data-testid="gear-input"
+              className={`${inputCls} max-w-xs`}
+              placeholder="如：高压清洗机、梯子、电钻套装"
+              value={gearDraft}
+              onChange={(e) => setGearDraft(e.target.value)}
+              maxLength={30}
+            />
+            <button
+              type="button"
+              data-testid="gear-add-btn"
+              disabled={!gearDraft.trim() || (archive?.gear_list ?? []).length >= 10}
+              onClick={() => {
+                const next = [...(archive?.gear_list ?? []), gearDraft.trim()].slice(0, 10);
+                setGearDraft("");
+                void saveGear(next);
+              }}
+              className="inline-flex min-h-[44px] items-center gap-1 rounded-full bg-[var(--color-duo-blue)] px-4 text-sm font-bold text-white shadow-sm disabled:opacity-50 active:scale-[0.98]"
+            >
+              <Plus className="size-4" aria-hidden="true" /> 添加装备
+            </button>
+          </div>
+          {gearMsg && <p className="mt-2 text-sm text-[var(--color-duo-wolf)]" role="status">{gearMsg}</p>}
+        </div>
+
+        <div className="mt-5">
+          <label className={labelCls}>过往作品案例图（最多 6 张，自动压缩）</label>
+          <ul className="mt-2 flex flex-wrap gap-2" data-testid="portfolio-list">
+            {(archive?.portfolio_items ?? []).map((it, pi) => (
+              <li key={`pf-${pi}-${it.url.slice(0, 24)}`} className="relative" data-testid={`portfolio-item-${pi}`}>
+                {/* eslint-disable-next-line @next/next/no-img-element -- 作品缩略图 dataURL */}
+                <img src={it.url} alt={it.caption || "作品案例"} className="h-20 w-20 rounded-xl border border-[var(--color-duo-swan)] object-cover" />
+                {it.caption && <span className="mt-1 block max-w-[80px] truncate text-[11px] text-[var(--color-duo-wolf)]">{it.caption}</span>}
+                <button
+                  type="button"
+                  aria-label="删除作品"
+                  data-testid={`portfolio-remove-${pi}`}
+                  onClick={() => void savePortfolio((archive?.portfolio_items ?? []).filter((_, i) => i !== pi))}
+                  className="absolute -right-1.5 -top-1.5 inline-flex size-6 items-center justify-center rounded-full bg-[var(--color-duo-eel)] text-white shadow-sm"
+                >
+                  <Trash2 className="size-3" aria-hidden="true" />
+                </button>
+              </li>
+            ))}
+          </ul>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-full border border-[var(--color-duo-swan)] bg-white px-3.5 text-sm font-bold text-[var(--color-duo-blue-ink)]">
+              <Camera className="size-4" aria-hidden="true" />
+              上传作品图
+              <input
+                type="file"
+                accept="image/*"
+                data-testid="portfolio-photo-input"
+                className="sr-only"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = "";
+                  if (!f) return;
+                  void (async () => {
+                    const url = await downscalePhotoToDataUrl(f, { maxSide: 1024, quality: 0.82 }).catch(() => null);
+                    if (!url) {
+                      setPortfolioMsg("图片处理失败，请换一张试试。");
+                      return;
+                    }
+                    const next = [...(archive?.portfolio_items ?? []), { url, caption: portfolioCaption.trim().slice(0, 60) }].slice(0, 6);
+                    setPortfolioCaption("");
+                    await savePortfolio(next);
+                  })();
+                }}
+              />
+            </label>
+            <input
+              aria-label="作品一句话说明"
+              data-testid="portfolio-caption-input"
+              value={portfolioCaption}
+              onChange={(e) => setPortfolioCaption(e.target.value)}
+              placeholder="一句话说明（如：厨房深度保洁完工）"
+              maxLength={60}
+              className={`${inputCls} max-w-xs`}
+            />
+            <span className="text-xs text-[var(--color-duo-hare)]">已上传 {(archive?.portfolio_items ?? []).length}/6 张</span>
+          </div>
+          {portfolioMsg && <p className="mt-2 text-sm text-[var(--color-duo-wolf)]" role="status">{portfolioMsg}</p>}
+        </div>
       </section>
     </div>
   );

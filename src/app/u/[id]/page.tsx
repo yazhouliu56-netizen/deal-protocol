@@ -7,6 +7,7 @@ import { getServiceClient } from "@/lib/supabase-client";
 import { loadPublicTrustProfile } from "@/lib/trust/public-profile";
 import AvatarPreset from "@/components/shared/AvatarPreset";
 import ShareQrPoster from "@/components/shared/ShareQrPoster";
+import { ColdStartStrip, PortfolioGallery, ReviewDimsBars } from "@/components/shared/TrustSignals";
 
 /**
  * 批14 免登录公开脱敏名片页（/u/[id]）：服务端白名单 DTO（与登录态名片同源），
@@ -74,6 +75,12 @@ export default async function PublicTrustPage({ params }: { params: Promise<{ id
                   {b}
                 </span>
               ))}
+              {dto.badge && (
+                <span data-testid="public-badge" className="inline-flex items-center gap-1 rounded-full bg-amber-400 px-2.5 py-0.5 text-[11px] font-black text-neutral-900">
+                  <ShieldCheck className="size-3.5" aria-hidden="true" />
+                  {dto.badge.label}
+                </span>
+              )}
             </div>
           </div>
         </div>
@@ -101,6 +108,37 @@ export default async function PublicTrustPage({ params }: { params: Promise<{ id
             <p className="text-xs font-bold text-[var(--color-duo-eel)]" data-testid="public-warranty-rate">
               🛡️ 质保履约 {dto.warranty.rate}%（{dto.warranty.fulfilled}/{dto.warranty.total}）
             </p>
+          )}
+          <ReviewDimsBars dims={dto.reviewDims} testId="public-review-dims" />
+          {(dto.gearList ?? []).length > 0 && (
+            <div data-testid="public-gear-list">
+              <p className="text-xs font-bold text-[var(--color-duo-wolf)]">🧰 自带装备</p>
+              <p className="mt-1 flex flex-wrap gap-1.5">
+                {(dto.gearList ?? []).map((g, gi) => (
+                  <span key={`gear-${gi}-${g}`} className="rounded-full bg-[var(--color-duo-blue-mist)] px-2.5 py-0.5 text-xs font-medium text-[var(--color-duo-blue-ink)]">
+                    {g}
+                  </span>
+                ))}
+              </p>
+            </div>
+          )}
+          {(dto.portfolioItems ?? []).length > 0 && (
+            <div>
+              <p className="text-xs font-bold text-[var(--color-duo-wolf)]">🖼️ 过往作品</p>
+              <div className="mt-1.5">
+                <PortfolioGallery items={dto.portfolioItems ?? []} testIdPrefix="public-portfolio" />
+              </div>
+            </div>
+          )}
+          {dto.coldStart && (
+            <ColdStartStrip
+              verifiedLabel={dto.verifiedLabel}
+              certCount={dto.skillBadges.length}
+              completionRate={dto.completionRate}
+              warrantyRate={dto.warranty?.rate ?? null}
+              warrantyTotal={dto.warranty?.total ?? 0}
+              gearCount={(dto.gearList ?? []).length}
+            />
           )}
         </div>
         {dto.creditHighlights.length > 0 && (

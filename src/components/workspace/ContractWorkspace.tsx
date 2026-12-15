@@ -200,6 +200,40 @@ export default function ContractWorkspace() {
   const [demandProtocolId, setDemandProtocolId] = useState<string | null>(null);
   const [sosSent, setSosSent] = useState(false);
   const [rideChecked, setRideChecked] = useState(false);
+  // 批18 买家轻 ETA：只读服务端档位结果（永不含坐标），在途时 30s 轮询
+  const [etaInfo, setEtaInfo] = useState<{
+    steps: Array<{ key: string; label: string; state: string; detail?: string }>;
+    distanceBandLabel: string | null;
+    etaMinutes: number | null;
+    etaClock: string | null;
+  } | null>(null);
+  // 批18 ETA 拉取：顶部就地派生（fund/isCustomer 的权威声明在下方渲染段，本处只读同一数据源）
+  const etaFundStatus = contract?.fund_status ?? "";
+  const etaIsCustomer = !!user && contract?.customer_id === user.id;
+  useEffect(() => {
+    if (etaFundStatus !== "HELD" || onlineOnlyShow || !etaIsCustomer) return;
+    let cancelled = false;
+    const pull = async () => {
+      try {
+        const r = await fetch(`/api/contracts/${contractId}/eta`);
+        const j = (await r.json().catch(() => null)) as typeof etaInfo;
+        if (!cancelled && r.ok && j) setEtaInfo(j);
+      } catch {
+        /* ETA 拉取失败不阻断履约条 */
+      }
+    };
+    queueMicrotask(() => {
+      void pull();
+    });
+    const timer = setInterval(() => {
+      void pull();
+    }, 30000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [contractId, etaFundStatus, etaIsCustomer]);
   // 批15：短信未真实递达亲友时的标准求助卡片（手动复制发出）
   const [sosCardText, setSosCardText] = useState<string | null>(null);
   const [demandTitle, setDemandTitle] = useState("");
@@ -266,6 +300,12 @@ export default function ContractWorkspace() {
   const [liveNegLine, setLiveNegLine] = useState<string | null>(null);
   const [disputeReason, setDisputeReason] = useState("");
   const [myRating, setMyRating] = useState(5);
+  // 批18 三维分项（守时守约/专业技能/规范整洁）：点主星时快捷跟随，可单独微调
+  const [reviewDims, setReviewDims] = useState<{ punctuality: number | null; professionalism: number | null; cleanliness: number | null }>({
+    punctuality: null,
+    professionalism: null,
+    cleanliness: null,
+  });
   const [myComment, setMyComment] = useState("");
   const [myPrivateNote, setMyPrivateNote] = useState("");
 
@@ -898,6 +938,9 @@ export default function ContractWorkspace() {
     act("review", async () => {
       const r = await postJson(`/api/contracts/${contractId}/review`, {
         rating: myRating,
+        ...(reviewDims.punctuality != null ? { ratingPunctuality: reviewDims.punctuality } : {}),
+        ...(reviewDims.professionalism != null ? { ratingProfessionalism: reviewDims.professionalism } : {}),
+        ...(reviewDims.cleanliness != null ? { ratingCleanliness: reviewDims.cleanliness } : {}),
         comment: myComment || undefined,
         // 批15 私密安全/体验反馈：仅平台风控可见，绝不对外展示
         privateFeedback: myPrivateNote.trim() || undefined,
@@ -1132,6 +1175,7 @@ export default function ContractWorkspace() {
     const ms = Date.parse(settledIso);
     return Number.isFinite(ms) ? new Date(ms + warrantyDays * 86_400_000).toISOString() : null;
   })();
+  // （批18 ETA 拉取 effect 在顶部 etaInfo 状态旁，就地派生 fund/isCustomer 后拉取）
   const neg = contract.negotiation_status ?? "NONE";
   const diffs = contract.terms_diff ?? [];
   // 批15：本人是否已评只由回执状态判定（对方评价内容永不下发本页）
@@ -1807,6 +1851,38 @@ export default function ContractWorkspace() {
               onSilentSos={() => void doSos(true)}
             />
           )}
+          {/* 批18 买家轻 ETA 时间线：线下单在途档位与预计到达（无地图针点/无坐标，只出步骤与公里档） */}
+          {isCustomer && fund === "HELD" && !onlineOnlyShow && etaInfo && etaInfo.steps.length > 0 && (
+            <div className="rounded-2xl border border-[var(--color-duo-swan)] bg-white p-4" data-testid="eta-timeline">
+              <p className="text-sm font-bold text-[var(--color-duo-eel)]">
+                服务进度
+                {etaInfo.etaClock && <span className="ml-2 text-xs font-medium text-[var(--color-duo-blue-ink)]">预计 {etaInfo.etaClock} 到达</span>}
+              </p>
+              <ol className="mt-2 flex flex-wrap items-center gap-2" aria-label="服务进度时间线">
+                {etaInfo.steps.map((s, i) => (
+                  <li key={s.key} data-testid={`eta-step-${s.key}`} className="flex items-center gap-2">
+                    <span
+                      className={`flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold ${
+                        s.state === "done"
+                          ? "bg-[var(--color-duo-green)] text-neutral-900"
+                          : s.state === "current"
+                            ? "bg-[var(--color-duo-blue)] text-white"
+                            : "bg-[var(--color-duo-polar)] text-[var(--color-duo-hare)]"
+                      }`}
+                    >
+                      {s.state === "done" ? "✓" : i + 1}
+                    </span>
+                    <span className={`text-sm ${s.state === "current" ? "font-bold text-[var(--color-duo-eel)]" : "text-[var(--color-duo-wolf)]"}`}>
+                      {s.label}
+                      {s.detail && <span className="block text-xs font-medium text-[var(--color-duo-blue-ink)]">{s.detail}</span>}
+                    </span>
+                    {i < etaInfo.steps.length - 1 && <span aria-hidden className="text-[var(--color-duo-hare)]">→</span>}
+                  </li>
+                ))}
+              </ol>
+            </div>
+          )}
+
           {/* 8A 单轨时间线：出发→到场→开工在条上推进，最后交验在下方分期卡完成（同一套凭证规则）。
               模块5：纯线上单分流为 已托管待办理→开始办理→提交交付成果，不渲染出发/到场。 */}
           <div className="rounded-2xl bg-[var(--color-duo-polar)] p-4" data-testid="fulfill-strip">
@@ -2071,8 +2147,8 @@ export default function ContractWorkspace() {
                         )}
                         {(inspectResults[m.id].matchedPoints ?? []).length > 0 && (
                           <ul className="mt-1 list-disc pl-5">
-                            {(inspectResults[m.id].matchedPoints ?? []).map((p) => (
-                              <li key={p}>
+                            {(inspectResults[m.id].matchedPoints ?? []).map((p, pi) => (
+                              <li key={`match-${pi}-${p}`}>
                                 <span className="text-[var(--color-duo-green-ink)]">✓ 符合：</span>
                                 {p}
                               </li>
@@ -2081,8 +2157,8 @@ export default function ContractWorkspace() {
                         )}
                         {(inspectResults[m.id].riskPoints ?? []).length > 0 && (
                           <ul className="mt-1 list-disc pl-5">
-                            {(inspectResults[m.id].riskPoints ?? []).map((p) => (
-                              <li key={p}>
+                            {(inspectResults[m.id].riskPoints ?? []).map((p, pi) => (
+                              <li key={`risk-${pi}-${p}`}>
                                 <span className="text-amber-700">⚠️ 请重点核对：</span>
                                 {p}
                               </li>
@@ -2340,11 +2416,38 @@ export default function ContractWorkspace() {
                   {[1, 2, 3, 4, 5].map((n) => (
                     <button
                       key={n}
-                      onClick={() => setMyRating(n)}
+                      onClick={() => {
+                        setMyRating(n);
+                        setReviewDims({ punctuality: n, professionalism: n, cleanliness: n });
+                      }}
                       className={`rounded-full px-2.5 py-1 text-sm ${myRating === n ? "bg-amber-500 text-white" : "border border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-wolf)]"}`}
                     >
                       {n}★
                     </button>
+                  ))}
+                  <span className="w-full text-xs text-[var(--color-duo-hare)]">三维分项已默认跟随主星，可单独微调（匿名入池、批次上墙后展示）：</span>
+                  {(
+                    [
+                      ["punctuality", "守时守约"],
+                      ["professionalism", "专业技能"],
+                      ["cleanliness", "规范整洁"],
+                    ] as const
+                  ).map(([dimKey, dimLabel]) => (
+                    <span key={dimKey} className="inline-flex items-center gap-1" data-testid={`review-dim-${dimKey}`}>
+                      <span className="text-xs text-[var(--color-duo-wolf)]">{dimLabel}：</span>
+                      {[1, 2, 3, 4, 5].map((n) => (
+                        <button
+                          key={n}
+                          type="button"
+                          data-testid={`review-dim-${dimKey}-${n}`}
+                          aria-label={`${dimLabel}${n}星`}
+                          onClick={() => setReviewDims((prev) => ({ ...prev, [dimKey]: n }))}
+                          className={`rounded-full px-2 py-0.5 text-xs ${reviewDims[dimKey] === n ? "bg-[var(--color-duo-blue)] text-white" : "border border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-wolf)]"}`}
+                        >
+                          {n}★
+                        </button>
+                      ))}
+                    </span>
                   ))}
                   <input className="w-full max-w-xs rounded-lg border border-[var(--color-duo-swan)] px-3 py-1.5 text-base min-h-[44px]" placeholder="评价一句话（可选）" value={myComment} onChange={(e) => setMyComment(e.target.value)} />
                   <button onClick={() => void submitReview()} disabled={busy === "review"} className={primaryBtn}>

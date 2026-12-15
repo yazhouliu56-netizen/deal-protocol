@@ -15,6 +15,7 @@ import { AVATAR_PRESETS } from '@/lib/avatar-presets';
 import AvatarPreset from '@/components/shared/AvatarPreset';
 import ShareQrPoster from "@/components/shared/ShareQrPoster";
 import ProfileSafetySettings from "@/components/workspace/ProfileSafetySettings";
+import ServiceArchivePanel from "@/components/workspace/ServiceArchivePanel";
 import {
   Crown, Shield,
 } from 'lucide-react';
@@ -358,6 +359,9 @@ export default function ProfilePage() {
             </Link>
           </CardContent>
         </Card>
+
+        {/* 批18 我的服务档案：已结算历史沉淀 + 保养到期唤醒 */}
+        <ServiceArchivePanel />
 
         {/* 批15 安全设置：紧急联系人 + 黑名单 */}
         <ProfileSafetySettings />

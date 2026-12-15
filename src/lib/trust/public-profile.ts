@@ -11,6 +11,8 @@ import {
   monthBucketLabel,
   shuffleDeterministic,
 } from "@/lib/review/display-batch";
+import { cleanGearList, cleanPortfolioItems } from "@/lib/profile/portfolio";
+import { evaluateBadgeTier, isColdStart } from "@/lib/trust/badge";
 
 /**
  * 批14 公开信任名片派生（自 trust-profile 路由原位抽出，接口与公开页共用同一白名单 DTO）：
@@ -56,10 +58,20 @@ export interface PublicTrustProfileDto {
   creditHighlights: Array<{ delta: number; reason: string | null; at: string | null }>;
   /** 批17B 质保履约统计：只认已定案单（完成 vs 认定违约），无记录 total=0 不展示。 */
   warranty: { fulfilled: number; breached: number; total: number; rate: number | null };
+  /** 批18 自带装备清单（公开自填，最多10项）。 */
+  gearList: string[];
+  /** 批18 作品案例图（公开自填，最多6条；仅 url+一句话说明）。 */
+  portfolioItems: Array<{ url: string; caption: string }>;
+  /** 批18 分级徽章（只认已生效批次快照与公开信号，禁读内部信用分防侧漏；未实名回 null）。 */
+  badge: { key: string; label: string } | null;
+  /** 批18 冷启动信号区可见：无快照或快照评价数 <5 时为 true。 */
+  coldStart: boolean;
+  /** 批18 三维口碑（只认已生效批次快照均值，无数据显示 null）。 */
+  reviewDims: { punctuality: number | null; professionalism: number | null; cleanliness: number | null };
 }
 
 const PUBLIC_PROFILE_COLUMNS =
-  "id, name, credit_score, created_at, verification_status, skills_gate, verification_certificates, avatar_preset, bio, service_areas, dispute_losses, verification_real_name";
+  "id, name, credit_score, created_at, verification_status, skills_gate, verification_certificates, avatar_preset, bio, service_areas, dispute_losses, verification_real_name, gear_list, portfolio_items";
 
 function maskDisplayName(name: string | null, realName: string | null, approved: boolean): string {
   const n = (name ?? "").trim() || "OTO 用户";
@@ -93,6 +105,8 @@ export async function loadPublicTrustProfile(svc: Svc, id: string): Promise<Publ
     service_areas: string | null;
     dispute_losses: number | null;
     verification_real_name: string | null;
+    gear_list?: string[] | null;
+    portfolio_items?: unknown;
   };
 
   const approved = p.verification_status === "approved";
@@ -263,6 +277,24 @@ export async function loadPublicTrustProfile(svc: Svc, id: string): Promise<Publ
     /* 质保表缺席（旧环境）按无记录降级，不虚标 */
   }
 
+  // 批18：装备/作品（公开自填，结构清洗后出境）+ 分级徽章（防侧漏：只认快照聚合）+ 三维口碑 + 冷启动信号
+  const gearList = cleanGearList(p.gear_list ?? []);
+  const portfolioItems = cleanPortfolioItems(p.portfolio_items);
+  const badge = evaluateBadgeTier({
+    verified: approved,
+    certApproved: skillBadges.length > 0,
+    snapshotReviewCount: displaySnap?.reviewCount ?? null,
+    snapshotAvg: displaySnap?.avgRating ?? null,
+    completedAsProvider: providerCompleted ?? 0,
+    completionRate,
+  });
+  const coldStart = isColdStart(displaySnap?.reviewCount ?? null);
+  const reviewDims = {
+    punctuality: displaySnap?.avgPunctuality ?? null,
+    professionalism: displaySnap?.avgProfessionalism ?? null,
+    cleanliness: displaySnap?.avgCleanliness ?? null,
+  };
+
   const createdMs = p.created_at ? Date.parse(p.created_at) : NaN;
   const memberDays = Number.isFinite(createdMs) ? Math.max(0, Math.floor((Date.now() - createdMs) / 86_400_000)) : 0;
 
@@ -291,5 +323,10 @@ export async function loadPublicTrustProfile(svc: Svc, id: string): Promise<Publ
     details,
     creditHighlights,
     warranty,
+    gearList,
+    portfolioItems,
+    badge,
+    coldStart,
+    reviewDims,
   };
 }
