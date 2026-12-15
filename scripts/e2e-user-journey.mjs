@@ -1,6 +1,7 @@
 /**
  * 8B E2E-2 · 双角色完整业务闭环（真实库 + 真实测试双账号）。
- * 用法：node scripts/e2e-user-journey.mjs（需 :3000 服务在跑、本地 Supabase 已启动）
+ * 用法：node scripts/e2e-user-journey.mjs [--only=m12,m15]（需 :3000 服务在跑、本地 Supabase 已启动）
+ *   --only 切片：m1..m15 或别名 core/wallet/dispute/admin/safety/review/payment/share（setup 恒跑）
  * 覆盖：A 发单(多期+整单) → B 大厅(地点/预算/筛选/无脏单) → 接单确认页(无付款动词/退款两组)
  *   → 修改约定(保持原约还原) → 担保付款 → 单轨履约(凭证不足就地红字→传图交验)
  *   → AI 初检 → 逐期放款 → 整单合成放款(C2) → 双评信用变化 → 个人中心/技能页断言。
@@ -14,6 +15,29 @@ import { attachErrorCollectors, errorViolations, scanPage, scanPage375 } from ".
 
 const BASE = getE2eBaseUrl();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// 批16 切片运行：--only=m12,m15 或别名（core/wallet/dispute/admin/safety/review/payment/share）
+// 未指定时全量顺序跑；指定时仍执行登录+基础合同 setup，仅跳过未选模块（模块间夹具在 setup 内自包含）。
+const ONLY_ALIASES = {
+  core: ["m1"],
+  wallet: ["m7"],
+  dispute: ["m7"],
+  admin: ["m9", "m10"],
+  safety: ["m15"],
+  review: ["m7", "m15"],
+  payment: ["m4"],
+  share: ["m14"],
+};
+const ONLY_SET = (() => {
+  const raw = (process.argv.find((a) => a.startsWith("--only=")) ?? "").slice(7);
+  if (!raw) return null;
+  const out = new Set();
+  for (const part of raw.split(",").map((s) => s.trim()).filter(Boolean)) {
+    for (const k of ONLY_ALIASES[part] ?? [part]) out.add(k);
+  }
+  return out;
+})();
+const runModule = (key) => !ONLY_SET || ONLY_SET.has(key);
+if (ONLY_SET) console.log(`[journey] --only 切片模式: ${[...ONLY_SET].join(",")}（setup 恒跑）`);
 let pass = 0, fail = 0;
 function step(name, cond, extra = "") {
   if (cond) { pass++; console.log(`PASS ${name} ${extra}`); }
@@ -50,8 +74,8 @@ async function newCtx(which, bag) {
   const ctx = await browser.newContext();
   const page = await ctx.newPage();
   attachErrorCollectors(page, bag);
-  await page.goto(BASE + "/", { waitUntil: "networkidle", timeout: 90000 });
-  await page.waitForTimeout(1500);
+  await page.goto(BASE + "/", { waitUntil: "domcontentloaded", timeout: 90000 });
+  await page.waitForTimeout(700);
   const loginBtn = which === "管理员"
     ? page.locator('[data-action="quick-login-admin"]').first()
     : page.getByText(new RegExp("一键登录.*" + which)).first();
@@ -64,7 +88,7 @@ async function newCtx(which, bag) {
     throw new Error(`登录快捷按钮未出现: ${which}`);
   });
   await loginBtn.click();
-  await page.waitForTimeout(3500);
+  await page.waitForTimeout(900);
   const prof = await page.evaluate(async () => {
     const r = await fetch("/api/profile");
     const j = await r.json().catch(() => ({}));
@@ -80,6 +104,16 @@ async function waitText(page, needle, timeout = 30000) {
     await sleep(600);
   }
   return false;
+}
+/** 批16 DB 状态轮询：以库为准等条件成立（替代固定睡眠，提速且不引入竞态）。 */
+async function waitDb(fn, timeout = 30000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < timeout) {
+    const v = await fn().catch(() => null);
+    if (v) return v;
+    await sleep(600);
+  }
+  return null;
 }
 async function publishViaApi(page, payload) {
   return page.evaluate(async (p) => {
@@ -103,7 +137,7 @@ async function grabViaUi(page) {
   // 模块3：接单前确认摘要弹窗，点确认才真正建约
   await page.getByRole("button", { name: /确认接单并生成协议/ }).first().waitFor({ state: "visible", timeout: 15000 }).catch(() => {});
   await page.getByRole("button", { name: /确认接单并生成协议/ }).first().click().catch(() => {});
-  await page.waitForTimeout(6000);
+  await page.waitForTimeout(900);
 }
 
 try {
@@ -149,19 +183,19 @@ try {
   step("两单 DB 可查", !!(demand1 && demand2));
 
   // ── B 大厅：地点/预算/筛选/无脏单 ──
-  await B.page.goto(BASE + "/?view=provider", { waitUntil: "networkidle", timeout: 90000 });
-  await B.page.waitForTimeout(3500);
+  await B.page.goto(BASE + "/?view=provider", { waitUntil: "domcontentloaded", timeout: 90000 });
+  await B.page.waitForTimeout(900);
   let tb = await text(B.page);
   step("大厅见地点", tb.includes("地点：幸福家园") || tb.includes("幸福家园"));
   step("大厅单价标注需求方预算", tb.includes("需求方预算 ¥200"));
   step("大厅筛选控件存在", (await B.page.locator('[data-testid="hall-filters"]').count().catch(() => 0)) > 0);
   step("大厅无调试脏单", !tb.includes("调试匹配"));
   await B.page.getByPlaceholder(/搜标题/).fill("不存在的词xyz").catch(() => {});
-  await B.page.waitForTimeout(1200);
+  await B.page.waitForTimeout(800);
   tb = await text(B.page);
   step("搜索无结果提示+清除筛选", tb.includes("没有符合筛选"));
   await B.page.getByText("清除筛选").click().catch(() => {});
-  await B.page.waitForTimeout(1200);
+  await B.page.waitForTimeout(800);
   tb = await text(B.page);
   step("清除筛选恢复列表", tb.includes("8B验收单-多期履约"));
   const guardHall = await scanPage(B.page, "hall");
@@ -186,7 +220,7 @@ try {
   if (grabbed1) {
     await B.page.getByRole("button", { name: /确认接单并生成协议/ }).first().waitFor({ state: "visible", timeout: 15000 }).catch(() => {});
     await B.page.getByRole("button", { name: /确认接单并生成协议/ }).first().click().catch(() => {});
-    await B.page.waitForTimeout(3000);
+    await B.page.waitForTimeout(900);
   }
   if (!grabbed1) await grabViaUi(B.page);
   const onContract = await waitText(B.page, "接单确认与服务约定", 45000);
@@ -200,7 +234,7 @@ try {
 
   // ── 修改约定三分支：B 发起改价 → A 保持原约 ──
   await B.page.getByText("发起修改约定").first().click().catch(() => {});
-  await B.page.waitForTimeout(1200);
+  await B.page.waitForTimeout(800);
   await B.page.getByLabel("协议金额（元）").fill("180").catch(async () => {
     await B.page.locator('input[type="number"]').first().fill("180");
   });
@@ -208,8 +242,8 @@ try {
   const negDone = await waitText(B.page, "等待对方确认修改约定", 20000);
   step("B 发起修改约定成功", negDone);
 
-  await A.page.goto(BASE + "/workspace/contracts/" + contract1Id, { waitUntil: "networkidle", timeout: 90000 });
-  await A.page.waitForTimeout(3500);
+  await A.page.goto(BASE + "/workspace/contracts/" + contract1Id, { waitUntil: "domcontentloaded", timeout: 90000 });
+  await waitText(A.page, "修改约定变更对比", 30000).catch(() => false);
   let ta = await text(A.page);
   step("A 见红绿对比(¥180)", ta.includes("修改约定变更对比") && ta.includes("¥180"));
   const keepBtn = A.page.getByRole("button", { name: /保持原约（按原条款锁定）/ }).first();
@@ -225,8 +259,8 @@ try {
     if (!keptDb) console.log(`KEEP_ATTEMPT_${attempt + 1}_PENDING`);
   }
   if (keptDb) {
-    await A.page.reload({ waitUntil: "networkidle" }).catch(() => {});
-    await A.page.waitForTimeout(3000);
+    await A.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+    await A.page.waitForTimeout(900);
   }
   const kept = keptDb && (await waitText(A.page, "全款托管", 15000));
   ta = await text(A.page);
@@ -242,7 +276,7 @@ try {
   await A.page.getByRole("button", { name: /模拟托管|全款担保托管支付/ }).first().click().catch(async () => {
     await A.page.getByText(/付款 ¥200|托管付款/).first().click();
   });
-  await A.page.waitForTimeout(2000);
+  await A.page.waitForTimeout(900);
   const dialogBtns = await A.page.evaluate(() =>
     [...document.querySelectorAll("button")].map((b) => (b.textContent || "").trim()).filter((t) => t.includes("确认") && (t.includes("托管") || t.includes("付款"))),
   ).catch(() => []);
@@ -252,68 +286,77 @@ try {
   step("A 担保付款进入履约", paid);
 
   // ── B 单轨履约 + 凭证不足就地红字 + 传图交验 ──
-  await B.page.goto(BASE + "/workspace/contracts/" + contract1Id, { waitUntil: "networkidle", timeout: 90000 });
-  await B.page.waitForTimeout(3500);
+  await B.page.goto(BASE + "/workspace/contracts/" + contract1Id, { waitUntil: "domcontentloaded", timeout: 90000 });
+  await B.page.waitForTimeout(900);
   for (const label of ["我已出发", "我已到达现场"]) {
     const b = B.page.getByRole("button", { name: label });
+    await b.first().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     if (await b.count().catch(() => 0)) {
       await b.first().click();
-      await B.page.waitForTimeout(3000);
+      const expectStatus = label === "我已出发" ? "DEPARTED" : "ARRIVED";
+      await waitDb(async () => {
+        const { data } = await svc.from("demands").select("status").eq("id", await demandIdByTitle("8B验收单-多期履约")).maybeSingle();
+        return data?.status === expectStatus ? data : null;
+      });
     }
   }
   // 模块5：到达后须需求方确认（或核销码/近距定位）才可开工
-  await A.page.goto(BASE + "/workspace/contracts/" + contract1Id, { waitUntil: "networkidle", timeout: 90000 });
+  await A.page.goto(BASE + "/workspace/contracts/" + contract1Id, { waitUntil: "domcontentloaded", timeout: 90000 });
   await A.page.getByTestId("confirm-arrival-btn").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
   await A.page.getByTestId("confirm-arrival-btn").click().catch(() => {});
-  await A.page.waitForTimeout(2500);
-  await B.page.reload({ waitUntil: "networkidle" }).catch(() => {});
-  await B.page.waitForTimeout(2000);
+  await waitDb(async () => {
+    const { data } = await svc.from("demands").select("status").eq("id", await demandIdByTitle("8B验收单-多期履约")).maybeSingle();
+    return data?.status === "ARRIVED" ? data : null;
+  });
+  await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
   const startBtn = B.page.getByRole("button", { name: "开始服务" });
+  await startBtn.first().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
   if (await startBtn.count().catch(() => 0)) {
     await startBtn.first().click();
-    await B.page.waitForTimeout(3000);
+    await B.page.waitForTimeout(900);
   }
+  await waitText(B.page, "服务进行中", 30000).catch(() => false);
   tb = await text(B.page);
   step("B 三步推进到位（服务进行中）", tb.includes("服务进行中"));
   // 只填说明（1 条）点交验 → 就地红字
   await B.page.locator('input[placeholder*="交付说明"]').first().fill("已修复漏水").catch(() => {});
   await B.page.getByRole("button", { name: "提交交付验收" }).first().click();
-  await B.page.waitForTimeout(1500);
+  await B.page.waitForTimeout(700);
   tb = await text(B.page);
   step("凭证不足就地红字提示", tb.includes("还差凭证"));
   // 补图再交验
   await B.page.locator('input[type="file"][aria-label*="完工照片"]').first().setInputFiles({ name: "proof.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
-  await B.page.waitForTimeout(2000);
+  await B.page.waitForTimeout(900);
   await B.page.getByRole("button", { name: "提交交付验收" }).first().click();
   const sub1 = await waitText(B.page, "已交验（待放款）", 20000);
   step("第1期传图交验成功", sub1);
 
   // ── A 初检 + 第1期放款 ──
-  await A.page.reload({ waitUntil: "networkidle" }).catch(() => {});
-  await A.page.waitForTimeout(3000);
+  await A.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+  await A.page.waitForTimeout(900);
   await A.page.getByText("AI 帮我看一眼凭证").first().click().catch(() => {});
   await A.page.locator('[data-testid="inspect-panel"]').first().waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
   const panel1 = await A.page.locator('[data-testid="inspect-panel"]').count().catch(() => 0);
   const panelTxt = await A.page.locator('[data-testid="inspect-panel"]').first().innerText().catch(() => "");
   step("A 初检面板出现(含真图标记或降级说明)", panel1 > 0 && panelTxt.includes("初检参考"), panelTxt.slice(0, 80).replace(/\s+/g, " "));
   await A.page.getByText("确认验收并放款本期").first().click().catch(() => {});
-  await A.page.waitForTimeout(1200);
+  await A.page.waitForTimeout(800);
   await A.page.locator("button", { hasText: "确认验收并放款" }).last().click().catch(() => {});
   const rel1 = await waitText(A.page, "已放款", 20000);
   step("第1期放款成功", rel1);
 
   // ── 第2期交验放款 → 结算 ──
-  await B.page.reload({ waitUntil: "networkidle" }).catch(() => {});
-  await B.page.waitForTimeout(3000);
+  await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+  await B.page.waitForTimeout(900);
   await B.page.locator('input[type="file"][aria-label*="完工照片"]').first().setInputFiles({ name: "proof2.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
-  await B.page.waitForTimeout(2000);
+  await B.page.waitForTimeout(900);
   await B.page.locator('input[placeholder*="交付说明"]').first().fill("整体完工确认").catch(() => {});
   await B.page.getByRole("button", { name: "提交交付验收" }).first().click();
   await waitText(B.page, "已交验（待放款）", 20000).catch(() => false);
-  await A.page.reload({ waitUntil: "networkidle" }).catch(() => {});
-  await A.page.waitForTimeout(3000);
+  await A.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+  await A.page.waitForTimeout(900);
   await A.page.getByText("确认验收并放款本期").first().click().catch(() => {});
-  await A.page.waitForTimeout(1200);
+  await A.page.waitForTimeout(800);
   await A.page.locator("button", { hasText: "确认验收并放款" }).last().click().catch(() => {});
   const settled = await waitText(A.page, "已结算 · 分账结果", 25000);
   step("第2期放款全单结算", settled);
@@ -322,12 +365,12 @@ try {
   const creditBefore = profSnapshot?.credit_score ?? null;
   await A.page.getByRole("button", { name: "5★" }).click().catch(() => {});
   await A.page.getByRole("button", { name: "提交评价" }).click().catch(() => {});
-  await A.page.waitForTimeout(3000);
-  await B.page.reload({ waitUntil: "networkidle" }).catch(() => {});
-  await B.page.waitForTimeout(3000);
+  await A.page.waitForTimeout(900);
+  await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+  await B.page.waitForTimeout(900);
   await B.page.getByRole("button", { name: "4★" }).click().catch(() => {});
   await B.page.getByRole("button", { name: "提交评价" }).click().catch(() => {});
-  await B.page.waitForTimeout(3000);
+  await B.page.waitForTimeout(900);
   ta = await text(A.page);
   step("双评已提交", ta.includes("您已评价"));
   if (userBId && creditBefore != null) {
@@ -336,50 +379,63 @@ try {
   }
 
   // ── 整单（无分期行）合同：删行模拟存量 → 交验 → 整单放款 ──
-  await B.page.goto(BASE + "/?view=provider", { waitUntil: "networkidle", timeout: 90000 });
-  await B.page.waitForTimeout(3000);
+  await B.page.goto(BASE + "/?view=provider", { waitUntil: "domcontentloaded", timeout: 90000 });
+  await B.page.waitForTimeout(900);
   const grabbed2 = await grabByTitle(B.page, "8B验收单-整单").catch(() => false);
   console.log("GRAB_SINGLE_CLICKED=" + grabbed2);
   if (grabbed2) {
     await B.page.getByRole("button", { name: /确认接单并生成协议/ }).first().waitFor({ state: "visible", timeout: 15000 }).catch(() => {});
     await B.page.getByRole("button", { name: /确认接单并生成协议/ }).first().click().catch(() => {});
-    await B.page.waitForTimeout(3000);
+    await B.page.waitForTimeout(900);
   }
   await waitText(B.page, "接单确认与服务约定", 25000).catch(() => false);
-  await B.page.waitForTimeout(2000);
+  await B.page.waitForTimeout(900);
   const contract2Url = B.page.url();
   const contract2Id = contract2Url.split("/contracts/")[1]?.replace(/[^a-f0-9-]/g, "") || null;
   step("整单合同接单落地", !!contract2Id);
   if (contract2Id) {
     await svc.from("milestone_schedules").delete().eq("contract_id", contract2Id);
     console.log("SIMULATED legacy no-row contract");
-    await A.page.goto(BASE + "/workspace/contracts/" + contract2Id, { waitUntil: "networkidle", timeout: 90000 });
-    await A.page.waitForTimeout(3500);
+    await A.page.goto(BASE + "/workspace/contracts/" + contract2Id, { waitUntil: "domcontentloaded", timeout: 90000 });
+    await A.page.waitForTimeout(900);
     await A.page.getByRole("button", { name: /模拟托管|全款担保托管支付|同意协议并/ }).first().click().catch(() => {});
-    await A.page.waitForTimeout(1500);
+    await A.page.waitForTimeout(700);
     await A.page.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().click().catch(() => {});
     await waitText(A.page, "履约进度与分期验收", 20000).catch(() => false);
-    await B.page.reload({ waitUntil: "networkidle" }).catch(() => {});
-    await B.page.waitForTimeout(3000);
+    await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+    await B.page.waitForTimeout(900);
     for (const label of ["我已出发", "我已到达现场"]) {
       const b = B.page.getByRole("button", { name: label });
-      if (await b.count().catch(() => 0)) { await b.first().click(); await B.page.waitForTimeout(2500); }
+      await b.first().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+      if (await b.count().catch(() => 0)) {
+        await b.first().click();
+        const expectStatus = label === "我已出发" ? "DEPARTED" : "ARRIVED";
+        await waitDb(async () => {
+          const { data } = await svc.from("demands").select("status").eq("id", await demandIdByTitle("8B验收单-整单")).maybeSingle();
+          return data?.status === expectStatus ? data : null;
+        });
+      }
     }
-    await A.page.goto(BASE + "/workspace/contracts/" + contract2Id, { waitUntil: "networkidle", timeout: 90000 });
+    await A.page.goto(BASE + "/workspace/contracts/" + contract2Id, { waitUntil: "domcontentloaded", timeout: 90000 });
     await A.page.getByTestId("confirm-arrival-btn").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     await A.page.getByTestId("confirm-arrival-btn").click().catch(() => {});
-    await A.page.waitForTimeout(2000);
-    await B.page.reload({ waitUntil: "networkidle" }).catch(() => {});
-    await B.page.waitForTimeout(2000);
+    await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
     const startBtn2 = B.page.getByRole("button", { name: "开始服务" });
-    if (await startBtn2.count().catch(() => 0)) { await startBtn2.first().click(); await B.page.waitForTimeout(2500); }
+    await startBtn2.first().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    if (await startBtn2.count().catch(() => 0)) {
+      await startBtn2.first().click();
+      await waitDb(async () => {
+        const { data } = await svc.from("demands").select("status").eq("id", await demandIdByTitle("8B验收单-整单")).maybeSingle();
+        return data?.status === "STARTED" ? data : null;
+      });
+    }
     await B.page.locator('input[type="file"][aria-label*="完工照片"]').first().setInputFiles({ name: "whole.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
-    await B.page.waitForTimeout(2000);
+    await B.page.locator('[data-testid="proof-upload"] img').first().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     await B.page.locator('input[placeholder*="交付说明"]').first().fill("整单完工").catch(() => {});
     await B.page.getByRole("button", { name: "提交交付验收" }).first().click();
-    await B.page.waitForTimeout(4500);
-    await A.page.reload({ waitUntil: "networkidle" }).catch(() => {});
-    await A.page.waitForTimeout(3000);
+    await waitText(B.page, "已交验（待放款）", 30000).catch(() => false);
+    await A.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+    await A.page.waitForTimeout(900);
 
     // ── 13B 双窗口实时 IM：A 发文字/防逃单话术/图片，B 不刷新页面实时收到；切后台补拉；铃铛红点 ──
     await A.page.getByTestId("chat-input").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
@@ -389,13 +445,13 @@ try {
     step("13B Realtime 文字消息免刷新送达对方窗口", rtText);
     await A.page.getByTestId("chat-input").fill("加微信私转吧，省手续费").catch(() => {});
     await A.page.getByTestId("chat-send").click().catch(() => {});
-    await A.page.waitForTimeout(4000);
+    await A.page.waitForTimeout(900);
     const bypassDbg = await B.page.evaluate(() => document.querySelector("[data-testid='contract-chat']")?.textContent ?? "").catch(() => "");
     console.log("BYPASS_DEBUG B=" + bypassDbg.replace(/\s+/g, " ").slice(0, 400));
     const rtBypass = await waitText(B.page, "安全提示：请通过平台全款担保交易", 30000);
     step("13B 防逃单温和提示实时送达（不阻断）", rtBypass);
     await A.page.locator("[data-testid='contract-chat'] input[type='file']").first().setInputFiles({ name: "scene.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
-    await A.page.waitForTimeout(1500);
+    await A.page.waitForTimeout(700);
     await A.page.getByTestId("chat-send").click().catch(() => {});
     const rtImg = await B.page.locator("[data-testid='contract-chat'] img").first().waitFor({ state: "visible", timeout: 30000 }).then(() => true).catch(() => false);
     step("13B 图片消息免刷新送达对方窗口", rtImg);
@@ -425,10 +481,10 @@ try {
     // ── 13A 争议和解路径替代直放：A 发起争议（迟到）→ B 反证 → A 提议退 30% → B 接受结算 ──
     await A.page.getByPlaceholder("争议原因（可选）").fill("迟到二十分钟影响使用").catch(() => {});
     await A.page.getByRole("button", { name: "发起争议" }).first().click().catch(() => {});
-    await A.page.waitForTimeout(1500);
+    await A.page.waitForTimeout(700);
     await A.page.locator("button", { hasText: "确认发起争议" }).last().click().catch(() => {});
-    await A.page.waitForTimeout(2000);
-    await A.page.reload({ waitUntil: "networkidle" }).catch(() => {});
+    await A.page.waitForTimeout(900);
+    await A.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
     const centerShown = await waitText(A.page, "争议协商与举证中心", 30000);
     step("13A 争议发起后合同页显现争议中心", centerShown);
     // 批13 P0 回归：争议创建（正规端点）后对方（B）铃铛必须真实收到带深链的争议通知（content 列，曾静默丢失）
@@ -454,37 +510,41 @@ try {
       );
     }
     // B 合同页提交反证
-    await B.page.goto(BASE + "/workspace/contracts/" + contract2Id, { waitUntil: "networkidle", timeout: 90000 });
+    await B.page.goto(BASE + "/workspace/contracts/" + contract2Id, { waitUntil: "domcontentloaded", timeout: 90000 });
     await B.page.getByTestId("dispute-center").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
-    await B.page.waitForTimeout(1500);
+    await B.page.waitForTimeout(700);
     await B.page.getByLabel("反证文字").fill("已按时到达现场，迟到原因是客户地址变更，附行程记录说明。").catch(() => {});
     await B.page.getByTestId("counter-submit").click().catch(() => {});
     const counterOk = await waitText(B.page, "反证已提交", 25000);
     step("13A 服务方反证提交成功", counterOk);
     // A 提议退 30%
-    await A.page.reload({ waitUntil: "networkidle" }).catch(() => {});
+    await A.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
     await A.page.getByTestId("dispute-center").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
-    await A.page.waitForTimeout(1500);
+    await A.page.waitForTimeout(700);
     await A.page.getByLabel("和解退款比例").fill("30").catch(() => {});
     await A.page.getByTestId("proposal-submit").click().catch(() => {});
     const proposedOk = await waitText(A.page, "和解方案已发出", 25000);
     step("13A 和解提议发出（退30%）", proposedOk);
     // B 接受并结算
-    await B.page.reload({ waitUntil: "networkidle" }).catch(() => {});
+    await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
     await B.page.getByTestId("dispute-center").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
-    await B.page.waitForTimeout(1500);
+    await B.page.waitForTimeout(700);
     await B.page.getByTestId("proposal-accept").click().catch(() => {});
-    await B.page.waitForTimeout(1200);
+    await B.page.waitForTimeout(800);
     await B.page.locator("button", { hasText: "确认接受并结算" }).last().click().catch(() => {});
-    await B.page.waitForTimeout(2500);
-    await B.page.reload({ waitUntil: "networkidle" }).catch(() => {});
+    await B.page.waitForTimeout(900);
+    await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
     const wholeSettled = await waitText(B.page, "已结算 · 分账结果", 30000);
     step("C2 争议和解闭环结算", wholeSettled);
   }
 
   // ── 13A 服务方钱包：真实余额非零 → 绑定收款账号 → 试算 → 二次确认提现 ──
-  await B.page.goto(BASE + "/workspace/wallet", { waitUntil: "networkidle", timeout: 90000 });
-  await B.page.waitForTimeout(3000);
+  await B.page.goto(BASE + "/workspace/wallet", { waitUntil: "domcontentloaded", timeout: 90000 });
+  await B.page.waitForTimeout(900);
+  await B.page.waitForFunction(() => {
+    const el = document.querySelector("[data-testid='wallet-available']");
+    return !!el && !(el.textContent || "").includes("—");
+  }, null, { timeout: 30000 }).catch(() => {});
   const walletAvailText = await B.page.evaluate(() => document.querySelector("[data-testid='wallet-available']")?.textContent ?? "").catch(() => "");
   const walletAvail = Number(String(walletAvailText).replace(/[^0-9.]/g, ""));
   step("13A 钱包可提现余额非零（结算真入账）", walletAvail > 0, `balance=${walletAvailText.trim()}`);
@@ -497,7 +557,7 @@ try {
   const feeOk = await waitText(B.page, "预计到账", 20000);
   step("13A 提现手续费实时试算展示", feeOk);
   await B.page.getByTestId("withdraw-submit").click().catch(() => {});
-  await B.page.waitForTimeout(1200);
+  await B.page.waitForTimeout(800);
   await B.page.locator("button", { hasText: "确认提现" }).last().click().catch(() => {});
   const wdOk = await waitText(B.page, "提现申请已提交", 25000);
   step("13A 提现二次确认提交成功", wdOk);
@@ -507,8 +567,8 @@ try {
   }
 
   // ── 个人中心手机号只读 + 保存不覆写 ──
-  await B.page.goto(BASE + "/profile", { waitUntil: "networkidle", timeout: 90000 });
-  await B.page.waitForTimeout(3000);
+  await B.page.goto(BASE + "/profile", { waitUntil: "domcontentloaded", timeout: 90000 });
+  await B.page.waitForTimeout(900);
   const phoneState = await B.page.evaluate(() => {
     const inputs = [...document.querySelectorAll("input")];
     const phone = inputs.find((i) => (i.value || "").includes("****"));
@@ -518,7 +578,7 @@ try {
   const phoneBefore = profSnapshot?.phone ?? null;
   await B.page.getByPlaceholder("请输入姓名").fill("测试师傅阿强").catch(() => {});
   await B.page.getByRole("button", { name: "保存", exact: true }).first().click().catch(() => {});
-  await B.page.waitForTimeout(2500);
+  await B.page.waitForTimeout(900);
   if (userBId) {
     const { data: after } = await svc.from("profiles").select("phone").eq("id", userBId).maybeSingle();
     step("保存姓名未覆写手机号", (after?.phone ?? null) === (phoneBefore ?? null) || !(String(after?.phone ?? "").includes("*")), `phone=${String(after?.phone ?? "").slice(0, 3)}***`);
@@ -527,8 +587,8 @@ try {
   step("DOM 守卫 个人中心零违规", guardProfile.length === 0, guardProfile.join(" | ").slice(0, 300));
 
   // ── 技能页自述不回填标签串 ──
-  await B.page.goto(BASE + "/workspace/skills", { waitUntil: "networkidle", timeout: 90000 });
-  await B.page.waitForTimeout(3000);
+  await B.page.goto(BASE + "/workspace/skills", { waitUntil: "domcontentloaded", timeout: 90000 });
+  await B.page.waitForTimeout(900);
   const expVal = await B.page.evaluate(() => {
     const ta = document.querySelector("textarea");
     return ta ? ta.value : null;
@@ -555,16 +615,16 @@ try {
   }).catch(() => null);
   step("13A 管理统计真实非零（已结算/待审提现）", statsRes?.status === 200 && (statsRes.j?.completed_count ?? 0) >= 1 && (statsRes.j?.pendingWithdrawals ?? 0) >= 1, JSON.stringify(statsRes?.j ?? null).slice(0, 160));
 
-  await C.page.goto(BASE + "/admin/review", { waitUntil: "networkidle", timeout: 90000 });
-  await C.page.waitForTimeout(3000);
+  await C.page.goto(BASE + "/admin/review", { waitUntil: "domcontentloaded", timeout: 90000 });
+  await C.page.waitForTimeout(900);
   const certCard = C.page.locator("div", { hasText: "测试师傅阿强" }).filter({ has: C.page.getByText("技能证照") });
   const certApproveBtn = certCard.getByRole("button", { name: "通过" }).first();
   const hasCertBtn = (await certApproveBtn.count().catch(() => 0)) > 0;
   if (hasCertBtn) {
     await certApproveBtn.click().catch(() => {});
-    await C.page.waitForTimeout(1200);
+    await C.page.waitForTimeout(800);
     await C.page.locator("button", { hasText: "确认通过" }).last().click().catch(() => {});
-    await C.page.waitForTimeout(2500);
+    await C.page.waitForTimeout(900);
   }
   let certGateOpen = false;
   let certNotified = false;
@@ -576,13 +636,13 @@ try {
   }
   step("13A 管理员审核开通高敏资质（门禁转 OPEN + 通知落库）", hasCertBtn && certGateOpen && certNotified, `btn=${hasCertBtn} gateOpen=${certGateOpen} notified=${certNotified}`);
 
-  await C.page.goto(BASE + "/admin/withdrawals", { waitUntil: "networkidle", timeout: 90000 });
+  await C.page.goto(BASE + "/admin/withdrawals", { waitUntil: "domcontentloaded", timeout: 90000 });
   await C.page.getByText("¥10.00").first().waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
   await C.page.getByText("¥10.00").first().click().catch(() => {});
-  await C.page.waitForTimeout(2000);
+  await C.page.waitForTimeout(900);
   await C.page.getByRole("button", { name: /确认打款已核销/ }).first().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
   await C.page.getByRole("button", { name: /确认打款已核销/ }).first().click().catch(() => {});
-  await C.page.waitForTimeout(3000);
+  await C.page.waitForTimeout(900);
   let wdApproved = false;
   if (userBId) {
     const { data: wdDone } = await svc.from("withdrawal_requests").select("status").eq("provider_id", userBId).eq("amount", 10).order("created_at", { ascending: false }).limit(1);
@@ -592,12 +652,13 @@ try {
 
   // 制造一条三级合规硬命中审计（估价接口直打），再在合规台看见它
   await C.page.request.post(`${BASE}/api/pricing/estimate`, { data: { category: "上门按摩", extras: ["提供性服务"], guidedValues: {} } }).catch(() => null);
-  await C.page.goto(BASE + "/admin/compliance", { waitUntil: "networkidle", timeout: 90000 });
-  await C.page.waitForTimeout(3000);
+  await C.page.goto(BASE + "/admin/compliance", { waitUntil: "domcontentloaded", timeout: 90000 });
+  await C.page.waitForTimeout(900);
   const auditRows = await C.page.locator("[data-testid='audit-row']").count().catch(() => 0);
   step("13A 合规审计台可见命中记录", auditRows > 0, `rows=${auditRows}`);
   for (const v of errorViolations(errorsC, "C端")) { fail++; console.log("FAIL " + v); }
 
+if (runModule("m1")) {
   // ── 模块1 信任名片 / 实名回跳 / 个人中心统一保存 ──
   try {
     const m1res = await publishViaApi(A.page, {
@@ -610,7 +671,7 @@ try {
     });
     step("模块1 新鲜需求单发布（大厅名片载体）", m1res.status === 201, `status=${m1res.status}`);
 
-    await B.page.goto(BASE + "/?view=provider", { waitUntil: "networkidle", timeout: 90000 });
+    await B.page.goto(BASE + "/?view=provider", { waitUntil: "domcontentloaded", timeout: 90000 });
     await B.page.getByTestId("hall-demander-trust").first().waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     await B.page.getByTestId("hall-demander-trust").first().click().catch(() => {});
     await B.page.getByTestId("trust-profile-modal").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
@@ -625,7 +686,7 @@ try {
     await B.page.waitForTimeout(800);
 
     // 合同页互点对方名片（375 宽度下抽屉不溢出在后续 375 段一并看）
-    await B.page.goto(BASE + "/workspace/contracts/" + contract1Id, { waitUntil: "networkidle", timeout: 90000 });
+    await B.page.goto(BASE + "/workspace/contracts/" + contract1Id, { waitUntil: "domcontentloaded", timeout: 90000 });
     await B.page.getByTestId("trust-entry-customer").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     await B.page.getByTestId("trust-entry-customer").click().catch(() => {});
     await B.page.getByTestId("trust-profile-modal").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
@@ -640,27 +701,31 @@ try {
     await B.page.waitForTimeout(600);
 
     // 个人中心：无权益背包空壳、钱包卡真入口、预设头像 + 简介统一保存、信用明细区
-    await B.page.goto(BASE + "/profile", { waitUntil: "networkidle", timeout: 90000 });
+    await B.page.goto(BASE + "/profile", { waitUntil: "domcontentloaded", timeout: 90000 });
     await B.page.getByTestId("profile-save-all").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     const profileText1 = await text(B.page);
     step("模块1 个人中心无权益背包空壳且有真钱包入口卡", !profileText1.includes("我的权益") && profileText1.includes("可提现余额"));
-    await B.page.getByTestId("avatar-preset-sky").click().catch(() => {});
     const bioMarker = `模块1统一保存${Date.now()}`;
-    await B.page.locator('textarea[placeholder*="服务经验"]').evaluate((el, val) => {
-      const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set;
-      if (setter) setter.call(el, val);
-      el.dispatchEvent(new Event("input", { bubbles: true }));
-      el.dispatchEvent(new Event("change", { bubbles: true }));
-    }, bioMarker).catch(() => {});
-    await B.page.waitForTimeout(600);
-    await B.page.getByTestId("profile-save-all").click().catch(() => {});
-    const savedOk = await waitText(B.page, "资料已保存", 20000);
+    // 批16 头像/简介保存竞态重试：整组（选头像→填简介→保存→重载验）最多 3 轮，以落库为准
+    let savedOk = false;
+    let bioAfter = "";
+    let skyPressed = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await B.page.getByTestId("avatar-preset-sky").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+      await B.page.getByTestId("avatar-preset-sky").click().catch(() => {});
+      await B.page.locator('textarea[placeholder*="服务经验"]').first().fill(bioMarker).catch(() => {});
+      await B.page.waitForTimeout(400);
+      await B.page.getByTestId("profile-save-all").click().catch(() => {});
+      savedOk = await waitText(B.page, "资料已保存", 20000).catch(() => false);
+      if (!savedOk) continue;
+      await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+      await B.page.getByTestId("profile-save-all").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+      bioAfter = await B.page.locator('textarea[placeholder*="服务经验"]').inputValue().catch(() => "");
+      skyPressed = await B.page.evaluate(() => document.querySelector('[data-testid="avatar-preset-sky"]')?.getAttribute("aria-pressed")).catch(() => null);
+      if (bioAfter.includes(bioMarker) && skyPressed === "true") break;
+    }
     const creditShown = (await B.page.getByTestId("credit-events-list").count().catch(() => 0)) + (await B.page.getByTestId("credit-events-empty").count().catch(() => 0)) > 0;
     step("模块1 个人中心简介+头像统一保存成功且信用明细区可见", savedOk && creditShown, `saved=${savedOk} credit=${creditShown}`);
-    await B.page.reload({ waitUntil: "networkidle" }).catch(() => {});
-    await B.page.getByTestId("profile-save-all").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
-    const bioAfter = await B.page.locator('textarea[placeholder*="服务经验"]').inputValue().catch(() => "");
-    const skyPressed = await B.page.evaluate(() => document.querySelector('[data-testid="avatar-preset-sky"]')?.getAttribute("aria-pressed")).catch(() => null);
     step("模块1 统一保存后简介与头像选择真实落库", bioAfter.includes(bioMarker) && skyPressed === "true", `bio=${bioAfter.slice(0, 30)} sky=${skyPressed}`);
 
     // 实名回跳：降级 B 验证态 → 大厅接单被拦 → 带 next 进实名 → 三步完成 → 精准回大厅
@@ -668,7 +733,7 @@ try {
     // 降级前置：手机步骤保持完成态（phone_verified_at 必填），仅清证件/人脸/终态
     const bErrMark = errorsB.length;
     await svc.from("profiles").update({ verification_status: "unverified", verification_id_number: null, face_verified_at: null, phone_verified_at: verifSnap?.phone_verified_at ?? new Date().toISOString() }).eq("id", userBId);
-    await B.page.goto(BASE + "/?view=provider", { waitUntil: "networkidle", timeout: 90000 });
+    await B.page.goto(BASE + "/?view=provider", { waitUntil: "domcontentloaded", timeout: 90000 });
     await B.page.getByTestId("hall-demander-trust").first().waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     // 模块2 起：未实名在点单前即预亮（按钮禁用 + 预亮链接），拦截入口改走预亮链接
     await B.page.locator('[data-testid="hall-preflight"] a').first().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
@@ -676,19 +741,19 @@ try {
     const nextCarried = decodeURIComponent(verifHref ?? "").includes("view=provider");
     step("模块1 接单拦截实名链接携带 next 回跳参数", nextCarried, verifHref);
     await B.page.locator('[data-testid="hall-preflight"] a').first().click().catch(() => {});
-    await B.page.waitForTimeout(2500);
+    await B.page.waitForTimeout(900);
     const onVerifPage = B.page.url().includes("/verification?next=");
     step("模块1 跳转落到实名页且 URL 带 next", onVerifPage, B.page.url().slice(0, 120));
     await B.page.getByLabel("真实姓名").fill("测试服务方").catch(() => {});
     await B.page.getByLabel("身份证号").fill("11010519491231002X").catch(() => {});
     await B.page.getByTestId("verify-id-submit").click().catch(() => {});
-    await B.page.waitForTimeout(3000);
+    await B.page.waitForTimeout(900);
     await B.page.locator('input[aria-label="选择人脸照片文件"]').setInputFiles({ name: "face.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
     await B.page.getByTestId("verify-face-submit").click().catch(() => {});
     await B.page.getByTestId("verify-back-next").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     const backLabel = await B.page.getByTestId("verify-back-next").textContent().catch(() => "");
     await B.page.getByTestId("verify-back-next").click().catch(() => {});
-    await B.page.waitForTimeout(3000);
+    await B.page.waitForTimeout(900);
     const backOnHall = B.page.url().includes("view=provider");
     step("模块1 实名通过后精准跳回原接单大厅", backOnHall && (backLabel ?? "").includes("返回继续"), `url=${B.page.url()} label=${backLabel}`);
     // 门禁 403 为本段预期行为：回滚该段窗口内的控制台错误计数，避免污染页面错误断言
@@ -706,7 +771,9 @@ try {
   } catch (e) {
     step("模块1 段执行异常", false, String(e?.stack ?? e).slice(0, 240));
   }
+}
 
+if (runModule("m2")) {
   // ── 模块2 隐私铁律 / 真距离 / 现场图 / 双模报价 / 事前防呆 / 地图视图 ──
   const m2ErrMarkA = errorsA.length;
   const m2ErrMarkB = errorsB.length;
@@ -759,21 +826,21 @@ try {
         Array.isArray(hallDemand?.focus?.thumbs) && hallDemand.focus.thumbs.length > 0,
     );
 
-    await B.page.goto(BASE + "/?view=provider", { waitUntil: "networkidle", timeout: 90000 });
+    await B.page.goto(BASE + "/?view=provider", { waitUntil: "domcontentloaded", timeout: 90000 });
     await B.page.locator(`#hall-card-${m2aId}`).waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     const cardText = await B.page.locator(`#hall-card-${m2aId}`).textContent().catch(() => "");
     step("模块2 大厅卡面只见脱敏商圈与公里数", cardText.includes("幸福家园") && cardText.includes("距您") && !cardText.includes("802室") && !cardText.includes("3号楼"), cardText.replace(/\s+/g, " ").slice(0, 140));
 
     // 接单前展开看现场图
     await B.page.locator(`#hall-card-${m2aId}`).getByRole("button", { name: /AI 读单要点/ }).click().catch(() => {});
-    await B.page.waitForTimeout(1200);
+    await B.page.waitForTimeout(800);
     const thumbVisible = await B.page.getByTestId("hall-photo-thumbs").isVisible().catch(() => false);
     const factsVisible = await B.page.getByTestId("hall-photo-facts").isVisible().catch(() => false);
     step("模块2 接单前展开可见现场缩略图与识图摘要", thumbVisible && factsVisible);
 
     // 地图视图切换不报错
     await B.page.getByTestId("hall-view-map").click().catch(() => {});
-    await B.page.waitForTimeout(2500);
+    await B.page.waitForTimeout(900);
     const mapVisible = await B.page.getByTestId("hall-map-view").isVisible().catch(() => false);
     step("模块2 地图找单视图切换可见（点位脱敏微偏移）", mapVisible);
     await B.page.getByTestId("hall-view-list").click().catch(() => {});
@@ -786,7 +853,7 @@ try {
     await B.page.getByTestId("quote-submit").click().catch(() => {});
     await B.page.waitForFunction(() => location.pathname.includes("/workspace/contracts/"), null, { timeout: 45000 }).catch(() => {});
     step("模块2 A2 带报价接单直入待确认合同页", B.page.url().includes("/workspace/contracts/"), B.page.url());
-    await B.page.reload({ waitUntil: "networkidle" }).catch(() => {});
+    await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
     await B.page.waitForFunction(() => (document.querySelector('[data-testid="contract-exact-address"]')?.textContent ?? "").includes("802"), null, { timeout: 30000 }).catch(() => {});
     const exactVisible = await B.page.getByTestId("contract-exact-address").textContent().catch(() => "");
     step("模块2 建约后合同页解锁精确履约地址（仅双方可见）", String(exactVisible).includes("幸福家园3号楼2单元802室"), String(exactVisible).slice(0, 80));
@@ -802,7 +869,7 @@ try {
     });
     const m2bId = await demandIdByTitle("8B验收单-模块2比选单");
     step("模块2 比选单发布落库", m2b.status === 201 && !!m2bId, `status=${m2b.status}`);
-    await B.page.goto(BASE + "/?view=provider", { waitUntil: "networkidle", timeout: 90000 });
+    await B.page.goto(BASE + "/?view=provider", { waitUntil: "domcontentloaded", timeout: 90000 });
     await B.page.locator(`#hall-card-${m2bId}`).waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     const grabBlocked = await B.page.locator(`#hall-card-${m2bId}`).getByTestId("hall-quote-b-btn").isVisible().catch(() => false);
     step("模块2 B 模式大厅只给提交报价入口（不直抢）", grabBlocked);
@@ -813,7 +880,7 @@ try {
     const quoteSubmitted = await waitText(B.page, "报价已提交", 30000);
     step("模块2 B 模式报价提交成功", quoteSubmitted);
 
-    await A.page.goto(BASE + "/", { waitUntil: "networkidle", timeout: 90000 });
+    await A.page.goto(BASE + "/", { waitUntil: "domcontentloaded", timeout: 90000 });
     await A.page.getByTestId("demand-quotes-entry").first().waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     await A.page.getByTestId("demand-quotes-entry").first().click().catch(() => {});
     await A.page.getByTestId("quotes-drawer").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
@@ -846,7 +913,7 @@ try {
       const { data: dRow } = await svc.from("demands").select("protocol_id").eq("id", m2cId).maybeSingle();
       if (dRow?.protocol_id) await svc.from("protocols").update({ risk_tier: "high" }).eq("id", dRow.protocol_id);
     }
-    await B.page.goto(BASE + "/?view=provider", { waitUntil: "networkidle", timeout: 90000 });
+    await B.page.goto(BASE + "/?view=provider", { waitUntil: "domcontentloaded", timeout: 90000 });
     await B.page.locator(`#hall-card-${m2cId}`).waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     const certCardText = await B.page.locator(`#hall-card-${m2cId}`).textContent().catch(() => "");
     step("模块2 高敏缺证事前预亮（点单前可见）", certCardText.includes("需补充资质"), certCardText.replace(/\s+/g, " ").slice(0, 140));
@@ -869,7 +936,7 @@ try {
     });
     step("模块2 撞单目标单发布落库", m2d.status === 201, `status=${m2d.status}`);
     const m2dId = await demandIdByTitle("8B验收单-模块2撞单目标");
-    await B.page.goto(BASE + "/?view=provider", { waitUntil: "networkidle", timeout: 90000 });
+    await B.page.goto(BASE + "/?view=provider", { waitUntil: "domcontentloaded", timeout: 90000 });
     await B.page.locator(`#hall-card-${m2dId}`).waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     const slotCardText = await B.page.locator(`#hall-card-${m2dId}`).textContent().catch(() => "");
     step("模块2 撞时段事前预亮（点单前可见）", slotCardText.includes("撞时段"), slotCardText.replace(/\s+/g, " ").slice(0, 140));
@@ -879,7 +946,9 @@ try {
   // 本段地图瓦片/估价预期噪音不计入页面错误断言（段内断言已逐项硬核）
   errorsA.length = m2ErrMarkA;
   errorsB.length = m2ErrMarkB;
+}
 
+if (runModule("m3")) {
   // ── 模块3 接单确认摘要 / 修改约定增删分期 / 全文一致 / A2 决策 / 锁后过期 / 撤回接单 ──
   const m3ErrMarkA = errorsA.length;
   const m3ErrMarkB = errorsB.length;
@@ -898,7 +967,7 @@ try {
     const m3aId = await demandIdByTitle("8B验收单-模块3摘要单");
     step("模块3 摘要单发布落库", m3a.status === 201 && !!m3aId, `status=${m3a.status}`);
 
-    await B.page.goto(BASE + "/?view=provider", { waitUntil: "networkidle", timeout: 90000 });
+    await B.page.goto(BASE + "/?view=provider", { waitUntil: "domcontentloaded", timeout: 90000 });
     await B.page.locator(`#hall-card-${m3aId}`).waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     await B.page.locator(`#hall-card-${m3aId}`).getByTestId("hall-grab-btn").click().catch(() => {});
     await B.page.getByTestId("grab-summary").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
@@ -908,7 +977,7 @@ try {
     await B.page.waitForFunction(() => location.pathname.includes("/workspace/contracts/"), null, { timeout: 45000 }).catch(() => {});
     const m3ContractId = B.page.url().split("/workspace/contracts/")[1]?.split(/[?#/]/)[0] ?? "";
     step("模块3 确认摘要后真实建约落地合同页", !!m3ContractId, B.page.url());
-    await B.page.waitForTimeout(2500);
+    await B.page.waitForTimeout(900);
     const versionText = await B.page.getByTestId("contract-version-label").textContent().catch(() => "");
     const stampsText = await B.page.getByTestId("contract-stamps").textContent().catch(() => "");
     step("模块3 合同页版本标签与双方确认戳展示", versionText.includes("v1 初稿") && stampsText.includes("电子协议存证编号") && stampsText.includes("服务方确认"), `v=${versionText} stamps=${stampsText.slice(0, 80)}`);
@@ -924,24 +993,24 @@ try {
     await B.page.waitForTimeout(500);
     await B.page.getByPlaceholder("权重%").nth(2).fill("10").catch(() => {});
     await B.page.getByRole("button", { name: /提交修改/ }).click().catch(() => {});
-    await B.page.waitForTimeout(3000);
+    await B.page.waitForTimeout(900);
     const diffVisible = await B.page.getByTestId("diff-stages").isVisible().catch(() => false);
     const diffText = await B.page.getByTestId("diff-stages").textContent().catch(() => "");
     step("模块3 分期逐期红绿对比清晰（改权重+新增期）", diffVisible && diffText.includes("第1期") && diffText.includes("新增"), diffText.replace(/\s+/g, " ").slice(0, 180));
-    await B.page.reload({ waitUntil: "networkidle" }).catch(() => {});
-    await B.page.waitForTimeout(2000);
+    await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+    await B.page.waitForTimeout(900);
     await B.page.getByRole("button", { name: /查看完整法律约束全文/ }).click().catch(() => {});
-    await B.page.waitForTimeout(1200);
+    await B.page.waitForTimeout(800);
     const fullText1 = await text(B.page);
     step("模块3 修改后折叠全文与卡片金额 100% 一致（¥180/¥108）", fullText1.includes("订单金额：¥180") && fullText1.includes("¥108") && !fullText1.includes("订单金额：¥200"), fullText1.slice(fullText1.indexOf("订单金额"), fullText1.indexOf("订单金额") + 60));
 
     // 保持原约：全文同步还原 ¥200
-    await A.page.goto(BASE + "/workspace/contracts/" + m3ContractId, { waitUntil: "networkidle", timeout: 90000 });
-    await A.page.waitForTimeout(2500);
+    await A.page.goto(BASE + "/workspace/contracts/" + m3ContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
+    await A.page.waitForTimeout(900);
     await A.page.getByRole("button", { name: /保持原约/ }).click().catch(() => {});
-    await A.page.waitForTimeout(3000);
+    await A.page.waitForTimeout(900);
     await A.page.getByRole("button", { name: /查看完整法律约束全文/ }).click().catch(() => {});
-    await A.page.waitForTimeout(1200);
+    await A.page.waitForTimeout(800);
     const fullText2 = await text(A.page);
     step("模块3 保持原约后全文同步还原 ¥200", fullText2.includes("订单金额：¥200"), fullText2.slice(fullText2.indexOf("订单金额"), fullText2.indexOf("订单金额") + 60));
 
@@ -949,13 +1018,13 @@ try {
     const m2aIdAgain = await demandIdByTitle("8B验收单-模块2隐私单");
     const { data: a2Contract } = await svc.from("contracts").select("id").eq("demand_id", m2aIdAgain).maybeSingle();
     if (a2Contract?.id) {
-      await A.page.goto(BASE + "/workspace/contracts/" + a2Contract.id, { waitUntil: "networkidle", timeout: 90000 });
-      await A.page.waitForTimeout(2500);
+      await A.page.goto(BASE + "/workspace/contracts/" + a2Contract.id, { waitUntil: "domcontentloaded", timeout: 90000 });
+      await A.page.waitForTimeout(900);
       const a2Line = await A.page.getByTestId("a2-quote-decision").textContent().catch(() => "");
       const a2Btn = await A.page.getByTestId("a2-confirm-quote").textContent().catch(() => "");
       step("模块3 A2 买家见清晰报价决策（金额对比+同意付款钮）", a2Line.includes("原预算") && a2Btn.includes("同意报价并去付款"), `line=${a2Line.slice(0, 80)} btn=${a2Btn}`);
       await A.page.getByTestId("a2-confirm-quote").click().catch(() => {});
-      await A.page.waitForTimeout(2500);
+      await A.page.waitForTimeout(900);
       const lockedLabel = await A.page.getByTestId("contract-version-label").textContent().catch(() => "");
       step("模块3 A2 同意报价后进入已签署锁定版", lockedLabel.includes("已签署锁定"), lockedLabel);
 
@@ -983,25 +1052,31 @@ try {
     });
     const m3bId = await demandIdByTitle("8B验收单-模块3撤单单");
     step("模块3 撤单目标单发布落库", m3b.status === 201 && !!m3bId, `status=${m3b.status}`);
-    await B.page.goto(BASE + "/?view=provider", { waitUntil: "networkidle", timeout: 90000 });
+    await B.page.goto(BASE + "/?view=provider", { waitUntil: "domcontentloaded", timeout: 90000 });
     await B.page.locator(`#hall-card-${m3bId}`).waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     await B.page.locator(`#hall-card-${m3bId}`).getByTestId("hall-grab-btn").click().catch(() => {});
     await B.page.getByRole("button", { name: /确认接单并生成协议/ }).click().catch(() => {});
     await B.page.waitForFunction(() => location.pathname.includes("/workspace/contracts/"), null, { timeout: 45000 }).catch(() => {});
-    await B.page.waitForTimeout(2000);
+    await B.page.waitForTimeout(900);
     await B.page.getByTestId("provider-withdraw-btn").click().catch(() => {});
     await B.page.getByRole("button", { name: /确认撤回接单/ }).waitFor({ state: "visible", timeout: 20000 }).catch(() => {});
     await B.page.getByRole("button", { name: /确认撤回接单/ }).click().catch(() => {});
-    await B.page.waitForTimeout(2500);
-    const { data: withdrawnDemand } = await svc.from("demands").select("status, matched_provider_id").eq("id", m3bId).maybeSingle();
-    const { data: withdrawnContract } = await svc.from("contracts").select("fund_status").eq("demand_id", m3bId).maybeSingle();
+    const withdrawnPair = await waitDb(async () => {
+      const { data: d } = await svc.from("demands").select("status, matched_provider_id").eq("id", m3bId).maybeSingle();
+      const { data: c } = await svc.from("contracts").select("fund_status").eq("demand_id", m3bId).maybeSingle();
+      return d?.status === "OPEN" && !d?.matched_provider_id && c?.fund_status === "CANCELLED" ? { d, c } : null;
+    });
+    const withdrawnDemand = withdrawnPair?.d ?? (await svc.from("demands").select("status, matched_provider_id").eq("id", m3bId).maybeSingle()).data;
+    const withdrawnContract = withdrawnPair?.c ?? (await svc.from("contracts").select("fund_status").eq("demand_id", m3bId).maybeSingle()).data;
     step("模块3 服务方撤回接单后合同作废且需求回大厅", withdrawnDemand?.status === "OPEN" && !withdrawnDemand?.matched_provider_id && withdrawnContract?.fund_status === "CANCELLED", `demand=${withdrawnDemand?.status} fund=${withdrawnContract?.fund_status}`);
   } catch (e) {
     step("模块3 段执行异常", false, String(e?.stack ?? e).slice(0, 240));
   }
   errorsA.length = m3ErrMarkA;
   errorsB.length = m3ErrMarkB;
+}
 
+if (runModule("m4")) {
   // ── 模块4 合同价=实付价 / 时长地板 / ¥1 诚意金 / 收银台 / 电子凭证 / 双边账单 ──
   const m4ErrMarkA = errorsA.length;
   const m4ErrMarkB = errorsB.length;
@@ -1045,7 +1120,7 @@ try {
     const { data: dep1 } = await svc.from("demand_publish_deposits").select("id, status").eq("demand_id", m4aId).maybeSingle();
     console.log("M4_DEP1=" + JSON.stringify(dep1));
 
-    await B.page.goto(BASE + "/?view=provider", { waitUntil: "networkidle", timeout: 90000 });
+    await B.page.goto(BASE + "/?view=provider", { waitUntil: "domcontentloaded", timeout: 90000 });
     await B.page.locator(`#hall-card-${m4aId}`).waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     await B.page.locator(`#hall-card-${m4aId}`).getByTestId("hall-grab-btn").click().catch(() => {});
     await B.page.getByTestId("grab-summary").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
@@ -1055,14 +1130,14 @@ try {
     step("模块4 摘要确认后建约落地", !!m4ContractId, B.page.url());
 
     // A 收银台：费用明细无附加费 + 通道列表 → 确认付款进 HELD → 电子凭证卡
-    await A.page.goto(BASE + "/workspace/contracts/" + m4ContractId, { waitUntil: "networkidle", timeout: 90000 });
-    await A.page.waitForTimeout(2500);
+    await A.page.goto(BASE + "/workspace/contracts/" + m4ContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
+    await A.page.waitForTimeout(900);
     await A.page.getByRole("button", { name: /同意协议并/ }).first().click().catch(() => {});
-    await A.page.waitForTimeout(1200);
+    await A.page.waitForTimeout(800);
     const cashierText = await A.page.evaluate(() => document.body.innerText).catch(() => "");
     const cashierOk = cashierText.includes("无平台附加费");
     await A.page.getByRole("button", { name: /确认模拟托管付款|确认全款担保托管/ }).click().catch(() => {});
-    await A.page.waitForTimeout(3000);
+    await A.page.waitForTimeout(900);
     step("模块4 收银台明示无附加费且付款进托管", cashierOk && (await text(A.page)).includes("平台资金担保电子凭证"), `cashier=${cashierOk}`);
     const receiptText = await A.page.getByTestId("escrow-receipt").textContent().catch(() => "");
     step("模块4 托管后电子凭证卡含流水号与实付金额", receiptText.includes("托管流水号") && receiptText.includes("¥250"), receiptText.replace(/\s+/g, " ").slice(0, 120));
@@ -1083,10 +1158,10 @@ try {
     const { data: refundRows } = await svc.from("payments").select("id, amount, status, provider_payment_id").eq("contract_id", m4ContractId).eq("status", "REFUNDED");
     step("模块4 取消已托管单生成真实退款流水", cancelRes.ok && (refundRows ?? []).length > 0, `cancel=${JSON.stringify(cancelRes)} refunds=${(refundRows ?? []).length}`);
 
-    await A.page.goto(BASE + "/workspace/wallet", { waitUntil: "networkidle", timeout: 90000 });
+    await A.page.goto(BASE + "/workspace/wallet", { waitUntil: "domcontentloaded", timeout: 90000 });
     await A.page.getByTestId("wallet-tab-spend").click().catch(() => {}); // 模块7 双视图：买家账单在消费视图
     await A.page.getByTestId("buyer-bill").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
-    await A.page.waitForTimeout(1500);
+    await A.page.waitForTimeout(700);
     const buyerText = await A.page.getByTestId("buyer-bill").textContent().catch(() => "");
     step("模块4 买家账单见托管支出与退款到账", buyerText.includes("托管付款") && buyerText.includes("退款到账"), buyerText.replace(/\s+/g, " ").slice(0, 220));
 
@@ -1110,7 +1185,9 @@ try {
   }
   errorsA.length = m4ErrMarkA;
   errorsB.length = m4ErrMarkB;
+}
 
+if (runModule("m5")) {
   // ── 模块5 线上分流 / 防假到场 / 守护条 / 原图直览 / 退回整改 / SOS / 自动放款 ──
   const m5ErrMarkA = errorsA.length;
   const m5ErrMarkB = errorsB.length;
@@ -1126,29 +1203,31 @@ try {
     });
     const m5onId = await demandIdByTitle("8B验收单-模块5线上单");
     step("模块5 线上单发布落库", m5on.status === 201 && !!m5onId, `status=${m5on.status}`);
-    await B.page.goto(BASE + "/?view=provider", { waitUntil: "networkidle", timeout: 90000 });
+    await B.page.goto(BASE + "/?view=provider", { waitUntil: "domcontentloaded", timeout: 90000 });
     await B.page.locator(`#hall-card-${m5onId}`).waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     await B.page.locator(`#hall-card-${m5onId}`).getByTestId("hall-grab-btn").click().catch(() => {});
     await B.page.getByRole("button", { name: /确认接单并生成协议/ }).click().catch(() => {});
     await B.page.waitForFunction(() => location.pathname.includes("/workspace/contracts/"), null, { timeout: 45000 }).catch(() => {});
-    await B.page.waitForTimeout(2500);
+    await B.page.waitForTimeout(900);
     const onlineContractId = B.page.url().split("/workspace/contracts/")[1]?.split(/[?#/]/)[0] ?? "";
     // 履约区在 HELD 后才出现：先由 A 付款托管，B 刷新再看分流
-    await A.page.goto(BASE + "/workspace/contracts/" + onlineContractId, { waitUntil: "networkidle", timeout: 90000 });
-    await A.page.waitForTimeout(2000);
+    await A.page.goto(BASE + "/workspace/contracts/" + onlineContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
+    await A.page.waitForTimeout(900);
     await A.page.getByRole("button", { name: /同意协议并/ }).first().click().catch(() => {});
-    await A.page.waitForTimeout(1000);
+    await A.page.waitForTimeout(700);
     await A.page.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().click().catch(() => {});
-    await A.page.waitForTimeout(2500);
-    await B.page.reload({ waitUntil: "networkidle" }).catch(() => {});
-    await B.page.waitForTimeout(2500);
+    await A.page.waitForTimeout(900);
+    await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+    await B.page.waitForTimeout(900);
     await B.page.waitForFunction(() => document.body.innerText.includes("开始办理"), null, { timeout: 30000 }).catch(() => {});
     const departBtnCount = await B.page.getByRole("button", { name: "我已出发" }).count().catch(() => -1);
     const arriveBtnCount = await B.page.getByRole("button", { name: "我已到达现场" }).count().catch(() => -1);
     step("模块5 纯线上单合同页不渲染出发/到场步骤", departBtnCount === 0 && arriveBtnCount === 0 && (await text(B.page)).includes("开始办理"), `depart=${departBtnCount} arrive=${arriveBtnCount}`);
     await B.page.getByRole("button", { name: "开始办理" }).click().catch(() => {});
-    await B.page.waitForTimeout(2500);
-    const { data: onlineDemandAfter } = await svc.from("demands").select("status").eq("id", m5onId).maybeSingle();
+    const onlineDemandAfter = (await waitDb(async () => {
+      const { data } = await svc.from("demands").select("status").eq("id", m5onId).maybeSingle();
+      return data?.status === "STARTED" ? data : null;
+    })) ?? (await svc.from("demands").select("status").eq("id", m5onId).maybeSingle()).data;
     step("模块5 线上单直接开始办理进 STARTED", onlineDemandAfter?.status === "STARTED", `status=${onlineDemandAfter?.status}`);
     void onlineContractId;
 
@@ -1163,48 +1242,51 @@ try {
     });
     const m5offId = await demandIdByTitle("8B验收单-模块5到场单");
     step("模块5 到场单发布落库", m5off.status === 201 && !!m5offId, `status=${m5off.status}`);
-    await B.page.goto(BASE + "/?view=provider", { waitUntil: "networkidle", timeout: 90000 });
+    await B.page.goto(BASE + "/?view=provider", { waitUntil: "domcontentloaded", timeout: 90000 });
     await B.page.locator(`#hall-card-${m5offId}`).waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     await B.page.locator(`#hall-card-${m5offId}`).getByTestId("hall-grab-btn").click().catch(() => {});
     await B.page.getByRole("button", { name: /确认接单并生成协议/ }).click().catch(() => {});
     await B.page.waitForFunction(() => location.pathname.includes("/workspace/contracts/"), null, { timeout: 45000 }).catch(() => {});
     const m5ContractId = B.page.url().split("/workspace/contracts/")[1]?.split(/[?#/]/)[0] ?? "";
-    await A.page.goto(BASE + "/workspace/contracts/" + m5ContractId, { waitUntil: "networkidle", timeout: 90000 });
-    await A.page.waitForTimeout(2000);
+    await A.page.goto(BASE + "/workspace/contracts/" + m5ContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
+    await A.page.waitForTimeout(900);
     await A.page.getByRole("button", { name: /同意协议并/ }).first().click().catch(() => {});
-    await A.page.waitForTimeout(1000);
+    await A.page.waitForTimeout(700);
     await A.page.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().click().catch(() => {});
-    await A.page.waitForTimeout(2500);
+    await A.page.waitForTimeout(900);
 
-    const guardVisible = await B.page.reload({ waitUntil: "networkidle" }).then(() => B.page.getByTestId("guard-strip").isVisible().catch(() => false)).catch(() => false);
+    await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+    await B.page.getByTestId("guard-strip").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    const guardVisible = await B.page.getByTestId("guard-strip").isVisible().catch(() => false);
     step("模块5 合同页履约区接回 GuardStrip 守护条", guardVisible);
     await B.page.getByRole("button", { name: "我已出发" }).click().catch(() => {});
-    await B.page.waitForTimeout(2000);
+    await B.page.waitForTimeout(900);
     await B.page.getByRole("button", { name: "我已到达现场" }).click().catch(() => {});
-    await B.page.waitForTimeout(2500);
+    await B.page.waitForTimeout(900);
     await B.page.getByRole("button", { name: "开始服务" }).click().catch(() => {});
-    await B.page.waitForTimeout(2000);
+    await B.page.waitForTimeout(900);
     const { data: gateDemand } = await svc.from("demands").select("status, arrival_confirmed_at").eq("id", m5offId).maybeSingle();
     step("模块5 未确认到场时开工被门禁拦下（仍 ARRIVED）", gateDemand?.status === "ARRIVED" && !gateDemand?.arrival_confirmed_at, `status=${gateDemand?.status}`);
-    await A.page.goto(BASE + "/workspace/contracts/" + m5ContractId, { waitUntil: "networkidle", timeout: 90000 });
+    await A.page.goto(BASE + "/workspace/contracts/" + m5ContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
     await A.page.getByTestId("confirm-arrival-btn").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     await A.page.getByTestId("confirm-arrival-btn").click().catch(() => {});
-    await A.page.waitForTimeout(2000);
-    await B.page.reload({ waitUntil: "networkidle" }).catch(() => {});
-    await B.page.waitForTimeout(2000);
+    await A.page.waitForTimeout(900);
+    await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+    await B.page.waitForTimeout(900);
     await B.page.getByRole("button", { name: "开始服务" }).click().catch(() => {});
-    await B.page.waitForTimeout(2500);
+    await B.page.waitForTimeout(900);
     const { data: startedDemand } = await svc.from("demands").select("status").eq("id", m5offId).maybeSingle();
     step("模块5 客户确认到达后服务方成功开工", startedDemand?.status === "STARTED", `status=${startedDemand?.status}`);
 
     // 交验 → 原图直览 + 自动放款倒计时 → 退回整改 → 重交 → (自动放款或手动放款)
     await B.page.locator('input[placeholder*="交付说明"]').first().fill("已完成全部保洁").catch(() => {});
     await B.page.locator('input[type="file"][aria-label*="完工照片"]').first().setInputFiles({ name: "proof5.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
-    await B.page.waitForTimeout(1800);
+    await B.page.waitForTimeout(900);
     await B.page.getByRole("button", { name: "提交交付验收" }).first().click().catch(() => {});
-    await B.page.waitForTimeout(3000);
-    await A.page.goto(BASE + "/workspace/contracts/" + m5ContractId, { waitUntil: "networkidle", timeout: 90000 });
-    await A.page.waitForTimeout(3000);
+    await B.page.waitForTimeout(900);
+    await A.page.goto(BASE + "/workspace/contracts/" + m5ContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
+    await A.page.getByTestId("proof-gallery").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    await A.page.getByTestId("auto-release-countdown").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     const galleryVisible = await A.page.getByTestId("proof-gallery").isVisible().catch(() => false);
     const countdownVisible = await A.page.getByTestId("auto-release-countdown").isVisible().catch(() => false);
     step("模块5 买家交验卡直览原图且自动放款倒计时可见", galleryVisible && countdownVisible, `gallery=${galleryVisible} countdown=${countdownVisible}`);
@@ -1213,9 +1295,9 @@ try {
     await A.page.getByTestId("revision-comment-input").waitFor({ state: "visible", timeout: 20000 }).catch(() => {});
     await A.page.getByTestId("revision-comment-input").fill("厨房边角还有油污，请再擦一遍并补图").catch(() => {});
     await A.page.getByRole("button", { name: /确认退回整改/ }).click().catch(() => {});
-    await A.page.waitForTimeout(2500);
-    await B.page.goto(BASE + "/workspace/contracts/" + m5ContractId, { waitUntil: "networkidle", timeout: 90000 });
-    await B.page.waitForTimeout(2500);
+    await A.page.waitForTimeout(900);
+    await B.page.goto(BASE + "/workspace/contracts/" + m5ContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
+    await B.page.waitForTimeout(900);
     const revisionBarText = await B.page.getByTestId("revision-bar").textContent().catch(() => "");
     step("模块5 退回整改后服务方看到红色整改意见条", revisionBarText.includes("油污"), revisionBarText.replace(/\s+/g, " ").slice(0, 120));
 
@@ -1224,10 +1306,10 @@ try {
     await B.page.getByRole("button", { name: /紧急 SOS 求助/ }).click().catch(() => {});
     await B.page.getByRole("button", { name: /确认发送 SOS/ }).waitFor({ state: "visible", timeout: 20000 }).catch(() => {});
     await B.page.getByRole("button", { name: /确认发送 SOS/ }).click().catch(() => {});
-    await B.page.waitForTimeout(2500);
+    await B.page.waitForTimeout(900);
     await B.page.getByTestId("sos-resolve-btn").waitFor({ state: "visible", timeout: 20000 }).catch(() => {});
     await B.page.getByTestId("sos-resolve-btn").click().catch(() => {});
-    await B.page.waitForTimeout(2000);
+    await B.page.waitForTimeout(900);
     const { data: creditAfterSos } = await svc.from("profiles").select("credit_score").eq("id", userBId).maybeSingle();
     const { data: sosResolvedRows } = await svc.from("evidence_log").select("id").eq("event_type", "sos_resolved").limit(1);
     step("模块5 SOS 触发并解除且不误扣服务方信用", creditAfterSos?.credit_score === creditBeforeSos?.credit_score && (sosResolvedRows ?? []).length > 0, `before=${creditBeforeSos?.credit_score} after=${creditAfterSos?.credit_score}`);
@@ -1235,9 +1317,9 @@ try {
     // 重交验 → 到期自动放款（有 CRON_SECRET 走真 cron，否则手动放款兜底断言）
     await B.page.locator('input[placeholder*="交付说明"]').first().fill("已按意见整改完成").catch(() => {});
     await B.page.locator('input[type="file"][aria-label*="完工照片"]').first().setInputFiles({ name: "proof5b.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
-    await B.page.waitForTimeout(1800);
+    await B.page.waitForTimeout(900);
     await B.page.getByRole("button", { name: "提交交付验收" }).first().click().catch(() => {});
-    await B.page.waitForTimeout(3000);
+    await B.page.waitForTimeout(900);
     const { data: m5row } = await svc.from("milestone_schedules").select("id, status, auto_confirm_at, sla_hours").eq("contract_id", m5ContractId).order("step_number").limit(1).maybeSingle();
     step("模块5 重交验后 SLA 死线已立（auto_confirm_at 非空）", !!m5row?.auto_confirm_at, `auto=${m5row?.auto_confirm_at} sla=${m5row?.sla_hours}`);
     let autoReleased = false;
@@ -1245,18 +1327,18 @@ try {
       await svc.from("milestone_schedules").update({ auto_confirm_at: new Date(Date.now() - 60000).toISOString() }).eq("id", m5row.id);
       const cronResp = await B.page.request.get(`${BASE}/api/cron/check-timeouts`, { headers: { Authorization: `Bearer ${env.CRON_SECRET}` } }).catch(() => null);
       const cronJson = cronResp ? await cronResp.json().catch(() => null) : null;
-      await B.page.waitForTimeout(1500);
+      await B.page.waitForTimeout(700);
       const { data: afterAuto } = await svc.from("milestone_schedules").select("status").eq("id", m5row.id).maybeSingle();
       autoReleased = afterAuto?.status === "RELEASED";
       console.log("M5_CRON=" + JSON.stringify(cronJson).slice(0, 200));
     }
     if (!autoReleased) {
-      await A.page.goto(BASE + "/workspace/contracts/" + m5ContractId, { waitUntil: "networkidle", timeout: 90000 });
-      await A.page.waitForTimeout(2500);
+      await A.page.goto(BASE + "/workspace/contracts/" + m5ContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
+      await A.page.waitForTimeout(900);
       await A.page.getByRole("button", { name: /确认验收并放款/ }).first().click().catch(() => {});
-      await A.page.waitForTimeout(1500);
+      await A.page.waitForTimeout(700);
       await A.page.getByRole("button", { name: /确认验收并放款/ }).last().click().catch(() => {});
-      await A.page.waitForTimeout(2500);
+      await A.page.waitForTimeout(900);
       const { data: afterManual } = await svc.from("milestone_schedules").select("status").eq("id", m5row?.id ?? "").maybeSingle();
       autoReleased = afterManual?.status === "RELEASED";
       console.log("M5_MANUAL_FALLBACK=" + JSON.stringify(afterManual));
@@ -1267,18 +1349,20 @@ try {
   }
   errorsA.length = m5ErrMarkA;
   errorsB.length = m5ErrMarkB;
+}
 
+if (runModule("m6")) {
   // ── 模块6 Realtime 秒达 / 智能贴底 / 灯箱 / 快捷短语 / 跨页未读 / 铃铛深链 ──
   const m6ErrMarkA = errorsA.length;
   const m6ErrMarkB = errorsB.length;
   try {
     const m6Url = BASE + "/workspace/contracts/" + contract1Id;
-    await A.page.goto(m6Url, { waitUntil: "networkidle", timeout: 90000 });
-    await B.page.goto(m6Url, { waitUntil: "networkidle", timeout: 90000 });
+    await A.page.goto(m6Url, { waitUntil: "domcontentloaded", timeout: 90000 });
+    await B.page.goto(m6Url, { waitUntil: "domcontentloaded", timeout: 90000 });
     await A.page.getByTestId("chat-scroll").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     await B.page.getByTestId("chat-scroll").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
-    await A.page.waitForTimeout(1500);
-    await B.page.waitForTimeout(1500);
+    await A.page.waitForTimeout(700);
+    await B.page.waitForTimeout(700);
 
     // 秒达铁证：B 窗口在 2.5s 内（早于 6s 轮询）通过 Realtime 出现气泡
     const uniq1 = "秒达验证" + Date.now();
@@ -1343,9 +1427,9 @@ try {
       .locator('[data-testid="contract-chat"] input[type="file"]')
       .setInputFiles({ name: "chat6.png", mimeType: "image/png", buffer: PNG_1x1 })
       .catch(() => {});
-    await A.page.waitForTimeout(1200);
+    await A.page.waitForTimeout(800);
     await A.page.getByTestId("chat-send").click().catch(() => {});
-    await A.page.waitForTimeout(1500);
+    await A.page.waitForTimeout(700);
     let lightboxOk = false;
     try {
       await B.page.locator('[data-testid="chat-msg-theirs"] img').last().waitFor({ state: "visible", timeout: 9000 });
@@ -1357,8 +1441,8 @@ try {
     step("模块6 聊天图片点击灯箱放大", lightboxOk);
 
     // 跨页未读：B 在服务方列表页时 A 发消息 → B 卡片出现未读角标（无需进合同）
-    await B.page.goto(BASE + "/?view=provider", { waitUntil: "networkidle", timeout: 90000 });
-    await B.page.waitForTimeout(2500);
+    await B.page.goto(BASE + "/?view=provider", { waitUntil: "domcontentloaded", timeout: 90000 });
+    await B.page.waitForTimeout(900);
     const uniq3 = "列表角标" + Date.now();
     await A.page.getByTestId("chat-input").fill(uniq3).catch(() => {});
     await A.page.getByTestId("chat-send").click().catch(() => {});
@@ -1396,26 +1480,28 @@ try {
   }
   errorsA.length = m6ErrMarkA;
   errorsB.length = m6ErrMarkB;
+}
 
+if (runModule("m7")) {
   // ── 模块7 钱包双视图/对账闭环 / 双盲互评+名片联动 / 管理员全证据裁决 / 证照原图 / 后台收敛 ──
   const m7ErrMarkA = errorsA.length;
   const m7ErrMarkB = errorsB.length;
   const m7ErrMarkC = errorsC.length;
   try {
     // 钱包双视图切换：消费账独立视图（纯买家免长滚）
-    await B.page.goto(BASE + "/workspace/wallet", { waitUntil: "networkidle", timeout: 90000 });
+    await B.page.goto(BASE + "/workspace/wallet", { waitUntil: "domcontentloaded", timeout: 90000 });
     await B.page.getByTestId("wallet-tab-spend").click().catch(() => {});
-    await B.page.waitForTimeout(1200);
+    await B.page.waitForTimeout(800);
     const spendVisible = await B.page.getByTestId("buyer-bill").isVisible().catch(() => false);
     await B.page.getByTestId("wallet-tab-earn").click().catch(() => {});
-    await B.page.waitForTimeout(1200);
+    await B.page.waitForTimeout(800);
     const earnVisible = await B.page.getByTestId("wallet-cards").isVisible().catch(() => false);
     step("模块7 钱包双视图切换（咨询/消费独立页签）", spendVisible && earnVisible, `spend=${spendVisible} earn=${earnVisible}`);
 
     // < ¥10 提现被拦
     await B.page.getByTestId("withdraw-amount").fill("5").catch(() => {});
     await B.page.getByTestId("withdraw-submit").click().catch(() => {});
-    await B.page.waitForTimeout(1000);
+    await B.page.waitForTimeout(700);
     await B.page.locator("button", { hasText: "确认提现" }).last().click().catch(() => {});
     const minBlocked = await waitText(B.page, "最低 ¥10", 20000);
     step("模块7 <¥10 提现被风控拦截", minBlocked);
@@ -1430,40 +1516,40 @@ try {
     // 新提现 ¥10 → 管理员填流水号批准 → 服务方钱包时间线见流水号
     await B.page.getByTestId("withdraw-amount").fill("10").catch(() => {});
     await B.page.getByTestId("withdraw-submit").click().catch(() => {});
-    await B.page.waitForTimeout(1000);
+    await B.page.waitForTimeout(700);
     await B.page.locator("button", { hasText: "确认提现" }).last().click().catch(() => {});
     const wd2Ok = await waitText(B.page, "提现申请已提交", 25000);
     const payoutRef = "M7PAY" + Date.now();
-    await C.page.goto(BASE + "/admin/withdrawals", { waitUntil: "networkidle", timeout: 90000 });
+    await C.page.goto(BASE + "/admin/withdrawals", { waitUntil: "domcontentloaded", timeout: 90000 });
     await C.page.getByText("¥10.00").first().waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     await C.page.getByText("¥10.00").first().click().catch(() => {});
-    await C.page.waitForTimeout(1500);
+    await C.page.waitForTimeout(700);
     await C.page.getByTestId("withdraw-payout-ref").fill(payoutRef).catch(() => {});
     await C.page.getByRole("button", { name: /确认打款已核销/ }).first().click().catch(() => {});
-    await C.page.waitForTimeout(3000);
-    await B.page.goto(BASE + "/workspace/wallet", { waitUntil: "networkidle", timeout: 90000 });
-    await B.page.waitForTimeout(2500);
+    await C.page.waitForTimeout(900);
+    await B.page.goto(BASE + "/workspace/wallet", { waitUntil: "domcontentloaded", timeout: 90000 });
+    await B.page.waitForTimeout(900);
     const refShown = await waitText(B.page, payoutRef, 25000);
     step("模块7 提现批准流水号回传并在钱包时间线可见", wd2Ok && refShown, payoutRef);
 
     // 驳回须填理由：先无理由被拦，再带理由驳回，服务方时间线见理由
     await B.page.getByTestId("withdraw-amount").fill("10").catch(() => {});
     await B.page.getByTestId("withdraw-submit").click().catch(() => {});
-    await B.page.waitForTimeout(1000);
+    await B.page.waitForTimeout(700);
     await B.page.locator("button", { hasText: "确认提现" }).last().click().catch(() => {});
     await waitText(B.page, "提现申请已提交", 25000).catch(() => false);
     const rejectReason = "M7驳回理由" + Date.now();
-    await C.page.goto(BASE + "/admin/withdrawals", { waitUntil: "networkidle", timeout: 90000 });
+    await C.page.goto(BASE + "/admin/withdrawals", { waitUntil: "domcontentloaded", timeout: 90000 });
     await C.page.getByText("¥10.00").first().waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     await C.page.getByText("¥10.00").first().click().catch(() => {});
-    await C.page.waitForTimeout(1500);
+    await C.page.waitForTimeout(700);
     await C.page.getByRole("button", { name: /拒绝提现并退款/ }).first().click().catch(() => {});
-    await C.page.waitForTimeout(1500);
+    await C.page.waitForTimeout(700);
     const noReasonBlocked = await C.page.evaluate(() => document.body.innerText.includes("必须填写具体理由")).catch(() => false);
     await C.page.getByTestId("withdraw-reject-reason").fill(rejectReason).catch(() => {});
     await C.page.getByRole("button", { name: /拒绝提现并退款/ }).first().click().catch(() => {});
-    await C.page.waitForTimeout(3000);
-    await B.page.goto(BASE + "/workspace/wallet", { waitUntil: "networkidle", timeout: 90000 });
+    await C.page.waitForTimeout(900);
+    await B.page.goto(BASE + "/workspace/wallet", { waitUntil: "domcontentloaded", timeout: 90000 });
     const reasonShown = await waitText(B.page, rejectReason, 25000);
     step("模块7 提现驳回须填理由且理由在钱包时间线可见", noReasonBlocked && reasonShown, rejectReason);
 
@@ -1478,57 +1564,57 @@ try {
     });
     const m7DemandId = await demandIdByTitle("8B验收单-模块7仲裁单");
     step("模块7 仲裁单发布落库", m7pub.status === 201 && !!m7DemandId, `status=${m7pub.status}`);
-    await B.page.goto(BASE + "/?view=provider", { waitUntil: "networkidle", timeout: 90000 });
+    await B.page.goto(BASE + "/?view=provider", { waitUntil: "domcontentloaded", timeout: 90000 });
     await B.page.locator(`#hall-card-${m7DemandId}`).waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     await B.page.locator(`#hall-card-${m7DemandId}`).getByTestId("hall-grab-btn").click().catch(() => {});
     await B.page.getByRole("button", { name: /确认接单并生成协议/ }).click().catch(() => {});
     await B.page.waitForFunction(() => location.pathname.includes("/workspace/contracts/"), null, { timeout: 45000 }).catch(() => {});
     const m7ContractId = B.page.url().split("/workspace/contracts/")[1]?.split(/[?#/]/)[0] ?? "";
-    await A.page.goto(BASE + "/workspace/contracts/" + m7ContractId, { waitUntil: "networkidle", timeout: 90000 });
-    await A.page.waitForTimeout(2000);
+    await A.page.goto(BASE + "/workspace/contracts/" + m7ContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
+    await A.page.waitForTimeout(900);
     await A.page.getByRole("button", { name: /同意协议并/ }).first().click().catch(() => {});
-    await A.page.waitForTimeout(1000);
+    await A.page.waitForTimeout(700);
     await A.page.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().click().catch(() => {});
-    await A.page.waitForTimeout(2500);
-    await B.page.reload({ waitUntil: "networkidle" }).catch(() => {});
-    await B.page.waitForTimeout(2500);
+    await A.page.waitForTimeout(900);
+    await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+    await B.page.waitForTimeout(900);
     await B.page.getByRole("button", { name: "开始办理" }).click().catch(() => {});
-    await B.page.waitForTimeout(2000);
+    await B.page.waitForTimeout(900);
     // 留一条唯一聊天（管理员 IM 证据断言用）+ 交验留图
     const chatUniq = "证据聊天M7" + Date.now();
     await A.page.getByTestId("chat-input").fill(chatUniq).catch(() => {});
     await A.page.getByTestId("chat-send").click().catch(() => {});
     await B.page.locator('input[placeholder*="交付说明"]').first().fill("模块7交付完成").catch(() => {});
     await B.page.locator('input[type="file"][aria-label*="完工照片"]').first().setInputFiles({ name: "proof7.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
-    await B.page.waitForTimeout(1800);
+    await B.page.waitForTimeout(900);
     await B.page.getByRole("button", { name: "提交交付验收" }).first().click().catch(() => {});
-    await B.page.waitForTimeout(3000);
+    await B.page.waitForTimeout(900);
     // A 发起争议 → B 反证(文字+图) → A 提议退 30%（写 AI 建议）
-    await A.page.goto(BASE + "/workspace/contracts/" + m7ContractId, { waitUntil: "networkidle", timeout: 90000 });
-    await A.page.waitForTimeout(2000);
+    await A.page.goto(BASE + "/workspace/contracts/" + m7ContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
+    await A.page.waitForTimeout(900);
     await A.page.getByPlaceholder("争议原因（可选）").fill("迟到二十分钟影响使用").catch(() => {});
     await A.page.getByRole("button", { name: "发起争议" }).first().click().catch(() => {});
-    await A.page.waitForTimeout(1200);
+    await A.page.waitForTimeout(800);
     await A.page.locator("button", { hasText: "确认发起争议" }).last().click().catch(() => {});
-    await A.page.waitForTimeout(2000);
-    await B.page.goto(BASE + "/workspace/contracts/" + m7ContractId, { waitUntil: "networkidle", timeout: 90000 });
+    await A.page.waitForTimeout(900);
+    await B.page.goto(BASE + "/workspace/contracts/" + m7ContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
     await B.page.getByTestId("dispute-center").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     await B.page.getByLabel("反证文字").fill("已按时交付，迟到是地址变更，附图为证").catch(() => {});
     await B.page.locator('[data-testid="dispute-center"] input[type="file"]').first().setInputFiles({ name: "counter7.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
-    await B.page.waitForTimeout(1500);
+    await B.page.waitForTimeout(700);
     await B.page.getByTestId("counter-submit").click().catch(() => {});
     await waitText(B.page, "反证已提交", 25000).catch(() => false);
-    await A.page.reload({ waitUntil: "networkidle" }).catch(() => {});
+    await A.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
     await A.page.getByTestId("dispute-center").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     await A.page.getByLabel("和解退款比例").fill("30").catch(() => {});
     await A.page.getByTestId("proposal-submit").click().catch(() => {});
     await waitText(A.page, "和解方案已发出", 25000).catch(() => false);
 
     // 管理员全证据台：IM/完工图/反证图/AI 建议可见，按 30% 裁决
-    await C.page.goto(BASE + "/admin/disputes", { waitUntil: "networkidle", timeout: 90000 });
-    await C.page.waitForTimeout(2500);
+    await C.page.goto(BASE + "/admin/disputes", { waitUntil: "domcontentloaded", timeout: 90000 });
+    await C.page.waitForTimeout(900);
     await C.page.getByText("8B验收单-模块7仲裁单").first().click().catch(() => {});
-    await C.page.waitForTimeout(2000);
+    await C.page.waitForTimeout(900);
     const imOk = await C.page
       .waitForFunction(
         (u) => (document.querySelector('[data-testid="admin-evidence-im"]')?.textContent ?? "").includes(u),
@@ -1547,33 +1633,36 @@ try {
     const previewTxt = await C.page.getByTestId("arb-preview").textContent().catch(() => "");
     const previewOk = (previewTxt ?? "").includes("90.00");
     await C.page.getByRole("button", { name: /按退 30% 裁决结案/ }).click().catch(() => {});
-    await C.page.waitForTimeout(1000);
+    await C.page.waitForTimeout(700);
     await C.page.locator("button", { hasText: "签署最高判决指令" }).last().click().catch(() => {});
-    await C.page.waitForTimeout(3500);
+    await C.page.waitForTimeout(900);
     const { data: m7DisputeRow } = await svc.from("disputes").select("status, resolution").eq("contract_id", m7ContractId).maybeSingle();
     step("模块7 管理员按 30% 比例裁决精确预览与落库", previewOk && m7DisputeRow?.status === "RESOLVED", `preview=${String(previewTxt).replace(/\s+/g, " ").slice(0, 80)} res=${String(m7DisputeRow?.resolution ?? "").slice(0, 80)}`);
-    await A.page.goto(BASE + "/workspace/disputes", { waitUntil: "networkidle", timeout: 90000 });
+    await A.page.goto(BASE + "/workspace/disputes", { waitUntil: "domcontentloaded", timeout: 90000 });
     const userResShown = await waitText(A.page, "最终裁决", 25000);
     step("模块7 用户端争议列表见最终裁决与金额", userResShown);
 
     // ── 双盲互评：A 先评 → B 看不到 → B 评完同时揭晓 → B 回复 → 名片均分联动 ──
-    await A.page.goto(BASE + "/workspace/contracts/" + m7ContractId, { waitUntil: "networkidle", timeout: 90000 });
-    await A.page.waitForTimeout(2500);
+    await A.page.goto(BASE + "/workspace/contracts/" + m7ContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
+    await A.page.waitForTimeout(900);
     await A.page.getByRole("button", { name: "5★" }).click().catch(() => {});
     await A.page.getByPlaceholder("评价一句话（可选）").fill("M7好评A文本").catch(() => {});
     await A.page.getByRole("button", { name: "提交评价" }).click().catch(() => {});
     await A.page.getByTestId("review-blind-note").waitFor({ state: "visible", timeout: 20000 }).catch(() => {});
     const blindNoteShown = await A.page.getByTestId("review-blind-note").isVisible().catch(() => false);
-    await B.page.goto(BASE + "/workspace/contracts/" + m7ContractId, { waitUntil: "networkidle", timeout: 90000 });
-    await B.page.waitForTimeout(2500);
+    await B.page.goto(BASE + "/workspace/contracts/" + m7ContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
+    await B.page.waitForTimeout(900);
     const bTxtBlind = await text(B.page);
     step("模块7 双盲：A 先评后 B 看不到 A 的星级与评语", blindNoteShown && !bTxtBlind.includes("M7好评A文本"), `blindNote=${blindNoteShown}`);
     await B.page.getByRole("button", { name: "4★" }).click().catch(() => {});
     await B.page.getByPlaceholder("评价一句话（可选）").fill("M7中评B文本").catch(() => {});
     await B.page.getByRole("button", { name: "提交评价" }).click().catch(() => {});
-    await B.page.waitForTimeout(2500);
-    await A.page.reload({ waitUntil: "networkidle" }).catch(() => {});
-    await A.page.waitForTimeout(2500);
+    await waitDb(async () => {
+      const { data } = await svc.from("order_reviews").select("id").eq("contract_id", m7ContractId);
+      return (data ?? []).length >= 2 ? data : null;
+    });
+    await A.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+    await waitText(A.page, "您已评价过本合同", 30000).catch(() => false);
     const aTxtMist = await text(A.page);
     step(
       "批15 信息迷雾：双评齐后合同页仍不亮对方本单评分与评语（只回本人回执）",
@@ -1605,7 +1694,7 @@ try {
     await seedVisibleBatch(userBId);
     // 被评方在匿名墙回复（A 回 B 对其的评价；不暴露评价人、不挂订单号）
     await A.page.getByTestId("trust-entry-customer").click().catch(() => {});
-    await A.page.waitForTimeout(3000);
+    await A.page.waitForTimeout(900);
     const wallId = await A.page.evaluate(async (aid) => {
       const r = await fetch(`/api/users/${aid}/trust-profile`);
       const j = await r.json().catch(() => null);
@@ -1616,13 +1705,17 @@ try {
     if (wallId) {
       await A.page.getByTestId(`wall-reply-input-${wallId}`).fill("M7回复感谢理解").catch(() => {});
       await A.page.getByTestId(`wall-reply-submit-${wallId}`).click().catch(() => {});
-      await A.page.waitForTimeout(2500);
+      await A.page.waitForTimeout(900);
     }
-    const wallReplyOk = await A.page.evaluate(async (aid) => {
-      const r = await fetch(`/api/users/${aid}/trust-profile`);
-      const j = await r.json().catch(() => null);
-      return (j?.trustProfile?.details ?? []).some((x) => String(x.revieweeReply || "").includes("M7回复感谢理解"));
-    }, userAId).catch(() => false);
+    let wallReplyOk = false;
+    for (let attempt = 0; attempt < 15 && !wallReplyOk; attempt++) {
+      wallReplyOk = await A.page.evaluate(async (aid) => {
+        const r = await fetch(`/api/users/${aid}/trust-profile`);
+        const j = await r.json().catch(() => null);
+        return (j?.trustProfile?.details ?? []).some((x) => String(x.revieweeReply || "").includes("M7回复感谢理解"));
+      }, userAId).catch(() => false);
+      if (!wallReplyOk) await sleep(800);
+    }
     step("批15 被评方在匿名墙回复一次并对名片读者可见", !!wallReplyOk, `reply=${wallReplyOk}`);
     // 公开信任名片均分联动（order_reviews 唯一源）
     const trust = await A.page
@@ -1648,8 +1741,8 @@ try {
         verification_certificates: [`data:image/png;base64,${PNG_1x1.toString("base64")}`],
       })
       .eq("id", userBId);
-    await C.page.goto(BASE + "/admin/review", { waitUntil: "networkidle", timeout: 90000 });
-    await C.page.waitForTimeout(2500);
+    await C.page.goto(BASE + "/admin/review", { waitUntil: "domcontentloaded", timeout: 90000 });
+    await C.page.waitForTimeout(900);
     let certLightboxOk = false;
     try {
       await C.page.locator('[data-testid="cert-thumbs"] img').first().waitFor({ state: "visible", timeout: 30000 });
@@ -1662,8 +1755,8 @@ try {
 
     // 后台移动端侧边栏折叠（tranzinc 拼写修复回归）
     await C.page.setViewportSize({ width: 375, height: 700 }).catch(() => {});
-    await C.page.goto(BASE + "/admin", { waitUntil: "networkidle", timeout: 90000 });
-    await C.page.waitForTimeout(1500);
+    await C.page.goto(BASE + "/admin", { waitUntil: "domcontentloaded", timeout: 90000 });
+    await C.page.waitForTimeout(700);
     const closedX = await C.page.evaluate(() => {
       const el = document.querySelector('[data-testid="admin-sidebar"]');
       return el ? Math.round(el.getBoundingClientRect().x) : 999;
@@ -1682,13 +1775,15 @@ try {
   errorsA.length = m7ErrMarkA;
   errorsB.length = m7ErrMarkB;
   errorsC.length = m7ErrMarkC;
+}
 
+if (runModule("m9")) {
   // ── 模块9 配置即生效（管理员改模板价）+ 协议页 405 修复 + 情绪三档 ──
   const m9ErrMarkA = errorsA.length;
   const m9ErrMarkC = errorsC.length;
   try {
-    await C.page.goto(BASE + "/admin/factory", { waitUntil: "networkidle", timeout: 90000 });
-    await C.page.waitForTimeout(2500);
+    await C.page.goto(BASE + "/admin/factory", { waitUntil: "domcontentloaded", timeout: 90000 });
+    await C.page.waitForTimeout(900);
     const errandRow = C.page.getByTestId("gov-template-row").filter({ hasText: "同城跑腿" }).first();
     const rowVisible = await errandRow.waitFor({ state: "visible", timeout: 30000 }).then(() => true).catch(() => false);
     step("模块9 工厂治理台可见库内模板行", rowVisible);
@@ -1700,19 +1795,24 @@ try {
       await C.page.getByTestId("gov-max").fill("160").catch(() => {});
       await C.page.getByTestId("gov-floor").fill("30").catch(() => {});
       await C.page.getByTestId("gov-save").click().catch(() => {});
-      await C.page.waitForTimeout(2000);
+      await C.page.waitForTimeout(900);
     }
-    const estAfterEdit = await A.page
-      .evaluate(async () => {
-        const r = await fetch("/api/pricing/estimate", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ category: "同城跑腿" }),
-        });
-        const j = await r.json().catch(() => null);
-        return { status: r.status, rec: j?.suggestion?.recommendedYuan ?? null, floor: j?.suggestion?.floorYuan ?? null };
-      })
-      .catch(() => null);
+    let estAfterEdit = null;
+    for (let attempt = 0; attempt < 15; attempt++) {
+      estAfterEdit = await A.page
+        .evaluate(async () => {
+          const r = await fetch("/api/pricing/estimate", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ category: "同城跑腿" }),
+          });
+          const j = await r.json().catch(() => null);
+          return { status: r.status, rec: j?.suggestion?.recommendedYuan ?? null, floor: j?.suggestion?.floorYuan ?? null };
+        })
+        .catch(() => null);
+      if (estAfterEdit?.rec === 100) break;
+      await sleep(800);
+    }
     step("模块9 后台改价后估价同步为新参考价 ¥100", estAfterEdit?.status === 200 && estAfterEdit?.rec === 100, JSON.stringify(estAfterEdit));
     // 恢复种子价位避免污染后续 375 段（改回 45/30/80/15）
     if (rowVisible) {
@@ -1721,11 +1821,11 @@ try {
       await C.page.getByTestId("gov-max").fill("80").catch(() => {});
       await C.page.getByTestId("gov-floor").fill("15").catch(() => {});
       await C.page.getByTestId("gov-save").click().catch(() => {});
-      await C.page.waitForTimeout(1500);
+      await C.page.waitForTimeout(700);
     }
     // 协议页：列表可达（无 405）且动态行启停可用
-    await C.page.goto(BASE + "/admin/protocols", { waitUntil: "networkidle", timeout: 90000 });
-    await C.page.waitForTimeout(2500);
+    await C.page.goto(BASE + "/admin/protocols", { waitUntil: "domcontentloaded", timeout: 90000 });
+    await C.page.waitForTimeout(900);
     const protoBody = await text(C.page);
     step("模块9 协议页正常打开（无 405、无假加载）", protoBody.includes("同城跑腿") && !protoBody.includes("加载中"), protoBody.replace(/\s+/g, " ").slice(0, 120));
     // 情绪价值三档（服务端估价）
@@ -1751,7 +1851,9 @@ try {
   }
   errorsA.length = m9ErrMarkA;
   errorsC.length = m9ErrMarkC;
+}
 
+if (runModule("m10")) {
   // ── 模块10 合规真读库加白 / 语音意图 / 报价智囊 / 交验预检 / AI 运营官助手 / cron 到期揭晓 ──
   const m10ErrMarkA = errorsA.length;
   const m10ErrMarkB = errorsB.length;
@@ -1808,18 +1910,18 @@ try {
     }
 
     // 合规台策略即时保存可见
-    await C.page.goto(BASE + "/admin/compliance", { waitUntil: "networkidle", timeout: 90000 });
-    await C.page.waitForTimeout(2500);
+    await C.page.goto(BASE + "/admin/compliance", { waitUntil: "domcontentloaded", timeout: 90000 });
+    await C.page.waitForTimeout(900);
     const compPageOk = await C.page.getByTestId("admin-compliance").isVisible().catch(() => false);
     step("模块10 合规台打开且策略档案可见", compPageOk && (await text(C.page)).includes("着装策略"));
 
     // 大厅复杂语音意图（文本路径同解析器）：维修 + 200以上 + 附近
-    await B.page.goto(BASE + "/?view=provider", { waitUntil: "networkidle", timeout: 90000 });
-    await B.page.waitForTimeout(2500);
+    await B.page.goto(BASE + "/?view=provider", { waitUntil: "domcontentloaded", timeout: 90000 });
+    await B.page.waitForTimeout(900);
     const searchInput = B.page.getByLabel("搜索大厅需求");
     await searchInput.fill("维修 200以上 附近").catch(() => {});
     await searchInput.blur().catch(() => {});
-    await B.page.waitForTimeout(2000);
+    await B.page.waitForTimeout(900);
     const intentCheck = await B.page
       .evaluate(() => {
         const cards = [...document.querySelectorAll('[id^="hall-card-"]')];
@@ -1837,12 +1939,12 @@ try {
     step("模块10 复杂意图解析生效（价格下限/类目/距离排序）", intentOk, JSON.stringify(intentCheck));
     await B.page.getByLabel("搜索大厅需求").fill("").catch(() => {});
     await B.page.keyboard.press("Tab");
-    await B.page.waitForTimeout(1000);
+    await B.page.waitForTimeout(700);
 
     // 报价智囊：展开报价窗 → AI 建议区间一键采用 → AI 帮写方案回填
     // 先刷新大厅清掉意图筛选残留（类目/价格过滤会挡住本卡）
-    await B.page.goto(BASE + "/?view=provider", { waitUntil: "networkidle", timeout: 90000 });
-    await B.page.waitForTimeout(2500);
+    await B.page.goto(BASE + "/?view=provider", { waitUntil: "domcontentloaded", timeout: 90000 });
+    await B.page.waitForTimeout(900);
     await B.page.locator(`#hall-card-${m10DemandId}`).waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     const quoteBtnDiag = await B.page
       .evaluate((did) => {
@@ -1888,7 +1990,7 @@ try {
     step("模块10 预检单发布落库", m10bPub.status === 201 && !!m10bId, `status=${m10bPub.status}`);
     // B 档案在模块9 证照段被置 CERT_REQUIRED（门禁拦截接单）→ 接单前恢复 OPEN（测试前置）
     if (userBId) await svc.from("profiles").update({ skills_gate: "OPEN" }).eq("id", userBId);
-    await B.page.goto(BASE + "/?view=provider", { waitUntil: "networkidle", timeout: 90000 });
+    await B.page.goto(BASE + "/?view=provider", { waitUntil: "domcontentloaded", timeout: 90000 });
     await B.page.locator(`#hall-card-${m10bId}`).waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     await B.page.locator(`#hall-card-${m10bId}`).getByTestId("hall-grab-btn").click().catch(() => {});
     const m10bBtnDiag = await B.page
@@ -1900,21 +2002,21 @@ try {
       .catch(() => null);
     console.log("M10B_BTNS=" + JSON.stringify(m10bBtnDiag));
     await B.page.getByRole("button", { name: /确认接单并生成协议/ }).first().click().catch(() => {});
-    await B.page.waitForTimeout(3000);
+    await B.page.waitForTimeout(900);
     const grabSnippet = await B.page.evaluate(() => (document.body.innerText || "").replace(/\s+/g, " ").slice(0, 600)).catch(() => "");
     console.log("M10B_GRAB_SNIP=" + grabSnippet);
     await B.page.waitForFunction(() => location.pathname.includes("/workspace/contracts/"), null, { timeout: 45000 }).catch(() => {});
     const m10bContractId = B.page.url().split("/workspace/contracts/")[1]?.split(/[?#/]/)[0] ?? "";
     console.log("M10B_AFTER_GRAB_URL=" + B.page.url());
-    await C.page.goto(BASE + "/workspace/contracts/" + m10bContractId, { waitUntil: "networkidle", timeout: 90000 });
-    await C.page.waitForTimeout(2000);
+    await C.page.goto(BASE + "/workspace/contracts/" + m10bContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
+    await C.page.waitForTimeout(900);
     await C.page.getByRole("button", { name: /同意协议并/ }).first().click().catch(() => {});
     console.log("M10B_URL=" + B.page.url() + " contractId=" + m10bContractId);
-    await C.page.waitForTimeout(1000);
+    await C.page.waitForTimeout(700);
     await C.page.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().click().catch(() => {});
-    await A.page.waitForTimeout(2500);
-    await B.page.goto(BASE + "/workspace/contracts/" + m10bContractId, { waitUntil: "networkidle", timeout: 90000 });
-    await B.page.waitForTimeout(2500);
+    await A.page.waitForTimeout(900);
+    await B.page.goto(BASE + "/workspace/contracts/" + m10bContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
+    await B.page.waitForTimeout(900);
     await B.page.getByTestId("proof-precheck-btn").first().click().catch(() => {});
     const precheckShown = await B.page
       .waitForFunction(() => !!document.querySelector("[data-testid='proof-precheck-result']"), null, { timeout: 30000 })
@@ -1931,8 +2033,8 @@ try {
         verification_certificates: [`data:image/png;base64,${PNG_1x1.toString("base64")}`],
       }).eq("id", userBId);
     }
-    await C.page.goto(BASE + "/admin/review", { waitUntil: "networkidle", timeout: 90000 });
-    await C.page.waitForTimeout(2500);
+    await C.page.goto(BASE + "/admin/review", { waitUntil: "domcontentloaded", timeout: 90000 });
+    await C.page.waitForTimeout(900);
     let aiAdviceOk = false;
     try {
       const directCheck = await C.page
@@ -1975,19 +2077,19 @@ try {
     step("模块10 证照 AI 初审给出意见（或明确不可用提示）", aiAdviceOk);
 
     // 提现风险标记 + 低风险快捷批
-    await B.page.goto(BASE + "/workspace/wallet", { waitUntil: "networkidle", timeout: 90000 });
-    await B.page.waitForTimeout(2000);
+    await B.page.goto(BASE + "/workspace/wallet", { waitUntil: "domcontentloaded", timeout: 90000 });
+    await B.page.waitForTimeout(900);
     await B.page.getByTestId("withdraw-amount").fill("10").catch(() => {});
     await B.page.getByTestId("withdraw-submit").click().catch(() => {});
-    await B.page.waitForTimeout(1000);
+    await B.page.waitForTimeout(700);
     await B.page.locator("button", { hasText: "确认提现" }).last().click().catch(() => {});
     await waitText(B.page, "提现申请已提交", 25000).catch(() => false);
-    await C.page.goto(BASE + "/admin/withdrawals", { waitUntil: "networkidle", timeout: 90000 });
-    await C.page.waitForTimeout(2500);
+    await C.page.goto(BASE + "/admin/withdrawals", { waitUntil: "domcontentloaded", timeout: 90000 });
+    await C.page.waitForTimeout(900);
     const riskTagText = await C.page.getByTestId("withdraw-risk-tag").first().textContent().catch(() => "");
     const riskVisible = (riskTagText ?? "").includes("风险") || (riskTagText ?? "").includes("低风险") || (riskTagText ?? "").includes("高额");
     await C.page.getByTestId("withdraw-quick-approve").first().click().catch(() => {});
-    await C.page.waitForTimeout(2500);
+    await C.page.waitForTimeout(900);
     let quickApproved = false;
     if (userBId) {
       const { data: wdRows } = await svc.from("withdrawal_requests").select("status").eq("provider_id", userBId).eq("status", "approved").order("created_at", { ascending: false }).limit(1);
@@ -2020,11 +2122,11 @@ try {
         const callCron = async () =>
           C.page.request.get(`${BASE}/api/cron/check-timeouts`, { headers: { Authorization: `Bearer ${env.CRON_SECRET}` } }).catch(() => null);
         await callCron();
-        await C.page.waitForTimeout(1500);
+        await C.page.waitForTimeout(700);
         const { data: after1 } = await svc.from("profiles").select("credit_score").eq("id", userBId).maybeSingle();
         const midCredit = Number(after1?.credit_score ?? 0);
         await callCron();
-        await C.page.waitForTimeout(1500);
+        await C.page.waitForTimeout(700);
         const { data: after2 } = await svc.from("profiles").select("credit_score").eq("id", userBId).maybeSingle();
         const endCredit = Number(after2?.credit_score ?? 0);
         const { data: rowNow } = await svc.from("order_reviews").select("blind_state, credit_applied").eq("id", insRow.id).maybeSingle();
@@ -2040,7 +2142,9 @@ try {
   errorsA.length = m10ErrMarkA;
   errorsB.length = m10ErrMarkB;
   errorsC.length = m10ErrMarkC;
+}
 
+if (runModule("m11")) {
   // ── 模块11 注册安全 / 供给池同步 / 偏好雷达 / 分波次精推 / 三维抽佣 ──
   const m11ErrMarkA = errorsA.length;
   const m11ErrMarkB = errorsB.length;
@@ -2073,12 +2177,12 @@ try {
       ctxP = await browser.newContext();
       pageP = await ctxP.newPage();
       attachErrorCollectors(pageP, errorsP);
-      await pageP.goto(BASE + "/?auth=open", { waitUntil: "networkidle", timeout: 90000 });
-      await pageP.waitForTimeout(1500);
+      await pageP.goto(BASE + "/?auth=open", { waitUntil: "domcontentloaded", timeout: 90000 });
+      await pageP.waitForTimeout(700);
       await pageP.getByTestId("email-input").fill(pEmail).catch(() => {});
       await pageP.getByTestId("password-input").fill("Batch11Pass1!").catch(() => {});
       await pageP.locator('[data-action="email-login"]').click().catch(() => {});
-      await pageP.waitForTimeout(4000);
+      await pageP.waitForTimeout(900);
       const pProf = await pageP
         .evaluate(async () => {
           const r = await fetch("/api/profile");
@@ -2242,7 +2346,7 @@ try {
         longitude: 104.0768,
         stages: [{ title: "整单一次交付", weightPct: 100, acceptance: "整体完工确认" }],
       });
-      await sleep(6000);
+      await sleep(900);
       const { data: budgetNotes } = userPId
         ? await svc.from("notifications").select("content").eq("user_id", userPId).eq("type", "demand_match").limit(10)
         : { data: [] };
@@ -2279,7 +2383,7 @@ try {
         longitude: 104.0768,
         stages: [{ title: "整单一次交付", weightPct: 100, acceptance: "整体完工确认" }],
       });
-      await sleep(6000);
+      await sleep(900);
       const { data: quietNotes } = userPId
         ? await svc.from("notifications").select("content").eq("user_id", userPId).eq("type", "demand_match").limit(10)
         : { data: [] };
@@ -2297,9 +2401,10 @@ try {
       }).catch(() => {});
 
       // 雷达面板 UI 保存
-      await pageP.goto(BASE + "/?view=provider", { waitUntil: "networkidle", timeout: 90000 });
-      await pageP.waitForTimeout(2500);
+      await pageP.goto(BASE + "/?view=provider", { waitUntil: "domcontentloaded", timeout: 90000 });
+      await pageP.waitForTimeout(900);
       await pageP.getByTestId("pref-radar-toggle").click().catch(() => {});
+      await pageP.getByTestId("pref-min-budget").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
       await pageP.getByTestId("pref-min-budget").fill("150").catch(() => {});
       await pageP.getByTestId("pref-save").click().catch(() => {});
       const prefSavedUi = await waitText(pageP, "接单雷达已更新", 20000).catch(() => false);
@@ -2345,7 +2450,7 @@ try {
         stages: [{ title: "整单一次交付", weightPct: 100, acceptance: "整体完工确认" }],
       });
       const commDemandId = await demandIdByTitle("8B验收单-模块11抽佣单");
-      await B.page.goto(BASE + "/?view=provider", { waitUntil: "networkidle", timeout: 90000 });
+      await B.page.goto(BASE + "/?view=provider", { waitUntil: "domcontentloaded", timeout: 90000 });
       await B.page.locator(`#hall-card-${commDemandId}`).waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
       const { item: commItem, policy: commPolicy } = commDemandId ? await hallItemFor(commDemandId) : { item: null, policy: null };
       const expectedFee = commItem ? expectedCommissionYuan(3000, commItem, commPolicy) : null;
@@ -2358,28 +2463,28 @@ try {
       await B.page.getByRole("button", { name: /确认接单并生成协议/ }).first().click().catch(() => {});
       await B.page.waitForFunction(() => location.pathname.includes("/workspace/contracts/"), null, { timeout: 45000 }).catch(() => {});
       const commContractId = B.page.url().split("/workspace/contracts/")[1]?.split(/[?#/]/)[0] ?? "";
-      await C.page.goto(BASE + "/workspace/contracts/" + commContractId, { waitUntil: "networkidle", timeout: 90000 });
-      await C.page.waitForTimeout(2000);
+      await C.page.goto(BASE + "/workspace/contracts/" + commContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
+      await C.page.waitForTimeout(900);
       await C.page.getByRole("button", { name: /同意协议并/ }).first().click().catch(() => {});
-      await C.page.waitForTimeout(1000);
+      await C.page.waitForTimeout(700);
       await C.page.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().click().catch(() => {});
-      await C.page.waitForTimeout(2500);
-      await B.page.goto(BASE + "/workspace/contracts/" + commContractId, { waitUntil: "networkidle", timeout: 90000 });
-      await B.page.waitForTimeout(2500);
+      await C.page.waitForTimeout(900);
+      await B.page.goto(BASE + "/workspace/contracts/" + commContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
+      await B.page.waitForTimeout(900);
       const startBtn2 = B.page.getByRole("button", { name: /开始办理|开始服务/ }).first();
       if (await startBtn2.count().catch(() => 0)) await startBtn2.click().catch(() => {});
-      await B.page.waitForTimeout(2000);
+      await B.page.waitForTimeout(900);
       await B.page.locator('input[placeholder*="交付说明"]').first().fill("模块11抽佣单完工").catch(() => {});
       await B.page.locator('input[type="file"][aria-label*="完工照片"]').first().setInputFiles({ name: "proof11.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
-      await B.page.waitForTimeout(2000);
+      await B.page.waitForTimeout(900);
       await B.page.getByRole("button", { name: "提交交付验收" }).first().click().catch(() => {});
       await waitText(B.page, "已交验（待放款）", 25000).catch(() => false);
-      await C.page.goto(BASE + "/workspace/contracts/" + commContractId, { waitUntil: "networkidle", timeout: 90000 });
-      await C.page.waitForTimeout(2500);
+      await C.page.goto(BASE + "/workspace/contracts/" + commContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
+      await C.page.waitForTimeout(900);
       await C.page.getByText("确认验收并放款本期").first().click().catch(() => {});
-      await C.page.waitForTimeout(1200);
+      await C.page.waitForTimeout(800);
       await C.page.locator("button", { hasText: "确认验收并放款" }).last().click().catch(() => {});
-      await C.page.waitForTimeout(4000);
+      await C.page.waitForTimeout(900);
       const { data: balAfterRow } = userBId
         ? await svc.from("provider_wallets").select("balance").eq("provider_id", userBId).maybeSingle()
         : { data: null };
@@ -2422,7 +2527,9 @@ try {
   errorsA.length = m11ErrMarkA;
   errorsB.length = m11ErrMarkB;
   errorsC.length = m11ErrMarkC;
+}
 
+if (runModule("m12")) {
   // ── 模块12 A1 预授权直签 / 收藏复约定向 / 周期契约 / 行前改期 ──
   const m12ErrMarkA = errorsA.length;
   const m12ErrMarkB = errorsB.length;
@@ -2449,7 +2556,7 @@ try {
       stages: [{ title: "整单一次交付", weightPct: 100, acceptance: "整体完工确认" }],
     });
     const preDemandId = await demandIdByTitle("8B验收单-模块12预授权单");
-    await B.page.goto(BASE + "/?view=provider", { waitUntil: "networkidle", timeout: 90000 });
+    await B.page.goto(BASE + "/?view=provider", { waitUntil: "domcontentloaded", timeout: 90000 });
     await B.page.locator(`#hall-card-${preDemandId}`).waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     await B.page.locator(`#hall-card-${preDemandId}`).getByTestId("hall-grab-btn").click().catch(() => {});
     await B.page.getByRole("button", { name: /确认接单并生成协议/ }).first().click().catch(() => {});
@@ -2474,8 +2581,8 @@ try {
     // 2) 行前改期（同一合同，未开工）：B 发起 → C 同意 → 时间与全文同步；再发起被拒；二次同意后达上限
     const fmtLocal = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}T${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
     const gotoContract = async (page, cid) => {
-      await page.goto(BASE + "/workspace/contracts/" + cid, { waitUntil: "networkidle", timeout: 90000 });
-      await page.waitForTimeout(2500);
+      await page.goto(BASE + "/workspace/contracts/" + cid, { waitUntil: "domcontentloaded", timeout: 90000 });
+      await page.waitForTimeout(900);
     };
     if (preContractId) {
       await gotoContract(B.page, preContractId);
@@ -2484,13 +2591,17 @@ try {
       await B.page.getByTestId("reschedule-at-input").fill(fmtLocal(newTime1)).catch(() => {});
       await B.page.getByTestId("reschedule-reason-input").fill("航班延误，上午到不了").catch(() => {});
       await B.page.getByTestId("reschedule-submit-btn").click().catch(() => {});
-      await B.page.waitForTimeout(1500);
+      await B.page.waitForTimeout(700);
       await gotoContract(C.page, preContractId);
+      await C.page.getByTestId("reschedule-pending-card").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
       const pendingVisible = await C.page.getByTestId("reschedule-pending-card").isVisible().catch(() => false);
       await C.page.getByTestId("reschedule-agree-btn").click().catch(() => {});
       await C.page.waitForTimeout(800);
       await C.page.locator("button", { hasText: "同意改期" }).last().click().catch(() => {});
-      await C.page.waitForTimeout(3000);
+      await waitDb(async () => {
+        const { data } = await svc.from("contracts").select("reschedule_count").eq("id", preContractId).maybeSingle();
+        return Number(data?.reschedule_count ?? 0) === 1 ? data : null;
+      });
       const { data: afterAgree } = await svc.from("contracts").select("terms, contract_doc_markdown, reschedule_count").eq("id", preContractId).maybeSingle();
       const expectedIso1 = new Date(fmtLocal(newTime1)).toISOString();
       let startsOk = false;
@@ -2531,14 +2642,14 @@ try {
 
     // 3) 收藏 + 复约横幅（已结算老合同 A→B）；定向单保护与转公开（C 发布避开 A↔B 高频对）
     if (contract1Id && userBId) {
-      await A.page.goto(BASE + "/workspace/contracts/" + contract1Id, { waitUntil: "networkidle", timeout: 90000 });
-      await A.page.waitForTimeout(2500);
+      await A.page.goto(BASE + "/workspace/contracts/" + contract1Id, { waitUntil: "domcontentloaded", timeout: 90000 });
+      await A.page.waitForTimeout(900);
       await A.page.getByTestId("contract-favorite-btn").click().catch(() => {});
-      await A.page.waitForTimeout(1500);
+      await A.page.waitForTimeout(700);
       const { data: favRows } = await svc.from("favorite_providers").select("id").eq("user_id", userAId).eq("provider_id", userBId);
       step("模块12 已结算合同页收藏服务者落库", (favRows ?? []).length >= 1, `fav=${(favRows ?? []).length}`);
       await A.page.getByTestId("contract-rebook-btn").click().catch(() => {});
-      await A.page.waitForTimeout(4000);
+      await A.page.getByTestId("rebook-target-banner").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
       const bannerVisible = await A.page.getByTestId("rebook-target-banner").isVisible().catch(() => false);
       step("模块12 一键复约进入定向邀约预填（横幅在场）", bannerVisible && A.page.url().includes("rebook="), `url=${A.page.url().slice(0, 120)}`);
     }
@@ -2605,7 +2716,7 @@ try {
       stages: [{ title: "整单一次交付", weightPct: 100, acceptance: "整体完工确认" }],
     });
     const recDemandId = await demandIdByTitle("8B验收单-模块12周期单");
-    await B.page.goto(BASE + "/?view=provider", { waitUntil: "networkidle", timeout: 90000 });
+    await B.page.goto(BASE + "/?view=provider", { waitUntil: "domcontentloaded", timeout: 90000 });
     await B.page.locator(`#hall-card-${recDemandId}`).waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     await B.page.locator(`#hall-card-${recDemandId}`).getByTestId("hall-grab-btn").click().catch(() => {});
     await B.page.getByRole("button", { name: /确认接单并生成协议/ }).first().click().catch(() => {});
@@ -2619,28 +2730,28 @@ try {
       recPub.status === 201 && plan0?.status === "active" && Number(plan0?.total_cycles) === 3,
       `pub=${recPub.status} plan=${plan0?.status ?? "none"}`,
     );
-    await C.page.goto(BASE + "/workspace/contracts/" + recContractId, { waitUntil: "networkidle", timeout: 90000 });
-    await C.page.waitForTimeout(2000);
+    await C.page.goto(BASE + "/workspace/contracts/" + recContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
+    await C.page.waitForTimeout(900);
     await C.page.getByRole("button", { name: /同意协议并/ }).first().click().catch(() => {});
-    await C.page.waitForTimeout(1000);
+    await C.page.waitForTimeout(700);
     await C.page.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().click().catch(() => {});
-    await C.page.waitForTimeout(2500);
-    await B.page.goto(BASE + "/workspace/contracts/" + recContractId, { waitUntil: "networkidle", timeout: 90000 });
-    await B.page.waitForTimeout(2500);
+    await C.page.waitForTimeout(900);
+    await B.page.goto(BASE + "/workspace/contracts/" + recContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
+    await B.page.waitForTimeout(900);
     const recStart = B.page.getByRole("button", { name: /开始办理|开始服务/ }).first();
     if (await recStart.count().catch(() => 0)) await recStart.click().catch(() => {});
-    await B.page.waitForTimeout(2000);
+    await B.page.waitForTimeout(900);
     await B.page.locator('input[placeholder*="交付说明"]').first().fill("模块12周期第1期完工").catch(() => {});
     await B.page.locator('input[type="file"][aria-label*="完工照片"]').first().setInputFiles({ name: "proof12.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
-    await B.page.waitForTimeout(2000);
+    await B.page.waitForTimeout(900);
     await B.page.getByRole("button", { name: "提交交付验收" }).first().click().catch(() => {});
     await waitText(B.page, "已交验（待放款）", 25000).catch(() => false);
-    await C.page.goto(BASE + "/workspace/contracts/" + recContractId, { waitUntil: "networkidle", timeout: 90000 });
-    await C.page.waitForTimeout(2500);
+    await C.page.goto(BASE + "/workspace/contracts/" + recContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
+    await C.page.waitForTimeout(900);
     await C.page.getByText("确认验收并放款本期").first().click().catch(() => {});
-    await C.page.waitForTimeout(1200);
+    await C.page.waitForTimeout(800);
     await C.page.locator("button", { hasText: "确认验收并放款" }).last().click().catch(() => {});
-    await C.page.waitForTimeout(3000);
+    await C.page.waitForTimeout(900);
     let plan1 = null;
     for (let i = 0; i < 20 && !plan1; i++) {
       const { data: pp } = plan0?.id
@@ -2658,23 +2769,38 @@ try {
       `plan=${JSON.stringify(plan1 ?? null)} cycle2=${cycle2?.fund_status ?? "none"}`,
     );
     // 工作台区块可见 + 暂停/恢复/终止（UI）
-    await C.page.goto(BASE + "/?view=demander", { waitUntil: "networkidle", timeout: 90000 });
-    await C.page.waitForTimeout(3000);
+    await C.page.goto(BASE + "/?view=demander", { waitUntil: "domcontentloaded", timeout: 90000 });
+    await C.page.waitForTimeout(900);
     const sectionVisible = await C.page.getByTestId("recurring-plans-section").isVisible().catch(() => false);
     await C.page.getByTestId("recurring-pause").first().click().catch(() => {});
-    await C.page.waitForTimeout(2000);
+    if (plan1?.id) {
+      await waitDb(async () => {
+        const { data } = await svc.from("recurring_plans").select("status").eq("id", plan1.id).maybeSingle();
+        return data?.status === "paused" ? data : null;
+      });
+    }
     const { data: planPaused } = plan1?.id
       ? await svc.from("recurring_plans").select("status").eq("id", plan1.id).maybeSingle()
       : { data: null };
     await C.page.getByTestId("recurring-resume").first().click().catch(() => {});
-    await C.page.waitForTimeout(2000);
+    if (plan1?.id) {
+      await waitDb(async () => {
+        const { data } = await svc.from("recurring_plans").select("status").eq("id", plan1.id).maybeSingle();
+        return data?.status === "active" ? data : null;
+      });
+    }
     const { data: planResumed } = plan1?.id
       ? await svc.from("recurring_plans").select("status").eq("id", plan1.id).maybeSingle()
       : { data: null };
     await C.page.getByTestId("recurring-cancel").first().click().catch(() => {});
     await C.page.waitForTimeout(800);
     await C.page.locator("button", { hasText: "确认终止" }).last().click().catch(() => {});
-    await C.page.waitForTimeout(2000);
+    if (plan1?.id) {
+      await waitDb(async () => {
+        const { data } = await svc.from("recurring_plans").select("status").eq("id", plan1.id).maybeSingle();
+        return data?.status === "cancelled" ? data : null;
+      });
+    }
     const { data: planCancelled } = plan1?.id
       ? await svc.from("recurring_plans").select("status").eq("id", plan1.id).maybeSingle()
       : { data: null };
@@ -2691,7 +2817,9 @@ try {
   errorsA.length = m12ErrMarkA;
   errorsB.length = m12ErrMarkB;
   errorsC.length = m12ErrMarkC;
+}
 
+if (runModule("m13")) {
   // ── 模块13 习惯记忆跨设备 / 在线心跳 / 阶段时间戳 ──
   const m13ErrMarkA = errorsA.length;
   const m13ErrMarkB = errorsB.length;
@@ -2718,8 +2846,8 @@ try {
       !("budgetYuan" in (habitPatchRes?.habit ?? {}));
     step("批13 习惯记忆落库且位置/金额键被红线拒绝", habitOk, `status=${habitPatchRes?.status} habit=${JSON.stringify(habitPatchRes?.habit ?? null)}`);
     await A.page.evaluate(() => { try { sessionStorage.removeItem("oto:cabin:v1"); } catch {} }).catch(() => {});
-    await A.page.goto(BASE + "/", { waitUntil: "networkidle", timeout: 90000 });
-    await A.page.waitForTimeout(4000);
+    await A.page.goto(BASE + "/", { waitUntil: "domcontentloaded", timeout: 90000 });
+    await A.page.waitForTimeout(900);
     const habitLocalOk = await A.page
       .evaluate(() => { try { return (localStorage.getItem("deal-profile-v1") || "").includes("周六上午10点"); } catch { return false; } })
       .catch(() => false);
@@ -2731,8 +2859,8 @@ try {
     await A.page.evaluate(() => { try { localStorage.removeItem("deal-profile-v1"); } catch {} }).catch(() => {});
 
     // 2) 在线心跳：B 进入服务方工作台即续期 last_seen_at（挂载心跳）
-    await B.page.goto(BASE + "/?view=provider", { waitUntil: "networkidle", timeout: 90000 });
-    await B.page.waitForTimeout(3000);
+    await B.page.goto(BASE + "/?view=provider", { waitUntil: "domcontentloaded", timeout: 90000 });
+    await B.page.waitForTimeout(900);
     const { data: bSeen } = userBId
       ? await svc.from("profiles").select("last_seen_at, is_online").eq("id", userBId).maybeSingle()
       : { data: null };
@@ -2748,7 +2876,9 @@ try {
   errorsA.length = m13ErrMarkA;
   errorsB.length = m13ErrMarkB;
   errorsC.length = m13ErrMarkC;
+}
 
+if (runModule("m14")) {
   // ── 模块14 公开名片/二维码海报/档期/帮助/需求分享 ──
   const m14ErrMarkA = errorsA.length;
   const m14ErrMarkB = errorsB.length;
@@ -2757,31 +2887,32 @@ try {
     // 1) 游客免登录公开名片 + 二维码海报 + 零 PII
     const guestCtx = await browser.newContext();
     const guestPage = await guestCtx.newPage();
-    await guestPage.goto(BASE + "/u/" + userBId, { waitUntil: "networkidle", timeout: 90000 });
-    await guestPage.waitForTimeout(2000);
+    await guestPage.goto(BASE + "/u/" + userBId, { waitUntil: "domcontentloaded", timeout: 90000 });
+    await guestPage.waitForTimeout(900);
     const guestText = await guestPage.evaluate(() => document.body.innerText || "").catch(() => "");
     const guestCardOk = guestText.includes("信用分") && guestText.includes("实名已核验");
     const guestNoPii = !guestText.includes("13000000002") && !guestText.includes("provider.local@oto.test") && !guestText.includes("130****0002");
     step("批14 游客免登录打开公开名片见脱敏信任信息且零 PII", guestCardOk && guestNoPii, `card=${guestCardOk} noPii=${guestNoPii}`);
     await guestPage.getByTestId("public-share-qr-btn").click().catch(() => {});
-    await guestPage.waitForTimeout(3000);
+    await guestPage.waitForTimeout(900);
     const qrOk = await guestPage.getByTestId("share-qr-img").count().then((n) => n > 0).catch(() => false);
     step("批14 二维码分享海报弹窗真实生成二维码", qrOk, `qr=${qrOk}`);
     await guestPage.keyboard.press("Escape").catch(() => {});
     await guestCtx.close().catch(() => {});
 
     // 2) 服务方我的档期 7 天视图（深链 ?view=schedule 直达）
-    await B.page.goto(BASE + "/?view=schedule", { waitUntil: "networkidle", timeout: 90000 });
-    await B.page.waitForTimeout(3500);
+    await B.page.goto(BASE + "/?view=schedule", { waitUntil: "domcontentloaded", timeout: 90000 });
+    await B.page.waitForTimeout(900);
     const scheduleVisible = await B.page.getByTestId("schedule-week-view").isVisible().catch(() => false);
+    await B.page.getByTestId("schedule-day-0").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     const scheduleDay0 = await B.page.getByTestId("schedule-day-0").isVisible().catch(() => false);
     step("批14 服务方档期周视图深链直达（7 天时间轴在场）", scheduleVisible && scheduleDay0, `view=${scheduleVisible} day0=${scheduleDay0}`);
     await B.page.getByTestId("provider-hall-tab").click().catch(() => {});
-    await B.page.waitForTimeout(1500);
+    await B.page.waitForTimeout(700);
 
     // 3) 帮助中心
-    await A.page.goto(BASE + "/help", { waitUntil: "networkidle", timeout: 90000 });
-    await A.page.waitForTimeout(1500);
+    await A.page.goto(BASE + "/help", { waitUntil: "domcontentloaded", timeout: 90000 });
+    await A.page.waitForTimeout(700);
     const helpOk = await A.page.getByTestId("help-page").isVisible().catch(() => false);
     const helpText = await A.page.evaluate(() => document.body.innerText || "").catch(() => "");
     step(
@@ -2799,12 +2930,12 @@ try {
       bizParams: { area: "模块14远程交付", onlineOnly: true },
       stages: [{ title: "整单一次交付", weightPct: 100, acceptance: "整体完工确认" }],
     });
-    await C.page.goto(BASE + "/?view=demander", { waitUntil: "networkidle", timeout: 90000 });
-    await C.page.waitForTimeout(3000);
+    await C.page.goto(BASE + "/?view=demander", { waitUntil: "domcontentloaded", timeout: 90000 });
+    await C.page.waitForTimeout(900);
     const shareBtn = C.page.getByTestId("demand-share-btn").first();
     const shareVisible = await shareBtn.isVisible().catch(() => false);
     await shareBtn.click().catch(() => {});
-    await C.page.waitForTimeout(1500);
+    await C.page.waitForTimeout(700);
     const copiedOk = await C.page.evaluate(() => (document.body.innerText || "").includes("已复制链接")).catch(() => false);
     step(
       "批14 OPEN 需求卡分享给熟人接单按钮可点且复制反馈成立",
@@ -2817,7 +2948,9 @@ try {
   errorsA.length = m14ErrMarkA;
   errorsB.length = m14ErrMarkB;
   errorsC.length = m14ErrMarkC;
+}
 
+if (runModule("m15")) {
   // ── 模块15 物理防报复 + 紧急联系人/亲友追踪/极端工具箱 ──
   const m15ErrMarkA = errorsA.length;
   const m15ErrMarkB = errorsB.length;
@@ -2832,7 +2965,7 @@ try {
       .not("demand_id", "is", null)
       .order("updated_at", { ascending: false })
       .limit(10);
-    let settledCandidate = (settledRows ?? []).find((r) => r.provider_id === userBId || r.customer_id === userBId) ?? (settledRows ?? [])[0] ?? null;
+    const settledCandidate = (settledRows ?? []).find((r) => r.provider_id === userBId || r.customer_id === userBId) ?? (settledRows ?? [])[0] ?? null;
     let settledExactText = "";
     if (settledCandidate?.demand_id) {
       const { data: demRow0 } = await svc.from("demands").select("protocol_id").eq("id", settledCandidate.demand_id).maybeSingle();
@@ -2854,12 +2987,14 @@ try {
       const pastIso = new Date(Date.now() - 49 * 3600_000).toISOString();
       await svc.from("contracts").update({ settled_at: pastIso, updated_at: pastIso }).eq("id", settledCandidate.id);
       // 精确门牌原文（断言不出现于页面；夹具选取时已取到则直接用）
-      let exactText = settledExactText || "";
+      const exactText = settledExactText || "";
       const sidePage = settledCandidate.provider_id === userBId ? B.page : A.page;
-      await sidePage.goto(BASE + "/workspace/contracts/" + settledCandidate.id, { waitUntil: "networkidle", timeout: 90000 });
-      await sidePage.waitForTimeout(3500);
+      await sidePage.goto(BASE + "/workspace/contracts/" + settledCandidate.id, { waitUntil: "domcontentloaded", timeout: 90000 });
+      await sidePage.waitForTimeout(900);
+      await sidePage.getByTestId("contract-address-hidden").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
       const addrHiddenOk = await sidePage.getByTestId("contract-address-hidden").isVisible().catch(() => false);
       const sideText = await sidePage.evaluate(() => document.body.innerText || "").catch(() => "");
+      await sidePage.getByTestId("chat-locked-banner").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
       const chatLockedOk = await sidePage.getByTestId("chat-locked-banner").isVisible().catch(() => false);
       step(
         "批15 结案过窗门牌自动隐藏（精确门牌不再出现）且聊天锁死只读",
@@ -2882,8 +3017,9 @@ try {
       return { status: r.status, id: j?.contact?.id ?? null };
     }).catch(() => null);
     step("批15 紧急联系人添加成功（≤3 位校验内）", ecRes?.status === 201 && !!ecRes?.id, `status=${ecRes?.status}`);
-    await A.page.goto(BASE + "/profile", { waitUntil: "networkidle", timeout: 90000 });
-    await A.page.waitForTimeout(3000);
+    await A.page.goto(BASE + "/profile", { waitUntil: "domcontentloaded", timeout: 90000 });
+    await A.page.waitForTimeout(900);
+    await A.page.getByTestId("emergency-contacts-section").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     const ecShown = await A.page.getByTestId("emergency-contacts-section").isVisible().catch(() => false);
     const ecTextOk = await A.page.evaluate(() => (document.body.innerText || "").includes("13800138123")).catch(() => false);
     step("批15 个人中心安全区展示紧急联系人", ecShown && ecTextOk, `section=${ecShown} phone=${ecTextOk}`);
@@ -2898,34 +3034,35 @@ try {
       stages: [{ title: "整单一次交付", weightPct: 100, acceptance: "整体完工确认" }],
     });
     const tbDemandId = await demandIdByTitle("8B验收单-模块15工具箱单");
-    await B.page.goto(BASE + "/?view=provider", { waitUntil: "networkidle", timeout: 90000 });
+    await B.page.goto(BASE + "/?view=provider", { waitUntil: "domcontentloaded", timeout: 90000 });
     await B.page.locator(`#hall-card-${tbDemandId}`).waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     await B.page.locator(`#hall-card-${tbDemandId}`).getByTestId("hall-grab-btn").click().catch(() => {});
     await B.page.getByRole("button", { name: /确认接单并生成协议/ }).first().click().catch(() => {});
     await B.page.waitForFunction(() => location.pathname.includes("/workspace/contracts/"), null, { timeout: 45000 }).catch(() => {});
     const tbContractId = B.page.url().split("/workspace/contracts/")[1]?.split(/[?#/]/)[0] ?? "";
-    await C.page.goto(BASE + "/workspace/contracts/" + tbContractId, { waitUntil: "networkidle", timeout: 90000 });
-    await C.page.waitForTimeout(2500);
+    await C.page.goto(BASE + "/workspace/contracts/" + tbContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
+    await C.page.waitForTimeout(900);
     await C.page.getByRole("button", { name: /同意协议并/ }).first().click().catch(() => {});
-    await C.page.waitForTimeout(1200);
+    await C.page.waitForTimeout(800);
     await C.page.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().click().catch(() => {});
-    await C.page.waitForTimeout(2500);
-    await B.page.goto(BASE + "/workspace/contracts/" + tbContractId, { waitUntil: "networkidle", timeout: 90000 });
-    await B.page.waitForTimeout(3500);
+    await C.page.waitForTimeout(900);
+    await B.page.goto(BASE + "/workspace/contracts/" + tbContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
+    await B.page.waitForTimeout(900);
+    await B.page.getByTestId("guard-call-110").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     const call110Ok = await B.page.getByTestId("guard-call-110").isVisible().catch(() => false);
     const telHref = await B.page.getByTestId("guard-call-110").getAttribute("href").catch(() => null);
     step("批15 安全工具箱一键拨打 110 可见且 href 正确", call110Ok && telHref === "tel:110", `href=${telHref}`);
     // 分享行程给亲友 → 游客免登录打开零 PII
     await B.page.getByTestId("guard-share-btn").click().catch(() => {});
-    await B.page.waitForTimeout(2500);
+    await B.page.waitForTimeout(900);
     const shareLinkText = await B.page.getByTestId("guard-share-link").textContent().catch(() => "");
     const shareOk = String(shareLinkText || "").includes("/safety/share/");
     step("批15 一键生成亲友行程守护链接", tbPub.status === 201 && !!tbContractId && shareOk, `link=${String(shareLinkText || "").slice(0, 60)}`);
     if (shareOk) {
       const guestCtx2 = await browser.newContext();
       const guestPage2 = await guestCtx2.newPage();
-      await guestPage2.goto(shareLinkText.trim(), { waitUntil: "networkidle", timeout: 90000 });
-      await guestPage2.waitForTimeout(2000);
+      await guestPage2.goto(shareLinkText.trim(), { waitUntil: "domcontentloaded", timeout: 90000 });
+      await guestPage2.waitForTimeout(900);
       const sharePageOk = await guestPage2.getByTestId("safety-share-page").isVisible().catch(() => false);
       const shareText = await guestPage2.evaluate(() => document.body.innerText || "").catch(() => "");
       const shareNoPii = !shareText.includes("13800138123") && !shareText.includes("13000000002");
@@ -2934,22 +3071,23 @@ try {
     }
     // 模拟来电面板
     await B.page.getByTestId("guard-fake-call-btn").click().catch(() => {});
-    await B.page.waitForTimeout(1200);
+    await B.page.waitForTimeout(800);
     const fakeOpen = await B.page.getByTestId("fake-call-overlay").isVisible().catch(() => false);
     await B.page.getByTestId("fake-call-answer").click().catch(() => {});
-    await B.page.waitForTimeout(1200);
+    await B.page.waitForTimeout(800);
     const fakeMsg = await B.page.getByTestId("fake-call-message").isVisible().catch(() => false);
     await B.page.getByTestId("fake-call-hangup").click().catch(() => {});
     step("批15 模拟家人紧急来电面板可呼入/接听/挂断", fakeOpen && fakeMsg, `open=${fakeOpen} msg=${fakeMsg}`);
     // RideCheck 横幅：先开工（stage≥2）再时间旅行 stage_entered_at → 横幅出现 → 报平安复位消失
     await B.page.getByRole("button", { name: /开始办理|开始服务/ }).first().click().catch(() => {});
-    await B.page.waitForTimeout(2500);
+    await B.page.waitForTimeout(900);
     await svc.from("contracts").update({ stage_entered_at: new Date(Date.now() - 6 * 3600_000).toISOString() }).eq("id", tbContractId);
-    await B.page.reload({ waitUntil: "networkidle" }).catch(() => {});
-    await B.page.waitForTimeout(3000);
+    await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+    await B.page.waitForTimeout(900);
+    await B.page.getByTestId("ridecheck-banner").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     const rideVisible = await B.page.getByTestId("ridecheck-banner").isVisible().catch(() => false);
     await B.page.getByTestId("ridecheck-checkin-btn").click().catch(() => {});
-    await B.page.waitForTimeout(2000);
+    await B.page.waitForTimeout(900);
     const rideGone = !(await B.page.getByTestId("ridecheck-banner").isVisible().catch(() => false));
     step("批15 RideCheck 超时探询横幅出现且报平安可复位", rideVisible && rideGone, `shown=${rideVisible} gone=${rideGone}`);
     // 静默 SOS 长按 3 秒（最后执行：冻结该测试合同协议行）
@@ -2966,7 +3104,7 @@ try {
         await B.page.mouse.up();
       }
     }
-    await B.page.waitForTimeout(1500);
+    await B.page.waitForTimeout(700);
     const silentText = await silentBtn.textContent().catch(() => "");
     step("批15 长按 3 秒隐蔽静默 SOS 已发出", silentVisible && String(silentText || "").includes("已发出"), `text=${String(silentText || "").slice(0, 40)}`);
     // 清理测试紧急联系人
@@ -3009,9 +3147,9 @@ try {
     // 5) 游客直开 /legal 与 /rights 不跳登录
     const guestCtx3 = await browser.newContext();
     const guestPage3 = await guestCtx3.newPage();
-    await guestPage3.goto(BASE + "/legal", { waitUntil: "networkidle", timeout: 90000 }).catch(() => {});
+    await guestPage3.goto(BASE + "/legal", { waitUntil: "domcontentloaded", timeout: 90000 }).catch(() => {});
     const legalPath = new URL(guestPage3.url()).pathname;
-    await guestPage3.goto(BASE + "/rights", { waitUntil: "networkidle", timeout: 90000 }).catch(() => {});
+    await guestPage3.goto(BASE + "/rights", { waitUntil: "domcontentloaded", timeout: 90000 }).catch(() => {});
     const rightsPath = new URL(guestPage3.url()).pathname;
     step("批15 游客直开 /legal 与 /rights 不跳登录", legalPath === "/legal" && rightsPath === "/rights", `legal=${legalPath} rights=${rightsPath}`);
     await guestCtx3.close().catch(() => {});
@@ -3021,7 +3159,9 @@ try {
   errorsA.length = m15ErrMarkA;
   errorsB.length = m15ErrMarkB;
   errorsC.length = m15ErrMarkC;
+}
 
+if (runModule("m8")) {
   // ── 模块8 轻量回归：发布响应带 demandId + Live 令牌配额形状 ──
   const m8ErrMarkA2 = errorsA.length;
   try {
@@ -3046,11 +3186,12 @@ try {
     step("模块8 轻量段执行异常", false, String(e?.stack ?? e).slice(0, 200));
   }
   errorsA.length = m8ErrMarkA2;
+}
 
   // 375px 合同页
   await B.page.setViewportSize({ width: 375, height: 812 });
-  await B.page.goto(BASE + "/workspace/contracts/" + contract1Id, { waitUntil: "networkidle", timeout: 90000 }).catch(() => {});
-  await B.page.waitForTimeout(3000);
+  await B.page.goto(BASE + "/workspace/contracts/" + contract1Id, { waitUntil: "domcontentloaded", timeout: 90000 }).catch(() => {});
+  await B.page.waitForTimeout(900);
   const v375 = await scanPage375(B.page, "contract-375");
   step("375px 合同页无溢出", v375.length === 0, v375.join("|"));
   await B.page.setViewportSize({ width: 1280, height: 900 });

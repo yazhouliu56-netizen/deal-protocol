@@ -159,8 +159,8 @@ try {
       return false;
     };
     const gText = async () => gp.evaluate(() => document.body.innerText).catch(() => "");
-    await gp.goto(BASE + "/", { waitUntil: "networkidle", timeout: 90000 });
-    await gp.waitForTimeout(2000);
+    await gp.goto(BASE + "/", { waitUntil: "domcontentloaded", timeout: 90000 });
+    await gp.waitForTimeout(900);
     const guestBtn = await gp.getByTestId("guest-login-btn").isVisible().catch(() => false);
     const cabinVisible = await gp.getByLabel("需求输入").isVisible().catch(() => false);
     step("模块1 游客首页见登录钮且对话舱不再被登录墙吞掉", guestBtn && cabinVisible, `btn=${guestBtn} cabin=${cabinVisible}`);
@@ -175,7 +175,7 @@ try {
     const sheetOk = await gWait(async () => gp.getByTestId("auth-tab-login").isVisible().catch(() => false), "guest-live-login-sheet", 30000);
     step("模块1 游客点实时通话温柔弹出登录抽屉", sheetOk);
     await gp.locator('[data-action="quick-login-a"]').first().click().catch(() => {});
-    await gp.waitForTimeout(2500);
+    await gp.waitForTimeout(900);
     const restored = await gWait(async () => {
       const t = await gText();
       const stillGuest = await gp.getByTestId("guest-login-btn").count().catch(() => 0);
@@ -191,8 +191,8 @@ try {
     const rp = await regCtx.newPage();
     attachErrorCollectors(rp, bag);
     module1RegEmail = `module1reg${Date.now()}@oto.test`;
-    await rp.goto(BASE + "/", { waitUntil: "networkidle", timeout: 90000 });
-    await rp.waitForTimeout(1800);
+    await rp.goto(BASE + "/", { waitUntil: "domcontentloaded", timeout: 90000 });
+    await rp.waitForTimeout(900);
     await rp.getByTestId("guest-login-btn").click().catch(() => {});
     await rp.getByTestId("auth-tab-register").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     await rp.getByTestId("auth-tab-register").click().catch(() => {});
@@ -215,10 +215,10 @@ try {
   }
 
   // 登录 A（开发快捷登录）
-  await page.goto(BASE + "/", { waitUntil: "networkidle", timeout: 90000 });
-  await page.waitForTimeout(1500);
+  await page.goto(BASE + "/", { waitUntil: "domcontentloaded", timeout: 90000 });
+  await page.waitForTimeout(700);
   await page.getByText(/一键登录.*A/).first().click();
-  await page.waitForTimeout(3500);
+  await page.waitForTimeout(900);
 
   // ── 模块2 地址双保险 + 接单模式：精确门牌输入、存常用地址、纯线上开关、报价模式手切 ──
   {
@@ -340,7 +340,7 @@ try {
   await page.waitForTimeout(500);
   await page.getByLabel("修改需要多长时间？").fill("360");
   await page.keyboard.press("Enter");
-  await page.waitForTimeout(1200);
+  await page.waitForTimeout(800);
   const recAfter360 = await readRecPrice();
   const basisAfter360 = await page.evaluate(() => document.querySelector("[data-testid='price-basis']")?.textContent ?? "").catch(() => "");
   step("11批 360分钟参考价显著上浮且依据写明时长", recBefore !== null && recAfter360 !== null && recAfter360 >= recBefore * 3 && basisAfter360.includes("360 分钟（6 小时）"), `¥${recBefore}→¥${recAfter360}`);
@@ -350,7 +350,7 @@ try {
   await page.waitForTimeout(600);
   const lastResp = page.locator("textarea[aria-label^='交付要求']").last();
   await lastResp.fill("自带精油和毛巾");
-  await page.waitForTimeout(1200);
+  await page.waitForTimeout(800);
   const recWithExtra = await readRecPrice();
   const basisWithExtra = await page.evaluate(() => document.querySelector("[data-testid='price-basis']")?.textContent ?? "").catch(() => "");
   step("11批 合法附加要求涨价并点名依据", recAfter360 !== null && recWithExtra !== null && recWithExtra > recAfter360 && basisWithExtra.includes("自带耗材/精油"), `¥${recWithExtra}`);
@@ -427,7 +427,7 @@ try {
   step("旧引导「请提供详细地址」已清除（切换后为跑腿引导）", !guidedAfterSwitch.includes("请提供详细地址（小区/门牌号）") && guidedAfterSwitch.includes("取件"));
   // 一键新建重置
   await page.getByRole("button", { name: /新建需求/ }).first().click();
-  await page.waitForTimeout(1500);
+  await page.waitForTimeout(700);
   tSw = await bodyText();
   step("↺新建需求清空草案", tSw.includes("在左侧说一句话或拍张现场照"));
 
@@ -566,13 +566,13 @@ try {
 
   // 6) 切视角 + 刷新暂存保留
   await page.getByText("我是服务方").first().click();
-  await page.waitForTimeout(1500);
+  await page.waitForTimeout(700);
   await page.getByText("我是需求方").first().click();
-  await page.waitForTimeout(2500);
+  await page.waitForTimeout(900);
   t = await bodyText();
   step("切视角草稿保留", t.includes("明天下午三点") && t.includes("其他"));
-  await page.reload({ waitUntil: "networkidle" }).catch(() => {});
-  await page.waitForTimeout(3000);
+  await page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+  await page.waitForTimeout(900);
   t = await bodyText();
   step("刷新后草稿保留（sessionStorage）", t.includes("明天下午三点") && t.includes("5kg以内"));
 
@@ -584,7 +584,7 @@ try {
     if (bridgeOk) {
       // 手改锁：预算已手改 ¥45，Live patch 999 不得覆盖且给出建议条
       await page.evaluate(() => window.__otoCabinLive.patch({ budgetYuan: 999 })).catch(() => {});
-      await page.waitForTimeout(1200);
+      await page.waitForTimeout(800);
       t = await bodyText();
       const suggVisible = await page.getByTestId("patch-suggestion").isVisible().catch(() => false);
       step("模块8 Live patch 不覆盖手改预算并给保留提示", t.includes("¥45") && suggVisible, `sugg=${suggVisible}`);
@@ -604,7 +604,7 @@ try {
           durationMinutes: 360,
         }),
       ).catch(() => {});
-      await page.waitForTimeout(1800);
+      await page.waitForTimeout(900);
       const exactVal = await page.getByTestId("exact-address-input").inputValue().catch(() => "");
       const onlineChecked = await page.getByTestId("online-only-toggle").getAttribute("aria-checked").catch(() => "");
       const priceAfter = await page.evaluate(() => document.querySelector("[data-testid='price-suggestion']")?.textContent ?? "").catch(() => "");
@@ -623,7 +623,7 @@ try {
       // 定格留存：冻结帧进舱 photos 并提示随单展示
       const imgsBefore = await page.evaluate(() => [...document.querySelectorAll("img")].filter((i) => (i.getAttribute("src") || "").startsWith("data:image/")).length).catch(() => 0);
       await page.evaluate((u) => window.__otoCabinLive.freeze(u), "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=").catch(() => {});
-      await page.waitForTimeout(1200);
+      await page.waitForTimeout(800);
       const imgsAfter = await page.evaluate(() => [...document.querySelectorAll("img")].filter((i) => (i.getAttribute("src") || "").startsWith("data:image/")).length).catch(() => 0);
       t = await bodyText();
       step("模块8 定格留存现场照进舱并提示随单展示", imgsAfter > imgsBefore && (t.includes("保存 1 张现场照") || t.includes("定格成功")), `imgs=${imgsBefore}->${imgsAfter}`);
@@ -638,8 +638,8 @@ try {
   step("DOM 守卫 首页零违规", v1.length === 0, v1.join(" | ").slice(0, 400));
 
   // 8) 发布按钮此刻应可用并真实发单
-  await page.reload({ waitUntil: "networkidle" }).catch(() => {});
-  await page.waitForTimeout(2500);
+  await page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+  await page.waitForTimeout(900);
   const missingDbg = await page.evaluate(() => document.querySelector("[data-testid='missing-checklist']")?.textContent ?? "(no checklist)").catch(() => "?");
   console.log("MISSING_CHECKLIST=" + String(missingDbg).slice(0, 300));
   const enabled = !(await page.getByRole("button", { name: /确认协议草案并发布匹配/ }).first().isDisabled().catch(() => true));
@@ -689,7 +689,7 @@ try {
     }
     await page.getByTestId("published-view-btn").waitFor({ state: "visible", timeout: 20000 }).catch(() => {});
     await page.getByTestId("published-view-btn").click().catch(() => {});
-    await page.waitForTimeout(1800);
+    await page.waitForTimeout(900);
     const cardInView = await page
       .evaluate((id) => {
         const el = document.querySelector(`[data-demand-card="${id}"]`);
@@ -746,7 +746,7 @@ try {
     step("模块9 按摩单见三档体验参考价", tiersOk && tierAmount.includes("资深口碑档"), tierAmount.replace(/\s+/g, " ").slice(0, 60));
     if (tiersOk) {
       await page.getByTestId("tier-资深口碑档").click().catch(() => {});
-      await page.waitForTimeout(1000);
+      await page.waitForTimeout(700);
       if ((await page.getByLabel("预算金额").count().catch(() => 0)) === 0) {
         await page.getByRole("button", { name: "修改预算" }).click().catch(() => {});
         await page.waitForTimeout(600);
@@ -781,8 +781,8 @@ try {
   // ── 模块12 舱内进阶开关可见性（预授权/周期/定向横幅不存在于普通单）──
   const m12cErrMark = bag.length;
   try {
-    await page.goto(BASE + "/", { waitUntil: "networkidle", timeout: 90000 });
-    await page.waitForTimeout(2500);
+    await page.goto(BASE + "/", { waitUntil: "domcontentloaded", timeout: 90000 });
+    await page.waitForTimeout(900);
     const preToggle = page.getByTestId("preauth-toggle");
     await preToggle.scrollIntoViewIfNeeded().catch(() => {});
     const preVisible = await preToggle.isVisible().catch(() => false);
@@ -806,8 +806,8 @@ try {
       try { localStorage.setItem("deal-profile-v1", JSON.stringify({ timePref: "周日下午2点", updatedAt: Date.now() })); } catch {}
       try { sessionStorage.removeItem("oto:cabin:v1"); } catch {}
     }).catch(() => {});
-    await page.reload({ waitUntil: "networkidle" }).catch(() => {});
-    await page.waitForTimeout(4000);
+    await page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+    await page.waitForTimeout(900);
     const habitBodyOk = (await bodyText()).includes("周日下午2点");
     // 冷启动时预览卡尚未渲染时间行：以草案快照 draft.time 为准（习惯预填的确定性落点）
     const habitDraftOk = await page.evaluate(() => {
@@ -828,8 +828,8 @@ try {
   }
   // ── 模块14 舱迎宾清单按完成度呈现 + 帮助入口 ──
   try {
-    await page.goto(BASE + "/?view=demander", { waitUntil: "networkidle", timeout: 90000 });
-    await page.waitForTimeout(3500);
+    await page.goto(BASE + "/?view=demander", { waitUntil: "domcontentloaded", timeout: 90000 });
+    await page.waitForTimeout(900);
     const doneVisible = await page.getByTestId("onboarding-done-bar").isVisible().catch(() => false);
     const checklistVisible = await page.getByTestId("onboarding-checklist").isVisible().catch(() => false);
     const navHelpVisible = await page.getByTestId("nav-help").isVisible().catch(() => false);
@@ -844,8 +844,8 @@ try {
   }
   bag.length = m12cErrMark;
 
-  await page.reload({ waitUntil: "networkidle" }).catch(() => {});
-  await page.waitForTimeout(2500);
+  await page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+  await page.waitForTimeout(900);
   const v375 = await scanPage375(page, "cabin-home-375");
   step("375px 首页无溢出", v375.length === 0, v375.join("|"));
   await page.setViewportSize({ width: 1280, height: 900 });
@@ -854,8 +854,8 @@ try {
   if (process.env.E2E_REAL_LLM === "1") {
     try {
       await page.unroute("**/api/publish/interpret");
-      await page.reload({ waitUntil: "networkidle" }).catch(() => {});
-      await page.waitForTimeout(2500);
+      await page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+      await page.waitForTimeout(900);
       await page.getByText("医院陪护看护").first().click().catch(() => {});
       await waitFor(async () => (await bodyText()).includes("陪") , "real llm", 60000);
       console.log("REAL_LLM_SMOKE=done(non-blocking)");
