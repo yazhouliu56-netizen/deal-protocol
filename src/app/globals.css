@@ -285,6 +285,15 @@ body {
   --color-duo-blue-mist: #ddf4ff;
   --color-duo-red-mist: #fff5f5;
 }
+/* 批19A 长辈大字高对比模式：根字号放大（rem 制字阶整体变大）+ 次级文本压深（对比度提升） */
+html.elder-mode {
+  font-size: 118.75%;
+}
+html.elder-mode {
+  --color-duo-wolf: #4b4b4b;
+  --color-duo-hare: #767676;
+  --color-duo-swan: #c9c9c9;
+}
 .duo-3d-button {
   position: relative;
   border-bottom-width: 4px;

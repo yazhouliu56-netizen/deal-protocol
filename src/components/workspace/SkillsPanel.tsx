@@ -22,6 +22,8 @@ interface ProfileArchive {
   verification_status: string | null;
   gear_list?: string[] | null;
   portfolio_items?: Array<{ url: string; caption: string }> | null;
+  expected_hourly_yuan?: number | null;
+  service_promise_required?: boolean | null;
 }
 
 const inputCls =
@@ -63,6 +65,10 @@ export default function SkillsPanel() {
   const [gearDraft, setGearDraft] = useState("");
   const [gearMsg, setGearMsg] = useState("");
   const [portfolioCaption, setPortfolioCaption] = useState("");
+  // 批19A 期望基准价与规范承诺确认
+  const [hourlyDraft, setHourlyDraft] = useState("");
+  const [hourlyMsg, setHourlyMsg] = useState("");
+  const [promiseBusy, setPromiseBusy] = useState(false);
   const [portfolioMsg, setPortfolioMsg] = useState("");
   const [busy, setBusy] = useState(false);
   const [certBusy, setCertBusy] = useState(false);
@@ -82,7 +88,7 @@ export default function SkillsPanel() {
     if (!sb || !user) { setArchiveLoaded(true); return; }
     const { data } = await sb
       .from("profiles")
-      .select("bio, skills, service_areas, skills_risk_tier, skills_gate, skills_audited_at, verification_certificates, verification_status, gear_list, portfolio_items")
+      .select("bio, skills, service_areas, skills_risk_tier, skills_gate, skills_audited_at, verification_certificates, verification_status, gear_list, portfolio_items, expected_hourly_yuan, service_promise_required")
       .eq("id", user.id)
       .maybeSingle();
     if (data) {
@@ -505,6 +511,95 @@ export default function SkillsPanel() {
           </div>
           {portfolioMsg && <p className="mt-2 text-sm text-[var(--color-duo-wolf)]" role="status">{portfolioMsg}</p>}
         </div>
+
+        {/* 批19A 期望基准时薪：新师傅冷启动价格锚（同城同类目去极值中位数聚合，匿名不外泄单人报价） */}
+        <div className="mt-5 border-t border-[var(--color-duo-swan)] pt-4">
+          <label className={labelCls} htmlFor="ws-hourly-input">我的期望基准（元/小时或起步价，选填）</label>
+          <p className="mt-1 text-xs leading-5 text-[var(--color-duo-wolf)]">
+            填一个你平时接单的常规基准价：平台会把它与同城同类目同行的期望一起做去极值中位数，生成真实市场参考价（只出聚合数字，不暴露你填的单人价）。
+            {archive?.expected_hourly_yuan != null && <> 当前已填 ¥{archive.expected_hourly_yuan}。</>}
+          </p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <input
+              id="ws-hourly-input"
+              data-testid="expected-hourly-input"
+              type="number"
+              min={0}
+              inputMode="decimal"
+              className={`${inputCls} max-w-[180px]`}
+              placeholder="如：60"
+              value={hourlyDraft}
+              onChange={(e) => setHourlyDraft(e.target.value)}
+            />
+            <button
+              type="button"
+              data-testid="expected-hourly-save-btn"
+              disabled={!hourlyDraft.trim()}
+              onClick={() => {
+                void (async () => {
+                  setHourlyMsg("");
+                  try {
+                    const res = await fetch("/api/profile", {
+                      method: "PATCH",
+                      headers: { "content-type": "application/json" },
+                      body: JSON.stringify({ expectedHourlyYuan: Number(hourlyDraft) }),
+                    });
+                    const j = (await res.json().catch(() => ({}))) as { error?: string };
+                    if (!res.ok) {
+                      setHourlyMsg(`保存失败：${j.error ?? "请稍后重试"}`);
+                      return;
+                    }
+                    setArchive((a) => (a ? { ...a, expected_hourly_yuan: Number(hourlyDraft) } : a));
+                    setHourlyDraft("");
+                    setHourlyMsg("期望基准已保存，将参与市场参考价聚合。");
+                  } catch {
+                    setHourlyMsg("保存失败，请稍后再试。");
+                  }
+                })();
+              }}
+              className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-blue)] px-4 text-sm font-bold text-white shadow-sm disabled:opacity-50 active:scale-[0.98]"
+            >
+              保存期望基准
+            </button>
+          </div>
+          {hourlyMsg && <p className="mt-2 text-sm text-[var(--color-duo-wolf)]" role="status">{hourlyMsg}</p>}
+        </div>
+
+        {/* 批19A 规范服务承诺门：仅本人可见的内部提醒（不展示任何单笔评价细节） */}
+        {archive?.service_promise_required === true && (
+          <div className="mt-4 rounded-2xl border border-amber-300 bg-amber-50 p-4" data-testid="service-promise-gate">
+            <p className="text-sm font-bold text-amber-900">规范服务承诺待确认</p>
+            <p className="mt-1 text-sm leading-6 text-amber-900">
+              平台检测到你的近期服务规范口碑需要复核，派单权重暂时下调。确认下方承诺后即恢复正常权重——具体评价仍按匿名批次口碑池处理，不对任何单笔评价。
+            </p>
+            <p className="mt-1 text-sm leading-6 text-amber-900">我承诺：守时守约、礼貌服务、完工收尾整洁恢复原貌，不索要好评。</p>
+            <button
+              type="button"
+              data-testid="service-promise-confirm-btn"
+              disabled={promiseBusy}
+              onClick={() => {
+                void (async () => {
+                  setPromiseBusy(true);
+                  try {
+                    const res = await fetch("/api/profile", {
+                      method: "PATCH",
+                      headers: { "content-type": "application/json" },
+                      body: JSON.stringify({ servicePromiseConfirm: true }),
+                    });
+                    if (res.ok) setArchive((a) => (a ? { ...a, service_promise_required: false } : a));
+                  } catch {
+                    /* 保持门状态，下次重试 */
+                  } finally {
+                    setPromiseBusy(false);
+                  }
+                })();
+              }}
+              className="mt-2 inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-green)] px-4 text-sm font-bold text-neutral-900 shadow-sm disabled:opacity-50 active:scale-[0.98]"
+            >
+              {promiseBusy ? "确认中…" : "确认规范服务承诺，恢复派单权重"}
+            </button>
+          </div>
+        )}
       </section>
     </div>
   );

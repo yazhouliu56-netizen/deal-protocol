@@ -15,7 +15,8 @@ import { useSession } from "@/components/SessionProvider";
 import { isAdminProfile } from "@/lib/role";
 import { useNotifications } from "@/components/providers/NotificationProvider";
 import { getBrowserSupabase } from "@/lib/supabase-browser";
-import { Bell, BellOff, Scale, Scroll, ShieldCheck, Volume2, VolumeX, Wallet } from "lucide-react";
+import { Bell, BellOff, Glasses, Scale, Scroll, ShieldCheck, Volume2, VolumeX, Wallet } from "lucide-react";
+import { applyElderModeClass, readElderModePref, writeElderModePref } from "@/lib/elder-mode";
 import { stopSpeaking } from "@/lib/speak";
 import { readVoiceBroadcastPref, writeVoiceBroadcastPref } from "@/lib/voice-pref";
 import { readNotifAlertPref, writeNotifAlertPref, requestNotifyPermission } from "@/adapters/notify/systemNotify";
@@ -76,14 +77,28 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
   // 5B 语音播报偏好：初值恒 false（两端一致），mounted 后读本地偏好（默认开）。
   const [voiceOn, setVoiceOn] = useState(false);
   const [notifAlertOn, setNotifAlertOn] = useState(false);
+  // 批19A 长辈大字模式：初值 false 两端一致，mounted 后读本地偏好并应用 html.elder-mode
+  const [elderOn, setElderOn] = useState(false);
   const [bellCategory, setBellCategory] = useState<"all" | NotifCategory>("all");
   useEffect(() => {
     const raf = requestAnimationFrame(() => {
       setMounted(true);
       setVoiceOn(readVoiceBroadcastPref());
       setNotifAlertOn(readNotifAlertPref());
+      const elderPref = readElderModePref();
+      setElderOn(elderPref);
+      applyElderModeClass(elderPref);
     });
     return () => cancelAnimationFrame(raf);
+  }, []);
+
+  const toggleElder = useCallback(() => {
+    setElderOn((prev) => {
+      const next = !prev;
+      writeElderModePref(next);
+      applyElderModeClass(next);
+      return next;
+    });
   }, []);
 
   const toggleVoice = useCallback(() => {
@@ -368,6 +383,18 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
               <span aria-hidden>{voiceOn ? <Volume2 className="size-4" aria-hidden="true" /> : <VolumeX className="size-4" aria-hidden="true" />}</span>
               <span className="hidden sm:inline">语音播报</span>
               <span>{voiceOn ? "：开" : "：关"}</span>
+            </button>
+
+            {/* 批19A：一键长辈大字高对比模式（本地持久化，开启后全局放大字号并提高对比） */}
+            <button
+              onClick={toggleElder}
+              aria-pressed={elderOn}
+              data-testid="elder-mode-toggle"
+              className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[var(--color-duo-swan)] bg-white px-3 py-1 text-sm text-[var(--color-duo-wolf)] hover:bg-[var(--color-duo-polar)]"
+            >
+              <span aria-hidden><Glasses className="size-4" aria-hidden="true" /></span>
+              <span className="hidden sm:inline">长辈大字模式</span>
+              <span>：{elderOn ? "开" : "关"}</span>
             </button>
 
             <button

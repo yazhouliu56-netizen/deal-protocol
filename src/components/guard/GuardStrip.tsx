@@ -8,10 +8,50 @@ import { useGuardWatch, type GuardSideState } from "@/hooks/useGuardWatch";
 import { useRecording } from "@/hooks/useRecording";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { startGeoTracker, stopGeoTracker } from "@/adapters/device/geo-tracker";
-import { Copy, Phone, PhoneCall, Share2, ShieldCheck } from "lucide-react";
+import { Copy, Phone, PhoneCall, Scale, Share2, ShieldCheck } from "lucide-react";
 
 // 批15 报警电话按地区可配（110 默认 / 112 / 911）
 const EMERGENCY_TEL = process.env.NEXT_PUBLIC_EMERGENCY_TEL || "110";
+// 批19A SOS 事后公益热线（地区可配，缺省全国统一号）：心理援助 12356 / 法律援助 12348
+const PSYCH_HOTLINE = process.env.NEXT_PUBLIC_PSYCH_HOTLINE || "12356";
+const LEGAL_AID_HOTLINE = process.env.NEXT_PUBLIC_LEGAL_AID_HOTLINE || "12348";
+
+/** 批19A 公益援助热线入口（工具箱与 SOS 结果区共用；温和直拨，不阻断任何既有动作）。 */
+export function SafetyHotlines({ compact = false }: { compact?: boolean }) {
+  return (
+    <div
+      className={compact ? "mt-2 flex flex-wrap gap-1.5" : "mt-3 rounded-xl bg-white p-3"}
+      data-testid="safety-hotlines"
+    >
+      {!compact && (
+        <p className="text-xs font-bold text-[var(--color-duo-eel)]">事后公益援助（免费、保密）：</p>
+      )}
+      <div className={compact ? "flex flex-wrap gap-1.5" : "mt-1.5 flex flex-wrap gap-1.5"}>
+        <a
+          href={`tel:${PSYCH_HOTLINE}`}
+          data-testid="hotline-psych"
+          className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-full bg-[var(--color-duo-blue-mist)] px-3 text-xs font-bold text-[var(--color-duo-blue-ink)] active:scale-[0.98]"
+        >
+          <Phone className="size-3.5" aria-hidden="true" />
+          心理援助 {PSYCH_HOTLINE}
+        </a>
+        <a
+          href={`tel:${LEGAL_AID_HOTLINE}`}
+          data-testid="hotline-legal"
+          className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-full bg-[var(--color-duo-blue-mist)] px-3 text-xs font-bold text-[var(--color-duo-blue-ink)] active:scale-[0.98]"
+        >
+          <Scale className="size-3.5" aria-hidden="true" />
+          法律援助 {LEGAL_AID_HOTLINE}
+        </a>
+      </div>
+      {!compact && (
+        <p className="mt-1.5 text-[11px] leading-4 text-[var(--color-duo-wolf)]">
+          经历险情后若情绪受困扰、或需要维权指引，可拨打官方免费公益热线（心理援助 {PSYCH_HOTLINE} · 法律援助 {LEGAL_AID_HOTLINE}）。
+        </p>
+      )}
+    </div>
+  );
+}
 
 export interface GuardDescription {
   tone: "standby" | "live" | "warn" | "lost" | "tamper";
@@ -356,6 +396,8 @@ export default function GuardStrip({
           还未设置紧急联系人 · 点此设置（SOS 将通知亲友）
         </a>
       )}
+      {/* 批19A：事后公益热线（心理援助/法律援助，温和直拨入口） */}
+      <SafetyHotlines compact />
     </section>
 
     {fakeCallOpen && (

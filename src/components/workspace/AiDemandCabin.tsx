@@ -140,6 +140,8 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
   // 模块2 地址双保险 + 接单模式（进会话暂存，登录/切页不丢）
   const [quoteMode, setQuoteMode] = useState<QuoteMode>("A1");
   const [onlineOnly, setOnlineOnly] = useState(false);
+  // 批19A 恶劣天气勾选（发单人手动标识；估价 +20% 全额归出勤服务方）
+  const [severeWeather, setSevereWeather] = useState(false);
   // 批12：A1 极速预授权直签 + 周期重复服务 + 复约定向（发单时随单落库）
   const [preAuthorized, setPreAuthorized] = useState(false);
   const [preauthConfirmOpen, setPreauthConfirmOpen] = useState(false);
@@ -865,6 +867,8 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
       extras: pricingExtras,
       isNight: /凌晨|深夜|半夜|夜里两点|夜里11|夜里12|晚上11点后|22[:：]|23[:：]|0[0-6]点|两点多/.test(timeText),
       isWeekendOrHoliday: /周末|节假日|五一|国庆|春节|元旦|中秋|清明|端午/.test(timeText),
+      // 批19A：恶劣天气勾选或文本中的暴雨/暴雪/台风/极寒高温自动标识进估价
+      weatherSeverity: severeWeather || /暴雨|暴雪|台风|极寒|极热|高温预警|寒潮/.test(timeText) ? "severe" : undefined,
       // 模块10：城市能级从地点文本反查（定位商圈/常用地址/地图选点地名）；无城市语境不臆测
       cityTier: cityTierFromText(`${draft.area} ${exactAddress}`),
       valueType: /按摩|推拿|理疗|陪伴|组局/.test(draft.category)
@@ -873,7 +877,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
           ? "hybrid"
           : "functional",
     };
-  }, [draft.category, draft.note, draft.time, draft.area, exactAddress, displayGuided, pricingExtras]);
+  }, [draft.category, draft.note, draft.time, draft.area, exactAddress, displayGuided, pricingExtras, severeWeather]);
   const localPriceSuggestion = useMemo(() => suggestPrice(pricingCtx), [pricingCtx]);
   const [serverPrice, setServerPrice] = useState<{ key: string; suggestion: PriceSuggestion } | null>(null);
   const pricingCtxKey = JSON.stringify(pricingCtx);
@@ -1163,6 +1167,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
             liveProtocolPreview: result?.liveProtocolPreview ?? null,
             exactAddress: exactAddress.trim() || draft.area,
             onlineOnly,
+            severeWeather,
             quoteMode,
             photoThumbs,
             preAuthorized: preAuthorized && quoteMode === "A1",
@@ -1216,7 +1221,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
       publishingRef.current = false;
       setPublishing(false);
     }
-  }, [allowProviderQuote, appendMsg, displayGuided, draft, exactAddress, geoPoint, isAuthed, knownAmmoIdFor, onPublish, onRequestLogin, onlineOnly, photoFacts, photos, quoteMode, result, stagedEnabled, stages, preAuthorized, recurringOn, recurringFreq, recurringCycles, rebookTarget]);
+  }, [allowProviderQuote, appendMsg, displayGuided, draft, exactAddress, geoPoint, isAuthed, knownAmmoIdFor, onPublish, onRequestLogin, onlineOnly, severeWeather, photoFacts, photos, quoteMode, result, stagedEnabled, stages, preAuthorized, recurringOn, recurringFreq, recurringCycles, rebookTarget]);
 
   // 模块2 地址双保险处理函数（定位/地址簿/地图选点）
   const loadAddressBook = useCallback(async () => {
@@ -1721,7 +1726,26 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
             >
               💻 纯线上远程交付{onlineOnly ? " ✓" : ""}
             </button>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={severeWeather}
+              onClick={() => setSevereWeather((v) => !v)}
+              data-testid="severe-weather-toggle"
+              className={`inline-flex min-h-[44px] items-center rounded-full px-3.5 text-xs font-bold shadow-sm ${
+                severeWeather
+                  ? "bg-amber-400 text-neutral-900"
+                  : "border border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-wolf)]"
+              }`}
+            >
+              🌧️ 恶劣天气出勤{severeWeather ? " ✓" : ""}
+            </button>
           </div>
+          {severeWeather && (
+            <p className="mt-1.5 text-[11px] leading-4 text-[var(--color-duo-wolf)]" data-testid="severe-weather-note">
+              已标识恶劣天气（暴雨/暴雪/台风/极寒高温）：参考价将透明追加 +20% 出勤补贴，全额归出勤服务方。
+            </p>
+          )}
           {geoPoint && (
             <p className="mt-1.5 text-[11px] text-[var(--color-duo-wolf)]" data-testid="geo-point-readout">
               已选坐标 {geoPoint.lat.toFixed(4)}, {geoPoint.lng.toFixed(4)}（发布时随单落库算距离）

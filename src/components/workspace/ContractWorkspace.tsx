@@ -33,7 +33,7 @@ import LiveCallDock from "./LiveCallDock";
 import DisputeCenter from "./DisputeCenter";
 import ContractChatPanel from "./ContractChatPanel";
 import TrustProfileModal from "./TrustProfileModal";
-import GuardStrip from "@/components/guard/GuardStrip";
+import GuardStrip, { SafetyHotlines } from "@/components/guard/GuardStrip";
 import { WebGeoSrc } from "@/adapters/geo/geoAdapter";
 import { snapshotGeoTrail } from "@/adapters/device/geo-tracker";
 import { audioVaultCount } from "@/adapters/device/audio-recorder";
@@ -242,6 +242,12 @@ export default function ContractWorkspace() {
   const [reviewInfo, setReviewInfo] = useState<ReviewInfo>({ myRating: null, peerSubmitted: false, onWall: false, peerReplyOnMine: null });
   // 模块7 双盲：我的评价状态（none 未评 / blind 已评待对方 / done 双方已齐·已入匿名池）
   const [myReviewState, setMyReviewState] = useState<"none" | "blind" | "done">("none");
+  // 批19A 评价冷静期：服务端下发解锁时刻，前端渲染挡箭牌提示（未到点评价按钮不渲染）
+  const [reviewUnlockAt, setReviewUnlockAt] = useState<string | null>(null);
+  // 冷静期激活态由 loadAll/submitReview 在异步上下文算好写入（渲染期禁调 Date.now 的纯度规则）
+  const [reviewCooldown, setReviewCooldown] = useState(false);
+  // 批19A 子女把关链接（生成后在本页展示只读链接，家人免登录核对）
+  const [familySharePath, setFamilySharePath] = useState("");
   const [splits, setSplits] = useState<SplitRow[]>([]);
   const [names, setNames] = useState<Record<string, string>>({});
   const [trustUserId, setTrustUserId] = useState<string | null>(null);
@@ -294,6 +300,8 @@ export default function ContractWorkspace() {
   const [negStages, setNegStages] = useState<Array<{ title: string; weightPct: number; acceptance: string }>>([]);
   // 8A：旧「完工凭证 1/2」双文本框已并入分期卡统一凭证规则（照片×N + 说明），状态退役。
   const [submitNotes, setSubmitNotes] = useState<Record<string, string>>({});
+  // 批19A 线下收尾整洁自检（按分期行记录，勾选后随交验存证描述留痕）
+  const [cleanupConfirmed, setCleanupConfirmed] = useState<Record<string, boolean>>({});
   // 7B 服务方交验真图（按里程碑分存的压缩 dataURL，提交时随存证上行）
   const [proofImages, setProofImages] = useState<Record<string, string[]>>({});
   const [fulfillErrs, setFulfillErrs] = useState<Record<string, string>>({});
@@ -447,7 +455,7 @@ export default function ContractWorkspace() {
     // 模块7 评价统一读口：走服务端双盲接口（批15 起只回本人回执，对方内容永不下发本页）
     const revFetch = fetch(`/api/contracts/${contractId}/review`)
       .then((r) => (r.ok ? r.json() : null))
-      .catch(() => null) as Promise<{ myState?: string; myRating?: number | null; peerSubmitted?: boolean; onWall?: boolean; peerReplyOnMine?: string | null } | null>;
+      .catch(() => null) as Promise<{ myState?: string; myRating?: number | null; peerSubmitted?: boolean; onWall?: boolean; peerReplyOnMine?: string | null; reviewUnlockAt?: string | null } | null>;
     const [{ data: ms }, revJson, { data: sp }] = await Promise.all([
       sb.from("milestone_schedules").select("id, title, amount, step_number, status, auto_confirm_at, submitted_at, revision_count, revision_comment").eq("contract_id", contractId).order("step_number", { ascending: true }),
       revFetch,
@@ -461,6 +469,10 @@ export default function ContractWorkspace() {
         onWall: revJson.onWall === true,
         peerReplyOnMine: revJson.peerReplyOnMine ?? null,
       });
+      setReviewUnlockAt(revJson.reviewUnlockAt ?? null);
+      setReviewCooldown(
+        !!revJson.reviewUnlockAt && Number.isFinite(Date.parse(revJson.reviewUnlockAt)) && Date.parse(revJson.reviewUnlockAt) > Date.now(),
+      );
     }
     if (ms) setMilestones(ms as MilestoneRow[]);
     if (sp) setSplits(sp as SplitRow[]);
@@ -487,7 +499,7 @@ export default function ContractWorkspace() {
     }
     setLoading(false);
     // setter 均为 useState 稳定引用，列全以满足 React Compiler 手工记忆校验（值不变）。
-  }, [contractId, setContract, setDemandStatus, setDemandTitle, setDemandProtocolId, setErr, setLoading, setMilestones, setNames, setReviewInfo, setSplits, setExactAddressShow, setPublicAreaShow, setAddressHidden, setBlockedIds, setOnlineOnlyShow, setEscrowReceipt, setArrivalConfirmedAt, setArrivalCodeShow, setArrivalDistanceM, setMyReviewState]);
+  }, [contractId, setContract, setDemandStatus, setDemandTitle, setDemandProtocolId, setErr, setLoading, setMilestones, setNames, setReviewInfo, setSplits, setExactAddressShow, setPublicAreaShow, setAddressHidden, setBlockedIds, setOnlineOnlyShow, setEscrowReceipt, setArrivalConfirmedAt, setArrivalCodeShow, setArrivalDistanceM, setMyReviewState, setReviewUnlockAt, setReviewCooldown]);
 
   // 模块5 原图画廊：已交验期拉存证真图与说明（买家核对凭证第一现场）
   useEffect(() => {
@@ -571,7 +583,7 @@ export default function ContractWorkspace() {
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
     });
-    const j = (await res.json().catch(() => ({}))) as { error?: string; message?: string; reason?: string; detail?: string };
+    const j = (await res.json().catch(() => ({}))) as { error?: string; message?: string; reason?: string; detail?: string; code?: string; unlockAt?: string };
     return { ok: res.ok, status: res.status, json: j };
   };
 
@@ -813,7 +825,7 @@ export default function ContractWorkspace() {
         body: JSON.stringify({
           contractId,
           imageData: note || `第${row.step_number}期完工照片×${imgs.length}`,
-          description: `第${row.step_number}期交付：${row.title}`,
+          description: `第${row.step_number}期交付：${row.title}${cleanupConfirmed[row.id] ? "（现场收尾整洁已恢复原貌）" : ""}`,
           milestoneId: isSynthetic ? undefined : row.id,
           images: imgs,
         }),
@@ -948,6 +960,10 @@ export default function ContractWorkspace() {
       if (r.ok) {
         setMyPrivateNote("");
         await loadAll();
+      } else if (r.json?.code === "REVIEW_COOLDOWN" && typeof r.json?.unlockAt === "string") {
+        // 批19A：冷静期被服务端挡下 → 立刻渲染挡箭牌卡片（解锁时刻 HH:mm）
+        setReviewUnlockAt(r.json.unlockAt);
+        setReviewCooldown(true);
       }
       return r.ok
         ? { ok: true, msg: "" }
@@ -1180,6 +1196,11 @@ export default function ContractWorkspace() {
   const diffs = contract.terms_diff ?? [];
   // 批15：本人是否已评只由回执状态判定（对方评价内容永不下发本页）
   const myReview = myReviewState !== "none" ? { rating: reviewInfo.myRating ?? 0 } : undefined;
+  // 批19A 冷静期派生（挡箭牌卡文案 HH:mm；激活态见 loadAll 写入的 reviewCooldown 状态）
+  const reviewCooldownActive = reviewCooldown;
+  const reviewUnlockClock = reviewUnlockAt
+    ? new Date(reviewUnlockAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false })
+    : "";
   // 模块5：纯线上单免出发/到场，直接 ASSIGNED→STARTED 办理
   const nextAdvance: Record<string, string> = onlineOnlyShow
     ? {
@@ -1612,6 +1633,28 @@ export default function ContractWorkspace() {
               >
                 撤回接单
               </button>
+            )}
+            {isCustomer && (
+              <button
+                type="button"
+                data-testid="family-review-share-btn"
+                className="inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-blue)] bg-white px-4 py-1.5 text-sm font-bold text-[var(--color-duo-blue-ink)] hover:bg-[var(--color-duo-blue-mist)]"
+                onClick={() => {
+                  void fetch(`/api/contracts/${contractId}/family-review`, { method: "POST" })
+                    .then((r) => (r.ok ? r.json() : null))
+                    .then((j: { path?: string } | null) => {
+                      if (j?.path) setFamilySharePath(j.path);
+                    })
+                    .catch(() => {});
+                }}
+              >
+                👨‍👩‍👧 生成子女把关链接
+              </button>
+            )}
+            {familySharePath && (
+              <span className="w-full rounded-2xl bg-[var(--color-duo-blue-mist)] px-3 py-2 text-sm text-[var(--color-duo-blue-ink)]" data-testid="family-review-link-shown">
+                子女把关链接（复制发给家人，7 天有效、结案作废）：{familySharePath}
+              </span>
             )}
             {isCustomer && (
               <button onClick={askPay} disabled={busy === "pay"} className={primaryBtn}>
@@ -2081,6 +2124,20 @@ export default function ContractWorkspace() {
                       <p className="mt-1 text-xs text-[var(--color-duo-hare)]">
                         凭证规则：照片每张算 1 条、文字说明算 1 条，交验至少需要 2 条。照片自动压缩随提交存证，需求方将用真图做 AI 初检比对。
                       </p>
+                      {!onlineOnlyShow && (
+                        <label className="mt-2 flex min-h-[44px] cursor-pointer items-start gap-2 rounded-2xl bg-[var(--color-duo-polar)] px-3 py-2 text-sm leading-6 text-[var(--color-duo-eel)]" data-testid={`cleanup-selfcheck-${m.id}`}>
+                          <input
+                            type="checkbox"
+                            data-testid={`cleanup-selfcheck-input-${m.id}`}
+                            className="mt-1 size-5 shrink-0 accent-[var(--color-duo-green)]"
+                            checked={cleanupConfirmed[m.id] === true}
+                            onChange={(e) => setCleanupConfirmed((prev) => ({ ...prev, [m.id]: e.target.checked }))}
+                          />
+                          <span>
+                            🧹 现场收尾整洁已恢复原貌：我已打扫收尾、清理垃圾并恢复整洁，请再补一张「收尾整洁对比照」随照片上传（合同默认要求；未清理干净买家可退回整改重清）。
+                          </span>
+                        </label>
+                      )}
                       {fulfillErrs[m.id] && (
                         <p className="mt-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">
                           {fulfillErrs[m.id]}
@@ -2240,6 +2297,7 @@ export default function ContractWorkspace() {
                 我已确认安全 · 解除警报
               </button>
             )}
+            {sosSent && <SafetyHotlines />}
             {sosSent && sosCardText && (
               <div className="mt-3 rounded-xl bg-white p-3" data-testid="sos-card">
                 <p className="text-xs font-bold text-red-800">亲友短信未自动送达时，请复制下面这条求助信息手动发出：</p>
@@ -2409,7 +2467,36 @@ export default function ContractWorkspace() {
                 </div>
               )}
             </div>
-            {myReviewState === "none" && (
+            {myReviewState === "none" && reviewCooldownActive && (
+              <div className="mt-3 rounded-2xl border border-[var(--color-duo-swan)] bg-[var(--color-duo-blue-mist)] p-4" data-testid="review-cooldown-card">
+                <p className="text-sm font-bold text-[var(--color-duo-blue-ink)]">🛡️ 评价冷静期中（防当面索要好评）</p>
+                <p className="mt-1 text-sm leading-6 text-[var(--color-duo-eel)]">
+                  为防当面索要好评、保障真实评价，系统将于 <span className="font-bold" data-testid="review-unlock-clock">{reviewUnlockClock}</span> 自动解锁评价按钮。
+                  现在就可以把手机收起来，回去路上再安心评价——推迟评价不会影响服务方到账与任何权益。
+                </p>
+                {process.env.NODE_ENV !== "production" && (
+                  <button
+                    type="button"
+                    data-testid="dev-unlock-review-btn"
+                    className="mt-2 inline-flex min-h-[44px] items-center rounded-full border border-dashed border-[var(--color-duo-blue)] bg-white px-4 text-sm font-bold text-[var(--color-duo-blue-ink)]"
+                    onClick={() => {
+                      void fetch(`/api/contracts/${contractId}/dev-unlock-review`, { method: "POST" })
+                        .then((r) => (r.ok ? r.json() : null))
+                        .then((j: { reviewUnlockAt?: string } | null) => {
+                          if (j?.reviewUnlockAt) {
+                            setReviewUnlockAt(j.reviewUnlockAt);
+                            setReviewCooldown(false);
+                          }
+                        })
+                        .catch(() => {});
+                    }}
+                  >
+                    开发环境：提前解锁评价（dev-unlock）
+                  </button>
+                )}
+              </div>
+            )}
+            {myReviewState === "none" && !reviewCooldownActive && (
               <div className="mt-3 space-y-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-sm text-[var(--color-duo-wolf)]">我给对方打分：</span>
