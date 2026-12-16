@@ -126,6 +126,20 @@ export const POST = withAuth(async (req: Request, user) => {
     }
   }
 
+  // 批19A AI 留痕（证照视觉初审；自动通过计入采纳）
+  try {
+    const { logAiAction } = await import("@/lib/ai/action-log");
+    await logAiAction(svc, {
+      actionType: "cert_ai_check",
+      actorUserId: user.id,
+      status: "ok",
+      adopted: autoApproved,
+      metadata: { clear, consistent, statutoryHigh, autoApproved, targetProfileId: profileId },
+    });
+  } catch {
+    /* 留痕失败不阻断 */
+  }
+
   return NextResponse.json({
     available: true,
     clear,

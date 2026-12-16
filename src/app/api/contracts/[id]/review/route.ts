@@ -27,11 +27,11 @@ function cleanDim(v: unknown): number | null {
 async function loadContractParty(svc: ReturnType<typeof getServiceClient>, contractId: string, userId: string) {
   const { data: contract } = await svc
     .from("contracts")
-    .select("id, customer_id, provider_id, fund_status")
+    .select("id, customer_id, provider_id, fund_status, review_unlock_at")
     .eq("id", contractId)
     .maybeSingle();
   const c = contract as {
-    id: string; customer_id?: string | null; provider_id?: string | null; fund_status?: string | null;
+    id: string; customer_id?: string | null; provider_id?: string | null; fund_status?: string | null; review_unlock_at?: string | null;
   } | null;
   if (!c) return { error: NextResponse.json({ error: "合同不存在" }, { status: 404 }) };
   const isCustomer = c.customer_id === userId;
@@ -90,6 +90,19 @@ export const POST = withAuth(async (req: Request, user, ...args: unknown[]) => {
   const { c, isCustomer } = loaded;
   if (c.fund_status !== "SETTLED") {
     return NextResponse.json({ error: "合同结算后才可评价" }, { status: 409 });
+  }
+  // 批19A 延迟评价冷静期：未到解锁时刻服务端硬拦截（防当面强迫好评）；存量 null 不拦截
+  const unlockAt = c.review_unlock_at ?? null;
+  if (unlockAt && Date.parse(unlockAt) > Date.now()) {
+    return NextResponse.json(
+      {
+        error: "REVIEW_COOLDOWN",
+        code: "REVIEW_COOLDOWN",
+        unlockAt,
+        message: "为保障真实评价，结算后需冷静片刻再评价（系统将在解锁时刻开放评价按钮）",
+      },
+      { status: 409 },
+    );
   }
   const revieweeId = isCustomer ? c.provider_id : c.customer_id;
   if (!revieweeId) {
@@ -167,11 +180,15 @@ export const GET = withAuth(async (_req: Request, user, ...args: unknown[]) => {
     const visibleAt = (batch as { visible_at?: string } | null)?.visible_at;
     onWall = !!visibleAt && Date.parse(visibleAt) <= Date.now();
   }
+  const unlockAt = loaded.c.review_unlock_at ?? null;
   return NextResponse.json({
     myState,
     myRating: mine?.rating ?? null,
     peerSubmitted: !!peer,
     onWall,
+    // 批19A 冷静期：前端凭此渲染挡箭牌提示卡（HH:mm 解锁文案），不下发任何对方评价内容
+    reviewUnlockAt: unlockAt,
+    reviewCooldown: !!unlockAt && Date.parse(unlockAt) > Date.now(),
     myReviewId: mine?.id ?? null,
     // 对方对本人评价的回复（无星级/身份关联信息，仅回复文本）
     peerReplyOnMine: mine?.reviewee_reply ?? null,

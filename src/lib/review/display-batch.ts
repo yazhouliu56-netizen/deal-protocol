@@ -2,6 +2,13 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { revealAt as jitteredReleaseAt } from "@/base/trust/review-privacy";
 import { subjectiveGoodRate } from "@/base/trust/bayesian-rating";
 import { isDisplayBatchDue } from "@/lib/safety/policy";
+import {
+  computeQualityBonusYuan,
+  meetsQualityBonus,
+  QUALITY_BONUS_DEFAULT_RATE,
+  shouldRequireServicePromise,
+  type ReviewDimsSnapshot,
+} from "@/lib/review/quality-incentive";
 
 type Svc = SupabaseClient;
 
@@ -71,6 +78,94 @@ export async function loadVisibleBatchIds(svc: Svc, userId: string, nowMs: numbe
     return ((data ?? []) as Array<{ id: string }>).map((r) => String(r.id));
   } catch {
     return [];
+  }
+}
+
+/**
+ * 批19A 批次赏罚（内部口径，绝不暴露单笔评价）：
+ * - 治理：近 5 笔中礼仪/整洁低分 ≥2 → profiles.service_promise_required=true（matcher 降权 0.5，技能页确认后恢复）；
+ * - 激励：本批快照三维全 ≥4.8 且近 30 天无拒保/超时违约 → 按 qualityBonusRate 从平台抽佣让利，
+ *   直写 provider_wallets + wallet_logs(type=quality_bonus, order_id=批次id 幂等）。
+ * 失败只告警不回滚批次快照（#10）。
+ */
+async function applyBatchIncentives(
+  svc: Svc,
+  userId: string,
+  batchId: string,
+  batchReviewIds: string[],
+  dims: ReviewDimsSnapshot,
+  nowMs: number,
+): Promise<void> {
+  try {
+    // 治理：近 5 笔真实口碑低分计数（只看分项列，不回传任何单笔内容）
+    const { data: recent } = await svc
+      .from("order_reviews")
+      .select("rating_professionalism, rating_cleanliness")
+      .eq("reviewee_id", userId)
+      .eq("blind_state", "revealed")
+      .is("hidden_at", null)
+      .order("created_at", { ascending: false })
+      .limit(5);
+    if (shouldRequireServicePromise((recent ?? []) as Array<{ rating_professionalism?: number | null; rating_cleanliness?: number | null }>)) {
+      await svc.from("profiles").update({ service_promise_required: true }).eq("id", userId);
+    }
+
+    // 激励前置：近 30 天质保违约（拒绝无据/超时未响应）为 0
+    const since30d = new Date(nowMs - 30 * 86_400_000).toISOString();
+    const { count: breachCount, error: breachErr } = await svc
+      .from("warranty_claims")
+      .select("id", { count: "exact", head: true })
+      .eq("provider_id", userId)
+      .in("status", ["rejected_unjustified", "expired_no_response"])
+      .gte("created_at", since30d);
+    if (breachErr) return; // 违约数据不可得时不发钱（保守）
+    if (!meetsQualityBonus(dims, breachCount ?? 0)) return;
+
+    // 幂等：同批次只发一次
+    const { data: dup } = await svc
+      .from("wallet_logs")
+      .select("id")
+      .eq("type", "quality_bonus")
+      .eq("order_id", batchId)
+      .limit(1);
+    if ((dup ?? []).length > 0) return;
+
+    let rate = QUALITY_BONUS_DEFAULT_RATE;
+    try {
+      const { getConfig } = await import("@/lib/platform/config");
+      const cfg = await getConfig();
+      const configured = (cfg.fees as { qualityBonusRate?: number }).qualityBonusRate;
+      if (typeof configured === "number" && Number.isFinite(configured)) rate = configured;
+    } catch {
+      /* 配置不可得回落默认 2% */
+    }
+
+    const { data: revContracts } = await svc
+      .from("order_reviews")
+      .select("contract_id")
+      .in("id", batchReviewIds);
+    const contractIds = [...new Set(((revContracts ?? []) as Array<{ contract_id: string }>).map((r) => r.contract_id).filter(Boolean))];
+    if (contractIds.length === 0) return;
+    const { data: amounts } = await svc.from("contracts").select("amount").in("id", contractIds);
+    const bonusYuan = computeQualityBonusYuan(((amounts ?? []) as Array<{ amount: number | null }>).map((r) => Number(r.amount ?? 0)), rate);
+    if (!(bonusYuan > 0)) return;
+
+    const { data: wallet } = await svc.from("provider_wallets").select("balance").eq("provider_id", userId).maybeSingle();
+    const newBalance = Math.round((Number((wallet as { balance?: number } | null)?.balance ?? 0) + bonusYuan) * 100) / 100;
+    if (wallet) {
+      await svc.from("provider_wallets").update({ balance: newBalance }).eq("provider_id", userId);
+    } else {
+      await svc.from("provider_wallets").insert({ provider_id: userId, balance: bonusYuan });
+    }
+    await svc.from("wallet_logs").insert({
+      provider_id: userId,
+      amount: bonusYuan,
+      type: "quality_bonus",
+      order_id: batchId,
+      description: `服务全优平台返佣激励（批次 ${batchId.slice(0, 8)}）`,
+    });
+  } catch (e) {
+    console.warn("[review-display] batch incentive skipped:", e instanceof Error ? e.message : String(e));
   }
 }
 
@@ -156,6 +251,12 @@ export async function generateDueReviewDisplayBatches(
         console.warn("[review-display] batch link failed:", updErr.message ?? updErr);
         continue;
       }
+      // 批19A：批次赏罚（全优返佣 / 低礼仪内部降权）——内部结算，不暴露单笔
+      await applyBatchIncentives(svc, userId, batchId, rows.map((r) => r.id), {
+        avgPunctuality,
+        avgProfessionalism,
+        avgCleanliness,
+      }, nowMs);
       generated += 1;
     }
     return { generated, users: byUser.size };

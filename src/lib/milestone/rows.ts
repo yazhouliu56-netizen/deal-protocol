@@ -7,6 +7,7 @@ import {
 } from "@/base/money/type1-settlement";
 import { writeSystemEvent } from "@/lib/chat/system-event";
 import { computeWarrantyExpiresPatch } from "@/lib/warranty/core";
+import { reviewUnlockPatch } from "@/lib/review/cooldown";
 
 /**
  * 里程碑行级流转（C 全功能 M1 · 用户裁决 2026-09-23）。
@@ -589,6 +590,8 @@ export async function settleContractIfComplete(
       settled_at: settledIso,
       // 批17B：质保到期落戳（terms.warrantyDays 快照天数起算，模板后改不追溯）
       ...(await computeWarrantyExpiresPatch(svc, contractId, settledIso)),
+      // 批19A：评价冷静期落戳（线下+2h / 纯线上+30m，防当面强迫好评）
+      ...(await reviewUnlockPatch(svc, contractId, Date.parse(settledIso), { demandId: c.demand_id })),
     })
     .eq("id", contractId)
     .eq("fund_status", "HELD")

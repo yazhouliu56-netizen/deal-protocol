@@ -223,6 +223,11 @@ function buildFallbackMarkdown(input: SmartAgreementInput, terms: SmartTerms): s
   const evidenceLines = terms.evidence.length
     ? terms.evidence.map((e) => `- ${e.label}${e.required ? "（必填）" : ""}`).join("\n")
     : "- 完工照片";
+  // 批19A：线下入户默认履约要求——收尾打扫整洁、恢复原貌并留收尾对比照（纯线上单不适用）
+  const isOnlineOnly = (terms.bizParams as { onlineOnly?: unknown } | null)?.onlineOnly === true;
+  const cleanupClause = isOnlineOnly
+    ? ""
+    : `\n## 现场收尾整洁（线下入户默认要求）\n服务结束前，服务方须打扫收尾、清理垃圾并恢复现场整洁原貌，交验时留存收尾对比照并勾选收尾整洁自检；未清理干净或未恢复原貌的，买家可直接退回整改、要求重清后再交验。\n`;
   return `# 智能协议 · ${terms.title}
 
 订单金额：¥${terms.amountYuan}${terms.startsAt ? `\n约定开始：${terms.startsAt}` : ""}${input.description ? `\n需求描述：${input.description}` : ""}
@@ -238,7 +243,7 @@ ${renderRefundLines(terms.refundRules, terms.amountYuan)}
 
 ## 履约证据
 ${evidenceLines}
-
+${cleanupClause}
 ${Number(terms.warrantyDays ?? 0) > 0 ? `\n## 质保期（售后保障）\n自合同结算之日起 ${Math.floor(Number(terms.warrantyDays))} 天为质保期。质保期内，原交付范围内出现不符合约定情形的，需求方可凭问题照片发起免费返修（每合同最多 2 次、同一时间仅 1 张在途），服务方应在 48 小时内响应；服务方认为超出原合同范围的，可传图申辩并经平台复核认定。\n` : ""}
 ## 争议处理
 发生争议时，平台依据本协议、履约证据与双方约定进行裁决；双方确认本协议即视为同意平台仲裁条款。

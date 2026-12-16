@@ -124,6 +124,22 @@ describe("POST /api/contracts/[id]/review · 模块7 双盲互评", () => {
     expect(json.error).toBe("DUPLICATE_REVIEW");
   });
 
+  it("批19A 冷静期：未到解锁时刻 → 409 REVIEW_COOLDOWN 且不落库；到期后放行", async () => {
+    const future = new Date(Date.now() + 2 * 3_600_000).toISOString();
+    contractRow = { ...contractRow, review_unlock_at: future };
+    const blocked = await POST(makeReq({ rating: 5 }), ctx);
+    const bj = (await blocked.json()) as { error: string; code: string; unlockAt: string };
+    expect(blocked.status).toBe(409);
+    expect(bj.error).toBe("REVIEW_COOLDOWN");
+    expect(bj.code).toBe("REVIEW_COOLDOWN");
+    expect(bj.unlockAt).toBe(future);
+    expect(rows.length).toBe(0);
+    contractRow = { ...contractRow, review_unlock_at: new Date(Date.now() - 1000).toISOString() };
+    const ok = await POST(makeReq({ rating: 5 }), ctx);
+    expect(ok.status).toBe(200);
+    expect(rows.length).toBe(1);
+  });
+
   it("负向：未结算 → 409；非当事方 → 403；非法评分 → 400", async () => {
     contractRow = { ...contractRow, fund_status: "HELD" };
     const r1 = await POST(makeReq({ rating: 5 }), ctx);

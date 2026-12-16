@@ -171,6 +171,7 @@ async function applyTemplateGuides<T extends { draft: { category?: string }; gui
 }
 
 export async function POST(req: Request) {
+  const actionStartedAt = Date.now();
   const lim = checkRateLimit(`publish:interpret:${clientIp(req)}`, RULE_INTERPRET);
   if (!lim.allowed) return rateLimitResponse(lim.resetAt);
   const authedUserId = await resolveOptionalUser();
@@ -302,6 +303,26 @@ export async function POST(req: Request) {
     }
   }
   const result = await applyTemplateGuides(assembledWithHabit, `${text} ${assembledWithHabit.draft?.category ?? ""} ${assembledWithHabit.draft?.note ?? ""}`);
+  // 批19A AI 动作留痕：追问轮次（history 条数）+ 耗时 + 照片数（结构化指标，不存原文）
+  try {
+    const { logAiAction } = await import("@/lib/ai/action-log");
+    await logAiAction(getServiceClient(), {
+      actionType: "interpret",
+      actorUserId: authedUserId,
+      status: result.draft ? "ok" : "empty",
+      durationMs: Date.now() - actionStartedAt,
+      adopted: null,
+      metadata: {
+        rounds: history.length,
+        photoCount: photos.length,
+        isGuest,
+        intentSwitch: !!switchInfo,
+        habitDefaults: habitDefaultsApplied.length,
+      },
+    });
+  } catch {
+    /* 留痕失败不阻断解读 */
+  }
   return NextResponse.json({
     ...result,
     photoFacts: facts,

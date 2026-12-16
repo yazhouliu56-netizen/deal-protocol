@@ -76,6 +76,21 @@ export async function openDisputeForContract(
     return { ok: false };
   }
 
+  // 批19A AI 动作留痕：争议自动调解建议生成（采纳率以双方是否走 propose 接受为准，后续可回填）
+  try {
+    const { logAiAction } = await import("@/lib/ai/action-log");
+    await logAiAction(svc, {
+      actionType: "dispute_mediation",
+      actorUserId: userId,
+      contractId: contract.id,
+      status: aiSuggestedRatio != null ? "ok" : "empty",
+      adopted: null,
+      metadata: { channel, suggestedRatio: aiSuggestedRatio },
+    });
+  } catch {
+    /* 留痕失败不阻断开争议 */
+  }
+
   const otherPartyId = contract.customer_id === userId ? contract.provider_id : contract.customer_id;
   const { error: notifyError } = await svc.from("notifications").insert({
     user_id: otherPartyId,

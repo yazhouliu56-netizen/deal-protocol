@@ -307,6 +307,46 @@ async function main(): Promise<void> {
       fundingMode: "full_prepay",
       aliases: ["按摩", "推拿", "理疗"],
     },
+    // 批19A 三大民生官方品类（考古遗珠官方化，自动收录 /services 攻略目录）
+    {
+      ammoId: "pc-assembly-v1",
+      category: "电脑装机维修",
+      version: "1.0.0",
+      supplyCluster: "C2_IN_HOME",
+      pricingModel: { kind: "FIXED", amountYuan: 150 },
+      fuzePolicy: { kind: "IMPACT_INHOME" },
+      forwardHooks: [],
+      transferPolicy: { riskTier: "R2" },
+      requiredSensors: ["WATERMARK_CAMERA"],
+      fundingMode: "full_prepay",
+      aliases: ["电脑装机", "装机", "主机组装", "电脑维修", "清灰换硅脂", "系统重装"],
+    },
+    {
+      ammoId: "home-organizing-v1",
+      category: "全屋整理收纳",
+      version: "1.0.0",
+      supplyCluster: "C2_IN_HOME",
+      pricingModel: { kind: "HOURLY", rateYuan: 80, minHours: 2 },
+      fuzePolicy: { kind: "IMPACT_INHOME" },
+      forwardHooks: [],
+      transferPolicy: { riskTier: "R1" },
+      requiredSensors: ["WATERMARK_CAMERA"],
+      fundingMode: "full_prepay",
+      aliases: ["整理收纳", "收纳整理", "衣柜整理", "断舍离", "搬家收纳"],
+    },
+    {
+      ammoId: "pet-care-v1",
+      category: "宠物寄养喂养",
+      version: "1.0.0",
+      supplyCluster: "C2_IN_HOME",
+      pricingModel: { kind: "HOURLY", rateYuan: 60, minHours: 1 },
+      fuzePolicy: { kind: "IMPACT_INHOME" },
+      forwardHooks: [],
+      transferPolicy: { riskTier: "R1" },
+      requiredSensors: ["WATERMARK_CAMERA"],
+      fundingMode: "full_prepay",
+      aliases: ["宠物寄养", "上门喂猫", "遛狗", "宠物喂养", "猫狗寄养"],
+    },
   ];
   // 模块9 结构化配置（全站规则/引导/定价唯一权威源；与静态词表初始同口径，后台改库即生效）
   const TEMPLATE_CONFIGS: Record<string, { value_type: string; pricing_config: Record<string, unknown>; guide_questions: unknown[]; aliases: string[] }> = {
@@ -382,6 +422,36 @@ async function main(): Promise<void> {
         { key: "contraindication", question: "有伤病或禁忌部位吗？", options: ["没有", "腰部不适", "颈部不适"], required: false, step: 2 },
         { key: "therapistPref", question: "对技师有什么偏好？", options: ["不限", "女性技师优先", "男性技师优先"], required: false, widget: "chips", step: 2 },
         { key: "supplies", question: "耗材谁准备？", options: ["技师自带耗材", "自己准备"], required: false, widget: "toggle", step: 5 },
+      ],
+    },
+    "pc-assembly-v1": {
+      value_type: "functional",
+      pricing_config: { minYuan: 80, maxYuan: 500, recYuan: 150, floorYuan: 40, warrantyDays: 15, maintenanceCycleDays: 180 },
+      aliases: ["电脑装机", "装机", "主机组装", "电脑维修", "清灰换硅脂", "系统重装"],
+      guide_questions: [
+        { key: "deviceType", question: "装机还是维修？设备类型是什么？", options: ["台式机装机", "笔记本维修", "清灰换硅脂", "系统重装"], required: true, widget: "chips", step: 1 },
+        { key: "parts", question: "配件谁准备？", options: ["师傅自带配件", "我已购好配件", "现场商量"], required: true, widget: "chips", step: 2 },
+        { key: "testRequired", question: "完工需要什么测试？", options: ["开机点亮测试", "跑分烤机测试", "系统重装并装驱动"], required: false, widget: "chips", step: 3 },
+      ],
+    },
+    "home-organizing-v1": {
+      value_type: "functional",
+      pricing_config: { minYuan: 180, maxYuan: 600, recYuan: 300, floorYuan: 90, unitMinutes: 120, maintenanceCycleDays: 30 },
+      aliases: ["整理收纳", "收纳整理", "衣柜整理", "断舍离", "搬家收纳"],
+      guide_questions: [
+        { key: "scope", question: "整理哪个区域？", options: ["全屋整理", "衣柜收纳", "厨房收纳", "搬家后归置"], required: true, widget: "chips", step: 1 },
+        { key: "duration", question: "预计整理多久？", options: ["2小时", "半天", "一天"], required: true, widget: "chips", step: 1 },
+        { key: "supplies", question: "收纳用品谁准备？", options: ["师傅自带收纳盒", "我已备好", "需要时现场买"], required: false, widget: "toggle", step: 3 },
+      ],
+    },
+    "pet-care-v1": {
+      value_type: "hybrid",
+      pricing_config: { minYuan: 60, maxYuan: 300, recYuan: 120, floorYuan: 30, unitMinutes: 60, maintenanceCycleDays: 30 },
+      aliases: ["宠物寄养", "上门喂猫", "遛狗", "宠物喂养", "猫狗寄养"],
+      guide_questions: [
+        { key: "petType", question: "是哪种宠物？", options: ["猫", "狗", "其他"], required: true, widget: "chips", step: 1 },
+        { key: "careMode", question: "寄养还是上门？", options: ["寄养到师傅家", "上门喂养", "遛狗"], required: true, widget: "chips", step: 1 },
+        { key: "feedingInfo", question: "喂养注意事项（如忌口/用药）？", options: [], required: false, step: 2 },
       ],
     },
   };

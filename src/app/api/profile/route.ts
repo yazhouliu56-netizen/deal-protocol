@@ -20,7 +20,7 @@ import { cleanGearList, cleanPortfolioItems } from "@/lib/profile/portfolio";
 const BASIC_PROFILE_COLUMNS =
   'id, name, phone, role, credit_score, balance, created_at, verification_status, verification_rejected_reason, verification_submitted_at, verification_reviewed_at, verification_reviewed_by, accepts_custom' as const;
 const PROFILE_LIVE_COLUMNS =
-  `${BASIC_PROFILE_COLUMNS}, bio, skills, service_areas, skills_risk_tier, skills_gate, skills_audited_at, avatar_preset, password_set_at, roles, accept_radius_km, min_budget_yuan, quiet_hours, preferred_only, is_online, habit_memory, last_seen_at, gear_list, portfolio_items` as const;
+  `${BASIC_PROFILE_COLUMNS}, bio, skills, service_areas, skills_risk_tier, skills_gate, skills_audited_at, avatar_preset, password_set_at, roles, accept_radius_km, min_budget_yuan, quiet_hours, preferred_only, is_online, habit_memory, last_seen_at, gear_list, portfolio_items, expected_hourly_yuan, service_promise_required, service_promise_confirmed_at` as const;
 
 /** 短信默认账号判定：合成邮箱 @sms.local（随机密码建号、从未自主设密）。 */
 export function isSmsDefaultEmail(email: string | null | undefined): boolean {
@@ -98,7 +98,7 @@ export const GET = withAuth(async (req, user) => {
 export const PATCH = withAuth(async (req, user) => {
   const svc = await getRouteClient()
   const body = await req.json();
-  const { name, phone, currentPassword, newPassword, bio, skills, service_areas, accepts_custom, vehicle, certificateNote, avatar_preset, firstSetPassword, accept_radius_km, min_budget_yuan, quiet_hours, preferred_only, is_online, habitMemory, gearList, portfolioItems } = body;
+  const { name, phone, currentPassword, newPassword, bio, skills, service_areas, accepts_custom, vehicle, certificateNote, avatar_preset, firstSetPassword, accept_radius_km, min_budget_yuan, quiet_hours, preferred_only, is_online, habitMemory, gearList, portfolioItems, expectedHourlyYuan, servicePromiseConfirm } = body;
 
   const updateData: Record<string, unknown> = {};
 
@@ -212,6 +212,24 @@ export const PATCH = withAuth(async (req, user) => {
       }
     }
     updateData.portfolio_items = cleaned;
+  }
+  // 批19A 期望基准时薪（冷启动价格锚供给侧信号；null=清除）+ 规范服务承诺确认（清内部降权门）
+  if (expectedHourlyYuan !== undefined) {
+    extendedTouched = true;
+    if (expectedHourlyYuan === null || expectedHourlyYuan === "") {
+      updateData.expected_hourly_yuan = null;
+    } else {
+      const n = Number(expectedHourlyYuan);
+      if (!Number.isFinite(n) || n < 0 || n > 100_000) {
+        return NextResponse.json({ error: "expectedHourlyYuan 须为 0–100000 的数字" }, { status: 400 });
+      }
+      updateData.expected_hourly_yuan = Math.round(n * 100) / 100;
+    }
+  }
+  if (servicePromiseConfirm === true) {
+    extendedTouched = true;
+    updateData.service_promise_required = false;
+    updateData.service_promise_confirmed_at = new Date().toISOString();
   }
   // 3C：资质登记（模拟补证）——追加进 verification_certificates 供 assign 高敏门禁放行核验。
   if (typeof certificateNote === "string" && certificateNote.trim()) {

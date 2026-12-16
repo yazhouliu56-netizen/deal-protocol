@@ -38,7 +38,34 @@ export interface PricingContext {
   /** 模块9 服务端注入：模板三档体验基准（pricing_config.experientialTiers）。 */
   templateTiers?: { comfort?: number; premium?: number; bespoke?: number } | null;
   /** 模块9 服务端注入：历史真实成交分位校准（样本达标才有）。 */
-  marketCalibration?: { p25: number; p50: number; p75: number; n: number } | null;
+  marketCalibration?: {
+    p25: number;
+    p50: number;
+    p75: number;
+    n: number;
+    /** 批19A 实时市场参考价（已含流拍校正；缺省回落 p50）。 */
+    marketYuan?: number;
+    flowUplift?: number;
+    source?: "contracts" | "hourly_expectations";
+    hourlyMedian?: number | null;
+  } | null;
+  /** 批19A 恶劣天气信号：暴雨/暴雪/台风/极寒高温标识或布尔（预留天气适配口，命中追加 +20% 出勤补贴）。 */
+  weatherSeverity?: string | boolean | null;
+}
+
+const SEVERE_WEATHER_LABELS: Array<{ test: RegExp; label: string }> = [
+  { test: /rain|暴雨|大暴雨|特大暴雨/i, label: "暴雨" },
+  { test: /snow|暴雪|大雪/i, label: "暴雪" },
+  { test: /typhoon|台风|飓风/i, label: "台风" },
+  { test: /extreme|极寒|极热|寒潮|高温|酷暑|heat|cold/i, label: "极寒/高温" },
+];
+
+/** 批19A 天气信号归一：命中恶劣天气回中文标签，未命中回 null（纯函数，适配口可替换为真实天气 API）。 */
+export function normalizeSevereWeather(v?: string | boolean | null): string | null {
+  if (v === true) return "恶劣天气";
+  if (typeof v !== "string" || !v.trim()) return null;
+  const hit = SEVERE_WEATHER_LABELS.find((w) => w.test.test(v));
+  return hit ? hit.label : null;
 }
 
 export interface PriceSuggestion {
@@ -53,6 +80,14 @@ export interface PriceSuggestion {
   experientialTiers?: { comfort: number; premium: number; bespoke: number };
   /** 模块9 历史成交参考文案（如"近期同类成交参考 ¥240~¥320（样本 12 单）"）。 */
   marketNote?: string;
+  /** 批19A 实时市场参考价 P市场（已含流拍校正）。 */
+  marketReferenceYuan?: number;
+  /** 批19A 平台品质保障标准 +10% 溢价金额（P市场×10%）。 */
+  qualityPremiumYuan?: number;
+  /** 批19A 恶劣天气出勤补贴金额（+20%，全额归出勤服务方）。 */
+  weatherSubsidyYuan?: number;
+  /** 批19A 命中的恶劣天气标签（暴雨/暴雪/台风/极寒高温）。 */
+  weatherLabel?: string;
 }
 
 interface BaseRange {
@@ -65,6 +100,10 @@ interface BaseRange {
 }
 
 const BASES: Array<{ test: RegExp; range: BaseRange }> = [
+  // 批19A 三大民生官方品类静态兜底（库模板优先，本地词表防漂移顺位在前）
+  { test: /全屋整理|整理收纳|收纳整理|衣柜整理|断舍离/, range: { min: 180, max: 600, rec: 300, label: "全屋整理收纳", unitMinutes: 120 } },
+  { test: /装机|电脑维修|主机组装|清灰换硅脂|系统重装/, range: { min: 80, max: 500, rec: 150, label: "电脑装机维修" } },
+  { test: /宠物寄养|上门喂猫|遛狗|宠物喂养|猫狗寄养/, range: { min: 60, max: 300, rec: 120, label: "宠物寄养喂养", unitMinutes: 60 } },
   { test: /跑腿|取送|代买|同城配送/, range: { min: 30, max: 80, rec: 45, label: "同城跑腿" } },
   { test: /陪诊|护工|看护|照护|陪护/, range: { min: 180, max: 380, rec: 240, label: "看护陪诊（半天起）", unitMinutes: 240 } },
   { test: /装修|施工|水电|刷墙|吊顶/, range: { min: 800, max: 20000, rec: 3000, label: "装修维修" } },
@@ -228,15 +267,35 @@ export function suggestPrice(ctx: PricingContext): PriceSuggestion {
   let minYuan = Math.max(5, round5((base.min * factor + flat) * 0.9));
   const maxYuan = round5((base.max * factor + flat) * 1.1);
 
-  // 模块9 历史真实成交校准：样本达标时把建议价向真实中位靠拢并扩大下限参考（地板价仍由规则/模板决定）
+  // 模块9 历史真实成交校准 → 批19A 实时市场参考价（时间衰减窗口/流拍校正由服务端注入）：
+  // P推荐 = P市场 × 1.10（平台品质保障标准溢价）仅在无模板基准时生成移动（模板价仍为库内权威价，
+  // 宪法 #4 不被样本漂移改价），但两种情形都在明细中拆清「实时市场参考」与「+10% 品质保障」。
   let marketNote: string | undefined;
+  let marketReferenceYuan: number | undefined;
+  let qualityPremiumYuan: number | undefined;
   const calib = ctx.marketCalibration;
-  if (calib && calib.n >= 5 && calib.p50 > 0) {
-    marketNote = `近期同类成交参考 ¥${calib.p25}~¥${calib.p75}（样本 ${calib.n} 单）`;
+  if (calib && calib.p50 > 0 && (calib.n >= 5 || calib.source === "hourly_expectations")) {
+    const marketYuan = calib.marketYuan && calib.marketYuan > 0 ? calib.marketYuan : calib.p50;
+    marketReferenceYuan = Math.round(marketYuan * 100) / 100;
+    const flowUp = typeof calib.flowUplift === "number" && calib.flowUplift > 1;
+    marketNote =
+      calib.source === "hourly_expectations"
+        ? `同城同类目服务者期望基准聚合参考 ¥${calib.hourlyMedian ?? calib.p50}（样本 ${calib.n} 位，仅聚合数字）`
+        : `近期同类成交参考 ¥${calib.p25}~¥${calib.p75}（样本 ${calib.n} 单）`;
     basis.push(marketNote);
-    // 有模板基准时模板即权威价（校准只展示不移动）；无模板时建议价向真实中位靠拢
-    if (!ctx.templateBase && calib.p50 >= recommendedYuan * 0.5 && calib.p50 <= recommendedYuan * 2) {
-      recommendedYuan = round5((recommendedYuan + calib.p50) / 2);
+    basis.push(
+      `实时市场参考 ¥${marketYuan}${flowUp ? "（近 14 天同类流拍率偏高，参考基准已温和上调 +10%）" : ""}`,
+    );
+    qualityPremiumYuan = round5(marketYuan * 0.1);
+    if (!ctx.templateBase) {
+      recommendedYuan = round5(marketYuan * 1.1);
+      basis.push(
+        `平台品质保障标准 +10%（+¥${qualityPremiumYuan}，含实名持证核验、自带装备与完工整洁、质保服务）`,
+      );
+    } else {
+      basis.push(
+        "平台品质保障标准 +10%（含实名持证核验、自带装备与完工整洁、质保服务）已纳入模板标准价，实时市场价仅作透明参考",
+      );
     }
     minYuan = Math.min(minYuan, Math.max(5, round5(calib.p25)));
   }
@@ -258,6 +317,16 @@ export function suggestPrice(ctx: PricingContext): PriceSuggestion {
     experientialTiers = { comfort, premium, bespoke };
   }
 
+  // 批19A 恶劣天气出勤补贴：命中信号透明追加 +20%（地板价不随天气抬升；补贴全额归出勤服务方，
+  // 明细单列供结算侧识别不进抽佣基数——estimate 层价格展示即含此行）。预留天气适配口由服务端注入信号。
+  const weatherLabel = normalizeSevereWeather(ctx.weatherSeverity);
+  let weatherSubsidyYuan: number | undefined;
+  if (weatherLabel) {
+    weatherSubsidyYuan = round5(recommendedYuan * 0.2);
+    recommendedYuan = round5(recommendedYuan * 1.2);
+    basis.push(`恶劣天气出勤补贴 +20%（${weatherLabel}，+¥${weatherSubsidyYuan}，全额归出勤服务方）`);
+  }
+
   return {
     minYuan,
     maxYuan: Math.max(maxYuan, recommendedYuan),
@@ -266,6 +335,10 @@ export function suggestPrice(ctx: PricingContext): PriceSuggestion {
     basis,
     ...(experientialTiers ? { experientialTiers } : {}),
     ...(marketNote ? { marketNote } : {}),
+    ...(marketReferenceYuan != null ? { marketReferenceYuan } : {}),
+    ...(qualityPremiumYuan != null ? { qualityPremiumYuan } : {}),
+    ...(weatherSubsidyYuan != null ? { weatherSubsidyYuan } : {}),
+    ...(weatherLabel ? { weatherLabel } : {}),
   };
 }
 

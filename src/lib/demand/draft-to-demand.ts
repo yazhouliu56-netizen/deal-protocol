@@ -28,6 +28,8 @@ export interface DraftDemandExtras {
   publicArea?: string;
   /** 模块2 纯线上远程交付（免地址与距离）。 */
   onlineOnly?: boolean;
+  /** 批19A 恶劣天气出勤（暴雨/暴雪/台风/极寒高温）勾选：估价 +20% 补贴全额归服务方。 */
+  severeWeather?: boolean;
   /** 模块2 接单模式：A1 快接直签 / A2 单接可带报价 / B 多人报价比选。 */
   quoteMode?: QuoteMode;
   /** 模块2 现场缩略图（非隐私类目、已压缩 dataURL；隐私类目调用方不得传入）。 */
@@ -98,6 +100,7 @@ export function draftToDemandBody(
   if (opts.extras?.publicArea?.trim()) bizParams.publicArea = opts.extras.publicArea.trim();
   if (exactAddress && !opts.extras?.onlineOnly) bizParams.exactAddress = exactAddress;
   if (opts.extras?.onlineOnly) bizParams.onlineOnly = true;
+  if (opts.extras?.severeWeather) bizParams.severeWeather = true;
   if (opts.extras?.quoteMode) bizParams.quoteMode = opts.extras.quoteMode;
   if (opts.extras?.preAuthorized) bizParams.preAuthorized = true;
   if (opts.extras?.recurring) bizParams.recurring = opts.extras.recurring;

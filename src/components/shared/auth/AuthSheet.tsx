@@ -274,10 +274,18 @@ export default function AuthSheet() {
     return () => lockEdgeGesture(false);
   }, [open]);
 
+  const dismissTimerRef = useRef<number | null>(null);
+  useEffect(() => {
+    return () => {
+      if (dismissTimerRef.current != null) window.clearTimeout(dismissTimerRef.current);
+    };
+  }, []);
+
   function beginDismiss() {
     if (dismissing) return;
     setDismissing(true);
-    window.setTimeout(() => {
+    if (dismissTimerRef.current != null) window.clearTimeout(dismissTimerRef.current);
+    dismissTimerRef.current = window.setTimeout(() => {
       setDismissing(false);
       setOpen(false);
     }, 220);

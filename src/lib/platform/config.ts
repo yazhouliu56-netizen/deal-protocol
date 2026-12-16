@@ -60,6 +60,8 @@ export interface PlatformConfig {
     }
     /** 与 Type1 对齐 0.15（协议层 funding.fees 为准，此处仅管理面一致口径）。 */
     satisfactionHold: number
+    /** 批19A 全优品质返佣率：批次三维全优时从平台抽佣中让利的比例（缺省 0.02）。 */
+    qualityBonusRate?: number
     channelRates: ChannelRates
     /** 提现银行卡固定费（元/笔；ALIPAY 按 channelRates.alipay 费率）。 */
     withdrawBankFlat: number
@@ -121,6 +123,7 @@ export function getDefaultConfig(): PlatformConfig {
         capYuanPerOrder: 300,
       },
       satisfactionHold: 0.15,
+      qualityBonusRate: 0.02,
       channelRates: { wechat: 0.006, alipay: 0.006, stripe: 0.029 },
       withdrawBankFlat: 2,
       publishFee: { freePerDay: 3, unitPrice: 1 },

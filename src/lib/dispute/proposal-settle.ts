@@ -209,9 +209,18 @@ export async function settleDisputeByRatio(
     throw new Error("DISPUTE_ALREADY_RESOLVED");
   }
 
+  // 批19A：争议结算同写 settled_at（结案权威戳）+ 评价冷静期解锁时刻
+  const settledIso19 = new Date().toISOString();
+  let unlockPatch19: { review_unlock_at: string } = { review_unlock_at: settledIso19 };
+  try {
+    const { reviewUnlockPatch } = await import("@/lib/review/cooldown");
+    unlockPatch19 = await reviewUnlockPatch(svc, c.id, Date.parse(settledIso19), { terms: c.terms });
+  } catch {
+    /* 冷静期计算失败按结算时刻解锁（不误锁，#10） */
+  }
   await svc
     .from("contracts")
-    .update({ fund_status: "SETTLED", dispute_status: "RESOLVED", completed_at: new Date().toISOString() })
+    .update({ fund_status: "SETTLED", dispute_status: "RESOLVED", completed_at: settledIso19, settled_at: settledIso19, ...unlockPatch19 })
     .eq("id", c.id)
     .in("fund_status", ["HELD", "PENDING_HELD"]);
 

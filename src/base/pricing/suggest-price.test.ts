@@ -1,7 +1,7 @@
 /** 10 批参考定价考卷：条件增减、依据可解释、低预算分级、地板拦截。 */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { classifyBudget, suggestPrice } from "./suggest-price.ts";
+import { classifyBudget, normalizeSevereWeather, suggestPrice } from "./suggest-price.ts";
 
 test("看护：基础价 + 术后 +20% + 卧床 +50% 逐项叠加且依据可读", () => {
   const s = suggestPrice({
@@ -123,6 +123,45 @@ test("模块9 历史成交校准：样本达标时建议价向中位靠拢并给
   assert.ok(s.marketNote?.includes("240"));
   assert.ok(s.marketNote?.includes("12 单"));
   assert.ok(s.basis.some((b) => b.includes("同类成交参考")));
+});
+
+test("批19A 品质溢价：无模板时推荐价 = 实时市场参考 ×1.10 且明细拆清两行", () => {
+  const s = suggestPrice({
+    category: "上门按摩",
+    marketCalibration: { p25: 240, p50: 300, p75: 360, n: 12, marketYuan: 330, flowUplift: 1.1, source: "contracts" },
+  });
+  assert.equal(s.marketReferenceYuan, 330);
+  assert.equal(s.qualityPremiumYuan, 35); // round5(330×0.1)=35
+  assert.equal(s.recommendedYuan, 365); // round5(330×1.1)=365
+  assert.ok(s.basis.some((b) => b.includes("实时市场参考 ¥330")));
+  assert.ok(s.basis.some((b) => b.includes("流拍率偏高")));
+  assert.ok(s.basis.some((b) => b.includes("平台品质保障标准 +10%")));
+  assert.ok(s.basis.some((b) => b.includes("实名持证核验")));
+});
+
+test("批19A 模板价仍为权威：有模板时校准只展示不移动推荐价", () => {
+  const s = suggestPrice({
+    category: "上门按摩",
+    templateBase: { min: 100, max: 300, rec: 200, label: "上门按摩" },
+    marketCalibration: { p25: 240, p50: 300, p75: 360, n: 12, marketYuan: 300, source: "contracts" },
+  });
+  assert.equal(s.recommendedYuan, 200);
+  assert.ok(s.basis.some((b) => b.includes("模板标准价")));
+});
+
+test("批19A 恶劣天气：+20% 出勤补贴透明追加且全额归服务方，地板不抬升", () => {
+  const plain = suggestPrice({ category: "同城跑腿" });
+  const storm = suggestPrice({ category: "同城跑腿", weatherSeverity: "暴雨" });
+  assert.equal(storm.weatherLabel, "暴雨");
+  assert.equal(storm.weatherSubsidyYuan, 10); // round5(45×0.2)=10
+  assert.equal(storm.recommendedYuan, 55); // round5(45×1.2)=55
+  assert.equal(storm.floorYuan, plain.floorYuan);
+  assert.ok(storm.basis.some((b) => b.includes("恶劣天气出勤补贴 +20%")));
+  assert.ok(storm.basis.some((b) => b.includes("全额归出勤服务方")));
+  assert.equal(normalizeSevereWeather("typhoon"), "台风");
+  assert.equal(normalizeSevereWeather("暴雪"), "暴雪");
+  assert.equal(normalizeSevereWeather("晴天"), null);
+  assert.equal(normalizeSevereWeather(true), "恶劣天气");
 });
 
 test("低预算分级：地板下拦截、地板上低价预警、充裕柔和提示", () => {

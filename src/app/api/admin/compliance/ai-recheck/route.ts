@@ -62,6 +62,18 @@ export const POST = withAuth(async (req: Request, user) => {
     if (!m) throw new Error("unparseable");
     const parsed = JSON.parse(m[0]) as { verdict?: unknown; reason?: unknown; pattern?: unknown };
     const verdict = parsed.verdict === "whitelist" ? "whitelist" : "keep";
+    // 批19A AI 留痕（合规二审）
+    try {
+      const { logAiAction } = await import("@/lib/ai/action-log");
+      await logAiAction(svc, {
+        actionType: "compliance_ai_review",
+        actorUserId: user.id,
+        status: "ok",
+        metadata: { verdict, hasPattern: typeof parsed.pattern === "string" && parsed.pattern.length > 0 },
+      });
+    } catch {
+      /* 留痕失败不阻断 */
+    }
     return NextResponse.json({
       verdict,
       reason: typeof parsed.reason === "string" ? parsed.reason.slice(0, 160) : "",

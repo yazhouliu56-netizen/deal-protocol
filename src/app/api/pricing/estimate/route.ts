@@ -37,6 +37,9 @@ export const POST = withAuth(async (req: Request, user) => {
     isWeekendOrHoliday?: unknown;
     distanceKm?: unknown;
     riskTier?: unknown;
+    // 批19A 天气信号（暴雨/暴雪/台风/极寒高温标识或布尔；适配口，缺省无天气）
+    weatherSeverity?: unknown;
+    severeWeather?: unknown;
   };
 
   const guidedValues: Record<string, string> = {};
@@ -96,13 +99,19 @@ export const POST = withAuth(async (req: Request, user) => {
     templateBase,
     templateTiers: tpl?.pricingConfig.experientialTiers ?? null,
     marketCalibration: calibration,
+    weatherSeverity:
+      body.severeWeather === true
+        ? true
+        : typeof body.weatherSeverity === "string"
+          ? body.weatherSeverity.slice(0, 40)
+          : body.weatherSeverity === true,
   };
   let suggestion = suggestPrice(ctx);
 
   // 模块9 轻量 AI 精算（仅陌生行业/未知附加要求时触发）：短超时 + 地板钳制，失败纯规则兜底
   const hasUnknownExtras = suggestion.basis.some((b) => b.startsWith("额外交付要求"));
   // 仅无模板基准的陌生行业启用 AI 精算；有模板时库配置即权威（未知附加走规则计价，保确定性）
-  if (!templateBase && (!tpl || hasUnknownExtras)) {
+  if (!templateBase && (!tpl || hasUnknownExtras) && !suggestion.weatherLabel) {
     try {
       const promptCtx = [
         `类目：${category || "未识别"}`,
@@ -150,6 +159,24 @@ export const POST = withAuth(async (req: Request, user) => {
     } catch {
       /* AI 精算失败/超时：纯规则结果照常（地板权威不依赖 AI） */
     }
+  }
+  // 批19A AI 动作留痕（best-effort，结构化指标不存原文）
+  try {
+    const { logAiAction } = await import("@/lib/ai/action-log");
+    await logAiAction(svc, {
+      actionType: "pricing_estimate",
+      actorUserId: user.id,
+      status: "ok",
+      adopted: null,
+      metadata: {
+        hasTemplate: !!templateBase,
+        marketSource: calibration?.source ?? null,
+        weather: suggestion.weatherLabel ?? null,
+        recommendedYuan: suggestion.recommendedYuan,
+      },
+    });
+  } catch {
+    /* 留痕失败不阻断估价 */
   }
   return NextResponse.json({ suggestion });
 });

@@ -157,6 +157,11 @@ export const CATEGORY_TO_OFFICIAL: Record<string, string> = {
   修油烟机: "appliance_repair",
   "水电维修": "appliance_repair",
   "宠物寄养": "pet_boarding",
+  // 批19A 三大民生官方品类中文归一（定价/引导以 ammo_templates 官方模板为准，此处仅静态路由兜底；
+  // 只登记完整官方类目名，短词别名由模板 aliases 路径处理，避免短路既有生成链考卷）
+  "电脑装机维修": "appliance_repair",
+  "全屋整理收纳": "housekeeping",
+  "宠物寄养喂养": "pet_boarding",
   寄养: "pet_boarding",
   "猫咪寄养": "pet_boarding",
   "狗狗寄养": "pet_boarding",

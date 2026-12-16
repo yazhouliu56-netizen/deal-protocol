@@ -55,6 +55,8 @@ export interface ProviderPreference {
   quietHours?: string | null;
   preferredOnly?: boolean | null;
   skills?: string[];
+  /** 批19A：规范服务承诺待确认（批次内部治理标记，true 时派单降权 0.5）。 */
+  servicePromiseRequired?: boolean | null;
 }
 
 export function parseQuietWindow(q: string | null | undefined): { startMin: number; endMin: number } | null {
@@ -98,6 +100,11 @@ export function isProviderStale(lastSeenAt: string | null | undefined, nowMs: nu
   const t = Date.parse(lastSeenAt);
   if (!Number.isFinite(t)) return false;
   return nowMs - t > windowMs;
+}
+
+/** 批19A 规范承诺门乘子：承诺待确认（近 5 笔礼仪/整洁低分 ≥2 次内部降权）时 0.5，确认后恢复 1.0。 */
+export function servicePromiseFactor(required: boolean | null | undefined): number {
+  return required === true ? 0.5 : 1;
 }
 
 /** 近期连中冷却：7 天内成交越多乘子越低，与新人保护互补防大户垄断。 */
@@ -290,7 +297,7 @@ async function processCandidates(
   try {
     const { data: prefRows } = await getServiceClient()
       .from("profiles")
-      .select("id, is_online, last_seen_at, accept_radius_km, min_budget_yuan, quiet_hours, preferred_only, skills")
+      .select("id, is_online, last_seen_at, accept_radius_km, min_budget_yuan, quiet_hours, preferred_only, skills, service_promise_required")
       .in("id", providerIds)
     for (const r of ((prefRows ?? []) as Array<Record<string, unknown>>)) {
       const skillsRaw = r.skills;
@@ -301,6 +308,7 @@ async function processCandidates(
         minBudgetYuan: typeof r.min_budget_yuan === "number" ? r.min_budget_yuan : null,
         quietHours: typeof r.quiet_hours === "string" ? r.quiet_hours : null,
         preferredOnly: typeof r.preferred_only === "boolean" ? r.preferred_only : null,
+        servicePromiseRequired: typeof r.service_promise_required === "boolean" ? r.service_promise_required : null,
         skills: Array.isArray(skillsRaw) ? (skillsRaw as string[]) : typeof skillsRaw === "string" ? [skillsRaw] : [],
       })
     }
@@ -420,7 +428,9 @@ async function processCandidates(
     const newbornFactor = getNewbornProtectionFactor(credit.baseTotalDeals)
     const weekendMul = getWeekendMultiplier()
     const coolFactor = recentWinCoolFactor(recentWinMap.get(geo.provider_id) ?? 0)
-    cs = Math.round(cs * newbornFactor * weekendMul * coolFactor * 100) / 100
+    // 批19A：规范承诺待确认 → 内部降权（不禁单），确认完成即恢复
+    const promiseFactor = servicePromiseFactor(prefs?.servicePromiseRequired)
+    cs = Math.round(cs * newbornFactor * weekendMul * coolFactor * promiseFactor * 100) / 100
     if (withSemantic) {
       const semanticScore = await getCachedSemanticScore(protocolId, geo.provider_id, config.category)
       cs = Math.round(cs * (1 + semanticScore / 200) * 100) / 100
