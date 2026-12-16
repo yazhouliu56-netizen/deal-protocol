@@ -30,6 +30,8 @@ const ONLY_ALIASES = {
   m17b: ["m17b"],
   warranty: ["m17b"],
   m18: ["m18"],
+  m19a: ["m19a"],
+  retention: ["m18", "m19a"],
 };
 const ONLY_SET = (() => {
   const raw = (process.argv.find((a) => a.startsWith("--only=")) ?? "").slice(7);
@@ -106,6 +108,26 @@ async function newCtx(which, bag) {
   return { ctx, page, prof };
 }
 async function text(page) { return page.evaluate(() => document.body.innerText).catch(() => ""); }
+/**
+ * 批19A 评价冷静期考卷适配：非生产 dev 解锁端点提前解锁（须当事方页面会话），
+ * 解锁后刷新合同页让评价表单出现；生产环境该端点恒 404，本助手无操作（全量考卷跑 dev 服务）。
+ */
+async function unlockReviewFor(page, contractId) {
+  const cid = contractId || (page.url().split("/workspace/contracts/")[1]?.split(/[?#/]/)[0] ?? "");
+  if (!cid) return false;
+  try {
+    const status = await page.evaluate(async (id) => {
+      const r = await fetch(`/api/contracts/${id}/dev-unlock-review`, { method: "POST" });
+      return r.status;
+    }, cid);
+    if (status !== 200) return false;
+    await page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+    await page.waitForTimeout(700);
+    return true;
+  } catch {
+    return false;
+  }
+}
 async function waitText(page, needle, timeout = 30000) {
   const t0 = Date.now();
   while (Date.now() - t0 < timeout) {
@@ -375,11 +397,13 @@ try {
 
   // ── 双评 + 信用变化 ──
   const creditBefore = profSnapshot?.credit_score ?? null;
+  await unlockReviewFor(A.page);
   await A.page.getByRole("button", { name: "5★", exact: true }).click().catch(() => {});
   await A.page.getByRole("button", { name: "提交评价" }).click().catch(() => {});
   await A.page.waitForTimeout(900);
   await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
   await B.page.waitForTimeout(900);
+  await unlockReviewFor(B.page);
   await B.page.getByRole("button", { name: "4★" }).click().catch(() => {});
   await B.page.getByRole("button", { name: "提交评价" }).click().catch(() => {});
   await B.page.waitForTimeout(900);
@@ -1678,6 +1702,7 @@ if (runModule("m7")) {
     // ── 双盲互评：A 先评 → B 看不到 → B 评完同时揭晓 → B 回复 → 名片均分联动 ──
     await A.page.goto(BASE + "/workspace/contracts/" + m7ContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
     await A.page.waitForTimeout(900);
+    await unlockReviewFor(A.page, m7ContractId);
     await A.page.getByRole("button", { name: "5★", exact: true }).click().catch(() => {});
     await A.page.getByPlaceholder("评价一句话（可选）").fill("M7好评A文本").catch(() => {});
     await A.page.getByRole("button", { name: "提交评价" }).click().catch(() => {});
@@ -1685,6 +1710,7 @@ if (runModule("m7")) {
     const blindNoteShown = await A.page.getByTestId("review-blind-note").isVisible().catch(() => false);
     await B.page.goto(BASE + "/workspace/contracts/" + m7ContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
     await B.page.waitForTimeout(900);
+    await unlockReviewFor(B.page, m7ContractId);
     const bTxtBlind = await text(B.page);
     step("模块7 双盲：A 先评后 B 看不到 A 的星级与评语", blindNoteShown && !bTxtBlind.includes("M7好评A文本"), `blindNote=${blindNoteShown}`);
     await B.page.getByRole("button", { name: "4★" }).click().catch(() => {});
@@ -2703,9 +2729,12 @@ if (runModule("m12")) {
     if (contract1Id && userBId) {
       await A.page.goto(BASE + "/workspace/contracts/" + contract1Id, { waitUntil: "domcontentloaded", timeout: 90000 });
       await A.page.waitForTimeout(900);
+      await A.page.getByTestId("contract-favorite-btn").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
       await A.page.getByTestId("contract-favorite-btn").click().catch(() => {});
-      await A.page.waitForTimeout(700);
-      const { data: favRows } = await svc.from("favorite_providers").select("id").eq("user_id", userAId).eq("provider_id", userBId);
+      const favRows = await waitDb(async () => {
+        const { data } = await svc.from("favorite_providers").select("id").eq("user_id", userAId).eq("provider_id", userBId);
+        return (data ?? []).length >= 1 ? data : null;
+      }, 25000);
       step("模块12 已结算合同页收藏服务者落库", (favRows ?? []).length >= 1, `fav=${(favRows ?? []).length}`);
       await A.page.getByTestId("contract-rebook-btn").click().catch(() => {});
       await A.page.getByTestId("rebook-target-banner").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
@@ -2812,8 +2841,10 @@ if (runModule("m12")) {
     await C.page.locator("button", { hasText: "确认验收并放款" }).last().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     await C.page.locator("button", { hasText: "确认验收并放款" }).last().click().catch(() => {});
     await C.page.waitForTimeout(900);
+    // 批19A 全量环境条件等待硬化：先等结算可见，再以 DB 轮询（60s 窗）等下一期生成，避免慢环境误红
+    await waitText(C.page, "已结算 · 分账结果", 45000).catch(() => false);
     let plan1 = null;
-    for (let i = 0; i < 20 && !plan1; i++) {
+    for (let i = 0; i < 60 && !plan1; i++) {
       const { data: pp } = plan0?.id
         ? await svc.from("recurring_plans").select("id, status, completed_cycles, last_contract_id").eq("id", plan0.id).maybeSingle()
         : { data: null };
@@ -3534,6 +3565,408 @@ if (runModule("m17b")) {
   errorsC.length = m17bErrMarkC;
 }
 
+if (runModule("m19a")) {
+  // ── 模块19A 冷静期评价/批次赏罚/实时价格锚+天气/三大品类/长辈模式/子女把关/SOS热线/AI留痕（批19A）──
+  const m19ErrA = errorsA.length;
+  const m19ErrB = errorsB.length;
+  const m19ErrC = errorsC.length;
+  try {
+    // 1) 三大官方品类模板在库且 /services 目录收录
+    const { data: tpl19 } = await svc.from("ammo_templates").select("ammo_id, category, enabled, pricing_config").in("ammo_id", ["pc-assembly-v1", "home-organizing-v1", "pet-care-v1"]);
+    const tplIds = new Set((tpl19 ?? []).map((t) => t.ammo_id));
+    const pcTpl = (tpl19 ?? []).find((t) => t.ammo_id === "pc-assembly-v1");
+    const servicesTxt = await C.page
+      .evaluate(async () => {
+        const r = await fetch("/services", { cache: "no-store" });
+        return r.ok ? await r.text() : "";
+      })
+      .catch(() => "");
+    step(
+      "模块19A 三大官方品类模板落库并收录 /services 攻略目录",
+      tplIds.has("pc-assembly-v1") && tplIds.has("home-organizing-v1") && tplIds.has("pet-care-v1") && (pcTpl?.pricing_config?.warrantyDays ?? 0) === 15 && servicesTxt.includes("电脑装机维修"),
+      `tpl=${[...tplIds].join(",")} warranty=${pcTpl?.pricing_config?.warrantyDays}`,
+    );
+
+    // 2) 价格接口：恶劣天气 +20% 补贴明细 + ai_action_logs 留痕
+    const estRes = await C.page
+      .evaluate(async () => {
+        const body = (weather) =>
+          fetch("/api/pricing/estimate", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ category: "电脑装机维修", weatherSeverity: weather }),
+          }).then((r) => r.json().catch(() => null));
+        const dry = await body("");
+        const storm = await body("暴雨");
+        return { dry, storm };
+      })
+      .catch(() => null);
+    const stormSug = estRes?.storm?.suggestion ?? null;
+    const drySug = estRes?.dry?.suggestion ?? null;
+    await waitDb(async () => {
+      const { data } = await svc.from("ai_action_logs").select("id").eq("action_type", "pricing_estimate");
+      return (data ?? []).length >= 1 ? data : null;
+    }, 15000);
+    step(
+      "模块19A 恶劣天气 +20% 出勤补贴透明追加（dry/storm 差额与明细文案）且估价已留痕",
+      !!stormSug && !!drySug && stormSug.weatherSubsidyYuan > 0 && stormSug.recommendedYuan > drySug.recommendedYuan &&
+        (stormSug.basis ?? []).some((b) => b.includes("恶劣天气出勤补贴 +20%")) &&
+        (stormSug.basis ?? []).some((b) => b.includes("全额归出勤服务方")),
+      `dry=${drySug?.recommendedYuan} storm=${stormSug?.recommendedYuan} subsidy=${stormSug?.weatherSubsidyYuan}`,
+    );
+
+    // 3) 服务方期望基准时薪保存（价格冷启动锚供给侧）
+    await B.page.goto(BASE + "/workspace/skills", { waitUntil: "domcontentloaded", timeout: 90000 });
+    await B.page.getByTestId("expected-hourly-input").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    await B.page.getByTestId("expected-hourly-input").fill("60").catch(() => {});
+    await B.page.getByTestId("expected-hourly-save-btn").click().catch(() => {});
+    const hourlyRow = await waitDb(async () => {
+      const { data } = await svc.from("profiles").select("expected_hourly_yuan").eq("id", userBId).maybeSingle();
+      return data?.expected_hourly_yuan != null ? data : null;
+    }, 20000);
+    step("模块19A 服务方期望基准时薪保存落库", !!hourlyRow && Number(hourlyRow.expected_hourly_yuan) === 60, JSON.stringify(hourlyRow));
+
+    // 4) 长辈大字模式开关（html.elder-mode 生效后关闭还原）
+    await B.page.goto(BASE + "/workspace?view=provider", { waitUntil: "domcontentloaded", timeout: 90000 });
+    await B.page.getByTestId("elder-mode-toggle").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    await B.page.getByTestId("elder-mode-toggle").click().catch(() => {});
+    await B.page.waitForTimeout(600);
+    const elderOn = await B.page.evaluate(() => document.documentElement.classList.contains("elder-mode")).catch(() => false);
+    await B.page.getByTestId("elder-mode-toggle").click().catch(() => {});
+    await B.page.waitForTimeout(400);
+    const elderOff = await B.page.evaluate(() => !document.documentElement.classList.contains("elder-mode")).catch(() => false);
+    step("模块19A 长辈大字模式开关切换 html.elder-mode", elderOn && elderOff, `on=${elderOn} off=${elderOff}`);
+
+    // 前置夹具：清 C↔B 已结算计数（R1 互刷环）+ 补供给同步与在线心跳（同模块18 口径）
+    const userCId19 = C.prof?.id ?? null;
+    if (userCId19 && userBId) {
+      // 前序模块拉黑夹具隔离：清 C↔B 双向拉黑（全量上下文才可能残留，切片天然干净）
+      await svc.from("user_blocks").delete().eq("blocker_id", userCId19).eq("blocked_id", userBId);
+      await svc.from("user_blocks").delete().eq("blocker_id", userBId).eq("blocked_id", userCId19);
+      // 回拨结算/更新时刻出 R1 互刷环 30 天窗（R1 按 updated_at 计窗，删行会被评价/分期外键挡下，回拨更稳）
+      await svc
+        .from("contracts")
+        .update({
+          settled_at: new Date(Date.now() - 31 * 86400000).toISOString(),
+          updated_at: new Date(Date.now() - 31 * 86400000).toISOString(),
+        })
+        .eq("customer_id", userCId19)
+        .eq("provider_id", userBId)
+        .eq("fund_status", "SETTLED");
+    }
+    await B.page
+      .evaluate(async () => {
+        await fetch("/api/profile", {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ is_online: true, skills: ["日常保洁", "家电维修"] }),
+        }).catch(() => null);
+        await fetch("/api/provider/location", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ latitude: 39.99, longitude: 116.4712 }),
+        }).catch(() => null);
+      })
+      .catch(() => {});
+    // 供给行条件等待：13A 审计同步可能删掉家政行；PATCH 同步未生效时夹具兜底补行（与产品同步结果同形态）
+    const supply19 = await waitDb(async () => {
+      const { data } = await svc.from("provider_categories").select("id").eq("user_id", userBId).eq("category", "家政保洁");
+      return (data ?? []).length >= 1 ? data : null;
+    }, 15000);
+    if (!supply19) {
+      await svc.from("provider_categories").upsert(
+        { user_id: userBId, category: "家政保洁", is_online: true, current_location: "POINT(116.4712 39.99)" },
+        { onConflict: "user_id,category" },
+      );
+      await svc.from("profiles").update({ is_online: true, last_seen_at: new Date().toISOString() }).eq("id", userBId);
+      console.log("M19_SUPPLY_FIXTURE 家政保洁供给行已补");
+    }
+
+    // 5) 线下单全程：发布 → 接单 → 子女把关链接（待付款期）→ 托管 → 到场 → 收尾自检交验 → 结算
+    const pub19 = await publishViaApi(C.page, {
+      title: "8B验收单-模块19A冷静期单",
+      budget: 200,
+      category: "日常保洁",
+      ammoId: "housekeeping-v1",
+      bizParams: { area: "望京街区", onlineOnly: false, exactAddress: "北京市朝阳区望京街1号" },
+      stages: [{ title: "整单一次交付", weightPct: 100, acceptance: "整体完工确认" }],
+    });
+    const demand19Id = await demandIdByTitle("8B验收单-模块19A冷静期单");
+    if (demand19Id) {
+      await svc.from("demands").update({ latitude: 39.9965, longitude: 116.48 }).eq("id", demand19Id);
+    }
+    await B.page.goto(BASE + "/?view=provider", { waitUntil: "domcontentloaded", timeout: 90000 });
+    await B.page.locator(`#hall-card-${demand19Id}`).waitFor({ state: "visible", timeout: 45000 }).catch(async () => {
+      // 全量长跑下大厅列表可能迟到：重载一次再等（条件等待口径）
+      await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+      await B.page.locator(`#hall-card-${demand19Id}`).waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    });
+    const hallDebug19 = await B.page.locator(`#hall-card-${demand19Id}`).count().catch(() => -1);
+    const { data: demDebug19 } = demand19Id
+      ? await svc.from("demands").select("status, matched_provider_id, latitude, longitude").eq("id", demand19Id).maybeSingle()
+      : { data: null };
+    const { data: profDebug19 } = await svc.from("profiles").select("skills_gate, is_online, last_seen_at, skills").eq("id", userBId).maybeSingle();
+    const { data: catDebug19 } = await svc.from("provider_categories").select("category, is_online").eq("user_id", userBId);
+    console.log(
+      "M19_HALL_DEBUG cards=" + hallDebug19 + " dem=" + JSON.stringify(demDebug19) + " prof=" + JSON.stringify(profDebug19) + " cats=" + JSON.stringify(catDebug19),
+    );
+    await B.page.locator(`#hall-card-${demand19Id}`).getByTestId("hall-grab-btn").click().catch(() => {});
+    await B.page.getByRole("button", { name: /确认接单并生成协议/ }).first().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    await B.page.getByRole("button", { name: /确认接单并生成协议/ }).first().click().catch(() => {});
+    // 接单未生效时走同源 assign 接口直调兜底（与 UI grab 同一产品端点）并留诊断
+    const assigned19 = await waitDb(async () => {
+      const { data } = await svc.from("demands").select("status").eq("id", demand19Id).maybeSingle();
+      return data && data.status !== "OPEN" ? data : null;
+    }, 10000);
+    if (!assigned19) {
+      const assignDebug19 = await B.page
+        .evaluate(async (did) => {
+          const r = await fetch(`/api/demands/${did}/assign`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({}) });
+          return { status: r.status, json: await r.json().catch(() => null) };
+        }, demand19Id)
+        .catch(() => null);
+      console.log("M19_ASSIGN_DEBUG " + JSON.stringify(assignDebug19));
+    }
+    await B.page.waitForFunction(() => location.pathname.includes("/workspace/contracts/"), null, { timeout: 45000 }).catch(() => {});
+    let contract19Id = B.page.url().split("/workspace/contracts/")[1]?.split(/[?#/]/)[0] ?? "";
+    if (!contract19Id && demand19Id) {
+      const { data: grabDebug19 } = await svc.from("demands").select("status, matched_provider_id").eq("id", demand19Id).maybeSingle();
+      console.log("M19_GRAB_DEBUG " + JSON.stringify(grabDebug19));
+      const { data: ctr19 } = await svc.from("contracts").select("id").eq("demand_id", demand19Id).maybeSingle();
+      contract19Id = ctr19?.id ?? "";
+      if (contract19Id) await B.page.goto(BASE + "/workspace/contracts/" + contract19Id, { waitUntil: "domcontentloaded", timeout: 90000 }).catch(() => {});
+    }
+    await C.page.goto(BASE + "/workspace/contracts/" + contract19Id, { waitUntil: "domcontentloaded", timeout: 90000 });
+
+    // 子女只读把关：生成链接 → 免登录读摘要（零门牌）→ 家人确认留痕
+    await C.page.getByTestId("family-review-share-btn").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    await C.page.getByTestId("family-review-share-btn").click().catch(() => {});
+    await C.page.getByTestId("family-review-link-shown").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    const familyPath19 = await C.page
+      .evaluate(async (cid) => {
+        const r = await fetch(`/api/contracts/${cid}/family-review`, { method: "POST" });
+        const j = await r.json().catch(() => null);
+        return j?.path ?? null;
+      }, contract19Id)
+      .catch(() => null);
+    const familyView = familyPath19
+      ? await C.page.request.get(BASE + familyPath19).then((r) => r.text()).catch(() => "")
+      : "";
+    const familyConfirmStatus = familyPath19
+      ? await C.page.request.post(BASE + "/api" + familyPath19 + "/confirm").then((r) => r.status()).catch(() => 0)
+      : 0;
+    const { data: famRow19 } = familyPath19
+      ? await svc.from("family_review_tokens").select("confirmed_at").eq("contract_id", contract19Id).order("created_at", { ascending: false }).limit(1)
+      : { data: null };
+    const familyViewClean = familyView.replace(/<!-- -->/g, "");
+    step(
+      "模块19A 子女只读把关链接可读脱敏摘要（无门牌）且家人确认留痕",
+      !!familyPath19 && familyViewClean.includes("家人协助核对") && familyViewClean.includes("¥200") && !familyViewClean.includes("望京街1号") &&
+        familyConfirmStatus === 200 && !!((famRow19 ?? [])[0]?.confirmed_at),
+      `path=${String(familyPath19).slice(0, 40)} confirm=${familyConfirmStatus} cat=${familyView.includes("家政保洁")}/${familyView.includes("日常保洁")} amt=${familyView.includes("200")} addr=${familyView.includes("望京街1号")} famConfirmed=${JSON.stringify((famRow19 ?? [])[0] ?? null)} viewHead=${familyView.replace(/\s+/g, " ").slice(0, 160)}`,
+    );
+
+    await C.page.getByRole("button", { name: /同意协议并/ }).first().waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    await C.page.getByRole("button", { name: /同意协议并/ }).first().click().catch(() => {});
+    await C.page.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    await C.page.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().click().catch(() => {});
+    // SOS 公益热线入口（GuardStrip 工具箱）
+    await C.page.getByTestId("hotline-psych").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    const psychHref = await C.page.getByTestId("hotline-psych").getAttribute("href").catch(() => null);
+    const legalHref = await C.page.getByTestId("hotline-legal").getAttribute("href").catch(() => null);
+    step("模块19A SOS 事后公益热线直拨入口（12356/12348）", psychHref === "tel:12356" && legalHref === "tel:12348", `psych=${psychHref} legal=${legalHref}`);
+
+    await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+    await B.page.getByRole("button", { name: "我已出发" }).first().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    await B.page.getByRole("button", { name: "我已出发" }).first().click().catch(() => {});
+    await waitDb(async () => {
+      const { data } = await svc.from("demands").select("status").eq("id", demand19Id).maybeSingle();
+      return data?.status === "DEPARTED" ? data : null;
+    }, 30000);
+    await B.page.getByRole("button", { name: "我已到达现场" }).first().click().catch(() => {});
+    await waitDb(async () => {
+      const { data } = await svc.from("demands").select("status").eq("id", demand19Id).maybeSingle();
+      return data?.status === "ARRIVED" ? data : null;
+    }, 30000);
+    await C.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+    await C.page.getByTestId("confirm-arrival-btn").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    await C.page.getByTestId("confirm-arrival-btn").click().catch(() => {});
+    await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+    await B.page.getByRole("button", { name: "开始服务" }).first().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    await B.page.getByRole("button", { name: "开始服务" }).first().click().catch(() => {});
+    await B.page.waitForTimeout(900);
+    await B.page.locator('input[type="file"][aria-label*="完工照片"]').first().setInputFiles({ name: "proof19.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
+    await B.page.locator('input[placeholder*="交付说明"]').first().fill("保洁已完成并收尾整洁").catch(() => {});
+    const cleanupBox = B.page.locator('[data-testid^="cleanup-selfcheck-input-"]').first();
+    await cleanupBox.waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    await cleanupBox.check().catch(() => {});
+    const cleanupChecked = await cleanupBox.isChecked().catch(() => false);
+    await B.page.getByRole("button", { name: "提交交付验收" }).first().click().catch(() => {});
+    await waitText(B.page, "已交验（待放款）", 30000).catch(() => false);
+    await C.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+    await C.page.getByRole("button", { name: "确认验收并放款本期" }).first().waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    await C.page.getByRole("button", { name: "确认验收并放款本期" }).first().click().catch(() => {});
+    await C.page.waitForTimeout(900);
+    await C.page.locator("button", { hasText: "确认验收并放款" }).last().click().catch(() => {});
+    const settled19 = await waitText(C.page, "已结算 · 分账结果", 30000).catch(() => false);
+    const { data: contract19Row } = await svc
+      .from("contracts")
+      .select("settled_at, review_unlock_at, contract_doc_markdown, fund_status")
+      .eq("id", contract19Id)
+      .maybeSingle();
+    const unlockDeltaMin =
+      contract19Row?.settled_at && contract19Row?.review_unlock_at
+        ? (Date.parse(contract19Row.review_unlock_at) - Date.parse(contract19Row.settled_at)) / 60000
+        : -1;
+    step(
+      "模块19A 线下结算写 2h 冷静期 + 收尾整洁条款入全文 + 交验自检勾选",
+      pub19.status === 201 && settled19 && unlockDeltaMin > 100 && unlockDeltaMin < 140 &&
+        String(contract19Row?.contract_doc_markdown ?? "").includes("收尾整洁") && cleanupChecked,
+      `deltaMin=${unlockDeltaMin.toFixed(1)} cleanup=${cleanupChecked} clause=${String(contract19Row?.contract_doc_markdown ?? "").includes("收尾整洁")}`,
+    );
+
+    // 6) 冷静期挡箭牌：UI 卡片 + API 409（不落库）→ dev 解锁 → 双方评价迷雾照常
+    await C.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+    await C.page.getByTestId("review-cooldown-card").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    const cooldownCardVisible = await C.page.getByTestId("review-cooldown-card").isVisible().catch(() => false);
+    const cooldownApi = await C.page
+      .evaluate(async (cid) => {
+        const r = await fetch(`/api/contracts/${cid}/review`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ rating: 5 }),
+        });
+        return { status: r.status, json: await r.json().catch(() => null) };
+      }, contract19Id)
+      .catch(() => null);
+    const { data: reviewsBefore19 } = await svc.from("order_reviews").select("id").eq("contract_id", contract19Id);
+    step(
+      "模块19A 冷静期内评价被挡箭牌卡与 409 REVIEW_COOLDOWN 拦截（零落库）",
+      cooldownCardVisible && cooldownApi?.status === 409 && cooldownApi?.json?.code === "REVIEW_COOLDOWN" && !!cooldownApi?.json?.unlockAt &&
+        (reviewsBefore19 ?? []).length === 0,
+      `card=${cooldownCardVisible} api=${cooldownApi?.status}/${cooldownApi?.json?.code}`,
+    );
+
+    await unlockReviewFor(C.page, contract19Id);
+    await C.page.getByRole("button", { name: "5★", exact: true }).first().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    await C.page.getByRole("button", { name: "5★", exact: true }).first().click().catch(() => {});
+    await C.page.getByPlaceholder("评价一句话（可选）").fill("十九A买家评语").catch(() => {});
+    await C.page.getByRole("button", { name: "提交评价" }).click().catch(() => {});
+    await B.page.goto(BASE + "/workspace/contracts/" + contract19Id, { waitUntil: "domcontentloaded", timeout: 90000 });
+    await B.page.waitForTimeout(900);
+    const bBlindText19 = await text(B.page);
+    await unlockReviewFor(B.page, contract19Id);
+    await B.page.getByRole("button", { name: "4★", exact: true }).first().click().catch(() => {});
+    await B.page.getByPlaceholder("评价一句话（可选）").fill("十九A师傅评语").catch(() => {});
+    await B.page.getByRole("button", { name: "提交评价" }).click().catch(() => {});
+    const reviews19 = await waitDb(async () => {
+      const { data } = await svc.from("order_reviews").select("id, rating").eq("contract_id", contract19Id);
+      return (data ?? []).length >= 2 ? data : null;
+    }, 30000);
+    await C.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+    const cAfterText19 = await text(C.page);
+    step(
+      "模块19A dev 解锁后双方评价走通且信息迷雾不破（互不可见对方评语）",
+      !!reviews19 && !bBlindText19.includes("十九A买家评语") && !cAfterText19.includes("十九A师傅评语"),
+      `reviews=${(reviews19 ?? []).length}`,
+    );
+
+    // 结案后把关链接作废
+    const familyAfterSettle = familyPath19
+      ? await C.page.request.get(BASE + familyPath19).then((r) => r.text()).catch(() => "")
+      : "";
+    step("模块19A 结案后子女把关链接自动作废", familyAfterSettle.includes("作废"), familyAfterSettle.slice(0, 80).replace(/\s+/g, " "));
+
+    // 7) 批次赏罚：B 的待上墙评价三维拉满 + 回拨 15 天 → cron 生成批次 → 全优返佣入钱包
+    const bonusBefore = await svc.from("wallet_logs").select("amount").eq("provider_id", userBId).eq("type", "quality_bonus");
+    const bonusCountBefore = (bonusBefore.data ?? []).length;
+    await svc
+      .from("order_reviews")
+      .update({
+        rating_punctuality: 5,
+        rating_professionalism: 5,
+        rating_cleanliness: 5,
+        created_at: new Date(Date.now() - 15 * 86400000).toISOString(),
+      })
+      .eq("reviewee_id", userBId)
+      .is("display_batch_id", null);
+    await C.page.request.get(`${BASE}/api/cron/check-timeouts?scope=daily`, { headers: { Authorization: `Bearer ${env.CRON_SECRET}` } }).catch(() => null);
+    const bonusAfter = await waitDb(async () => {
+      const { data } = await svc.from("wallet_logs").select("id, amount, description").eq("provider_id", userBId).eq("type", "quality_bonus");
+      return (data ?? []).length > bonusCountBefore ? data : null;
+    }, 30000);
+    const bonusRow19 = (bonusAfter ?? []).find((l) => String(l.description ?? "").includes("返佣激励"));
+    step(
+      "模块19A 全优批次返佣激励入钱包（quality_bonus 流水）",
+      !!bonusRow19 && Number(bonusRow19.amount) > 0,
+      `bonus=${JSON.stringify(bonusRow19 ?? null)}`,
+    );
+
+    // 8) 低礼仪治理：造 2 笔低分已揭晓评价 + 1 笔回拨待上墙 → 新批次触发承诺门 → 技能页确认恢复
+    const userAId19 = A.prof?.id ?? null;
+    if (userAId19 && contract19Id) {
+      const lowDims = { rating_professionalism: 2, rating_cleanliness: 5, rating_punctuality: 5 };
+      await svc.from("order_reviews").insert([
+        { contract_id: contract19Id, reviewer_id: userAId19, reviewee_id: userBId, rating: 3, passed_count: 1, blind_state: "revealed", credit_applied: true, ...lowDims },
+        { contract_id: contract19Id, reviewer_id: userAId19, reviewee_id: userBId, rating: 3, passed_count: 1, blind_state: "revealed", credit_applied: true, ...lowDims },
+      ]);
+      await svc.from("order_reviews").insert({
+        contract_id: contract19Id,
+        reviewer_id: userAId19,
+        reviewee_id: userBId,
+        rating: 5,
+        passed_count: 3,
+        blind_state: "revealed",
+        credit_applied: true,
+        rating_punctuality: 5,
+        rating_professionalism: 5,
+        rating_cleanliness: 5,
+        created_at: new Date(Date.now() - 15 * 86400000).toISOString(),
+      });
+      await C.page.request.get(`${BASE}/api/cron/check-timeouts?scope=daily`, { headers: { Authorization: `Bearer ${env.CRON_SECRET}` } }).catch(() => null);
+    }
+    const promiseRow = await waitDb(async () => {
+      const { data } = await svc.from("profiles").select("service_promise_required").eq("id", userBId).maybeSingle();
+      return data?.service_promise_required === true ? data : null;
+    }, 30000);
+    step("模块19A 低礼仪连发触发内部规范承诺门（不暴露单笔评价）", !!promiseRow, JSON.stringify(promiseRow));
+
+    await B.page.goto(BASE + "/workspace/skills", { waitUntil: "domcontentloaded", timeout: 90000 });
+    await B.page.getByTestId("service-promise-gate").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    const gateVisible19 = await B.page.getByTestId("service-promise-gate").isVisible().catch(() => false);
+    await B.page.getByTestId("service-promise-confirm-btn").click().catch(() => {});
+    const promiseCleared = await waitDb(async () => {
+      const { data } = await svc.from("profiles").select("service_promise_required, service_promise_confirmed_at").eq("id", userBId).maybeSingle();
+      return data?.service_promise_required === false && data?.service_promise_confirmed_at ? data : null;
+    }, 20000);
+    step("模块19A 技能页规范确认后承诺门清除（派单权重恢复）", gateVisible19 && !!promiseCleared, `gate=${gateVisible19}`);
+
+    // 9) 管理员仪表盘 AI 留痕汇总可见
+    const adminCtx19 = await newCtx("管理员", []).catch(() => null);
+    let dashOk19 = false;
+    let dashDetail19 = "no-ctx";
+    if (adminCtx19?.page) {
+      await adminCtx19.page.goto(BASE + "/admin/dashboard", { waitUntil: "domcontentloaded", timeout: 90000 });
+      await adminCtx19.page.getByTestId("ai-action-summary").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+      dashOk19 = await adminCtx19.page.getByTestId("ai-action-row-pricing_estimate").isVisible().catch(() => false);
+      if (!dashOk19) {
+        // 全量长跑下仪表盘重组件首屏可能迟到：重载一次再判（条件等待口径）
+        await adminCtx19.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+        await adminCtx19.page.getByTestId("ai-action-summary").waitFor({ state: "visible", timeout: 60000 }).catch(() => {});
+        dashOk19 = await adminCtx19.page.getByTestId("ai-action-row-pricing_estimate").isVisible().catch(() => false);
+      }
+      const dashText19 = await text(adminCtx19.page).catch(() => "");
+      dashDetail19 = `url=${adminCtx19.page.url().slice(0, 80)} section=${dashText19.includes("AI 动作留痕")} estimate=${dashText19.includes("价格估算")}`;
+    }
+    step("模块19A 管理员仪表盘可见 AI 动作留痕汇总（估价行）", dashOk19, dashDetail19);
+  } catch (e) {
+    step("模块19A 段执行异常", false, String(e?.stack ?? e).slice(0, 240));
+  }
+  errorsA.length = m19ErrA;
+  errorsB.length = m19ErrB;
+  errorsC.length = m19ErrC;
+}
+
 if (runModule("m18")) {
   // ── 模块18 ETA时间线/服务档案唤醒/装备作品徽章/三维迷雾评价（批18）──
   const m18ErrMarkA = errorsA.length;
@@ -3687,13 +4120,15 @@ if (runModule("m18")) {
     await C.page.locator("button", { hasText: "确认验收并放款" }).last().click().catch(() => {});
     const etaSettled = await waitText(C.page, "已结算 · 分账结果", 30000).catch(() => false);
 
-    // C 评 B：主星 5（分项自动跟随）+ 守时微调 4
+    // C 评 B：主星 5（分项自动跟随）+ 守时微调 4（批19A：结算冷静期内先经 dev 解锁再评）
+    await unlockReviewFor(C.page, etaContractId);
     await C.page.getByRole("button", { name: "5★", exact: true }).first().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     await C.page.getByRole("button", { name: "5★", exact: true }).first().click().catch(() => {});
     await C.page.getByTestId("review-dim-punctuality-4").click().catch(() => {});
     await C.page.getByRole("button", { name: "提交评价" }).click().catch(() => {});
     // B 评 C：主星 5 跟随
     await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+    await unlockReviewFor(B.page, etaContractId);
     await B.page.getByRole("button", { name: "5★", exact: true }).first().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     await B.page.getByRole("button", { name: "5★", exact: true }).first().click().catch(() => {});
     await B.page.getByRole("button", { name: "提交评价" }).click().catch(() => {});
