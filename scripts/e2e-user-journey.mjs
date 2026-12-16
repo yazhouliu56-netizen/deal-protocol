@@ -31,7 +31,8 @@ const ONLY_ALIASES = {
   warranty: ["m17b"],
   m18: ["m18"],
   m19a: ["m19a"],
-  retention: ["m18", "m19a"],
+  m19b: ["m19b"],
+  retention: ["m18", "m19a", "m19b"],
 };
 const ONLY_SET = (() => {
   const raw = (process.argv.find((a) => a.startsWith("--only=")) ?? "").slice(7);
@@ -2476,12 +2477,15 @@ if (runModule("m11")) {
         });
       }).catch(() => {});
 
-      // 雷达面板 UI 保存
+      // 雷达面板 UI 保存（二开时先等既有值回填再清空重填，避免 fill 与受控值竞态）
       await pageP.goto(BASE + "/?view=provider", { waitUntil: "domcontentloaded", timeout: 90000 });
       await pageP.waitForTimeout(900);
       await pageP.getByTestId("pref-radar-toggle").click().catch(() => {});
       await pageP.getByTestId("pref-min-budget").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+      await pageP.waitForTimeout(900);
+      await pageP.getByTestId("pref-min-budget").fill("").catch(() => {});
       await pageP.getByTestId("pref-min-budget").fill("150").catch(() => {});
+      await pageP.waitForTimeout(300);
       await pageP.getByTestId("pref-save").click().catch(() => {});
       const prefSavedUi = await waitText(pageP, "接单雷达已更新", 20000).catch(() => false);
       // 以库为准轮询至 150 落库（UI 提示与写库间尚有最后一段异步）
@@ -3031,7 +3035,17 @@ if (runModule("m14")) {
     });
     await C.page.goto(BASE + "/?view=demander", { waitUntil: "domcontentloaded", timeout: 90000 });
     await C.page.waitForTimeout(900);
-    const shareBtn = C.page.getByTestId("demand-share-btn").first();
+    // 定向到本步刚发布的分享单卡（列表 first() 可能飘到他单；按标题定位卡容器）
+    const shareBtn = C.page
+      .locator("div", { hasText: "8B验收单-模块14分享单" })
+      .filter({ has: C.page.getByTestId("demand-share-btn") })
+      .last()
+      .getByTestId("demand-share-btn")
+      .first();
+    await shareBtn.waitFor({ state: "visible", timeout: 45000 }).catch(async () => {
+      await C.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+      await shareBtn.waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    });
     const shareVisible = await shareBtn.isVisible().catch(() => false);
     await shareBtn.click().catch(() => {});
     await C.page.waitForTimeout(700);
@@ -3563,6 +3577,313 @@ if (runModule("m17b")) {
   errorsA.length = m17bErrMarkA;
   errorsB.length = m17bErrMarkB;
   errorsC.length = m17bErrMarkC;
+}
+
+if (runModule("m19b")) {
+  // ── 模块19B 材料三模式/现场增项三路处置/AI行前SOP/顺路好单参谋（批19B）──
+  const m19bErrA = errorsA.length;
+  const m19bErrB = errorsB.length;
+  const m19bErrC = errorsC.length;
+  try {
+    const userCId19b = C.prof?.id ?? null;
+    // 前置夹具（同模块19A）：清拉黑 + R1 回拨（updated_at 计窗）+ 供给同步 + 位置心跳
+    const fixture19b = async () => {
+      if (userCId19b && userBId) {
+        await svc.from("user_blocks").delete().eq("blocker_id", userCId19b).eq("blocked_id", userBId);
+        await svc.from("user_blocks").delete().eq("blocker_id", userBId).eq("blocked_id", userCId19b);
+        const aged = new Date(Date.now() - 31 * 86400000).toISOString();
+        await svc.from("contracts").update({ settled_at: aged, updated_at: aged })
+          .eq("customer_id", userCId19b).eq("provider_id", userBId).eq("fund_status", "SETTLED");
+      }
+      await B.page
+        .evaluate(async () => {
+          await fetch("/api/profile", {
+            method: "PATCH",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ is_online: true, skills: ["日常保洁", "家电维修"] }),
+          }).catch(() => null);
+          await fetch("/api/provider/location", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ latitude: 39.99, longitude: 116.4712 }),
+          }).catch(() => null);
+        })
+        .catch(() => {});
+      const supplyOk = await waitDb(async () => {
+        const { data } = await svc.from("provider_categories").select("id").eq("user_id", userBId).eq("category", "家电维修");
+        return (data ?? []).length >= 1 ? data : null;
+      }, 15000);
+      if (!supplyOk) {
+        await svc.from("provider_categories").upsert(
+          { user_id: userBId, category: "家电维修", is_online: true, current_location: "POINT(116.4712 39.99)" },
+          { onConflict: "user_id,category" },
+        );
+      }
+    };
+    const grab19b = async (demandId) => {
+      await B.page.goto(BASE + "/?view=provider", { waitUntil: "domcontentloaded", timeout: 90000 });
+      await B.page.locator(`#hall-card-${demandId}`).waitFor({ state: "visible", timeout: 45000 }).catch(async () => {
+        await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+        await B.page.locator(`#hall-card-${demandId}`).waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+      });
+      await B.page.locator(`#hall-card-${demandId}`).getByTestId("hall-grab-btn").click().catch(() => {});
+      await B.page.getByRole("button", { name: /确认接单并生成协议/ }).first().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+      await B.page.getByRole("button", { name: /确认接单并生成协议/ }).first().click().catch(() => {});
+      await B.page.waitForFunction(() => location.pathname.includes("/workspace/contracts/"), null, { timeout: 45000 }).catch(() => {});
+      let cid = B.page.url().split("/workspace/contracts/")[1]?.split(/[?#/]/)[0] ?? "";
+      if (!cid) {
+        const { data: ctr } = await svc.from("contracts").select("id").eq("demand_id", demandId).maybeSingle();
+        cid = ctr?.id ?? "";
+      }
+      return cid;
+    };
+    const pay19b = async (cid) => {
+      await C.page.goto(BASE + "/workspace/contracts/" + cid, { waitUntil: "domcontentloaded", timeout: 90000 });
+      await C.page.getByRole("button", { name: /同意协议并/ }).first().waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+      await C.page.getByRole("button", { name: /同意协议并/ }).first().click().catch(() => {});
+      await C.page.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+      await C.page.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().click().catch(() => {});
+      return waitDb(async () => {
+        const { data } = await svc.from("contracts").select("fund_status").eq("id", cid).maybeSingle();
+        return data?.fund_status === "HELD" ? data : null;
+      }, 30000);
+    };
+
+    // ── 流程一：inspect_first 发单快照 → 托管 → SOP 勾选 → 增项补款 → 完工结算 ──
+    await fixture19b();
+    const pubB1 = await publishViaApi(C.page, {
+      title: "8B验收单-模块19B检测费单",
+      budget: 100,
+      category: "家电维修",
+      ammoId: "appliance-repair-v1",
+      bizParams: { area: "望京街区", onlineOnly: false, exactAddress: "北京市朝阳区望京街1号", materialMode: "inspect_first", inspectionFeeYuan: 50 },
+      stages: [{ title: "整单一次交付", weightPct: 100, acceptance: "整体完工确认" }],
+    });
+    const demB1 = await demandIdByTitle("8B验收单-模块19B检测费单");
+    if (demB1) await svc.from("demands").update({ latitude: 39.9965, longitude: 116.48 }).eq("id", demB1);
+    const ctrB1 = await grab19b(demB1);
+    const heldB1 = ctrB1 ? await pay19b(ctrB1) : null;
+    const { data: ctrRow1 } = ctrB1
+      ? await svc.from("contracts").select("terms, contract_doc_markdown, amount, fund_status").eq("id", ctrB1).maybeSingle()
+      : { data: null };
+    const terms1 = (() => { try { return JSON.parse(String(ctrRow1?.terms ?? "{}")); } catch { return {}; } })();
+    step(
+      "模块19B 检测费发单快照入条款（inspect_first + ¥50 检测费 + 全文抵扣约定）",
+      pubB1.status === 201 && !!heldB1 && terms1.materialMode === "inspect_first" && Number(terms1.inspectionFeeYuan) === 50 &&
+        String(ctrRow1?.contract_doc_markdown ?? "").includes("检测定损费"),
+      `mode=${terms1.materialMode} fee=${terms1.inspectionFeeYuan} held=${!!heldB1}`,
+    );
+
+    // 出发→到场→确认→开工（线下链）后履行 SOP 勾选与增项发起
+    await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+    await B.page.getByRole("button", { name: "我已出发" }).first().waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    await B.page.getByRole("button", { name: "我已出发" }).first().click().catch(() => {});
+    await waitDb(async () => {
+      const { data } = await svc.from("demands").select("status").eq("id", demB1).maybeSingle();
+      return data?.status === "DEPARTED" ? data : null;
+    }, 30000);
+    await B.page.getByRole("button", { name: "我已到达现场" }).first().click().catch(() => {});
+    await waitDb(async () => {
+      const { data } = await svc.from("demands").select("status").eq("id", demB1).maybeSingle();
+      return data?.status === "ARRIVED" ? data : null;
+    }, 30000);
+    await C.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+    await C.page.getByTestId("confirm-arrival-btn").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    await C.page.getByTestId("confirm-arrival-btn").click().catch(() => {});
+    await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+    await B.page.getByRole("button", { name: "开始服务" }).first().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    await B.page.getByRole("button", { name: "开始服务" }).first().click().catch(() => {});
+    await B.page.waitForTimeout(900);
+
+    await B.page.getByTestId("provider-sop-card").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    const sopTool = B.page.getByTestId("sop-tool-check-0");
+    await sopTool.check().catch(() => {});
+    const sopChecked = await sopTool.isChecked().catch(() => false);
+    const { data: ctrSop } = await svc.from("contracts").select("terms").eq("id", ctrB1).maybeSingle();
+    const sopCached = (() => { try { return JSON.parse(String(ctrSop?.terms ?? "{}"))?.providerSopGuide?.tools?.length > 0; } catch { return false; } })();
+    step("模块19B 服务方见 AI 行前工具清单并勾选自检（SOP 已缓存入 terms）", sopChecked && sopCached, `checked=${sopChecked} cached=${sopCached}`);
+
+    await B.page.getByTestId("addendum-labor-input").fill("80").catch(() => {});
+    await B.page.getByTestId("addendum-material-input").fill("120").catch(() => {});
+    await B.page.getByTestId("addendum-reason-input").fill("压缩机损坏需更换，外出采购按实票路程补贴封顶 ¥30）。").catch(() => {});
+    await B.page.getByTestId("addendum-damage-input").setInputFiles({ name: "fault19b.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
+    await B.page.getByTestId("addendum-receipt-input").setInputFiles({ name: "receipt19b.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
+    await B.page.waitForTimeout(1200);
+    await B.page.getByTestId("addendum-submit-btn").click().catch(() => {});
+    const addRow1 = await waitDb(async () => {
+      const { data } = await svc.from("contract_addendums").select("id, status, total_extra_yuan").eq("contract_id", ctrB1).eq("status", "pending");
+      return (data ?? []).length >= 1 ? data[0] : null;
+    }, 30000);
+    step(
+      "模块19B 发起增项（故障照+小票齐备）落 pending 单 total=200",
+      !!addRow1 && Number(addRow1.total_extra_yuan) === 200,
+      `add=${JSON.stringify(addRow1 ?? null)}`,
+    );
+
+    await C.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+    const acceptBtn1 = C.page.locator(`[data-testid^="addendum-accept-"]`).first();
+    await acceptBtn1.waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    await acceptBtn1.click().catch(() => {});
+    await C.page.locator("button", { hasText: "同意增项并补足托管差额" }).last().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    await C.page.locator("button", { hasText: "同意增项并补足托管差额" }).last().click().catch(() => {});
+    const afterAccept1 = await waitDb(async () => {
+      const { data } = await svc.from("contracts").select("amount").eq("id", ctrB1).maybeSingle();
+      return data && Number(data.amount) === 300 ? data : null;
+    }, 30000);
+    const { data: extraPay1 } = await svc.from("payments").select("id, amount, status").eq("contract_id", ctrB1).eq("amount", 200).eq("status", "SUCCEEDED");
+    step(
+      "模块19B 同意增项补足托管差额（合同额 ¥100→¥300 + 增量流水）",
+      !!afterAccept1 && (extraPay1 ?? []).length >= 1,
+      `amount=${afterAccept1?.amount} pays=${(extraPay1 ?? []).length}`,
+    );
+
+    // 交验→放款结算（增额随合同额一并结算）
+    await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+    await B.page.locator('input[type="file"][aria-label*="完工照片"]').first().setInputFiles({ name: "proof19b.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
+    await B.page.locator('input[placeholder*="交付说明"]').first().fill("维修完成并收尾整洁").catch(() => {});
+    await B.page.getByRole("button", { name: "提交交付验收" }).first().click().catch(() => {});
+    await waitText(B.page, "已交验（待放款）", 30000).catch(() => false);
+    await C.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+    await C.page.getByRole("button", { name: "确认验收并放款本期" }).first().waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    await C.page.getByRole("button", { name: "确认验收并放款本期" }).first().click().catch(() => {});
+    await C.page.waitForTimeout(900);
+    await C.page.locator("button", { hasText: "确认验收并放款" }).last().click().catch(() => {});
+    const settledB1 = await waitDb(async () => {
+      const { data } = await svc.from("contracts").select("fund_status, amount").eq("id", ctrB1).maybeSingle();
+      return data?.fund_status === "SETTLED" ? data : null;
+    }, 45000);
+    step("模块19B 增项后完工验收全单结算（金额 ¥300）", !!settledB1 && Number(settledB1.amount) === 300, JSON.stringify(settledB1 ?? null));
+
+    // ── 流程二：不修仅结检测费（放款 ¥50 + 余款 ¥150 原路退回 + 结案）──
+    await fixture19b();
+    const walletBeforeB = await svc.from("provider_wallets").select("balance").eq("provider_id", userBId).maybeSingle();
+    const walletBeforeNum = Number(walletBeforeB.data?.balance ?? 0);
+    const pubB2 = await publishViaApi(C.page, {
+      title: "8B验收单-模块19B不修单",
+      budget: 200,
+      category: "家电维修",
+      ammoId: "appliance-repair-v1",
+      bizParams: { area: "望京街区", onlineOnly: false, exactAddress: "北京市朝阳区望京街1号", materialMode: "inspect_first", inspectionFeeYuan: 50 },
+      stages: [{ title: "整单一次交付", weightPct: 100, acceptance: "整体完工确认" }],
+    });
+    const demB2 = await demandIdByTitle("8B验收单-模块19B不修单");
+    if (demB2) await svc.from("demands").update({ latitude: 39.9965, longitude: 116.48 }).eq("id", demB2);
+    const ctrB2 = await grab19b(demB2);
+    const heldB2 = ctrB2 ? await pay19b(ctrB2) : null;
+    await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+    await B.page.getByTestId("addendum-labor-input").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    await B.page.getByTestId("addendum-labor-input").fill("60").catch(() => {});
+    await B.page.getByTestId("addendum-reason-input").fill("主板损坏，维修费过高，买家决定不修").catch(() => {});
+    await B.page.getByTestId("addendum-damage-input").setInputFiles({ name: "fault19b2.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
+    await B.page.waitForTimeout(1200);
+    await B.page.getByTestId("addendum-submit-btn").click().catch(() => {});
+    const addRow2 = await waitDb(async () => {
+      const { data } = await svc.from("contract_addendums").select("id, status").eq("contract_id", ctrB2).eq("status", "pending");
+      return (data ?? []).length >= 1 ? data[0] : null;
+    }, 30000);
+    await C.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+    const declineBtn2 = C.page.locator(`[data-testid^="addendum-decline-inspection-"]`).first();
+    await declineBtn2.waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    await declineBtn2.click().catch(() => {});
+    await C.page.locator("button", { hasText: "仅结清检测费" }).last().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    await C.page.locator("button", { hasText: "仅结清检测费" }).last().click().catch(() => {});
+    const settledB2 = await waitDb(async () => {
+      const { data } = await svc.from("contracts").select("fund_status").eq("id", ctrB2).maybeSingle();
+      return data?.fund_status === "SETTLED" ? data : null;
+    }, 45000);
+    const { data: feeLog2 } = await svc.from("wallet_logs").select("id, amount").eq("provider_id", userBId).eq("type", "inspection_fee").eq("order_id", ctrB2);
+    const { data: refundPay2 } = await svc.from("payments").select("id, amount, status").eq("contract_id", ctrB2).eq("status", "REFUNDED");
+    const walletAfterB = await svc.from("provider_wallets").select("balance").eq("provider_id", userBId).maybeSingle();
+    step(
+      "模块19B 不修仅结检测费：放款 ¥50 入钱包 + 余款 ¥150 REFUNDED 退回 + 结案",
+      pubB2.status === 201 && !!heldB2 && !!addRow2 && !!settledB2 && (feeLog2 ?? []).length >= 1 &&
+        (refundPay2 ?? []).some((p) => Number(p.amount) === 150) && Number(walletAfterB.data?.balance ?? 0) >= walletBeforeNum + 50,
+      `fee=${JSON.stringify(feeLog2 ?? [])} refund=${JSON.stringify(refundPay2 ?? [])} bal=${walletBeforeNum}->${walletAfterB.data?.balance}`,
+    );
+
+    // ── 流程三：顺路好单（在手单时窗/区位夹具 + 候选命中 + 撞单候选不标 + 仅看顺路筛选）──
+    await fixture19b();
+    const tomorrow = new Date(Date.now() + 86400000);
+    const slot = (h1, h2) => {
+      const a = new Date(tomorrow); a.setHours(h1, 0, 0, 0);
+      const b = new Date(tomorrow); b.setHours(h2, 0, 0, 0);
+      return { start: a.toISOString(), end: b.toISOString() };
+    };
+    const activeSlot = slot(10, 11);
+    const candSlot = slot(12, 13);
+    const conflictSlot = slot(10, 11);
+    const pubActive = await publishViaApi(C.page, {
+      title: "8B验收单-模块19B顺路在手单",
+      budget: 150,
+      category: "日常保洁",
+      ammoId: "housekeeping-v1",
+      bizParams: { area: "望京街区", onlineOnly: false, exactAddress: "北京市朝阳区望京街1号" },
+      stages: [{ title: "整单一次交付", weightPct: 100, acceptance: "整体完工确认" }],
+    });
+    const demActive = await demandIdByTitle("8B验收单-模块19B顺路在手单");
+    if (demActive) {
+      await svc.from("demands").update({ latitude: 39.99, longitude: 116.4712, timeslot_start: activeSlot.start, timeslot_end: activeSlot.end }).eq("id", demActive);
+    }
+    const ctrActive = demActive ? await grab19b(demActive) : "";
+    const heldActive = ctrActive ? await pay19b(ctrActive) : null;
+    const pubCand = await publishViaApi(C.page, {
+      title: "8B验收单-模块19B顺路候选单",
+      budget: 150,
+      category: "日常保洁",
+      ammoId: "housekeeping-v1",
+      bizParams: { area: "望京街区", onlineOnly: false, exactAddress: "北京市朝阳区望京街2号" },
+      stages: [{ title: "整单一次交付", weightPct: 100, acceptance: "整体完工确认" }],
+    });
+    const demCand = await demandIdByTitle("8B验收单-模块19B顺路候选单");
+    if (demCand) {
+      await svc.from("demands").update({ latitude: 39.995, longitude: 116.475, timeslot_start: candSlot.start, timeslot_end: candSlot.end }).eq("id", demCand);
+    }
+    const pubConflict = await publishViaApi(C.page, {
+      title: "8B验收单-模块19B撞单候选",
+      budget: 150,
+      category: "日常保洁",
+      ammoId: "housekeeping-v1",
+      bizParams: { area: "望京街区", onlineOnly: false, exactAddress: "北京市朝阳区望京街3号" },
+      stages: [{ title: "整单一次交付", weightPct: 100, acceptance: "整体完工确认" }],
+    });
+    const demConflict = await demandIdByTitle("8B验收单-模块19B撞单候选");
+    if (demConflict) {
+      await svc.from("demands").update({ latitude: 39.995, longitude: 116.475, timeslot_start: conflictSlot.start, timeslot_end: conflictSlot.end }).eq("id", demConflict);
+    }
+    await B.page.goto(BASE + "/?view=provider", { waitUntil: "domcontentloaded", timeout: 90000 });
+    await B.page.locator(`#hall-card-${demCand}`).waitFor({ state: "visible", timeout: 60000 }).catch(async () => {
+      await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+      await B.page.locator(`#hall-card-${demCand}`).waitFor({ state: "visible", timeout: 60000 }).catch(() => {});
+    });
+    const candBadge = B.page.locator(`[data-testid="hall-enroute-badge-${demCand}"]`);
+    await candBadge.waitFor({ state: "visible", timeout: 45000 }).catch(async () => {
+      await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+      await candBadge.waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    });
+    const candBadgeText = await candBadge.textContent().catch(() => "");
+    const conflictBadgeCount = demConflict ? await B.page.locator(`[data-testid="hall-enroute-badge-${demConflict}"]`).count().catch(() => -1) : -1;
+    step(
+      "模块19B 大厅顺路好单徽章命中候选且撞单候选绝不标顺路",
+      pubActive.status === 201 && pubCand.status === 201 && pubConflict.status === 201 && !!heldActive &&
+        (candBadgeText ?? "").includes("顺路好单") && conflictBadgeCount === 0,
+      `badge=${(candBadgeText ?? "").replace(/\s+/g, " ").slice(0, 60)} conflictBadges=${conflictBadgeCount}`,
+    );
+    await B.page.getByTestId("enroute-only-toggle").click().catch(() => {});
+    await B.page.waitForTimeout(900);
+    const candVisibleAfterFilter = demCand ? await B.page.locator(`#hall-card-${demCand}`).isVisible().catch(() => false) : false;
+    const conflictVisibleAfterFilter = demConflict ? await B.page.locator(`#hall-card-${demConflict}`).isVisible().catch(() => false) : true;
+    step(
+      "模块19B 仅看顺路好单筛选生效（候选留存、撞单隐藏）",
+      candVisibleAfterFilter && conflictVisibleAfterFilter === false,
+      `cand=${candVisibleAfterFilter} conflict=${conflictVisibleAfterFilter}`,
+    );
+    await B.page.getByTestId("enroute-only-toggle").click().catch(() => {});
+  } catch (e) {
+    step("模块19B 段执行异常", false, String(e?.stack ?? e).slice(0, 240));
+  }
+  errorsA.length = m19bErrA;
+  errorsB.length = m19bErrB;
+  errorsC.length = m19bErrC;
 }
 
 if (runModule("m19a")) {
