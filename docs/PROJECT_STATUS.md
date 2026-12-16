@@ -1,7 +1,7 @@
 # 项目状态档案 — deal-protocol（单一真相源 · 快照卡）
 
 <!-- STATUS-AUTO:BEGIN -->
-> 自动刷新头（sync-status-header.mjs 生成，勿手改）：日期 2026-12-16 ｜ HEAD `f20965d`（test(e2e): batch19a module assertions (cooldown 409 shield then dev-unlock dual review in mist, quality bonus payout and promise gate lifecycle, weather pricing and ai log presence, three templates in services catalog, elder mode, family token zero-PII lifecycle, SOS hotlines) plus condition-wait/fixture hardening for recurring, favorite and R1 updated_at window (batch19a)）｜ 分支 feat/core-realignment ｜ 声明用例 vitest 1028 条（196 文件）+ node:test 1488 条（160 文件）
+> 自动刷新头（sync-status-header.mjs 生成，勿手改）：日期 2026-12-16 ｜ HEAD `a79bd4c`（test(e2e): batch19b module assertions (inspect-first snapshot, SOP check + cached terms, addendum accept tops up to 300 and settles, decline settles 50 fee with 150 refunded, enroute badge hit with conflict unmarked and only-enroute filter) plus radar/share locator hardening (batch19b)）｜ 分支 feat/core-realignment ｜ 声明用例 vitest 1046 条（199 文件）+ node:test 1488 条（160 文件）
 <!-- STATUS-AUTO:END -->
 
 > 管辖范围：`deal-protocol/` 单体仓库。技术债唯一事实源 → [`docs/DEBT_CLEANUP_REGISTER.md`](DEBT_CLEANUP_REGISTER.md)。
