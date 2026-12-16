@@ -69,6 +69,8 @@ interface DemandRow {
   commissionOverrideRate?: number | null;
   isTargetedForMe?: boolean;
   targetProtected?: boolean;
+  /** 批19B 顺路好单标记（服务端纯时空计算：≤3.5km + 时段缓冲 ≥30 分钟）。 */
+  enroute?: { distanceKm: number; bufferMinutes: number; label: string } | null;
   area?: string | null;
   focus?: { scene?: string | null; tags?: string[] } | null;
 }
@@ -122,6 +124,8 @@ export default function ProviderView() {
   const [hallMaxPrice, setHallMaxPrice] = useState<number | null>(null);
   const [hallCat, setHallCat] = useState("all");
   const [hallSort, setHallSort] = useState<"new" | "budget" | "time" | "distance">("new");
+  // 批19B 顺路好单参谋筛选（开启后仅看顺路单且按顺路距离置顶）
+  const [enrouteOnly, setEnrouteOnly] = useState(false);
   const [hallLoading, setHallLoading] = useState(true);
   const [contracts, setContracts] = useState<ContractRow[]>([]);
   const [matchNotes, setMatchNotes] = useState<Array<{ id: string; title: string; content: string }>>([]);
@@ -566,6 +570,7 @@ export default function ProviderView() {
   const filteredHall = useMemo(() => {
     const q = hallQuery.trim().toLowerCase();
     const rows = hall.filter((d) => {
+      if (enrouteOnly && !d.enroute) return false;
       const focus = d.protocol_id ? focusByProtocol[d.protocol_id] : null;
       if (hallDist === "online") {
         if (!d.onlineOnly) return false;
@@ -598,8 +603,12 @@ export default function ProviderView() {
         return da - db;
       });
     }
+    if (enrouteOnly) {
+      // 顺路置顶排序：按距上一单距离升序
+      rows.sort((a, b) => (a.enroute?.distanceKm ?? Number.POSITIVE_INFINITY) - (b.enroute?.distanceKm ?? Number.POSITIVE_INFINITY));
+    }
     return rows;
-  }, [hall, hallCat, hallDist, hallQuery, hallSort, hallMinPrice, hallMaxPrice, focusByProtocol, areaByProtocol]);
+  }, [hall, hallCat, hallDist, hallQuery, hallSort, hallMinPrice, hallMaxPrice, focusByProtocol, areaByProtocol, enrouteOnly]);
 
   // 模块10 意图应用：解析结果同时落类目/价格/距离/排序/纯线上；无结构化命中回落纯关键词
   const applyHallIntent = useCallback(
@@ -874,6 +883,19 @@ export default function ProviderView() {
               <option value="10">10km 内</option>
               <option value="online">纯线上</option>
             </select>
+            <button
+              type="button"
+              aria-pressed={enrouteOnly}
+              data-testid="enroute-only-toggle"
+              onClick={() => setEnrouteOnly((v) => !v)}
+              className={`inline-flex min-h-[44px] items-center rounded-full px-3 text-sm font-bold shadow-sm ${
+                enrouteOnly
+                  ? "bg-[var(--color-duo-green)] text-neutral-900"
+                  : "border border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-wolf)]"
+              }`}
+            >
+              🎯 仅看顺路好单{enrouteOnly ? " ✓" : ""}
+            </button>
           </div>
         )}
         {grabbingId && (
@@ -975,6 +997,14 @@ export default function ProviderView() {
                     {d.matchLabel && (
                       <span className="ml-1 rounded-full bg-[var(--color-duo-green)]/15 px-2 py-0.5 text-[11px] font-bold text-[var(--color-duo-green-ink)]">
                         {d.matchLabel}
+                      </span>
+                    )}
+                    {d.enroute && (
+                      <span
+                        className="ml-1 inline-flex items-center rounded-full bg-amber-400 px-2 py-0.5 text-[11px] font-black text-neutral-900"
+                        data-testid={`hall-enroute-badge-${d.id}`}
+                      >
+                        {d.enroute.label}
                       </span>
                     )}
                   </div>

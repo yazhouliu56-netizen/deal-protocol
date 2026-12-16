@@ -142,6 +142,10 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
   const [onlineOnly, setOnlineOnly] = useState(false);
   // 批19A 恶劣天气勾选（发单人手动标识；估价 +20% 全额归出勤服务方）
   const [severeWeather, setSevereWeather] = useState(false);
+  // 批19B 材料三模式（维修/安装类草案卡可见；检测费仅 inspect_first 预设进托管约定）
+  const [materialMode, setMaterialMode] = useState<"labor_only" | "all_inclusive" | "inspect_first">("all_inclusive");
+  const [inspectionFeeDraft, setInspectionFeeDraft] = useState("50");
+  const isRepairishDraft = /维修|安装|装修|装机|家电|空调|洗衣机|冰箱|热水器|水电|电脑/.test(draft.category);
   // 批12：A1 极速预授权直签 + 周期重复服务 + 复约定向（发单时随单落库）
   const [preAuthorized, setPreAuthorized] = useState(false);
   const [preauthConfirmOpen, setPreauthConfirmOpen] = useState(false);
@@ -1168,6 +1172,13 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
             exactAddress: exactAddress.trim() || draft.area,
             onlineOnly,
             severeWeather,
+            ...(isRepairishDraft
+              ? {
+                  materialMode,
+                  inspectionFeeYuan:
+                    materialMode === "inspect_first" ? Math.max(0, Number(inspectionFeeDraft) || 0) : Math.max(0, Number(inspectionFeeDraft) || 0),
+                }
+              : {}),
             quoteMode,
             photoThumbs,
             preAuthorized: preAuthorized && quoteMode === "A1",
@@ -1221,7 +1232,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
       publishingRef.current = false;
       setPublishing(false);
     }
-  }, [allowProviderQuote, appendMsg, displayGuided, draft, exactAddress, geoPoint, isAuthed, knownAmmoIdFor, onPublish, onRequestLogin, onlineOnly, severeWeather, photoFacts, photos, quoteMode, result, stagedEnabled, stages, preAuthorized, recurringOn, recurringFreq, recurringCycles, rebookTarget]);
+  }, [allowProviderQuote, appendMsg, displayGuided, draft, exactAddress, geoPoint, isAuthed, knownAmmoIdFor, onPublish, onRequestLogin, onlineOnly, severeWeather, materialMode, inspectionFeeDraft, isRepairishDraft, photoFacts, photos, quoteMode, result, stagedEnabled, stages, preAuthorized, recurringOn, recurringFreq, recurringCycles, rebookTarget]);
 
   // 模块2 地址双保险处理函数（定位/地址簿/地图选点）
   const loadAddressBook = useCallback(async () => {
@@ -1745,6 +1756,56 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
             <p className="mt-1.5 text-[11px] leading-4 text-[var(--color-duo-wolf)]" data-testid="severe-weather-note">
               已标识恶劣天气（暴雨/暴雪/台风/极寒高温）：参考价将透明追加 +20% 出勤补贴，全额归出勤服务方。
             </p>
+          )}
+          {isRepairishDraft && (
+            <div className="mt-2 rounded-2xl border border-[var(--color-duo-swan)] bg-[var(--color-duo-polar)] p-3" data-testid="material-mode-picker">
+              <p className="text-xs font-bold text-[var(--color-duo-eel)]">🧰 材料模式（维修/安装类必选，写入合同）</p>
+              <div className="mt-1.5 flex flex-wrap gap-1.5" role="radiogroup" aria-label="材料模式">
+                {(
+                  [
+                    ["labor_only", "纯人工 · 自备材料"],
+                    ["all_inclusive", "一口价包工包料"],
+                    ["inspect_first", "先检测定损"],
+                  ] as const
+                ).map(([mode, label]) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    role="radio"
+                    aria-checked={materialMode === mode}
+                    data-testid={`material-mode-${mode}`}
+                    onClick={() => setMaterialMode(mode)}
+                    className={`inline-flex min-h-[44px] items-center rounded-full px-3 text-xs font-bold shadow-sm ${
+                      materialMode === mode
+                        ? "bg-[var(--color-duo-blue)] text-white"
+                        : "border border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-wolf)]"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <p className="mt-1.5 text-[11px] leading-4 text-[var(--color-duo-wolf)]">
+                {materialMode === "labor_only" && "自备配件错漏无法装时，仍按约付基础空跑/检测费。"}
+                {materialMode === "all_inclusive" && "约定范围内工时与材料一口价；超约增项须先增项单确认再施工。"}
+                {materialMode === "inspect_first" && "先上门检测定损：继续修检测费抵扣，不修仅结检测费。"}
+              </p>
+              {(materialMode === "inspect_first" || materialMode === "labor_only") && (
+                <label className="mt-1.5 flex items-center gap-2 text-xs font-medium text-[var(--color-duo-eel)]">
+                  预设上门检测费（元）
+                  <input
+                    type="number"
+                    min={0}
+                    inputMode="decimal"
+                    data-testid="inspection-fee-input"
+                    aria-label="上门检测费"
+                    className="min-h-[44px] w-24 rounded-lg border border-[var(--color-duo-swan)] bg-white px-2 py-1 text-base"
+                    value={inspectionFeeDraft}
+                    onChange={(e) => setInspectionFeeDraft(e.target.value)}
+                  />
+                </label>
+              )}
+            </div>
           )}
           {geoPoint && (
             <p className="mt-1.5 text-[11px] text-[var(--color-duo-wolf)]" data-testid="geo-point-readout">
