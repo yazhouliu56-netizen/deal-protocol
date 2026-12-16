@@ -72,6 +72,10 @@ export interface SmartTerms {
   sourceMode?: string;
   /** 批17B 质保天数建约快照（结算起算，模板后改不追溯）；缺席/0=无质保。 */
   warrantyDays?: number;
+  /** 批19B 材料模式快照：labor_only 纯人工 / all_inclusive 包工包料 / inspect_first 先检测定损。 */
+  materialMode?: "labor_only" | "all_inclusive" | "inspect_first";
+  /** 批19B 上门检测定损费快照（inspect_first 时托管内预设、可抵扣；建约锁定不追溯）。 */
+  inspectionFeeYuan?: number;
 }
 
 export interface SmartAgreementResult {
@@ -223,6 +227,20 @@ function buildFallbackMarkdown(input: SmartAgreementInput, terms: SmartTerms): s
   const evidenceLines = terms.evidence.length
     ? terms.evidence.map((e) => `- ${e.label}${e.required ? "（必填）" : ""}`).join("\n")
     : "- 完工照片";
+  // 批19B：材料模式与检测费约定（建约快照入全文；模式缺席不渲染本节）
+  const materialClause = (() => {
+    const mode = terms.materialMode;
+    if (mode === "labor_only") {
+      return `\n## 材料与检测费约定（纯人工模式）\n本合同为纯人工安装/维修，用户自备材料与配件；若因自备配件错漏、型号不符无法完成安装，仍须支付基础空跑/上门检测费 ¥${Number(terms.inspectionFeeYuan ?? 0)}（到场检测后按约结清），剩余托管款按约退回。现场确需增项的，服务方须先发起增项单（工时费/材料费明细+故障照片），买家确认补足托管后方可施工。\n`;
+    }
+    if (mode === "inspect_first") {
+      return `\n## 材料与检测费约定（先上门检测定损）\n本合同为先检测后施工模式：托管资金内预设上门检测定损费 ¥${Number(terms.inspectionFeeYuan ?? 0)}。继续维修时检测费直接抵扣总价；若买家决定不修，仅结清该检测费、剩余托管款原路退回。检测发现新增工时/材料需求的，服务方须先发起增项单（附故障照片与小票），买家确认补足托管后方可施工。\n`;
+    }
+    if (mode === "all_inclusive") {
+      return `\n## 材料与检测费约定（一口价包工包料）\n本合同为包工包料一口价：约定范围内工时与材料均含在合同额内。现场确需超出原约定的新增工时/材料时，服务方须先发起增项单（附故障照片与小票），买家确认补足托管后方可施工，不得先行施工后加价。\n`;
+    }
+    return "";
+  })();
   // 批19A：线下入户默认履约要求——收尾打扫整洁、恢复原貌并留收尾对比照（纯线上单不适用）
   const isOnlineOnly = (terms.bizParams as { onlineOnly?: unknown } | null)?.onlineOnly === true;
   const cleanupClause = isOnlineOnly
@@ -243,7 +261,7 @@ ${renderRefundLines(terms.refundRules, terms.amountYuan)}
 
 ## 履约证据
 ${evidenceLines}
-${cleanupClause}
+${materialClause}${cleanupClause}
 ${Number(terms.warrantyDays ?? 0) > 0 ? `\n## 质保期（售后保障）\n自合同结算之日起 ${Math.floor(Number(terms.warrantyDays))} 天为质保期。质保期内，原交付范围内出现不符合约定情形的，需求方可凭问题照片发起免费返修（每合同最多 2 次、同一时间仅 1 张在途），服务方应在 48 小时内响应；服务方认为超出原合同范围的，可传图申辩并经平台复核认定。\n` : ""}
 ## 争议处理
 发生争议时，平台依据本协议、履约证据与双方约定进行裁决；双方确认本协议即视为同意平台仲裁条款。

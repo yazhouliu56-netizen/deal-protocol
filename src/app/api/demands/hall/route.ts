@@ -12,6 +12,7 @@ import { ensurePiiKeyConfigured } from "@/lib/pii-key";
 import { computeCommission, type CommissionPolicy, type CommissionValueType } from "@/base/pricing/commission";
 import { resolveCommissionPolicy } from "@/lib/pricing/commission-resolve";
 import { isTargetProtected } from "@/lib/demand/targeted";
+import { evaluateEnroute, type EnrouteWindow } from "@/lib/demand/enroute";
 
 /**
  * 模块2 服务方大厅数据面：GET /api/demands/hall
@@ -51,6 +52,8 @@ export interface HallDemandOut {
   /** 批12 定向邀约：本单正指向我（且在保护期内）。 */
   isTargetedForMe?: boolean;
   targetProtected?: boolean;
+  /** 批19B 顺路好单：距在手订单 ≤3.5km 且时段衔接缓冲 ≥30 分钟（冲突绝不标）。 */
+  enroute?: { distanceKm: number; bufferMinutes: number; label: string } | null;
   demander: {
     id: string;
     displayName: string;
@@ -134,7 +137,7 @@ export const GET = withAuth(async (_req, user) => {
 
   const { data: rows, error } = await svc
     .from("demands")
-    .select("id, title, description, status, price, budget, demander_id, protocol_id, timeslot_start, created_at, latitude, longitude, target_provider_id")
+    .select("id, title, description, status, price, budget, demander_id, protocol_id, timeslot_start, timeslot_end, created_at, latitude, longitude, target_provider_id")
     .in("status", ["OPEN", "BOOKED"])
     .not("title", "ilike", "%调试%")
     .not("title", "ilike", "%E2E%")
@@ -145,7 +148,45 @@ export const GET = withAuth(async (_req, user) => {
     return NextResponse.json({ error: "大厅加载失败，请稍后再试" }, { status: 500 });
   }
   const demands = (rows ?? []) as Array<Record<string, unknown>>;
-  const pids = [...new Set(demands.map((d) => d.protocol_id).filter(Boolean))] as string[];
+  // 批19B 顺路参谋数据源：本人已接未完成订单（ASSIGNED/BOOKED/在途 + HELD 合同对应单）的坐标与时窗（脱敏区位口径）
+  type ActiveOrderRow = {
+    id: unknown; latitude: unknown; longitude: unknown; timeslot_start: unknown; timeslot_end: unknown; protocol_id: unknown;
+  };
+  let activeOrders: ActiveOrderRow[] = [];
+  try {
+    const { data: act } = await svc
+      .from("demands")
+      .select("id, latitude, longitude, timeslot_start, timeslot_end, protocol_id")
+      .eq("matched_provider_id", user.id)
+      .in("status", [...BOOKED_ACTIVE_STATUSES])
+      .limit(20);
+    activeOrders = (act ?? []) as ActiveOrderRow[];
+    const seen = new Set(activeOrders.map((a) => String(a.id)));
+    const { data: heldCtr } = await svc
+      .from("contracts")
+      .select("demand_id")
+      .eq("provider_id", user.id)
+      .eq("fund_status", "HELD")
+      .limit(20);
+    const heldDemandIds = ((heldCtr ?? []) as Array<{ demand_id: string | null }>).map((r) => r.demand_id).filter(Boolean) as string[];
+    const missing = heldDemandIds.filter((id) => !seen.has(id));
+    if (missing.length > 0) {
+      const { data: extra } = await svc
+        .from("demands")
+        .select("id, latitude, longitude, timeslot_start, timeslot_end, protocol_id")
+        .in("id", missing)
+        .limit(20);
+      activeOrders = [...activeOrders, ...((extra ?? []) as ActiveOrderRow[])];
+    }
+  } catch {
+    activeOrders = [];
+  }
+  const pids = [
+    ...new Set([
+      ...demands.map((d) => d.protocol_id),
+      ...activeOrders.map((a) => a.protocol_id),
+    ].filter(Boolean)),
+  ] as string[];
   type ProtoInfo = {
     focus: ReturnType<typeof extractDomainFocus>;
     publicArea: string | null;
@@ -159,6 +200,8 @@ export const GET = withAuth(async (_req, user) => {
     commissionRate: number;
     valueType?: CommissionValueType;
     commissionOverrideRate?: number | null;
+    startsAt: string | null;
+    durationMinutes: number | null;
   };
   const protoById = new Map<string, ProtoInfo>();
   // 模块10 真实佣金口径：全站配置费率 + 行业模板覆盖（与结算 getConfig 同源，消灭前端写死 0.15 打架）
@@ -217,6 +260,13 @@ export const GET = withAuth(async (_req, user) => {
         commissionRate,
         valueType: templateValueTypeByCategory.get(category),
         commissionOverrideRate: templateCommissionByCategory.get(category) ?? null,
+        startsAt: typeof cf.startsAt === "string" ? cf.startsAt : typeof bp.startsAt === "string" ? bp.startsAt : null,
+        durationMinutes:
+          typeof bp.durationMinutes === "number" && bp.durationMinutes > 0
+            ? bp.durationMinutes
+            : typeof cf.durationMinutes === "number" && cf.durationMinutes > 0
+              ? cf.durationMinutes
+              : null,
       });
     }
   }
@@ -250,6 +300,26 @@ export const GET = withAuth(async (_req, user) => {
     }
   }
 
+  // 批19B 时窗解析：timeslot 优先，其次协议 startsAt + 时长（缺省 120 分钟）；坐标同大厅距离口径
+  const windowOf = (
+    row: { timeslot_start?: unknown; timeslot_end?: unknown; latitude?: unknown; longitude?: unknown },
+    proto: ProtoInfo | undefined,
+  ): EnrouteWindow | null => {
+    const lat = typeof row.latitude === "number" ? row.latitude : (proto?.lat ?? null);
+    const lng = typeof row.longitude === "number" ? row.longitude : (proto?.lng ?? null);
+    const startRaw = typeof row.timeslot_start === "string" ? row.timeslot_start : (proto?.startsAt ?? null);
+    const startMs = startRaw ? Date.parse(startRaw) : NaN;
+    if (lat == null || lng == null || !Number.isFinite(startMs)) return null;
+    const endRaw = typeof row.timeslot_end === "string" ? row.timeslot_end : null;
+    const endParsed = endRaw ? Date.parse(endRaw) : NaN;
+    const endMs = Number.isFinite(endParsed) ? endParsed : startMs + (proto?.durationMinutes ?? 120) * 60000;
+    if (!(endMs > startMs)) return null;
+    return { lat, lng, startMs, endMs };
+  };
+  const activeWindows: EnrouteWindow[] = activeOrders
+    .map((a) => windowOf(a, a.protocol_id ? protoById.get(String(a.protocol_id)) : undefined))
+    .filter((w): w is EnrouteWindow => w != null);
+
   const out: HallDemandOut[] = demands.map((d) => {
     const proto = d.protocol_id ? protoById.get(String(d.protocol_id)) : undefined;
     const demLat = typeof d.latitude === "number" ? d.latitude : (proto?.lat ?? null);
@@ -275,6 +345,8 @@ export const GET = withAuth(async (_req, user) => {
           : skillHit
             ? "技能匹配"
             : null;
+    // 批19B 顺路判定（纯本地时空计算；冲突/无窗口不标）
+    const enrouteHit = onlineOnly ? null : evaluateEnroute(windowOf(d, proto), activeWindows);
     const demandPrice = (d.price as number | null) ?? (d.budget as number | null) ?? 0;
     const commissionBd = commissionPolicy && demandPrice > 0
       ? computeCommission(demandPrice, {
@@ -312,6 +384,13 @@ export const GET = withAuth(async (_req, user) => {
       commissionOverrideRate: proto?.commissionOverrideRate ?? null,
       isTargetedForMe: !!d.target_provider_id && String(d.target_provider_id) === String(user.id),
       targetProtected: !!d.target_provider_id && isTargetProtected(typeof d.created_at === "string" ? d.created_at : null, Date.now()),
+      enroute: enrouteHit
+        ? {
+            distanceKm: enrouteHit.distanceKm,
+            bufferMinutes: enrouteHit.bufferMinutes,
+            label: `🎯 顺路好单（距您上一单仅 ${enrouteHit.distanceKm.toFixed(1)}km · 时段可衔接）`,
+          }
+        : null,
       demander: d.demander_id ? (demanderById.get(String(d.demander_id)) ?? null) : null,
     };
   });

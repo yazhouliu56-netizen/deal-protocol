@@ -84,6 +84,25 @@ export async function createContractForDemand(
 
   if (opts.sourceMode) agreement.terms.sourceMode = opts.sourceMode;
 
+  // 批19B 材料模式 + 检测费快照（发单 bizParams → terms，后续全文重生成同源；只认三模式白名单）
+  try {
+    const bp = (catFields.bizParams ?? {}) as Record<string, unknown>;
+    const mode = bp.materialMode;
+    if (mode === "labor_only" || mode === "all_inclusive" || mode === "inspect_first") {
+      agreement.terms.materialMode = mode;
+      const feeRaw = Number(bp.inspectionFeeYuan ?? 0);
+      const fee = Number.isFinite(feeRaw) && feeRaw > 0 ? Math.min(Math.round(feeRaw * 100) / 100, agreement.terms.amountYuan || feeRaw) : mode === "inspect_first" ? 50 : 0;
+      agreement.terms.inspectionFeeYuan = fee;
+      const { buildContractMarkdownFromTerms } = await import("@/lib/contract-builder");
+      agreement.markdown = buildContractMarkdownFromTerms(
+        agreement.terms,
+        String(demand.description ?? proto?.core_fields?.description ?? ""),
+      );
+    }
+  } catch (e) {
+    console.warn("[create-from-demand] material mode snapshot skipped:", e instanceof Error ? e.message : String(e));
+  }
+
   // 批17B 质保天数快照：建约时按当时模板 warrantyDays 锁进 terms（后续模板改值不追溯本单，护栏2）；
   // 快照后确定性重生成全文使质保条款与数字同源。失败不阻断建约（回落无质保）。
   try {

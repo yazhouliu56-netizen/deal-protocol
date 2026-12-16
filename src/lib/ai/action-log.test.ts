@@ -11,7 +11,9 @@ function fakeSvc(rows: Array<Record<string, unknown>>) {
       },
       select: () => ({
         gte: () => ({
-          limit: async () => ({ data: rows, error: null }),
+          order: () => ({
+            limit: async () => ({ data: rows, error: null }),
+          }),
         }),
       }),
     }),
