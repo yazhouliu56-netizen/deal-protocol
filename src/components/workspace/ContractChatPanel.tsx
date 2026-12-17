@@ -258,7 +258,13 @@ export default function ContractChatPanel({
         return;
       }
       const serverMsg = j.message;
-      setMessages((prev) => prev.map((m) => (m.id === entryId ? { ...serverMsg } : m)));
+      // 实时回声可能已先把服务端行合入：此时摘除乐观行而非原地替换，防同 id 双行重复 key
+      setMessages((prev) => {
+        if (prev.some((m) => m.id === serverMsg.id && m.id !== entryId)) {
+          return prev.filter((m) => m.id !== entryId);
+        }
+        return prev.map((m) => (m.id === entryId ? { ...serverMsg } : m));
+      });
       if (serverMsg.created_at > lastTsRef.current) lastTsRef.current = serverMsg.created_at;
       // 防逃单提示会话级冷却：60 秒内只优雅展示一次顶部轻提示（气泡角标常驻小字）
       // eslint-disable-next-line react-hooks/purity -- 发送响应回调内取时判定冷却窗，非 render 期调用

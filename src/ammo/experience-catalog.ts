@@ -15,7 +15,7 @@ export const otoExperiences: OTOExperience[] = [
     location: "Santorini",
     hasAR: true,
     imageUrl:
-      "https://images.unsplash.com/photo-1570077188670-e3a8d69ac5ff?auto=format&fit=crop&w=900&q=80",
+      "",
     description:
       "悬崖上的洞穴套房 —— 爱琴海日落、无边泳池，距蓝顶教堂仅数步之遥。",
     coordinates: { lat: 36.3932, lng: 25.4615 },
@@ -30,7 +30,7 @@ export const otoExperiences: OTOExperience[] = [
     location: "Paris",
     hasAR: true,
     imageUrl:
-      "https://images.unsplash.com/photo-1511739001486-6bfe10ce785f?auto=format&fit=crop&w=900&q=80",
+      "",
     description:
       "正对埃菲尔铁塔的奥斯曼式阁楼 —— 香槟日落、塞纳河与蒙马特天际线尽收眼底。",
     coordinates: { lat: 48.8566, lng: 2.3522 },
@@ -45,7 +45,7 @@ export const otoExperiences: OTOExperience[] = [
     location: "Dubai",
     hasAR: true,
     imageUrl:
-      "https://images.unsplash.com/photo-1512453979798-5ea266f8880c?auto=format&fit=crop&w=900&q=80",
+      "",
     description:
       "棕榈岛高层码头套房 —— 私人海滩俱乐部、沙漠冲沙，黄昏俯瞰全球最高天际线。",
     coordinates: { lat: 25.2048, lng: 55.2708 },
@@ -60,7 +60,7 @@ export const otoExperiences: OTOExperience[] = [
     location: "Zermatt",
     hasAR: false,
     imageUrl:
-      "https://images.unsplash.com/photo-1506905925346-21bda4d32df4?auto=format&fit=crop&w=900&q=80",
+      "",
     description:
       "正对马特洪峰的落地玻璃木屋 —— 星空按摩浴缸、晨间雪票与壁炉奶酪锅。",
     coordinates: { lat: 46.0207, lng: 7.7491 },
@@ -75,7 +75,7 @@ export const otoExperiences: OTOExperience[] = [
     location: "Kyoto",
     hasAR: false,
     imageUrl:
-      "https://images.unsplash.com/photo-1493976040374-85c8e12f0c0e?auto=format&fit=crop&w=900&q=80",
+      "",
     description:
       "百年町屋旅馆与私人苔庭 —— 怀石料理、桧木浴与黎明前的茶道。",
     coordinates: { lat: 35.0116, lng: 135.7681 },
@@ -90,7 +90,7 @@ export const otoExperiences: OTOExperience[] = [
     location: "Ibiza",
     hasAR: false,
     imageUrl:
-      "https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=900&q=80",
+      "",
     description:
       "俯瞰科马角的白色悬崖别墅 —— 金色黄昏鸡尾酒、隐秘海湾，私人小湾仅船可达。",
     coordinates: { lat: 38.9067, lng: 1.4206 },

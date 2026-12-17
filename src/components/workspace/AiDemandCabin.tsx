@@ -145,6 +145,10 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
   // 批19B 材料三模式（维修/安装类草案卡可见；检测费仅 inspect_first 预设进托管约定）
   const [materialMode, setMaterialMode] = useState<"labor_only" | "all_inclusive" | "inspect_first">("all_inclusive");
   const [inspectionFeeDraft, setInspectionFeeDraft] = useState("50");
+  // 批19C 多席位拓扑（默认 1:1 不变；仅已接线的 1 对多/0 佣金搭子局可展开选择）
+  const [topologyMode, setTopologyMode] = useState<"one_to_one" | "one_to_many" | "buddy_meetup">("one_to_one");
+  const [topologyOpen, setTopologyOpen] = useState(false);
+  const [providerSlotsDraft, setProviderSlotsDraft] = useState("2");
   const isRepairishDraft = /维修|安装|装修|装机|家电|空调|洗衣机|冰箱|热水器|水电|电脑/.test(draft.category);
   // 批12：A1 极速预授权直签 + 周期重复服务 + 复约定向（发单时随单落库）
   const [preAuthorized, setPreAuthorized] = useState(false);
@@ -1179,6 +1183,12 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
                     materialMode === "inspect_first" ? Math.max(0, Number(inspectionFeeDraft) || 0) : Math.max(0, Number(inspectionFeeDraft) || 0),
                 }
               : {}),
+            ...(topologyMode !== "one_to_one"
+              ? {
+                  topologyMode,
+                  providerSlots: Math.max(1, Number(providerSlotsDraft) || 1),
+                }
+              : {}),
             quoteMode,
             photoThumbs,
             preAuthorized: preAuthorized && quoteMode === "A1",
@@ -1232,7 +1242,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
       publishingRef.current = false;
       setPublishing(false);
     }
-  }, [allowProviderQuote, appendMsg, displayGuided, draft, exactAddress, geoPoint, isAuthed, knownAmmoIdFor, onPublish, onRequestLogin, onlineOnly, severeWeather, materialMode, inspectionFeeDraft, isRepairishDraft, photoFacts, photos, quoteMode, result, stagedEnabled, stages, preAuthorized, recurringOn, recurringFreq, recurringCycles, rebookTarget]);
+  }, [allowProviderQuote, appendMsg, displayGuided, draft, exactAddress, geoPoint, isAuthed, knownAmmoIdFor, onPublish, onRequestLogin, onlineOnly, severeWeather, materialMode, inspectionFeeDraft, isRepairishDraft, topologyMode, providerSlotsDraft, photoFacts, photos, quoteMode, result, stagedEnabled, stages, preAuthorized, recurringOn, recurringFreq, recurringCycles, rebookTarget]);
 
   // 模块2 地址双保险处理函数（定位/地址簿/地图选点）
   const loadAddressBook = useCallback(async () => {
@@ -1757,6 +1767,60 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
               已标识恶劣天气（暴雨/暴雪/台风/极寒高温）：参考价将透明追加 +20% 出勤补贴，全额归出勤服务方。
             </p>
           )}
+          {/* 批19C 多人协作折叠选项（默认 1:1；搭子局为 0 佣金互助模式） */}
+          <div className="mt-2 rounded-2xl border border-[var(--color-duo-swan)] bg-[var(--color-duo-polar)] p-3" data-testid="topology-picker">
+            <button
+              type="button"
+              aria-expanded={topologyOpen}
+              data-testid="topology-toggle"
+              onClick={() => setTopologyOpen((v) => !v)}
+              className="inline-flex min-h-[44px] items-center gap-1.5 text-sm font-bold text-[var(--color-duo-eel)]"
+            >
+              👥 多人协作 / 拼单 / 互助搭子模式{topologyMode !== "one_to_one" ? `（${topologyMode === "buddy_meetup" ? "🤝 0佣金搭子局" : topologyMode}）` : ""}
+              <span aria-hidden="true">{topologyOpen ? "▾" : "▸"}</span>
+            </button>
+            {topologyOpen && (
+              <div className="mt-1.5">
+                <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="契约拓扑模式">
+                  {(
+                    [
+                      ["one_to_one", "1 对 1（默认）"],
+                      ["one_to_many", "1 对多招人"],
+                      ["buddy_meetup", "🤝 0佣金搭子局"],
+                    ] as const
+                  ).map(([mode, label]) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      role="radio"
+                      aria-checked={topologyMode === mode}
+                      data-testid={`topology-mode-${mode}`}
+                      onClick={() => setTopologyMode(mode)}
+                      className={`inline-flex min-h-[44px] items-center rounded-full px-3 text-xs font-bold shadow-sm ${
+                        topologyMode === mode
+                          ? "bg-[var(--color-duo-blue)] text-white"
+                          : "border border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-wolf)]"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                {topologyMode === "one_to_many" && (
+                  <label className="mt-2 flex items-center gap-2 text-xs font-medium text-[var(--color-duo-eel)]">
+                    招募服务方人数
+                    <input type="number" min={1} max={20} data-testid="topology-provider-slots" aria-label="服务方席位数" className="min-h-[44px] w-20 rounded-lg border border-[var(--color-duo-swan)] bg-white px-2 py-1 text-base" value={providerSlotsDraft} onChange={(e) => setProviderSlotsDraft(e.target.value)} />
+                    <span className="text-[var(--color-duo-hare)]">每位独立占席、各算各钱</span>
+                  </label>
+                )}
+                {topologyMode === "buddy_meetup" && (
+                  <p className="mt-1.5 text-[11px] leading-4 text-[var(--color-duo-wolf)]" data-testid="buddy-mode-note">
+                    🤝 0% 佣金互助搭子局：仅收 ¥1~¥5 防放鸽子守约金（碰面签到全额退回）；免费额度有限、超额缴 ¥1 诚意金；禁发公众号/楼盘/引流广告。
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
           {isRepairishDraft && (
             <div className="mt-2 rounded-2xl border border-[var(--color-duo-swan)] bg-[var(--color-duo-polar)] p-3" data-testid="material-mode-picker">
               <p className="text-xs font-bold text-[var(--color-duo-eel)]">🧰 材料模式（维修/安装类必选，写入合同）</p>

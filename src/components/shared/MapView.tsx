@@ -8,7 +8,7 @@ import type {
 import {
   MAP_CENTER,
   MAP_PITCH,
-  MAP_STYLE_URL,
+  resolveMapStyleUrl,
   MAP_ZOOM,
   type GeoPoint,
   type MapDot,
@@ -87,7 +87,7 @@ export default function MapView({
       if (disposed || !containerRef.current) return;
       map = new m.Map({
         container: containerRef.current,
-        style: MAP_STYLE_URL,
+        style: resolveMapStyleUrl(),
         center: focusRef.current
           ? [focusRef.current.lng, focusRef.current.lat]
           : [MAP_CENTER.lng, MAP_CENTER.lat],

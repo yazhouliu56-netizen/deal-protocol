@@ -514,6 +514,7 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
         <Link href="/" className={quickBtn}>工作台大厅</Link>
         <Link href="/workspace/skills" className={quickBtn}>我的技能档案（AI 预审）</Link>
         <Link href="/workspace/wallet" className={quickBtn} data-testid="nav-wallet"><Wallet className="mr-1 inline size-4" aria-hidden="true" />我的钱包</Link>
+        <Link href="/workspace/membership" className={quickBtn} data-testid="nav-membership">💎 超级会员</Link>
         <Link href="/workspace/disputes" className={quickBtn} data-testid="nav-disputes"><Scale className="mr-1 inline size-4" aria-hidden="true" />我的争议</Link>
         <Link href="/help" className={quickBtn} data-testid="nav-help">帮助中心</Link>
         {isAdminProfile(user) && (

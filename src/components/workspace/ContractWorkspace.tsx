@@ -96,6 +96,7 @@ interface SplitRow {
 interface TermsShape {
   materialMode?: string;
   inspectionFeeYuan?: number;
+  topologyMode?: string;
   title?: string;
   amountYuan?: number;
   startsAt?: string | null;
@@ -2012,6 +2013,35 @@ export default function ContractWorkspace() {
                 )}
               </div>
             </details>
+          )}
+
+          {/* 批19C 互助搭子局碰面签到：双方到齐后守约金全额退回 + 正向加分 */}
+          {terms.topologyMode === "buddy_meetup" && fund === "HELD" && (
+            <div className="rounded-2xl border border-[var(--color-duo-swan)] bg-white p-4" data-testid="buddy-arrive-card">
+              <p className="text-sm font-bold text-[var(--color-duo-eel)]">🤝 互助搭子碰面签到</p>
+              <p className="mt-1 text-sm leading-6 text-[var(--color-duo-wolf)]">
+                双方碰面后各点一次签到（页面核验口令）；双方确认到齐，守约金立刻全额原路退回并正向加信用分。一方未到场请联系平台处理。
+              </p>
+              <button
+                type="button"
+                data-testid="buddy-arrive-btn"
+                disabled={busy === "buddy-arrive"}
+                onClick={async () => {
+                  if (!contract.demand_id) return;
+                  try {
+                    const r = await fetch(`/api/demands/${contract.demand_id}/buddy-arrive`, { method: "POST" });
+                    const j = (await r.json().catch(() => null)) as { bothArrived?: boolean } | null;
+                    if (r.ok) await loadAll();
+                    void j;
+                  } catch {
+                    /* 签到失败保持按钮，下次重试 */
+                  }
+                }}
+                className="mt-2 inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-green)] px-4 text-sm font-bold text-neutral-900 shadow-sm active:scale-[0.98]"
+              >
+                {busy === "buddy-arrive" ? "签到中…" : "🤝 碰面签到 / 核验口令"}
+              </button>
+            </div>
           )}
 
           {/* 批19B 现场勘验增项单（Change Order 2.0）：服务方发起 + 买家三路透明处置 */}
