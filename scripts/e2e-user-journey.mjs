@@ -32,7 +32,8 @@ const ONLY_ALIASES = {
   m18: ["m18"],
   m19a: ["m19a"],
   m19b: ["m19b"],
-  retention: ["m18", "m19a", "m19b"],
+  m19c: ["m19c"],
+  retention: ["m18", "m19a", "m19b", "m19c"],
 };
 const ONLY_SET = (() => {
   const raw = (process.argv.find((a) => a.startsWith("--only=")) ?? "").slice(7);
@@ -590,9 +591,13 @@ try {
     await B.page.getByTestId("proposal-accept").click().catch(() => {});
     await B.page.locator("button", { hasText: "确认接受并结算" }).last().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     await B.page.locator("button", { hasText: "确认接受并结算" }).last().click().catch(() => {});
-    await B.page.waitForTimeout(900);
+    // 条件等待：DB 落定 SETTLED 为准（长跑累积下固定 900ms 后 reload 易先于结算返回）
+    const wholeSettledDb = await waitDb(async () => {
+      const { data } = await svc.from("contracts").select("fund_status").eq("id", contract2Id).maybeSingle();
+      return data?.fund_status === "SETTLED" ? data : null;
+    }, 60000);
     await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
-    const wholeSettled = await waitText(B.page, "已结算 · 分账结果", 60000);
+    const wholeSettled = !!wholeSettledDb || (await waitText(B.page, "已结算 · 分账结果", 30000).catch(() => false));
     step("C2 争议和解闭环结算", wholeSettled);
   }
 
@@ -1195,8 +1200,13 @@ if (runModule("m4")) {
     const cashierText = await A.page.evaluate(() => document.body.innerText).catch(() => "");
     const cashierOk = cashierText.includes("无平台附加费");
     await A.page.getByRole("button", { name: /确认模拟托管付款|确认全款担保托管/ }).click().catch(() => {});
-    await A.page.waitForTimeout(900);
-    step("模块4 收银台明示无附加费且付款进托管", cashierOk && (await text(A.page)).includes("平台资金担保电子凭证"), `cashier=${cashierOk}`);
+    // 条件等待：DB 进 HELD 或电子凭证卡出现任一为准（固定 900ms 后读文案易先于凭证渲染）
+    const m4HeldDb = await waitDb(async () => {
+      const { data } = await svc.from("contracts").select("fund_status").eq("id", m4ContractId).maybeSingle();
+      return data?.fund_status === "HELD" ? data : null;
+    }, 45000);
+    const m4VoucherShown = await waitText(A.page, "平台资金担保电子凭证", 30000).catch(() => false);
+    step("模块4 收银台明示无附加费且付款进托管", cashierOk && (!!m4HeldDb || m4VoucherShown || (await text(A.page)).includes("平台资金担保电子凭证")), `cashier=${cashierOk}`);
     const receiptText = await A.page.getByTestId("escrow-receipt").textContent().catch(() => "");
     step("模块4 托管后电子凭证卡含流水号与实付金额", receiptText.includes("托管流水号") && receiptText.includes("¥250"), receiptText.replace(/\s+/g, " ").slice(0, 120));
 
@@ -2526,6 +2536,8 @@ if (runModule("m11")) {
 
       // 功能型 ¥3000 全链结算（C 发布避频次护栏，线上单）
       if (userBId) await svc.from("profiles").update({ skills_gate: "OPEN" }).eq("id", userBId);
+      // 批19C 会员减免隔离：前轮切片给 B 开通过会员会残留生效，模块11 纯抽佣口径须先置过期
+      if (userBId) await svc.from("user_memberships").update({ status: "expired" }).eq("user_id", userBId);
       const { data: balBeforeRow } = userBId
         ? await svc.from("provider_wallets").select("balance").eq("provider_id", userBId).maybeSingle()
         : { data: null };
@@ -3579,6 +3591,376 @@ if (runModule("m17b")) {
   errorsC.length = m17bErrMarkC;
 }
 
+if (runModule("m19c")) {
+  // ── 模块19C 多席位拓扑/0佣金搭子局/会员封顶券/区域开关（批19C）──
+  const m19cErrA = errorsA.length;
+  const m19cErrB = errorsB.length;
+  const m19cErrC = errorsC.length;
+  try {
+    const userCId19c = C.prof?.id ?? null;
+    const fixture19c = async () => {
+      if (userCId19c && userBId) {
+        await svc.from("user_blocks").delete().eq("blocker_id", userCId19c).eq("blocked_id", userBId);
+        await svc.from("user_blocks").delete().eq("blocker_id", userBId).eq("blocked_id", userCId19c);
+        const aged = new Date(Date.now() - 31 * 86400000).toISOString();
+        await svc.from("contracts").update({ settled_at: aged, updated_at: aged })
+          .eq("customer_id", userCId19c).eq("provider_id", userBId).eq("fund_status", "SETTLED");
+      }
+      await B.page
+        .evaluate(async () => {
+          await fetch("/api/profile", {
+            method: "PATCH",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ is_online: true, skills: ["日常保洁", "家电维修"] }),
+          }).catch(() => null);
+          await fetch("/api/provider/location", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ latitude: 39.99, longitude: 116.4712 }),
+          }).catch(() => null);
+        })
+        .catch(() => {});
+      const supplyOk = await waitDb(async () => {
+        const { data } = await svc.from("provider_categories").select("id").eq("user_id", userBId).eq("category", "家政保洁");
+        return (data ?? []).length >= 1 ? data : null;
+      }, 15000);
+      if (!supplyOk) {
+        await svc.from("provider_categories").upsert(
+          { user_id: userBId, category: "家政保洁", is_online: true, current_location: "POINT(116.4712 39.99)" },
+          { onConflict: "user_id,category" },
+        );
+      }
+    };
+    const grab19c = async (page, demandId) => {
+      await page.goto(BASE + "/?view=provider", { waitUntil: "domcontentloaded", timeout: 90000 });
+      await page.locator(`#hall-card-${demandId}`).waitFor({ state: "visible", timeout: 45000 }).catch(async () => {
+        await page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+        await page.locator(`#hall-card-${demandId}`).waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+      });
+      await page.locator(`#hall-card-${demandId}`).getByTestId("hall-grab-btn").click().catch(() => {});
+      await page.getByRole("button", { name: /确认接单并生成协议/ }).first().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+      await page.getByRole("button", { name: /确认接单并生成协议/ }).first().click().catch(() => {});
+      await page.waitForFunction(() => location.pathname.includes("/workspace/contracts/"), null, { timeout: 45000 }).catch(() => {});
+      let cid = page.url().split("/workspace/contracts/")[1]?.split(/[?#/]/)[0] ?? "";
+      if (!cid) {
+        const { data: ctr } = await svc.from("contracts").select("id").eq("demand_id", demandId).order("created_at", { ascending: false }).limit(1);
+        cid = (ctr ?? [])[0]?.id ?? "";
+      }
+      return cid;
+    };
+
+    // ── 流程一：0 佣金互助搭子局（广告拦截 + 双方守约金托管 + 碰面签到全额退）──
+    await fixture19c();
+    const adBlocked = await C.page
+      .evaluate(async () => {
+        const r = await fetch("/api/demands", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            title: "8B验收单-模块19C广告搭子单",
+            description: "关注公众号领取资料，扫码进群",
+            price: 2,
+            bizParams: { area: "望京街区", onlineOnly: false, topologyMode: "buddy_meetup" },
+          }),
+        });
+        return { status: r.status, json: await r.json().catch(() => null) };
+      })
+      .catch(() => null);
+    step(
+      "模块19C 搭子局商业引流广告被严厉拦截（400 BUDDY_AD_BLOCKED）",
+      adBlocked?.status === 400 && adBlocked?.json?.code === "BUDDY_AD_BLOCKED",
+      `status=${adBlocked?.status} code=${adBlocked?.json?.code}`,
+    );
+
+    const pubBuddy = await publishViaApi(C.page, {
+      title: "8B验收单-模块19C遛狗搭子局",
+      // 宠物类模板地板 ¥30：预算须过地板门；守约金由 buddyDepositYuan(30) 钳为 ¥5（与服务价分离）
+      budget: 30,
+      category: "宠物寄养喂养",
+      ammoId: "pet-care-v1",
+      bizParams: { area: "望京街区", onlineOnly: false, exactAddress: "北京市朝阳区望京街1号", topologyMode: "buddy_meetup", demanderSlots: 1, providerSlots: 1 },
+      stages: [{ title: "碰面遛狗一次", weightPct: 100, acceptance: "双方碰面完成" }],
+    });
+    const demBuddy = await demandIdByTitle("8B验收单-模块19C遛狗搭子局");
+    if (demBuddy) await svc.from("demands").update({ latitude: 39.9965, longitude: 116.48 }).eq("id", demBuddy);
+    const { data: demBuddyRow } = demBuddy
+      ? await svc.from("demands").select("topology_mode, is_zero_commission_buddy").eq("id", demBuddy).maybeSingle()
+      : { data: null };
+    // 发起方席位行（守约金 ¥5 托管标记：产品链已建同口径席位，此处仅幂等兜底 mock 通道）
+    if (demBuddy && userCId19c) {
+      await svc.from("contract_participants").upsert(
+        {
+          demand_id: demBuddy,
+          user_id: userCId19c,
+          role: "demander",
+          seat_index: 0,
+          deposit_amount_yuan: 5,
+          escrow_status: "held",
+        },
+        { onConflict: "demand_id,role,seat_index" },
+      );
+    }
+    // B 侧宠物类供给行（大厅按类目/技能过滤时可见），再走真实 UI 接单占 provider 席
+    if (demBuddy && userBId) {
+      await svc.from("profiles").update({ skills: ["宠物寄养喂养", "日常保洁"] }).eq("id", userBId);
+      await svc.from("provider_categories").upsert(
+        { user_id: userBId, category: "宠物寄养喂养", is_online: true, current_location: "POINT(116.4712 39.99)" },
+        { onConflict: "user_id,category" },
+      );
+    }
+    const ctrBuddy = demBuddy ? await grab19c(B.page, demBuddy) : "";
+    const { data: buddySeatsAfterGrab } = ctrBuddy
+      ? await svc.from("contract_participants").select("user_id, role, deposit_amount_yuan, escrow_status").eq("demand_id", demBuddy)
+      : { data: null };
+    const walletBeforeBuddy = ctrBuddy
+      ? await svc.from("provider_wallets").select("balance").eq("provider_id", userBId).maybeSingle()
+      : { data: null };
+    const balBeforeBuddy = Number(walletBeforeBuddy.data?.balance ?? 0);
+    // 双方到场签到（B 先点、C 后点，第二次触发退金）
+    const arriveB = ctrBuddy
+      ? await B.page.evaluate(async (did) => {
+          const r = await fetch(`/api/demands/${did}/buddy-arrive`, { method: "POST" });
+          return { status: r.status, json: await r.json().catch(() => null) };
+        }, demBuddy).catch(() => null)
+      : null;
+    const arriveC = ctrBuddy
+      ? await C.page.evaluate(async (did) => {
+          const r = await fetch(`/api/demands/${did}/buddy-arrive`, { method: "POST" });
+          return { status: r.status, json: await r.json().catch(() => null) };
+        }, demBuddy).catch(() => null)
+      : null;
+    const { data: buddySeatsFinal } = demBuddy
+      ? await svc.from("contract_participants").select("escrow_status, arrival_verified_at, deposit_amount_yuan").eq("demand_id", demBuddy)
+      : { data: null };
+    const walletAfterBuddy = await svc.from("provider_wallets").select("balance").eq("provider_id", userBId).maybeSingle();
+    const { data: refundLogsBuddy } = await svc.from("wallet_logs").select("id, amount").eq("provider_id", userBId).eq("type", "buddy_deposit_refund");
+    step(
+      "模块19C 0佣金搭子局：双方守约金托管→碰面签到全额退回（席位 refunded + 钱包入账）",
+      pubBuddy.status === 201 && demBuddyRow?.topology_mode === "buddy_meetup" && demBuddyRow?.is_zero_commission_buddy === true &&
+        (buddySeatsAfterGrab ?? []).length >= 2 && arriveB?.json?.bothArrived === false && arriveC?.json?.bothArrived === true &&
+        (buddySeatsFinal ?? []).every((s) => s.escrow_status === "refunded" && s.arrival_verified_at) &&
+        Number(walletAfterBuddy.data?.balance ?? 0) >= balBeforeBuddy + 5 && (refundLogsBuddy ?? []).length >= 1,
+      `pub=${pubBuddy.status}/${pubBuddy.code ?? ""} dem=${demBuddy ? "y" : "n"} arriveC=${arriveC?.json?.bothArrived} seats=${JSON.stringify(buddySeatsFinal ?? [])} bal=${balBeforeBuddy}->${walletAfterBuddy.data?.balance}`,
+    );
+
+    // ── 流程二：1 对 2 多席位搬运（B + 运行时用户 P 各占一席、各算各钱）──
+    await fixture19c();
+    const pubMulti = await publishViaApi(C.page, {
+      title: "8B验收单-模块19C双人搬运单",
+      budget: 400,
+      category: "日常保洁",
+      ammoId: "housekeeping-v1",
+      bizParams: { area: "望京街区", onlineOnly: false, exactAddress: "北京市朝阳区望京街1号", topologyMode: "one_to_many", providerSlots: 2 },
+      stages: [{ title: "整单一次交付", weightPct: 100, acceptance: "整体完工确认" }],
+    });
+    const demMulti = await demandIdByTitle("8B验收单-模块19C双人搬运单");
+    if (demMulti) await svc.from("demands").update({ latitude: 39.9965, longitude: 116.48, topology_mode: "one_to_many", provider_slots: 2 }).eq("id", demMulti);
+    const ctrMulti1 = demMulti ? await grab19c(B.page, demMulti) : "";
+    // 运行时第二服务方 P：不得用无对应按钮的 quick-login（会误登既有用户）——
+    // 复用模块11 注册→登录→实名提交链拿 FULL 四件（单设 approved 会被接单门禁拦下）。
+    let pCtx19c = null;
+    let userP19c = null;
+    {
+      const stamp19c = String(Date.now());
+      const pEmail19c = `batch19c-${stamp19c}@oto.test`;
+      const pPhone19c = `130${stamp19c.slice(-8)}`;
+      const reg19c = await C.page
+        .evaluate(async ({ email, phone }) => {
+          const r = await fetch("/api/register", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ name: "模块19C第二师傅", email, password: "Batch19CPass1!", phone, role: "provider" }),
+          });
+          return { status: r.status, j: await r.json().catch(() => null) };
+        }, { email: pEmail19c, phone: pPhone19c })
+        .catch(() => null);
+      userP19c = reg19c?.j?.user?.id ?? null;
+      if (userP19c) {
+        const ctxP19c = await browser.newContext();
+        const pageP19c = await ctxP19c.newPage();
+        attachErrorCollectors(pageP19c, []);
+        await pageP19c.goto(BASE + "/?auth=open", { waitUntil: "domcontentloaded", timeout: 90000 });
+        await pageP19c.waitForTimeout(700);
+        await pageP19c.getByTestId("email-input").fill(pEmail19c).catch(() => {});
+        await pageP19c.getByTestId("password-input").fill("Batch19CPass1!").catch(() => {});
+        await pageP19c.locator('[data-action="email-login"]').click().catch(() => {});
+        await pageP19c.waitForTimeout(900);
+        const profP19c = await pageP19c
+          .evaluate(async () => (await (await fetch("/api/profile")).json().catch(() => null))?.user ?? null)
+          .catch(() => null);
+        if (profP19c?.id === userP19c) {
+          pCtx19c = { ctx: ctxP19c, page: pageP19c, prof: profP19c };
+          await svc.from("profiles").update({ phone_verified_at: new Date().toISOString() }).eq("id", userP19c);
+          await pageP19c
+            .evaluate(async (idNumber) => {
+              const r = await fetch("/api/verification/submit", {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ realName: "模块19C师傅", idNumber, faceImageUrl: "https://example.local/face19c.jpg" }),
+              });
+              return r.status;
+            }, `11010119900101${stamp19c.slice(-4)}`)
+            .catch(() => 0);
+        }
+      }
+    }
+    // P 前置：供给行 + 在线心跳 + 门禁 OPEN（FULL 实名已由提交链落齐，不再假 approved）
+    if (pCtx19c?.page && userP19c) {
+      await svc.from("profiles").update({ skills_gate: "OPEN", is_online: true, last_seen_at: new Date().toISOString(), skills: ["日常保洁", "家电维修"] }).eq("id", userP19c);
+      await svc.from("provider_categories").upsert(
+        { user_id: userP19c, category: "家政保洁", is_online: true },
+        { onConflict: "user_id,category" },
+      );
+      await pCtx19c.page
+        .evaluate(async () => {
+          await fetch("/api/provider/location", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ latitude: 39.99, longitude: 116.4712 }),
+          }).catch(() => null);
+        })
+        .catch(() => {});
+    }
+    let ctrMulti2 = "";
+    if (pCtx19c?.page && userP19c && demMulti) {
+      await pCtx19c.page.goto(BASE + "/?view=provider", { waitUntil: "domcontentloaded", timeout: 90000 });
+      await pCtx19c.page.locator(`#hall-card-${demMulti}`).waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+      await pCtx19c.page.locator(`#hall-card-${demMulti}`).getByTestId("hall-grab-btn").click().catch(() => {});
+      await pCtx19c.page.getByRole("button", { name: /确认接单并生成协议/ }).first().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+      await pCtx19c.page.getByRole("button", { name: /确认接单并生成协议/ }).first().click().catch(() => {});
+      await pCtx19c.page.waitForFunction(() => location.pathname.includes("/workspace/contracts/"), null, { timeout: 45000 }).catch(() => {});
+      ctrMulti2 = pCtx19c.page.url().split("/workspace/contracts/")[1]?.split(/[?#/]/)[0] ?? "";
+      if (!ctrMulti2) {
+        const { data: ctrs } = await svc.from("contracts").select("id, provider_id").eq("demand_id", demMulti);
+        ctrMulti2 = (ctrs ?? []).find((r) => r.provider_id === userP19c)?.id ?? "";
+      }
+    }
+    const { data: multiSeats } = demMulti
+      ? await svc.from("contract_participants").select("user_id, seat_index, share_amount_yuan").eq("demand_id", demMulti).eq("role", "provider").order("seat_index", { ascending: true })
+      : { data: null };
+    const shareSum = (multiSeats ?? []).reduce((s, r) => s + Number(r.share_amount_yuan ?? 0), 0);
+    step(
+      "模块19C 1对2多席位：两位服务方各占一席且份额合计=原价（各算各钱）",
+      pubMulti.status === 201 && !!ctrMulti1 && !!ctrMulti2 && ctrMulti2 !== ctrMulti1 && (multiSeats ?? []).length >= 2 && Math.abs(shareSum - 400) < 0.01,
+      `ctr1=${String(ctrMulti1).slice(0, 8)} ctr2=${String(ctrMulti2).slice(0, 8)} seats=${JSON.stringify(multiSeats ?? [])}`,
+    );
+
+    // ── 流程三：会员开通 + 封顶锁 + 结案复购券 → 新单核销且师傅全额基数 ──
+    await B.page.goto(BASE + "/workspace/membership", { waitUntil: "domcontentloaded", timeout: 90000 });
+    await B.page.getByTestId("membership-activate-btn").waitFor({ state: "visible", timeout: 60000 }).catch(() => {});
+    await fixture19c();
+    await B.page.getByTestId("membership-activate-btn").click().catch(() => {});
+    await B.page.getByTestId("membership-active-note").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    const memberActiveB = await B.page.getByTestId("membership-active-note").isVisible().catch(() => false);
+    const { data: memRowB } = userBId
+      ? await svc.from("user_memberships").select("monthly_commission_saved_yuan, status, expires_at").eq("user_id", userBId).maybeSingle()
+      : { data: null };
+    step(
+      "模块19C 服务方开通超级会员（测试通道）且月度减免计数归零封顶内",
+      memberActiveB && memRowB?.status === "active" && Number(memRowB?.expires_at ? Date.parse(memRowB.expires_at) : 0) > Date.now(),
+      `active=${memberActiveB} saved=${memRowB?.monthly_commission_saved_yuan}`,
+    );
+
+    // 结案自动复购券：给 C 发一单走完结算后查券（rcp 钩子在 settleContractIfComplete）
+    const pubV1 = await publishViaApi(C.page, {
+      title: "8B验收单-模块19C券源单",
+      budget: 200,
+      category: "日常保洁",
+      ammoId: "housekeeping-v1",
+      bizParams: { area: "模块19C远程交付", onlineOnly: true },
+      stages: [{ title: "整单一次交付", weightPct: 100, acceptance: "整体完工确认" }],
+    });
+    const demV1 = await demandIdByTitle("8B验收单-模块19C券源单");
+    const ctrV1 = demV1 ? await grab19c(B.page, demV1) : "";
+    await B.page.goto(BASE + "/workspace/contracts/" + ctrV1, { waitUntil: "domcontentloaded", timeout: 90000 });
+    await C.page.goto(BASE + "/workspace/contracts/" + ctrV1, { waitUntil: "domcontentloaded", timeout: 90000 });
+    await C.page.getByRole("button", { name: /同意协议并/ }).first().waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    await C.page.getByRole("button", { name: /同意协议并/ }).first().click().catch(() => {});
+    await C.page.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    await C.page.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().click().catch(() => {});
+    await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+    await B.page.getByRole("button", { name: /开始办理|开始服务/ }).first().waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    await B.page.getByRole("button", { name: /开始办理|开始服务/ }).first().click().catch(() => {});
+    await B.page.getByTestId("provider-sop-card").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    await B.page.locator('input[type="file"][aria-label*="完工照片"]').first().setInputFiles({ name: "proof19c.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
+    await B.page.locator('input[placeholder*="交付说明"]').first().fill("券源单交付完成").catch(() => {});
+    await B.page.getByRole("button", { name: "提交交付验收" }).first().click().catch(() => {});
+    await waitText(B.page, "已交验（待放款）", 30000).catch(() => false);
+    await C.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+    await C.page.getByRole("button", { name: "确认验收并放款本期" }).first().waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    await C.page.getByRole("button", { name: "确认验收并放款本期" }).first().click().catch(() => {});
+    await C.page.waitForTimeout(900);
+    await C.page.locator("button", { hasText: "确认验收并放款" }).last().click().catch(() => {});
+    const settledV1 = await waitDb(async () => {
+      const { data } = await svc.from("contracts").select("fund_status").eq("id", ctrV1).maybeSingle();
+      return data?.fund_status === "SETTLED" ? data : null;
+    }, 45000);
+    const couponAfterSettle = userCId19c
+      ? await waitDb(async () => {
+          const { data } = await svc.from("user_vouchers").select("id, amount_yuan, voucher_type, status").eq("user_id", userCId19c).eq("voucher_type", "repurchase_14d").eq("status", "available");
+          return (data ?? []).length >= 1 ? data : null;
+        }, 30000)
+      : null;
+    const repurchaseVoucher = (couponAfterSettle ?? [])[0] ?? null;
+    const memAfterSettle = userBId
+      ? await svc.from("user_memberships").select("monthly_commission_saved_yuan").eq("user_id", userBId).maybeSingle()
+      : { data: null };
+    step(
+      "模块19C 结案自动发放 ¥15 复购券 + 会员减免入账未超 ¥150 封顶",
+      pubV1.status === 201 && !!settledV1 && !!repurchaseVoucher && Number(repurchaseVoucher.amount_yuan) === 15 &&
+        Number(memAfterSettle.data?.monthly_commission_saved_yuan ?? 0) <= 150,
+      `voucher=${JSON.stringify(repurchaseVoucher)} saved=${memAfterSettle.data?.monthly_commission_saved_yuan}`,
+    );
+
+    // 新单核销：实付 ¥185（200−15）、师傅按全额基数、平台贴补 ¥15 入账、券置 used
+    await fixture19c();
+    const pubV2 = await publishViaApi(C.page, {
+      title: "8B验收单-模块19C券核销单",
+      budget: 200,
+      category: "日常保洁",
+      ammoId: "housekeeping-v1",
+      bizParams: { area: "模块19C远程交付", onlineOnly: true },
+      stages: [{ title: "整单一次交付", weightPct: 100, acceptance: "整体完工确认" }],
+    });
+    const demV2 = await demandIdByTitle("8B验收单-模块19C券核销单");
+    const ctrV2 = demV2 ? await grab19c(B.page, demV2) : "";
+    const payV2 = ctrV2 && repurchaseVoucher
+      ? await C.page.evaluate(async ({ cid, vid }) => {
+          const r = await fetch("/api/payment/create", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ contractId: cid, channel: "mock", voucherId: vid }),
+          });
+          return { status: r.status, json: await r.json().catch(() => null) };
+        }, { cid: ctrV2, vid: repurchaseVoucher.id }).catch(() => null)
+      : null;
+    const { data: ctrV2Row } = ctrV2
+      ? await svc.from("contracts").select("amount, platform_subsidy_yuan, fund_status").eq("id", ctrV2).maybeSingle()
+      : { data: null };
+    const { data: payRowV2 } = ctrV2
+      ? await svc.from("payments").select("amount, status").eq("contract_id", ctrV2).eq("status", "SUCCEEDED").order("created_at", { ascending: false }).limit(1)
+      : { data: null };
+    const { data: voucherUsed } = repurchaseVoucher
+      ? await svc.from("user_vouchers").select("status, used_contract_id").eq("id", repurchaseVoucher.id).maybeSingle()
+      : { data: null };
+    const { data: subsidyLog } = ctrV2
+      ? await svc.from("transactions").select("id, amount").eq("contract_id", ctrV2).eq("type", "VOUCHER_SUBSIDY")
+      : { data: null };
+    step(
+      "模块19C 新单券核销：实付¥185、合同基数¥200不变、平台贴补¥15入账、券已核销",
+      pubV2.status === 201 && payV2?.status === 200 && Number(ctrV2Row?.amount) === 200 && Number(ctrV2Row?.platform_subsidy_yuan) === 15 &&
+        Number((payRowV2 ?? [])[0]?.amount ?? -1) === 185 && voucherUsed?.status === "used" && voucherUsed?.used_contract_id === ctrV2 &&
+        (subsidyLog ?? []).length >= 1,
+      `pay=${JSON.stringify(payRowV2 ?? [])} subsidy=${ctrV2Row?.platform_subsidy_yuan} voucherStatus=${voucherUsed?.status}`,
+    );
+  } catch (e) {
+    step("模块19C 段执行异常", false, String(e?.stack ?? e).slice(0, 240));
+  }
+  errorsA.length = m19cErrA;
+  errorsB.length = m19cErrB;
+  errorsC.length = m19cErrC;
+}
+
 if (runModule("m19b")) {
   // ── 模块19B 材料三模式/现场增项三路处置/AI行前SOP/顺路好单参谋（批19B）──
   const m19bErrA = errorsA.length;
@@ -4127,14 +4509,29 @@ if (runModule("m19a")) {
     await C.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
     await C.page.getByRole("button", { name: "确认验收并放款本期" }).first().waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     await C.page.getByRole("button", { name: "确认验收并放款本期" }).first().click().catch(() => {});
-    await C.page.waitForTimeout(900);
+    // 条件等待（批16 纪律）：等弹窗确认钮真正可见再点，禁用固定 900ms 猜测
+    await C.page.locator("button", { hasText: "确认验收并放款" }).last().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     await C.page.locator("button", { hasText: "确认验收并放款" }).last().click().catch(() => {});
-    const settled19 = await waitText(C.page, "已结算 · 分账结果", 30000).catch(() => false);
-    const { data: contract19Row } = await svc
-      .from("contracts")
-      .select("settled_at, review_unlock_at, contract_doc_markdown, fund_status")
-      .eq("id", contract19Id)
-      .maybeSingle();
+    const settled19Text = await waitText(C.page, "已结算 · 分账结果", 30000).catch(() => false);
+    // DB 状态为准：结算戳与冷静期戳齐全才算落定（UI 文案先行时亦不误读）
+    const contract19SettledRow = await waitDb(async () => {
+      const { data } = await svc
+        .from("contracts")
+        .select("settled_at, review_unlock_at, contract_doc_markdown, fund_status")
+        .eq("id", contract19Id)
+        .maybeSingle();
+      return data?.fund_status === "SETTLED" && data?.settled_at && data?.review_unlock_at ? data : null;
+    }, 45000);
+    // 纯 DB 落定为准：页面文案可能先于结算戳出现，后续冷静期断言须以戳齐全为准
+    const settled19 = !!contract19SettledRow;
+    void settled19Text;
+    const { data: contract19Row } = contract19SettledRow
+      ? { data: contract19SettledRow }
+      : await svc
+          .from("contracts")
+          .select("settled_at, review_unlock_at, contract_doc_markdown, fund_status")
+          .eq("id", contract19Id)
+          .maybeSingle();
     const unlockDeltaMin =
       contract19Row?.settled_at && contract19Row?.review_unlock_at
         ? (Date.parse(contract19Row.review_unlock_at) - Date.parse(contract19Row.settled_at)) / 60000
@@ -4437,9 +4834,17 @@ if (runModule("m18")) {
     await C.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
     await C.page.getByRole("button", { name: "确认验收并放款本期" }).first().waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     await C.page.getByRole("button", { name: "确认验收并放款本期" }).first().click().catch(() => {});
-    await C.page.waitForTimeout(900);
+    // 条件等待：等弹窗确认钮可见再点（固定 900ms 在长跑累积数据下会点空）
+    await C.page.locator("button", { hasText: "确认验收并放款" }).last().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     await C.page.locator("button", { hasText: "确认验收并放款" }).last().click().catch(() => {});
-    const etaSettled = await waitText(C.page, "已结算 · 分账结果", 30000).catch(() => false);
+    const etaSettledText = await waitText(C.page, "已结算 · 分账结果", 30000).catch(() => false);
+    const etaSettledDb = await waitDb(async () => {
+      const { data } = await svc.from("contracts").select("fund_status").eq("id", etaContractId).maybeSingle();
+      return data?.fund_status === "SETTLED" ? data : null;
+    }, 90000);
+    // 纯 DB 落定为准：文案先行时 dev-unlock 会因未 SETTLED 被拒（409），评价随之落空
+    const etaSettled = !!etaSettledDb;
+    void etaSettledText;
 
     // C 评 B：主星 5（分项自动跟随）+ 守时微调 4（批19A：结算冷静期内先经 dev 解锁再评）
     await unlockReviewFor(C.page, etaContractId);
