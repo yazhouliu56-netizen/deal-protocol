@@ -34,6 +34,18 @@ export const MAP_PITCH = 25;
 /** Free extrusion-capable style (buildings render volumetric). */
 export const MAP_STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
 
+/**
+ * 批19C 区域瓦片切换（服务端/构建环境配置，终端用户零感知）：
+ * NEXT_PUBLIC_MAP_REGION=cn 时切国内合规瓦片源（高德）；缺省保持现有 OpenFreeMap（不破坏既有测试）。
+ * 浏览器侧经 process.env.NEXT_PUBLIC_MAP_REGION 注入；纯函数可测。
+ */
+export const MAP_STYLE_URL_CN = "https://webrd01.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=7&x={x}&y={y}&z={z}";
+
+export function resolveMapStyleUrl(env: Record<string, string | undefined> = (typeof process !== "undefined" ? (process.env as Record<string, string | undefined>) : {})): string {
+  const region = String(env.NEXT_PUBLIC_MAP_REGION ?? "").trim().toLowerCase();
+  return region === "cn" ? MAP_STYLE_URL_CN : MAP_STYLE_URL;
+}
+
 export type MapTier = "css" | "3d";
 
 /** User-facing map preference: auto (follow device) or forced tier. */

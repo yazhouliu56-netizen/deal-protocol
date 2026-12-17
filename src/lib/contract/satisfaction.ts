@@ -182,6 +182,33 @@ export async function releaseSatisfactionBase(
   } catch {
     snapshotCommissionCents = undefined;
   }
+  // 批19C 会员抽佣减免（封顶锁 + 互刷熔断）：有效会员按 -2.5% 减免、月封顶 ¥150；
+  // 熔断命中（同对高频互刷）全跳过。减免直接冲减佣金分（师傅实得增加），快照佣金同步下调。
+  try {
+    const { error: commErr } = await supabase.from("user_memberships").select("id").limit(1);
+    if (!commErr) {
+      const { loadMembership, detectAbuseSignals } = await import("@/lib/membership/service");
+      const { computeCommissionDiscount, isAbuseCircuitTripped } = await import("@/lib/membership/core");
+      const mv = await loadMembership(supabase, contract.provider_id);
+      if (mv.active) {
+        const signals = await detectAbuseSignals(supabase, contract.provider_id, contract.customer_id);
+        if (!isAbuseCircuitTripped(signals)) {
+          const baseCommCents = snapshotCommissionCents ?? Math.round(totalCents * commissionRate);
+          const discountYuan = computeCommissionDiscount(baseCommCents / 100, mv.monthlyCommissionSavedYuan);
+          const discountCents = Math.min(Math.round(discountYuan * 100), baseCommCents);
+          if (discountCents > 0) {
+            snapshotCommissionCents = baseCommCents - discountCents;
+            const { addCommissionSaved } = await import("@/lib/membership/service");
+            await addCommissionSaved(supabase, contract.provider_id, discountCents / 100);
+          }
+        } else {
+          console.warn("[membership] abuse circuit tripped, commission discount skipped for", contract.provider_id);
+        }
+      }
+    }
+  } catch {
+    /* 会员服务缺席按无减免原佣金（零漂移） */
+  }
   // base 与评价无关：pass 传 null 只为取 base 份额（勾池另行批量结算）。
   const settled = settleType1(totalCents, null, channelFeeCents, { commissionRate, commissionCents: snapshotCommissionCents });
   const baseYuan = settled.baseCents / 100

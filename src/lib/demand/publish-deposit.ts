@@ -30,6 +30,7 @@ export async function computePublishQuota(
   svc: SupabaseClient,
   userId: string,
   nowMs: number = Date.now(),
+  weekLimitOverride?: number,
 ): Promise<PublishQuota> {
   const since = new Date(weekStartMs(nowMs)).toISOString();
   const { data: demands } = await svc
@@ -49,8 +50,9 @@ export async function computePublishQuota(
     const heldDemandIds = new Set(((contracts ?? []) as Array<{ demand_id: string | null }>).map((x) => x.demand_id).filter(Boolean) as string[]);
     weekUsedFree = demandIds.filter((id) => !depositDemandIds.has(id) && !heldDemandIds.has(id)).length;
   }
-  const freeRemaining = Math.max(0, WEEKLY_FREE_PUBLISH_LIMIT - weekUsedFree);
-  return { weekUsedFree, weekLimit: WEEKLY_FREE_PUBLISH_LIMIT, freeRemaining, depositRequired: freeRemaining <= 0 };
+  const weekLimit = typeof weekLimitOverride === "number" && weekLimitOverride > 0 ? weekLimitOverride : WEEKLY_FREE_PUBLISH_LIMIT;
+  const freeRemaining = Math.max(0, weekLimit - weekUsedFree);
+  return { weekUsedFree, weekLimit, freeRemaining, depositRequired: freeRemaining <= 0 };
 }
 
 /** 托管 HELD 时刻：诚意金原路退回（mock 通道生成退款流水号；真实通道 deposit 为独立小额单，本地以退款单号记账）。 */

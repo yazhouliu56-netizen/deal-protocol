@@ -137,8 +137,8 @@ export const GET = withAuth(async (_req, user) => {
 
   const { data: rows, error } = await svc
     .from("demands")
-    .select("id, title, description, status, price, budget, demander_id, protocol_id, timeslot_start, timeslot_end, created_at, latitude, longitude, target_provider_id")
-    .in("status", ["OPEN", "BOOKED"])
+    .select("id, title, description, status, price, budget, demander_id, protocol_id, timeslot_start, timeslot_end, created_at, latitude, longitude, target_provider_id, topology_mode, provider_slots, matched_provider_id")
+    .in("status", ["OPEN", "BOOKED", "ASSIGNED"])
     .not("title", "ilike", "%调试%")
     .not("title", "ilike", "%E2E%")
     .not("title", "ilike", "%冒烟%")
@@ -147,7 +147,41 @@ export const GET = withAuth(async (_req, user) => {
   if (error) {
     return NextResponse.json({ error: "大厅加载失败，请稍后再试" }, { status: 500 });
   }
-  const demands = (rows ?? []) as Array<Record<string, unknown>>;
+  const allDemands = (rows ?? []) as Array<Record<string, unknown>>;
+  // 批19C 审计修正：ASSIGNED 仅 one_to_many 未满席时回大厅；其余 ASSIGNED 保持原大厅不可见口径。
+  const demandIdsForSeats = allDemands
+    .filter((d) => d.topology_mode === "one_to_many" && d.status === "ASSIGNED")
+    .map((d) => String(d.id));
+  let multiProviderSeatCounts = new Map<string, number>();
+  if (demandIdsForSeats.length > 0) {
+    const { data: seatRows, error: seatError } = await svc
+      .from("contract_participants")
+      .select("demand_id, user_id")
+      .in("demand_id", demandIdsForSeats)
+      .eq("role", "provider");
+    if (!seatError) {
+      const byDemand = new Map<string, Set<string>>();
+      for (const row of (seatRows ?? []) as Array<{ demand_id: unknown; user_id: unknown }>) {
+        const did = String(row.demand_id ?? "");
+        if (!did) continue;
+        const set = byDemand.get(did) ?? new Set<string>();
+        if (row.user_id) set.add(String(row.user_id));
+        byDemand.set(did, set);
+      }
+      multiProviderSeatCounts = new Map([...byDemand].map(([id, set]) => [id, set.size]));
+    }
+  }
+  const demands = allDemands.filter((d) => {
+    if (d.status === "ASSIGNED") {
+      if (d.topology_mode !== "one_to_many") return false;
+      const slots = Math.max(1, Number(d.provider_slots ?? 1) || 1);
+      const taken = multiProviderSeatCounts.get(String(d.id)) ?? 0;
+      if (taken >= slots) return false;
+      // 席位计数查失败时保守回退：首席已占位显示为可接，第二席位由 assign 接口最终校验。
+      return true;
+    }
+    return true;
+  });
   // 批19B 顺路参谋数据源：本人已接未完成订单（ASSIGNED/BOOKED/在途 + HELD 合同对应单）的坐标与时窗（脱敏区位口径）
   type ActiveOrderRow = {
     id: unknown; latitude: unknown; longitude: unknown; timeslot_start: unknown; timeslot_end: unknown; protocol_id: unknown;

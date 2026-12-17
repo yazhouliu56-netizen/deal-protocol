@@ -109,6 +109,24 @@ export async function settleDisputeByRatio(
   } catch {
     /* 解析异常回落扁平率口径 */
   }
+  // 批19C 会员抽佣减免（争议结算同口径，比例冲减）
+  try {
+    const { error: mErr } = await svc.from("user_memberships").select("id").limit(1);
+    if (!mErr) {
+      const { loadMembership, detectAbuseSignals } = await import("@/lib/membership/service");
+      const { computeCommissionDiscount, isAbuseCircuitTripped } = await import("@/lib/membership/core");
+      const mv = await loadMembership(svc, c.provider_id);
+      if (mv.active) {
+        const signals = await detectAbuseSignals(svc, c.provider_id, c.customer_id);
+        if (!isAbuseCircuitTripped(signals)) {
+          const disc = computeCommissionDiscount(commissionOnGross / 100, mv.monthlyCommissionSavedYuan);
+          commissionOnGross = Math.max(0, commissionOnGross - Math.round(disc * 100));
+        }
+      }
+    }
+  } catch {
+    /* 会员服务缺席零漂移 */
+  }
   const providerNetCents = Math.max(0, providerGrossCents - commissionOnGross - channelFeeCents);
   const platformCents = totalCents - refundCents - providerNetCents;
   const providerNetYuan = providerNetCents / 100;

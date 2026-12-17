@@ -314,6 +314,13 @@ export async function respondToClaim(
       .maybeSingle();
     if (!data) return err(409, "CLAIM_NOT_PENDING", "该返修单状态已变更，请刷新");
     await deductWarrantyCredit(svc, claim.provider_id, WARRANTY_REJECT_CREDIT_DELTA, "质保期内拒绝返修（违约处置）");
+    // 批19C 安抚券：无理拒保落定 → 买家自动得 ¥10（幂等、平台贴补）
+    try {
+      const { grantVoucher } = await import("@/lib/membership/service");
+      await grantVoucher(svc, claim.customer_id, "service_recovery", `warranty-reject:${claim.id}`, { peerId: claim.provider_id });
+    } catch {
+      /* 安抚券失败不回滚违约处置 */
+    }
     await notifyBestEffort(svc, [
       { user_id: claim.customer_id, title: "服务方拒绝质保返修处置通知", content: "服务方在质保期内无正当依据拒绝返修，平台已记录其质保违约并扣减信用分。", type: "warranty_rejected", link_url: link, metadata: { contractId: claim.contract_id, claimId: claim.id, category: "warranty" } },
     ]);

@@ -32,6 +32,16 @@ function liveQuotaLimits(): { sessions: number; seconds: number } {
     seconds: Number.isFinite(sec) && sec > 0 ? Math.floor(sec) : 900,
   };
 }
+
+/**
+ * 批19C 实时语音区域提供商开关（服务端配置，终端用户界面零显露）：
+ * LIVE_PROVIDER=gemini（默认·已测通）| qwen_omni（阿里百炼，预留）| glm_realtime（智谱，预留）。
+ * 非 gemini 时返回结构化未开通错误并引导回落文字输入（协议契约见 docs/BATCH19C_DESIGN.md）。
+ */
+function resolveLiveProvider(): "gemini" | "qwen_omni" | "glm_realtime" {
+  const v = String(process.env.LIVE_PROVIDER ?? "gemini").trim().toLowerCase();
+  return v === "qwen_omni" || v === "glm_realtime" || v === "gemini" ? v : "gemini";
+}
 const ESTIMATED_SECONDS_PER_TOKEN = 60;
 
 function clientIp(req: Request): string {
@@ -49,7 +59,25 @@ export const POST = withAuth(async (req: Request, user) => {
   // 模块8 每日配额（先读后判，铸领成功后回写；重连免扣上限 = 已有会话数 × 2）
   const bodyEarly = (await req.json().catch(() => ({}))) as { mode?: unknown; draftSnapshot?: unknown; reconnect?: unknown };
   const isReconnect = bodyEarly.reconnect === true;
-  const limits = liveQuotaLimits();
+  // 批19C 区域提供商门（默认 gemini 保持已测通链路；国产实时语音预留契约未开通时结构化回落）
+  const liveProvider = resolveLiveProvider();
+  if (liveProvider !== "gemini") {
+    return NextResponse.json(
+      { error: "LIVE_PROVIDER_NOT_READY", code: "LIVE_PROVIDER_NOT_READY", provider: liveProvider, message: "该区域实时语音通道尚未开通，请先使用文字输入" },
+      { status: 503 },
+    );
+  }
+  // 批19C 会员额度放大：有效会员每日会话上限 20 次（基础 10 次不变）
+  let limits = liveQuotaLimits();
+  try {
+    const { loadMembership } = await import("@/lib/membership/service");
+    const mv = await loadMembership(getServiceClient(), user.id);
+    if (mv.active && !process.env.LIVE_DAILY_SESSION_LIMIT) {
+      limits = { ...limits, sessions: 20 };
+    }
+  } catch {
+    /* 会员表缺席按基础额度 */
+  }
   const usageDate = new Date().toISOString().slice(0, 10);
   const svc = getServiceClient();
   const { data: quotaRow } = await svc

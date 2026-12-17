@@ -164,6 +164,25 @@ async function createProtocolWithDemand(
       : {}),
     ...(targetProviderId ? { target_provider_id: targetProviderId } : {}),
     ...(rebookFromContractId ? { rebook_from_contract_id: rebookFromContractId } : {}),
+    // 批19C 多席位拓扑列（默认 1:1；bizParams 携带才写，老库缺列走下方 fallback 剥离）
+    // 收敛口径：仅 one_to_many 与 buddy_meetup 已接线；many_to_one/many_to_many（AA 凑齐）未实现，
+    // 枚举保留为未来扩展但发单入口不写列、不向用户提供，避免假履约承诺。
+    ...(() => {
+      const topo = String(bizForFlags.topologyMode ?? body.topologyMode ?? "one_to_one");
+      const allowed = ["one_to_one", "one_to_many", "buddy_meetup"];
+      const topoMode = allowed.includes(topo) ? topo : "one_to_one";
+      if (topoMode === "one_to_one") return {};
+      const clamp = (v: unknown, fb: number) => {
+        const n = Number(v);
+        return Number.isFinite(n) ? Math.min(20, Math.max(1, Math.floor(n))) : fb;
+      };
+      return {
+        topology_mode: topoMode,
+        demander_slots: 1,
+        provider_slots: clamp(bizForFlags.providerSlots ?? body.providerSlots, topoMode === "one_to_many" ? 2 : 1),
+        is_zero_commission_buddy: topoMode === "buddy_meetup",
+      };
+    })(),
   }
   const { error: demandError, data: demandInserted } = await svc.from('demands').insert(demandRow).select('id').single()
   if (demandError) {
@@ -173,7 +192,7 @@ async function createProtocolWithDemand(
       throw new Error("预约建单需先应用 timeslot 迁移（20260928_demand_timeslots）")
     }
     // 列缺席兼容：老库无迁移时退化为无应收建单（费收在 P8 通道落地后统一对账）。
-    const missingColumn = /publish_fee_due|custom_platform_due|fee_status|latitude|longitude|pre_authorized|target_provider_id|rebook_from_contract_id/.test(demandError.message)
+    const missingColumn = /publish_fee_due|custom_platform_due|fee_status|latitude|longitude|pre_authorized|target_provider_id|rebook_from_contract_id|topology_mode|demander_slots|provider_slots|is_zero_commission_buddy/.test(demandError.message)
     if (missingColumn) {
       if (withSlot) {
         await svc.from('protocols').delete().eq('id', protocol.id)
@@ -519,6 +538,21 @@ export const POST = withAuth(async (req, user) => {  const userResult = checkRat
           { status: 400 },
         )
       }
+      // 批19C 搭子局广告严厉拦截：商业推广/引流词条一律 400（与合规红线并列）
+      const buddyFlag =
+        (body.bizParams as Record<string, unknown> | undefined)?.topologyMode === "buddy_meetup" ||
+        body.topologyMode === "buddy_meetup"
+      if (buddyFlag) {
+        const { detectBuddyPromo } = await import("@/lib/contract/topology")
+        const corpus = collectStrings(body).join(" ")
+        const promo = detectBuddyPromo(corpus)
+        if (promo.hit) {
+          return NextResponse.json(
+            { error: `搭子局仅限真实互助交友，检测到商业推广/引流内容（${promo.labels.join("、")}），请删除后重试`, code: "BUDDY_AD_BLOCKED", labels: promo.labels },
+            { status: 400 },
+          )
+        }
+      }
     }
 
     // 9 批防重三件套（服务端）：前端 clientRequestId 幂等键命中 → 直接返回既有单不重复写库；
@@ -612,8 +646,15 @@ export const POST = withAuth(async (req, user) => {  const userResult = checkRat
           )
         }
       }
+      // 批19C 会员周额度（双身份通用）：有效会员免费发单上限放大至 10 次/周（基础 3 次不变）
+      let weekLimitOverride: number | undefined
+      try {
+        const { loadMembership } = await import("@/lib/membership/service")
+        const mv = await loadMembership(svc, user.id)
+        if (mv.active) weekLimitOverride = 10
+      } catch { /* 会员表缺席按基础额度 */ }
       const { computePublishQuota } = await import("@/lib/demand/publish-deposit")
-      const quota = await computePublishQuota(svc, user.id)
+      const quota = await computePublishQuota(svc, user.id, Date.now(), weekLimitOverride)
       if (quota.depositRequired) {
         const depId = typeof body.publishDepositId === "string" ? body.publishDepositId : null
         if (!depId) {
@@ -649,6 +690,44 @@ export const POST = withAuth(async (req, user) => {  const userResult = checkRat
           }
         : null
 
+    const buddyFlagForCreate =
+      (body.bizParams as Record<string, unknown> | undefined)?.topologyMode === "buddy_meetup" ||
+      body.topologyMode === "buddy_meetup"
+    // 批19C 免费额度必须建单前预检：建单后计数会把当前单计入而误拦第 2 次免费局，
+    // 且额度不足时绝不能留下已落库的孤儿 demand。
+    if (buddyFlagForCreate) {
+      const { buddyDepositRequired } = await import("@/lib/contract/topology")
+      const { buddyFreeUsedThisWeek } = await import("@/lib/contract/participants")
+      const { loadMembership } = await import("@/lib/membership/service")
+      const membership = await loadMembership(svc, user.id).catch(() => null)
+      const quota = membership?.active ? 8 : 2
+      const usedBeforeCreate = await buddyFreeUsedThisWeek(svc, user.id).catch(() => 0)
+      const paidDeposit = body.buddyDepositPaid === true || body.buddyDepositYuan != null
+      if (buddyDepositRequired({ usedThisWeek: usedBeforeCreate, quota, hasPaidDeposit: paidDeposit })) {
+        return NextResponse.json(
+          { error: "搭子免费额度已用完，请先缴纳 ¥1 防放鸽子诚意金", code: "BUDDY_DEPOSIT_REQUIRED" },
+          { status: 403 },
+        )
+      }
+    }
+    const ensureBuddyCreatorSeat = async (demandId: string | null) => {
+      if (!buddyFlagForCreate || !demandId) return
+      const { buddyDepositYuan } = await import("@/lib/contract/topology")
+      const deposit = buddyDepositYuan(resolveDemandPrice(body) ?? 0)
+      const { error: seatError } = await svc.from("contract_participants").upsert(
+        {
+          demand_id: demandId,
+          user_id: user.id,
+          role: "demander",
+          seat_index: 0,
+          deposit_amount_yuan: deposit,
+          escrow_status: "held",
+        },
+        { onConflict: "demand_id,role,seat_index" },
+      )
+      if (seatError) throw seatError
+    }
+
     if (body.text && !body.title) {
       const { classifyDemand } = await import("@/lib/demand/classifier")
       const info = await classifyDemand(body.text)
@@ -668,6 +747,7 @@ export const POST = withAuth(async (req, user) => {  const userResult = checkRat
         { publishFeeDue: pre.publishFeeDue, customPlatformDue: pre.customPlatformDue },
         booking,
       )
+      await ensureBuddyCreatorSeat(created.demandId)
       if (validDepositId && created.demandId) {
         const { linkPublishDepositToDemand } = await import("@/lib/demand/publish-deposit")
         await linkPublishDepositToDemand(svc, validDepositId, user.id, created.demandId).catch(() => false)
@@ -703,6 +783,7 @@ export const POST = withAuth(async (req, user) => {  const userResult = checkRat
       { publishFeeDue: pre.publishFeeDue, customPlatformDue: pre.customPlatformDue },
       booking,
     )
+    await ensureBuddyCreatorSeat(created.demandId)
     if (validDepositId && created.demandId) {
       const { linkPublishDepositToDemand } = await import("@/lib/demand/publish-deposit")
       await linkPublishDepositToDemand(svc, validDepositId, user.id, created.demandId).catch(() => false)

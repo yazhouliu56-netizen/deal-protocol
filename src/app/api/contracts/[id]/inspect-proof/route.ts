@@ -47,19 +47,21 @@ async function visionInspect(args: {
   images: string[];
   prompt: string;
 }): Promise<string | null> {
-  // 批13：直连视觉健康日志（与 visionFacts 同口径落 metric_events）
+  // 批13：视觉健康日志；批19C：统一视觉网关路由（配置优先国产视觉）
   const startedAt = Date.now();
-  const key = process.env.GEMINI_API_KEY;
+  const { resolveVisionRoute, visionRouteHeaders } = await import("@/lib/ai/vision-router");
+  const route = resolveVisionRoute();
+  const key = process.env[route.apiKeyEnv];
   if (!key || key === "mock" || args.images.length === 0) {
     void recordAiHealth("inspect_proof", "skipped", 0);
     return null;
   }
   try {
-    const res = await fetch("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", {
+    const res = await fetch(route.endpoint, {
       method: "POST",
-      headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" },
+      headers: visionRouteHeaders(process.env as Record<string, string | undefined>, route),
       body: JSON.stringify({
-        model: "gemini-2.5-flash-lite",
+        model: route.model,
         messages: [
           {
             role: "user",

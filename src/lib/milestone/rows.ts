@@ -318,6 +318,25 @@ export async function releaseStageRow(
   } catch {
     /* 解析器异常回落上方扁平率口径 */
   }
+  // 批19C 会员抽佣减免（逐期比例分摊成员）：按本期佣金×2.5% 冲减，月封顶与熔断同整单口径；
+  // 本路只冲减不累计（累计记账由整单 satisfaction 路统一落账，避免逐期多重计数）
+  try {
+    const { error: mErr } = await svc.from("user_memberships").select("id").limit(1);
+    if (!mErr) {
+      const { loadMembership, detectAbuseSignals } = await import("@/lib/membership/service");
+      const { computeCommissionDiscount, isAbuseCircuitTripped } = await import("@/lib/membership/core");
+      const mv = await loadMembership(svc, contract.provider_id as string);
+      if (mv.active) {
+        const signals = await detectAbuseSignals(svc, contract.provider_id as string, contract.customer_id);
+        if (!isAbuseCircuitTripped(signals)) {
+          const disc = computeCommissionDiscount(commissionCents / 100, mv.monthlyCommissionSavedYuan);
+          commissionCents = Math.max(0, commissionCents - Math.round(disc * 100));
+        }
+      }
+    }
+  } catch {
+    /* 会员服务缺席零漂移 */
+  }
   let channelFeeCents = 0;
   try {
     const { data: payRows } = await svc
@@ -633,6 +652,24 @@ export async function settleContractIfComplete(
     }
   } catch (e) {
     console.warn("[referral] commission after settle skipped:", e instanceof Error ? e.message : String(e));
+  }
+
+  // 批19C 抵扣券自动发放（幂等防重、成本归平台、失败不回滚结算）：
+  // ① 买家有邀请人且首单结案 → 双方各 ¥15 老带新解锁券；② 本单买家结案 → ¥15 复购券（14 天）
+  try {
+    const { grantVoucher } = await import("@/lib/membership/service");
+    const customerId = c.customer_id;
+    if (customerId) {
+      const { data: custProf } = await svc.from("profiles").select("referrer_id").eq("id", customerId).maybeSingle();
+      const referrerId = (custProf as { referrer_id?: string | null } | null)?.referrer_id ?? null;
+      if (referrerId) {
+        await grantVoucher(svc, customerId, "referral_unlock", `settled:${contractId}`, { peerId: referrerId }).catch(() => null);
+        await grantVoucher(svc, referrerId, "referral_unlock", `settled:${contractId}`, { peerId: customerId }).catch(() => null);
+      }
+      await grantVoucher(svc, customerId, "repurchase_14d", `settled:${contractId}`, { peerId: c.provider_id }).catch(() => null);
+    }
+  } catch (e) {
+    console.warn("[voucher] auto-grant after settle skipped:", e instanceof Error ? e.message : String(e));
   }
 
   return {

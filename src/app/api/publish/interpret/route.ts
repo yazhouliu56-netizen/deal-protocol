@@ -57,19 +57,21 @@ function validPhoto(v: unknown): v is string {
 }
 
 async function visionFacts(photoDataUrl: string): Promise<string[]> {
-  // 批13：直连视觉健康日志（长尾可观测；best-effort 不加关键路径延迟）
+  // 批13：视觉健康日志；批19C：统一视觉网关路由（环境配置优先国产视觉，缺省 Gemini 已测通链路）
   const startedAt = Date.now();
-  const key = process.env.GEMINI_API_KEY;
+  const { resolveVisionRoute, visionRouteHeaders } = await import("@/lib/ai/vision-router");
+  const route = resolveVisionRoute();
+  const key = process.env[route.apiKeyEnv];
   if (!key) {
     void recordAiHealth("vision_facts", "skipped", 0, { reason: "no_key" });
     return [];
   }
   try {
-    const res = await fetch("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", {
+    const res = await fetch(route.endpoint, {
       method: "POST",
-      headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" },
+      headers: visionRouteHeaders(process.env as Record<string, string | undefined>, route),
       body: JSON.stringify({
-        model: "gemini-2.5-flash-lite",
+        model: route.model,
         messages: [
           {
             role: "user",

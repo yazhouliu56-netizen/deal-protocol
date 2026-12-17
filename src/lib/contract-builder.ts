@@ -76,6 +76,10 @@ export interface SmartTerms {
   materialMode?: "labor_only" | "all_inclusive" | "inspect_first";
   /** 批19B 上门检测定损费快照（inspect_first 时托管内预设、可抵扣；建约锁定不追溯）。 */
   inspectionFeeYuan?: number;
+  /** 批19C 多席位拓扑快照（缺席=1:1 默认）：one_to_many / many_to_one / many_to_many / buddy_meetup。 */
+  topologyMode?: "one_to_many" | "many_to_one" | "many_to_many" | "buddy_meetup";
+  demanderSlots?: number;
+  providerSlots?: number;
 }
 
 export interface SmartAgreementResult {

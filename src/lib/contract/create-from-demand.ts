@@ -13,10 +13,16 @@ export interface CreateContractDemandInput {
   description?: string | null;
   price?: number | null;
   protocol_id?: string | null;
+  topology_mode?: string | null;
+  demander_slots?: number | null;
+  provider_slots?: number | null;
+  is_zero_commission_buddy?: boolean | null;
 }
 
 export interface CreateContractOptions {
   amountYuanOverride?: number | null;
+  /** 批19C 多席位合同金额按席位份额建约；缺省兼容旧总额口径。 */
+  seatShareYuan?: number | null;
   negotiationStatus?: string;
   modifiedBy?: string | null;
   termsDiff?: unknown[] | null;
@@ -67,13 +73,16 @@ export async function createContractForDemand(
     /* 配置缺席回落默认 24h */
   }
 
+  // 批19C 拓扑列权威源（demands 表列优先，缺席回落 bizParams）；写入 terms.topologyMode 供页头与结算分流
+  const topoFromDemand = (demand as { topology_mode?: string | null }).topology_mode ?? null;
+
   const agreement = await generateSmartAgreement({
     demandTitle: String(demand.title ?? "服务订单"),
     description: String(demand.description ?? proto?.core_fields?.description ?? ""),
     category: proto?.category ?? (typeof catFields.category === "string" ? catFields.category : demand.title ?? null),
     bizParams: (catFields.bizParams as Record<string, unknown>) ?? null,
     startsAt: typeof catFields.startsAt === "string" ? catFields.startsAt : null,
-    amountYuan: opts.amountYuanOverride ?? (Number(demand.price ?? catFields.budget ?? 0) || 0),
+    amountYuan: opts.seatShareYuan ?? opts.amountYuanOverride ?? (Number(demand.price ?? catFields.budget ?? 0) || 0),
     stages: (Array.isArray(catFields.stages) ? catFields.stages : []) as Parameters<
       typeof generateSmartAgreement
     >[0]["stages"],
@@ -83,6 +92,18 @@ export async function createContractForDemand(
   });
 
   if (opts.sourceMode) agreement.terms.sourceMode = opts.sourceMode;
+  try {
+    const { normalizeTopologyMode, clampSlots } = await import("@/lib/contract/topology");
+    const bpTopo = ((catFields.bizParams ?? {}) as Record<string, unknown>).topologyMode;
+    const topoMode = normalizeTopologyMode(topoFromDemand ?? bpTopo);
+    if (topoMode !== "one_to_one") {
+      agreement.terms.topologyMode = topoMode;
+      agreement.terms.demanderSlots = clampSlots((demand as { demander_slots?: number | null }).demander_slots ?? ((catFields.bizParams as Record<string, unknown>)?.demanderSlots), 1);
+      agreement.terms.providerSlots = clampSlots((demand as { provider_slots?: number | null }).provider_slots ?? ((catFields.bizParams as Record<string, unknown>)?.providerSlots), 1);
+    }
+  } catch {
+    /* 拓扑快照失败按 1:1（默认兼容） */
+  }
 
   // 批19B 材料模式 + 检测费快照（发单 bizParams → terms，后续全文重生成同源；只认三模式白名单）
   try {
@@ -171,6 +192,19 @@ export async function createContractForDemand(
       ...(opts.modifyReason ? { modify_reason: opts.modifyReason } : {}),
       ...(opts.termsDiff ? { terms_diff: opts.termsDiff } : {}),
       amount: agreement.terms.amountYuan,
+      // 批19C 拓扑列落合同行（默认 1:1 存量同值）
+      ...(() => {
+        const t = agreement.terms as { topologyMode?: string };
+        const d = demand as { topology_mode?: string | null; demander_slots?: number | null; provider_slots?: number | null; is_zero_commission_buddy?: boolean | null };
+        const mode = t.topologyMode ?? d.topology_mode ?? "one_to_one";
+        if (mode === "one_to_one") return {};
+        return {
+          topology_mode: mode,
+          demander_slots: (agreement.terms as { demanderSlots?: number }).demanderSlots ?? d.demander_slots ?? 1,
+          provider_slots: (agreement.terms as { providerSlots?: number }).providerSlots ?? d.provider_slots ?? 1,
+          is_zero_commission_buddy: mode === "buddy_meetup" || d.is_zero_commission_buddy === true,
+        };
+      })(),
       terms: JSON.stringify(agreement.terms),
       contract_doc_markdown: agreement.markdown,
       // 模块3 自适应付款截止：结合约定开始时间收紧急单窗口（见 payment-deadline）

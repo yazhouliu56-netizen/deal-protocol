@@ -39,11 +39,13 @@ export const POST = withAuth(async (req, user) => {
   const userResult = checkRateLimit(`payment:create:user:${user.id}`, RULE_DEFAULT);
   if (!userResult.allowed) return rateLimitResponse(userResult.resetAt);
   const body = await req.json().catch(() => ({}));
-  const { contractId: rawContractId, orderId, channel: rawChannel, demandId: rawDemandId } = body as {
+  const { contractId: rawContractId, orderId, channel: rawChannel, demandId: rawDemandId, voucherId: rawVoucherId } = body as {
     contractId?: string;
     orderId?: string;
     channel?: string;
     demandId?: string;
+    /** 批19C 抵扣券（可选）：本人可用券在托管时核销，实付 = 合同额 − 券额，平台贴补记账。 */
+    voucherId?: string;
     // amount 字段自 3B 起一律忽略（前端传多少都以合同库内金额为准）
   };
 
@@ -120,6 +122,30 @@ export const POST = withAuth(async (req, user) => {
   // 模块4 铁律：合同金额 === 实付金额（所见即所得）。publish_fee_due 等应收列不再进收银台，
   // 平台收入只在结算分配处理；这里绝不在合同价之外临时加价。
 
+  // 批19C 抵扣券预核（在建单台账前）：本人可用券才可核销，金额钳至合同额内；
+  // 结算基数仍按完整 contractAmount（绝不扣师傅工钱），贴补金额单独记账至 contracts.platform_subsidy_yuan。
+  let voucherSubsidyYuan = 0;
+  let voucherRowId: string | null = null;
+  if (typeof rawVoucherId === "string" && rawVoucherId) {
+    try {
+      const { data: vRow } = await svc
+        .from("user_vouchers")
+        .select("id, amount_yuan, status, expires_at")
+        .eq("id", rawVoucherId)
+        .eq("user_id", user.id)
+        .maybeSingle();
+      const v = vRow as { id: string; amount_yuan: number; status: string; expires_at: string } | null;
+      if (v && v.status === "available" && Date.parse(v.expires_at) > Date.now()) {
+        voucherRowId = v.id;
+        voucherSubsidyYuan = Math.min(Math.round(Number(v.amount_yuan) * 100) / 100, contractAmount);
+      }
+    } catch {
+      voucherSubsidyYuan = 0;
+      voucherRowId = null;
+    }
+  }
+  const payableAmount = Math.round((contractAmount - voucherSubsidyYuan) * 100) / 100;
+
   const recordPayment = async (
     ch: string,
     provider: string,
@@ -129,7 +155,7 @@ export const POST = withAuth(async (req, user) => {
     const { error } = await svc.from("payments").insert({
       contract_id: contractId,
       channel: ch,
-      amount: contractAmount,
+      amount: payableAmount,
       status,
       provider,
       provider_payment_id: providerPaymentId,
@@ -236,6 +262,31 @@ export const POST = withAuth(async (req, user) => {
       return NextResponse.json({ error: "合同状态已变更，请刷新后重试" }, { status: 409 });
     }
     const ledgerOk = await recordPayment("mock", "mock", "SUCCEEDED", `mock_${crypto.randomUUID()}`);
+    // 批19C 券核销落账：券置 used + 平台贴补记 contracts.platform_subsidy_yuan（师傅结算基数完整合同额不变）
+    if (ledgerOk && voucherRowId && voucherSubsidyYuan > 0) {
+      await svc
+        .from("user_vouchers")
+        .update({ status: "used", used_contract_id: contractId })
+        .eq("id", voucherRowId)
+        .eq("status", "available");
+      await svc
+        .from("contracts")
+        .update({ platform_subsidy_yuan: voucherSubsidyYuan })
+        .eq("id", contractId);
+      // 平台贴补台账行：transactions.user_id 可空（平台层），避开 wallet_logs 对 profiles 的外键。
+      await svc
+        .from("transactions")
+        .insert({
+          user_id: null,
+          contract_id: contractId,
+          type: "VOUCHER_SUBSIDY",
+          amount: -voucherSubsidyYuan,
+          balance_before: 0,
+          balance_after: 0,
+          description: `抵扣券平台贴补（券 ${voucherRowId.slice(0, 8)}，买家实付 ¥${payableAmount}，师傅按全额 ¥${contractAmount} 结算）`,
+        })
+        .then(() => {}, () => {});
+    }
     if (!ledgerOk) {
       // 台账失败回滚抢占，绝不假托管
       await svc

@@ -94,6 +94,14 @@ export const POST = withAuth(async (req, user, ...args) => {
     console.warn("[demands/unassign] credit penalty skipped:", e instanceof Error ? e.message : e);
   }
 
+  // 批19C 安抚券：服务方待付撤单 → 买家自动得 ¥10 service_recovery 券（幂等、平台贴补）
+  if (d.demander_id) {
+    try {
+      const { grantVoucher } = await import("@/lib/membership/service")
+      await grantVoucher(svc, d.demander_id, "service_recovery", `unassign:${id}`, { peerId: user.id })
+    } catch { /* 安抚券失败不回滚撤单 */ }
+  }
+
   // 4) 通知需求方 + IM 系统气泡
   if (d.demander_id) {
     await svc

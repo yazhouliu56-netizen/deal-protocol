@@ -3,6 +3,7 @@ import { withAuth } from "@/lib/api-auth"
 import { getRouteClient } from "@/lib/supabase-route-client"
 import { getServiceClient } from "@/lib/supabase-client"
 import { DEMAND_STATUSES } from "@/lib/demand/state"
+import { splitShareAmounts } from "@/lib/contract/topology"
 
 export const POST = withAuth(async (req, user, ...args) => {
   const demandId = (await (args[0] as { params: Promise<{ id: string }> }).params).id
@@ -84,7 +85,7 @@ export const POST = withAuth(async (req, user, ...args) => {
 
   const { data: demandRow } = await supabase
     .from("demands")
-    .select("id, demander_id, title, description, price, protocol_id, timeslot_start, timeslot_end, pre_authorized_channel, target_provider_id, created_at")
+    .select("id, demander_id, title, description, price, protocol_id, timeslot_start, timeslot_end, pre_authorized_channel, target_provider_id, created_at, topology_mode, demander_slots, provider_slots, is_zero_commission_buddy, matched_provider_id")
     .eq("id", demandId)
     .single()
   const demand = demandRow as {
@@ -92,7 +93,44 @@ export const POST = withAuth(async (req, user, ...args) => {
     price?: number | null; protocol_id?: string | null;
     timeslot_start?: string | null; timeslot_end?: string | null;
     pre_authorized_channel?: string | null; target_provider_id?: string | null; created_at?: string | null;
+    topology_mode?: string | null; demander_slots?: number | null; provider_slots?: number | null;
+    is_zero_commission_buddy?: boolean | null; matched_provider_id?: string | null;
   } | null
+  const topoMode = demand?.topology_mode ?? "one_to_one"
+  const providerSlots = Math.max(1, Number(demand?.provider_slots ?? 1) || 1)
+  // 批19C 审计修正：one_to_many 首席已占位时，后续服务方只能走 additional-seat 路径。
+  let additionalSeat = false
+  let additionalSeatIndex = 0
+  let existingMultiContractId: string | null = null
+  if (topoMode === "one_to_many" && demand) {
+    const { data: takenRows } = await svc
+      .from("contract_participants")
+      .select("id, user_id, seat_index")
+      .eq("demand_id", demandId)
+      .eq("role", "provider")
+      .order("seat_index", { ascending: true })
+    const taken = takenRows ?? []
+    const mine = taken.find((row: { user_id: string }) => row.user_id === providerId)
+    if (mine) return NextResponse.json({ reason: "您已占用该单席位", code: "SEAT_ALREADY_TAKEN" }, { status: 409 })
+    if (taken.length >= providerSlots) {
+      return NextResponse.json({ reason: "该单席位已满", code: "SEATS_FULL" }, { status: 409 })
+    }
+    if (taken.length > 0) {
+      additionalSeat = true
+      additionalSeatIndex = taken.length
+      const { data: existingContract } = await svc
+        .from("contracts")
+        .select("id")
+        .eq("demand_id", demandId)
+        .order("created_at", { ascending: true })
+        .limit(1)
+        .maybeSingle()
+      existingMultiContractId = (existingContract as { id: string } | null)?.id ?? null
+      if (!existingMultiContractId) {
+        return NextResponse.json({ reason: "多席位主合同缺失，请联系平台", code: "MULTI_CONTRACT_MISSING" }, { status: 409 })
+      }
+    }
+  }
 
   // 3B Task2 前置铁律：禁止需求方接自己发布的单（自接自单 403）。
   if (demand?.demander_id && demand.demander_id === providerId) {
@@ -224,15 +262,18 @@ export const POST = withAuth(async (req, user, ...args) => {
   })
 
   // R-0928-12：预约单可提前接（锁定时段，撞单门已在上游执行）。
-  const { data: updated, error } = await supabase
-    .from("demands")
-    .update({
-      status: DEMAND_STATUSES.ASSIGNED,
-      matched_provider_id: providerId,
-    })
-    .eq("id", demandId)
-    .in("status", [DEMAND_STATUSES.OPEN, DEMAND_STATUSES.BOOKED])
-    .select()
+  // 批19C 审计修正：one_to_many 的 additional seat 不走单人 ASSIGNED 状态机。
+  const { data: updated, error } = additionalSeat
+    ? { data: [{ city_tier: 2 }], error: null }
+    : await supabase
+      .from("demands")
+      .update({
+        status: DEMAND_STATUSES.ASSIGNED,
+        matched_provider_id: providerId,
+      })
+      .eq("id", demandId)
+      .in("status", [DEMAND_STATUSES.OPEN, DEMAND_STATUSES.BOOKED])
+      .select()
 
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 })
@@ -246,7 +287,8 @@ export const POST = withAuth(async (req, user, ...args) => {
   }
 
   // 模块5：回填协议行服务方（此前恒空→服务方按 RLS 读不到协议行，线上标记/精确地址对其不可见）
-  if (demand?.protocol_id) {
+  // additional seat 不覆写首席，协议行可见性由席位合同链补齐。
+  if (demand?.protocol_id && !additionalSeat) {
     await svc
       .from("protocols")
       .update({ provider_id: providerId })
@@ -255,7 +297,7 @@ export const POST = withAuth(async (req, user, ...args) => {
   }
 
   // P6 ETA 快照锁定（平台预估，不可操纵；失败不阻断接单，取消时回落档默认）。
-  try {
+  if (!additionalSeat) try {
     const { getConfig } = await import("@/lib/platform/config")
     const cfg = await getConfig()
     const row = (updated[0] ?? {}) as { city_tier?: number }
@@ -271,8 +313,21 @@ export const POST = withAuth(async (req, user, ...args) => {
 
   // 3B Task2：接单瞬间双保险生成《智能协议》并建正式合同+分期行（模块2 起经助手与报价选定共用）。
   // 生成本身永不抛错（builder 内兜底）；落库失败则补偿回滚接单（需求回 OPEN）并 500。
+  // 批19C 审计修正：每席位独立合同（金额=本席份额，余数归首席），各自走既有托管/结算生命周期；
+  // 不再与首席共用合同行（共用会让第二服务方无自己合同、份额无托管背书）。
   let contractId: string | null = null
   let agreementSource: string | null = null
+  const splitSeatShareForAssign = () => {
+    const total = Number(demand?.price ?? 0) || 0
+    const shares = splitShareAmounts(total, providerSlots)
+    return shares[additionalSeat ? additionalSeatIndex : 0] ?? 0
+  }
+  const seatShareForContract: number | null =
+    topoMode === "one_to_many"
+      ? additionalSeat && quoteAmount != null
+        ? quoteAmount
+        : splitSeatShareForAssign()
+      : null
   try {
     const { createContractForDemand } = await import("@/lib/contract/create-from-demand")
     const created = await createContractForDemand(
@@ -297,13 +352,69 @@ export const POST = withAuth(async (req, user, ...args) => {
               },
             ],
           }
-        : { sourceMode: "A1_DIRECT" },
+        : topoMode === "one_to_many"
+          ? { sourceMode: "A1_DIRECT", seatShareYuan: seatShareForContract ?? splitSeatShareForAssign() }
+          : { sourceMode: "A1_DIRECT" },
     )
     contractId = created.contractId
     agreementSource = created.agreementSource
+    // 批19C 多席位落席：1:N 每席位独立合同行（金额=席位份额）、席位行与本合同绑定独立计账；
+    // buddy 搭子局双方守约金托管（发出方份额由发单侧席位行承载，接单方份额在此占席托管）。
+    try {
+      const topoModeRow = (demand as { topology_mode?: string | null } | null)?.topology_mode ?? "one_to_one"
+      if (topoModeRow === "one_to_many" && contractId) {
+        const { splitShareAmounts } = await import("@/lib/contract/topology")
+        const total = Number(demand?.price ?? 0) || 0
+        const shares = splitShareAmounts(total, providerSlots)
+        const { data: takenRows } = await svc
+          .from("contract_participants")
+          .select("id, user_id, seat_index")
+          .eq("demand_id", demandId)
+          .eq("role", "provider")
+          .order("seat_index", { ascending: true })
+        const taken = takenRows ?? []
+        const seatIndex = additionalSeat ? taken.length : 0
+        if (seatIndex < providerSlots) {
+          const { error: seatError } = await svc.from("contract_participants").upsert(
+            {
+              demand_id: demandId,
+              contract_id: contractId,
+              user_id: providerId,
+              role: "provider",
+              seat_index: seatIndex,
+              share_amount_yuan: seatShareForContract ?? shares[seatIndex] ?? 0,
+              escrow_status: "held",
+            },
+            { onConflict: "demand_id,role,seat_index" },
+          )
+          if (seatError) throw seatError
+        }
+      } else if (topoModeRow === "buddy_meetup" && contractId) {
+        const { buddyDepositYuan } = await import("@/lib/contract/topology")
+        const deposit = buddyDepositYuan(demand?.price ?? 0)
+        const { error: seatError } = await svc.from("contract_participants").upsert(
+          {
+            demand_id: demandId,
+            contract_id: contractId,
+            user_id: providerId,
+            role: "provider",
+            seat_index: 0,
+            share_amount_yuan: 0,
+            deposit_amount_yuan: deposit,
+            escrow_status: "held",
+          },
+          { onConflict: "demand_id,role,seat_index" },
+        )
+        if (seatError) throw seatError
+      }
+    } catch (seatErr) {
+      console.warn("[assign] topology seat skipped:", seatErr instanceof Error ? seatErr.message : String(seatErr))
+      if (topoMode === "one_to_many" || topoMode === "buddy_meetup") throw seatErr
+    }
   } catch (contractBuildErr) {
     console.error("[assign] smart contract creation failed, rolling back grab:", contractBuildErr)
-    try {
+    // additional seat 失败绝不回滚首席的 ASSIGNED：只摘除本席位未成合同行（无合同则无可摘）
+    if (!additionalSeat) try {
       await supabase
         .from("demands")
         .update({ status: DEMAND_STATUSES.OPEN, matched_provider_id: null, assigned_at: null })
@@ -340,7 +451,7 @@ export const POST = withAuth(async (req, user, ...args) => {
   }
 
   // 批12 周期契约：第 1 期合同建立同时落 recurring_plans（失败不阻断成单）
-  if (contractId && demandBizParams.recurring && typeof demandBizParams.recurring === "object") {
+  if (contractId && !additionalSeat && demandBizParams.recurring && typeof demandBizParams.recurring === "object") {
     try {
       const { createRecurringPlanForContract } = await import("@/lib/recurring/plans")
       await createRecurringPlanForContract(svc, {

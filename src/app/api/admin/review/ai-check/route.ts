@@ -56,7 +56,10 @@ export const POST = withAuth(async (req: Request, user) => {
     return NextResponse.json({ available: false, clear: false, consistent: false, advice: "无证书图片可初审，请人工审核", statutoryHigh, autoApproved: false });
   }
 
-  const key = process.env.GEMINI_API_KEY ?? "";
+  // 批19C：统一视觉网关路由（配置优先国产视觉；缺省 Gemini 已测通链路）
+  const { resolveVisionRoute, visionRouteHeaders } = await import("@/lib/ai/vision-router");
+  const route = resolveVisionRoute();
+  const key = process.env[route.apiKeyEnv] ?? "";
   if (!key || key === "mock") {
     return NextResponse.json({ available: false, clear: false, consistent: false, advice: "AI 视觉初审未配置，请人工审核", statutoryHigh, autoApproved: false });
   }
@@ -65,11 +68,11 @@ export const POST = withAuth(async (req: Request, user) => {
   let consistent = false;
   let advice = "";
   try {
-    const res = await fetch("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", {
+    const res = await fetch(route.endpoint, {
       method: "POST",
-      headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" },
+      headers: visionRouteHeaders(process.env as Record<string, string | undefined>, route),
       body: JSON.stringify({
-        model: "gemini-2.5-flash-lite",
+        model: route.model,
         messages: [
           {
             role: "user",

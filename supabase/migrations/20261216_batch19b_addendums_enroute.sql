@@ -68,7 +68,7 @@ alter table public.wallet_logs add constraint wallet_logs_type_check
     'milestone_payout', 'sla_release', 'checkpoint_release',
     'satisfaction_base', 'satisfaction_hold_release',
     'withdrawal_payout', 'withdrawal_refund', 'withdrawal_fee',
-    'dispute_settlement', 'REFERRAL_REWARD', 'quality_bonus', 'inspection_fee'
+    'dispute_settlement', 'REFERRAL_REWARD', 'quality_bonus', 'inspection_fee', 'buddy_deposit_refund', 'voucher_subsidy', 'buddy_deposit_forfeit'
   ));
 
 do $$
