@@ -90,6 +90,9 @@ npm run test:verify
 - Release（发版/Tag）：`node node_modules/typescript/bin/tsc --noEmit` + 全量 `npm run test:verify`（= verify-prod，套件数以 e2e-map 为准）+ `npm run lint` + `npm run check:first-principle`。
 - 档位：`npm run check:quick`（tsc + lint:changed + wild-tables + frozen-ledgers，供 pre-commit）；`npm run check:full`（按 Tier 跑满，本地预演 pre-push）。
 - test-only 改动恒 T0；重命名改动恒 ≥T1（真 rename 恒 T3），不豁免。
+- **E2E 切片硬约束（2026-12-18 重构）**：日常开发与修 Bug 严禁无过滤全量跑 `e2e-user-journey.mjs` / `e2e-user-cabin.mjs` 或 `test:e2e:user`（已改为快速切片组合）；只允许对变更模块跑 `--only=<mN|section>` 或 `verify:scoped`。全量回归严格留到整批全部切片通过后的最后 1 次收口。
+- **E2E 失败 2 次熔断（禁止盲跑碰运气）**：同一 E2E 连续失败 2 次，严禁第 3 次直接重跑完整 E2E；必须先读失败日志、截图（`.runtime/e2e-artifacts/`）、服务日志及测试数据清理状态（可调用 `diagnose` Skill），修复确认根因后先用最小 `--only` 复测通过，再允许全量收口。
+- **Shell 超时上限**：普通命令与 `--only` 切片的 `shell timeout` 上限 480000–600000ms（8–10 分钟）；仅整批全量收口允许 1200000–1500000ms（20–25 分钟），严禁默认 1800000ms（30 分钟）。超时被杀后必须先清理残留进程/端口占用并检查服务健康，再继续后续命令。
 
 - **外部审校仅作可选参考**：确定性管线是唯一质量守门员；仅当 ≥3 文件的结构性重构时可按需做一次人工触发审校，采纳前必须以磁盘代码为准。
 
@@ -101,6 +104,7 @@ npm run test:verify
 - **日常单点/切片开发**：优先 `npm run check:quick` + 定向受影响单测文件（`npm run test:units -- <path>`）+ `node scripts/e2e-user-journey.mjs --only=<mN|别名>` 做快速反馈；不要每改一个小环节就重复跑全套单测与全量 `build`。
 - **提交流程**：同一连贯任务的修改尽量合并为 1~2 次干净提交（pre-commit 每次约 15s：tsc + convergence 快速路径；convergence 历史全量仅 `--full`/pre-push 跑）。
 - **仅整批收官或准备提交验收时**：统一跑 1 次完整 `npm run check` + `npm run build` + 全量 E2E 收口验证；失败先用 `--only` 切片定位，再全量复跑确认。
+- **长任务拆批**：每个独立批次（探针定位→修复→验证）完成后新开会话或执行 `/compact`，避免单会话上下文滚雪球导致判断退化与 TTFT 变慢。
 
 <!-- BEGIN:nextjs-agent-upgrade -->
 
