@@ -458,9 +458,10 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
     handleFreezeRef.current = handleFreezeFrame;
   }, [handleFreezeFrame]);
 
-  // 模块8 E2E 测试桥（仅非生产）：供 Playwright 确定性触发 Live patch/定格回调，生产构建不暴露
+  // 模块8 E2E 测试桥：生产构建默认不暴露；仅 E2E context 注入 window.__otoE2E__ 时放行（供 Playwright 确定性触发 Live patch/定格回调）
   useEffect(() => {
-    if (process.env.NODE_ENV === "production") return;
+    const isE2e = (window as unknown as { __otoE2E__?: boolean }).__otoE2E__ === true;
+    if (process.env.NODE_ENV === "production" && !isE2e) return;
     const w = window as unknown as { __otoCabinLive?: unknown };
     w.__otoCabinLive = {
       // 与真实链路同口径：先过 sanitizeLiveToolCall 围栏（含合规剔除）再找不到合并

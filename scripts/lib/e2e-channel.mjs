@@ -18,7 +18,7 @@ export function getE2eBaseUrl() {
 }
 
 export function getDefaultLaunchOptions(overrides = {}) {
-  const defaultArgs = ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"];
+  const defaultArgs = ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--oto-e2e-test=1"];
   const base = { headless: true, args: [...defaultArgs] };
   if (process.env.PLAYWRIGHT_CHANNEL !== "chromium") base.channel = "chrome";
   const merged = { ...base, ...overrides };

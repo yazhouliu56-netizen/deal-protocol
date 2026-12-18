@@ -1,7 +1,7 @@
 /**
  * 8B E2E-2 · 双角色完整业务闭环（真实库 + 真实测试双账号）。
  * 用法：node scripts/e2e-user-journey.mjs [--only=m12,m15]（需 :3000 服务在跑、本地 Supabase 已启动）
- *   --only 切片：m1..m15 或别名 core/wallet/dispute/admin/safety/review/payment/share（setup 恒跑）
+ *   --only 切片：m1..m19c 或别名 core/wallet/dispute/admin/safety/review/payment/share（仅初始化该模块最小夹具，--list 看依赖，--fresh-setup 强制重登缓存）
  * 覆盖：A 发单(多期+整单) → B 大厅(地点/预算/筛选/无脏单) → 接单确认页(无付款动词/退款两组)
  *   → 修改约定(保持原约还原) → 担保付款 → 单轨履约(凭证不足就地红字→传图交验)
  *   → AI 初检 → 逐期放款 → 整单合成放款(C2) → 双评信用变化 → 个人中心/技能页断言。
@@ -12,6 +12,10 @@ import { createClient } from "@supabase/supabase-js";
 import { readFileSync, existsSync } from "node:fs";
 import { getE2eBaseUrl, getDefaultLaunchOptions } from "./lib/e2e-channel.mjs";
 import { attachErrorCollectors, errorViolations, scanPage, scanPage375 } from "./lib/dom-guard.mjs";
+import { createAuthedContext } from "./lib/e2e-auth.mjs";
+import { ensureServer, createLifecycle, reclaimStaleTestChrome } from "./lib/e2e-lifecycle.mjs";
+import { createArtifacts } from "./lib/e2e-artifacts.mjs";
+import { captureSeedSnapshots, cleanupRunData } from "./lib/e2e-db-cleanup.mjs";
 
 const BASE = getE2eBaseUrl();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -35,19 +39,73 @@ const ONLY_ALIASES = {
   m19c: ["m19c"],
   retention: ["m18", "m19a", "m19b", "m19c"],
 };
+const MODULE_KEYS = ["m1", "m2", "m3", "m4", "m5", "m6", "m7", "m8", "m9", "m10", "m11", "m12", "m13", "m14", "m15", "m17", "m17b", "m18", "m19a", "m19b", "m19c"];
+const MODULE_DEPS = {
+  m1: ["contract1"], m2: [], m3: [], m4: [], m5: [], m6: ["contract1"],
+  m7: ["contract2Wallet", "adminC"], m8: ["orders"], m9: ["adminC"],
+  m10: ["contract1", "adminC"], m11: ["adminC"], m12: ["contract1", "adminC"],
+  m13: [], m14: ["adminC"], m15: ["adminC", "contract1", "appealSeed"],
+  m17: [], m17b: ["adminC"], m18: ["adminC"], m19a: ["adminC"], m19b: ["adminC"], m19c: ["adminC"],
+};
+const MODULE_PREREQS = { m3: ["m2"] }; // m3 的 A2 段复用 m2 的隐私单待确认合同（原全量顺序依赖）
+const FIXTURE_ORDER = ["auth", "orders", "contract1", "contract2Wallet", "adminC", "appealSeed"];
+const FIXTURE_DEPS = { auth: [], orders: [], contract1: ["orders"], contract2Wallet: ["orders"], adminC: ["contract2Wallet"], appealSeed: ["contract1"] };
+function printJourneyHelp() {
+  console.log([
+    "usage: node scripts/e2e-user-journey.mjs [--only=<mN|alias,...>] [--list] [--help] [--fresh-setup]",
+    "  no args = FULL run (all fixtures + all modules, slow: budget 20-25 min, shell timeout 1200000-1500000ms)",
+    `  modules: ${MODULE_KEYS.join(",")}`,
+    `  aliases: ${Object.keys(ONLY_ALIASES).join(",")}`,
+    "  --only runs just the selected modules with their minimal fixtures (see --list)",
+    "  env: E2E_TIMEOUT_MS / E2E_MODULE_TIMEOUT_MS / E2E_STEP_STALL_MS / E2E_MANAGE_SERVER=1 / E2E_FRESH_BUILD=1 / E2E_START_MODE=next|standalone",
+  ].join("\n"));
+}
+const argv = process.argv.slice(2);
+if (argv.includes("--help") || argv.includes("-h")) { printJourneyHelp(); process.exit(0); }
+if (argv.includes("--list")) {
+  for (const m of MODULE_KEYS) console.log(`${m} fixtures=${(MODULE_DEPS[m] ?? []).join(",") || "auth"} prereq=${(MODULE_PREREQS[m] ?? []).join(",") || "-"}`);
+  console.log(`aliases: ${Object.entries(ONLY_ALIASES).map(([k, v]) => `${k}=${v.join("+")}`).join(" ")}`);
+  process.exit(0);
+}
+const unknownArgs = argv.filter((a) => !a.startsWith("--only=") && a !== "--fresh-setup");
+if (unknownArgs.length) { console.error(`[journey] unknown arg(s): ${unknownArgs.join(", ")}`); printJourneyHelp(); process.exit(2); }
 const ONLY_SET = (() => {
-  const raw = (process.argv.find((a) => a.startsWith("--only=")) ?? "").slice(7);
+  const raw = (argv.find((a) => a.startsWith("--only=")) ?? "").slice(7);
   if (!raw) return null;
   const out = new Set();
   for (const part of raw.split(",").map((s) => s.trim()).filter(Boolean)) {
-    for (const k of ONLY_ALIASES[part] ?? [part]) out.add(k);
+    if (ONLY_ALIASES[part]) { for (const k of ONLY_ALIASES[part]) out.add(k); }
+    else if (MODULE_KEYS.includes(part)) out.add(part);
+    else { console.error(`[journey] unknown module/alias: ${part}`); printJourneyHelp(); process.exit(2); }
+  }
+  for (const m of [...out]) {
+    for (const pre of MODULE_PREREQS[m] ?? []) {
+      if (!out.has(pre)) { out.add(pre); console.log(`[journey] module ${m} requires ${pre} (shared A2 contract), including it`); }
+    }
   }
   return out;
 })();
-const runModule = (key) => !ONLY_SET || ONLY_SET.has(key);
-if (ONLY_SET) console.log(`[journey] --only 切片模式: ${[...ONLY_SET].join(",")}（setup 恒跑）`);
+const FULL_RUN = !ONLY_SET;
+function resolveFixtures(mods) {
+  const need = new Set(["auth"]);
+  const add = (f) => { if (need.has(f)) return; need.add(f); for (const d of FIXTURE_DEPS[f] ?? []) add(d); };
+  for (const m of mods) for (const f of MODULE_DEPS[m] ?? []) add(f);
+  return need;
+}
+const NEEDED_FIXTURES = FULL_RUN ? new Set(["auth", "orders", "contract1", "contract2Wallet", "adminC"]) : resolveFixtures(ONLY_SET);
+if (FULL_RUN) console.warn("[journey] WARN no --only: FULL run (all fixtures + all modules, expect 20-25 min). Prefer --only=<mN> slices for daily work.");
+else console.log(`[journey] --only slice: ${[...ONLY_SET].join(",")} fixtures=${FIXTURE_ORDER.filter((f) => NEEDED_FIXTURES.has(f)).join(",")}`);
+let lifecycle = null;
+let artifacts = null;
+function runModule(key) {
+  const on = !ONLY_SET || ONLY_SET.has(key);
+  if (on) { lifecycle?.beginModule(key); artifacts?.beginModule(key); }
+  return on;
+}
 let pass = 0, fail = 0;
 function step(name, cond, extra = "") {
+  lifecycle?.touch(name);
+  artifacts?.recordStep(name, !!cond);
   if (cond) { pass++; console.log(`PASS ${name} ${extra}`); }
   else { fail++; console.log(`FAIL ${name} ${extra}`); }
 }
@@ -72,42 +130,58 @@ const PNG_1x1 = Buffer.from(
 );
 const testStartIso = new Date().toISOString();
 let profSnapshot = null;
-let walletBalanceBefore = 0;
-let userAId = null, userBId = null; // 经 quick-login 后从 /api/profile 回查补填
+let _walletBalanceBefore = 0;
+let userAId = null, userBId = null; // 经登录缓存/邮箱登录后从 /api/profile 回查补填
+let A = null, B = null, C = null;
+const errorsA = [], errorsB = [], errorsC = [];
+let d1res = null, d2res = null, demand1 = null, demand2 = null, contract1Id = null, contract2Id = null;
+let seedSnapshots = null;
+let dbCleanupDone = false;
+
+reclaimStaleTestChrome();
+const serverHandle = await ensureServer({ baseUrl: BASE });
+const sliceMode = !!ONLY_SET;
+lifecycle = createLifecycle({
+  name: "journey", baseUrl: BASE,
+  timeoutMs: Number(process.env.E2E_TIMEOUT_MS || (sliceMode ? 540000 : 1500000)),
+  moduleTimeoutMs: Number(process.env.E2E_MODULE_TIMEOUT_MS || (sliceMode ? 360000 : 0)),
+  stallMs: Number(process.env.E2E_STEP_STALL_MS || 180000),
+  onTimeout: async () => { await artifacts?.captureFailure("watchdog", [A?.page, B?.page, C?.page]).catch(() => {}); },
+});
+artifacts = createArtifacts("journey");
+lifecycle.installSignals();
+lifecycle.start();
+lifecycle.setUrlProvider(() => A?.page?.url?.() || B?.page?.url?.() || BASE);
+lifecycle.register(serverHandle.stop);
+lifecycle.register(finalizeDbCleanup);
 
 const browser = await chromium.launch(getDefaultLaunchOptions());
-const errorsA = [], errorsB = [];
+lifecycle.register(async () => { await browser.close().catch(() => {}); });
 
 async function newCtx(which, bag) {
-  const ctx = await browser.newContext();
-  const page = await ctx.newPage();
-  attachErrorCollectors(page, bag);
-  await page.goto(BASE + "/", { waitUntil: "domcontentloaded", timeout: 90000 });
-  await page.waitForTimeout(700);
-  const loginBtn = which === "管理员"
-    ? page.locator('[data-action="quick-login-admin"]').first()
-    : page.getByText(new RegExp("一键登录.*" + which)).first();
-  await loginBtn.waitFor({ state: "visible", timeout: 60000 }).catch(async () => {
-    const dbg = await page.evaluate(() => ({
-      actions: [...document.querySelectorAll("[data-action]")].map((el) => el.getAttribute("data-action")),
-      snippet: document.body.innerText.slice(0, 300),
-    })).catch(() => ({ actions: [], snippet: "" }));
-    console.log(`LOGIN_DEBUG[${which}] actions=${JSON.stringify(dbg.actions)} text=${dbg.snippet.replace(/\s+/g, " ").slice(0, 300)}`);
-    throw new Error(`登录快捷按钮未出现: ${which}`);
+  const { ctx, page, prof } = await createAuthedContext(browser, BASE, which, {
+    bag,
+    attach: (p, b) => attachErrorCollectors(p, b),
   });
-  await loginBtn.click();
-  await page.waitForTimeout(900);
-  // 冷启动下会话落盘慢：轮询 /api/profile 至取到档案（条件等待替代单次快照）
-  let prof = null;
-  for (let attempt = 0; attempt < 25 && !prof; attempt++) {
-    prof = await page.evaluate(async () => {
-      const r = await fetch("/api/profile");
-      const j = await r.json().catch(() => ({}));
-      return j.user ?? null;
-    }).catch(() => null);
-    if (!prof) await page.waitForTimeout(700);
-  }
+  artifacts?.attach(page, which);
   return { ctx, page, prof };
+}
+
+/** 幂等收尾清理：子→父全表删除 + 种子快照还原（finally 与信号/watchdog 共用一份）。 */
+async function finalizeDbCleanup() {
+  if (dbCleanupDone) return;
+  dbCleanupDone = true;
+  if (!svc) { fail++; console.log("FAIL 清理未执行（svc 不可用）"); return; }
+  try {
+    const res = await cleanupRunData(svc, { startedAt: testStartIso, titlePrefixes: ["8B验收单"], snapshots: seedSnapshots });
+    console.log(`CLEANUP deleted=${res.deletedTotal} errors=${res.errors.length} residue=${Object.keys(res.residue).length}`);
+    for (const e2 of res.errors) console.log("CLEANUP_ERR " + e2);
+    if (Object.keys(res.residue).length) console.log("[journey] cleanup residue=" + JSON.stringify(res.residue));
+    if (!res.ok) { fail++; console.log("FAIL 清理残留/错误（见 CLEANUP_ERR 与 residue）"); }
+  } catch (e2) {
+    fail++;
+    console.log("CLEANUP_ERR " + String(e2?.message ?? e2).slice(0, 300));
+  }
 }
 async function text(page) { return page.evaluate(() => document.body.innerText).catch(() => ""); }
 /**
@@ -118,13 +192,16 @@ async function unlockReviewFor(page, contractId) {
   const cid = contractId || (page.url().split("/workspace/contracts/")[1]?.split(/[?#/]/)[0] ?? "");
   if (!cid) return false;
   try {
-    const status = await page.evaluate(async (id) => {
-      const r = await fetch(`/api/contracts/${id}/dev-unlock-review`, { method: "POST" });
-      return r.status;
-    }, cid);
-    if (status !== 200) return false;
+    // 经请求上下文探测（页面 fetch 的 404 会污染控制台错误门禁）；端点缺席走服务角色兜底
+    const resp = await page.request.post(`${BASE}/api/contracts/${cid}/dev-unlock-review`).catch(() => null);
+    const status = resp?.status() ?? 0;
+    if (status !== 200) {
+      // 生产构建端点恒 404：服务角色直写 review_unlock_at=null 后刷新（不改 route 语义）
+      const { error } = await svc.from("contracts").update({ review_unlock_at: null }).eq("id", cid);
+      if (error) return false;
+    }
     await page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
-    await page.waitForTimeout(700);
+    await page.waitForFunction(() => /评价|评分/.test(document.body.innerText || ""), null, { timeout: 15000 }).catch(() => {});
     return true;
   } catch {
     return false;
@@ -149,94 +226,48 @@ async function waitDb(fn, timeout = 30000) {
   return null;
 }
 async function publishViaApi(page, payload) {
-  return page.evaluate(async (p) => {
-    const body = { ...p };
-    // 模块4：周免费额度用尽时自动缴 ¥1 诚意金并带上优先凭证
-    try {
-      const q = await (await fetch("/api/demands/publish-quota")).json().catch(() => null);
-      if (q?.depositRequired && !body.publishDepositId) {
-        const dr = await fetch("/api/demands/publish-deposit", { method: "POST" });
-        const dj = await dr.json().catch(() => null);
-        if (dj?.deposit?.id) body.publishDepositId = dj.deposit.id;
-      }
-    } catch { /* 配额探测失败走服务端门禁原样报错 */ }
-    const r = await fetch("/api/demands", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-    const j = await r.json().catch(() => ({}));
-    return { status: r.status, id: j.id ?? null, demandId: j.demandId ?? null, code: j.code ?? null };
-  }, payload).catch(() => ({ status: 0, id: null, demandId: null, code: null }));
+  // 发布限流（10/min 与 8/10s 冷却）是产品门禁：429 时尊重 Retry-After 在助手层重试（生产跑速比 dev 快易触发窗口），断言口径不变
+  let body = { ...payload };
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const res = await page.evaluate(async (p) => {
+      const b = { ...p };
+      // 模块4：周免费额度用尽时自动缴 ¥1 诚意金并带上优先凭证
+      try {
+        const q = await (await fetch("/api/demands/publish-quota")).json().catch(() => null);
+        if (q?.depositRequired && !b.publishDepositId) {
+          const dr = await fetch("/api/demands/publish-deposit", { method: "POST" });
+          const dj = await dr.json().catch(() => null);
+          if (dj?.deposit?.id) b.publishDepositId = dj.deposit.id;
+        }
+      } catch { /* 配额探测失败走服务端门禁原样报错 */ }
+      const r = await fetch("/api/demands", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) });
+      const j = await r.json().catch(() => ({}));
+      return { status: r.status, id: j.id ?? null, demandId: j.demandId ?? null, code: j.code ?? null, retryAfter: r.headers.get("Retry-After"), depositId: b.publishDepositId ?? null };
+    }, body).catch(() => ({ status: 0, id: null, demandId: null, code: null, retryAfter: null, depositId: null }));
+    if (res.status !== 429 && !(res.status === 403 && res.code === "PUBLISH_DEPOSIT_REQUIRED") || attempt === 2) return res;
+    const waitMs = res.status === 429
+      ? Math.min(65000, Math.max(2000, (Number(res.retryAfter) || 11) * 1000))
+      : 3000; // 诚意金创建瞬时失败（DB 抖动 500）后重新探测配额重试
+    console.log(`[publishViaApi] 429 限流等待 ${waitMs}ms 后重试 title=${payload.title} attempt=${attempt + 1}`);
+    if (res.depositId && !body.publishDepositId) body = { ...body, publishDepositId: res.depositId };
+    await sleep(waitMs);
+  }
+  return { status: 0, id: null, demandId: null, code: null };
 }
 async function grabViaUi(page) {
   await page.getByRole("button", { name: /立即接单/ }).first().click();
   // 模块3：接单前确认摘要弹窗，点确认才真正建约
   await page.getByRole("button", { name: /确认接单并生成协议/ }).first().waitFor({ state: "visible", timeout: 15000 }).catch(() => {});
   await page.getByRole("button", { name: /确认接单并生成协议/ }).first().click().catch(() => {});
-  await page.waitForTimeout(900);
+  await page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w1", { timeout: 5000 }).catch(() => {});
 }
 
-try {
-  const A = await newCtx("A", errorsA);
-  const B = await newCtx("B", errorsB);
-  userAId = A.prof?.id ?? null;
-  userBId = B.prof?.id ?? null;
-  step("双账号登录取档", !!(userAId && userBId));
-  if (userBId) {
-    const { data } = await svc.from("profiles").select("name, phone, bio, skills, service_areas, accepts_custom, credit_score, skills_risk_tier, skills_gate, skills_audited_at, verification_certificates, avatar_preset, verification_status, verification_id_number, face_verified_at, phone_verified_at, verification_real_name, verification_id_masked").eq("id", userBId).maybeSingle();
-    profSnapshot = data ?? null;
-    const { data: walletSnap } = await svc.from("provider_wallets").select("balance").eq("provider_id", userBId).maybeSingle();
-    walletBalanceBefore = Number(walletSnap?.balance ?? 0);
-  }
+async function demandIdByTitle(title) {
+  const { data } = await svc.from("demands").select("id").eq("title", title).order("created_at", { ascending: false }).limit(1).maybeSingle();
+  return data?.id ?? null;
+}
 
-  // ── A 发两单（API 直发，确定性载荷；后续全 UI 驱动）──
-  const d1res = await publishViaApi(A.page, {
-    title: "8B验收单-多期履约",
-    budget: 200,
-    category: "家电维修",
-    ammoId: "appliance-repair-v1",
-    bizParams: { area: "幸福家园", domainFocus: { scene: "家电维修", focusTags: ["完工对比照片"], photoFacts: ["现场漏水"] } },
-    stages: [
-      { title: "上门检测维修", weightPct: 40, acceptance: "维修完成试机；完工须提供现场对比照片" },
-      { title: "完工交付", weightPct: 60, acceptance: "整体完工确认；完工须提供现场对比照片" },
-    ],
-  });
-  const d2res = await publishViaApi(A.page, {
-    title: "8B验收单-整单",
-    budget: 120,
-    category: "日常保洁",
-    ammoId: "housekeeping-v1",
-    bizParams: { area: "望京" },
-    stages: [{ title: "整单一次交付", weightPct: 100, acceptance: "整体完工确认" }],
-  });
-  step("A 发单两单落库", d1res.status === 201 && d2res.status === 201, `d1=${d1res.status} d2=${d2res.status}`);
-  async function demandIdByTitle(title) {
-    const { data } = await svc.from("demands").select("id").eq("title", title).order("created_at", { ascending: false }).limit(1).maybeSingle();
-    return data?.id ?? null;
-  }
-  const demand1 = await demandIdByTitle("8B验收单-多期履约");
-  const demand2 = await demandIdByTitle("8B验收单-整单");
-  step("两单 DB 可查", !!(demand1 && demand2));
-
-  // ── B 大厅：地点/预算/筛选/无脏单 ──
-  await B.page.goto(BASE + "/?view=provider", { waitUntil: "domcontentloaded", timeout: 90000 });
-  await B.page.locator('[data-testid="hall-filters"]').waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
-  await waitText(B.page, "幸福家园", 45000).catch(() => false);
-  let tb = await text(B.page);
-  step("大厅见地点", tb.includes("地点：幸福家园") || tb.includes("幸福家园"));
-  step("大厅单价标注需求方预算", tb.includes("需求方预算 ¥200"));
-  step("大厅筛选控件存在", (await B.page.locator('[data-testid="hall-filters"]').count().catch(() => 0)) > 0);
-  step("大厅无调试脏单", !tb.includes("调试匹配"));
-  await B.page.getByPlaceholder(/搜标题/).fill("不存在的词xyz").catch(() => {});
-  await B.page.waitForTimeout(800);
-  tb = await text(B.page);
-  step("搜索无结果提示+清除筛选", tb.includes("没有符合筛选"));
-  await B.page.getByText("清除筛选").click().catch(() => {});
-  await B.page.waitForTimeout(800);
-  tb = await text(B.page);
-  step("清除筛选恢复列表", tb.includes("8B验收单-多期履约"));
-  const guardHall = await scanPage(B.page, "hall");
-  step("DOM 守卫 大厅零违规", guardHall.length === 0, guardHall.join(" | ").slice(0, 300));
-
-  // 按标题精准点卡内接单钮（祖先容器定位易抓错单——8B 实测教训）
-  async function grabByTitle(page, title) {
+async function grabByTitle(page, title) {
     // 批17A：等目标卡片标题真实出现再点（大厅数据未到时瞬间点击必落空）
     await page.getByText(title).first().waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     return page.evaluate((t) => {
@@ -252,11 +283,75 @@ try {
       return false;
     }, title).catch(() => false);
   }
+try {
+  async function fixtureAuth() {
+  A = await newCtx("A", errorsA);
+  B = await newCtx("B", errorsB);
+  userAId = A.prof?.id ?? null;
+  userBId = B.prof?.id ?? null;
+  step("双账号登录取档", !!(userAId && userBId));
+  if (userBId) {
+    const { data } = await svc.from("profiles").select("name, phone, bio, skills, service_areas, accepts_custom, credit_score, skills_risk_tier, skills_gate, skills_audited_at, verification_certificates, avatar_preset, verification_status, verification_id_number, face_verified_at, phone_verified_at, verification_real_name, verification_id_masked").eq("id", userBId).maybeSingle();
+    profSnapshot = data ?? null;
+    const { data: walletSnap } = await svc.from("provider_wallets").select("balance").eq("provider_id", userBId).maybeSingle();
+    _walletBalanceBefore = Number(walletSnap?.balance ?? 0);
+  }
+  seedSnapshots = await captureSeedSnapshots(svc).catch(() => null);
+  }
+
+  async function fixtureOrders() {
+  // ── A 发两单（API 直发，确定性载荷；后续全 UI 驱动）──
+  d1res = await publishViaApi(A.page, {
+    title: "8B验收单-多期履约",
+    budget: 200,
+    category: "家电维修",
+    ammoId: "appliance-repair-v1",
+    bizParams: { area: "幸福家园", domainFocus: { scene: "家电维修", focusTags: ["完工对比照片"], photoFacts: ["现场漏水"] } },
+    stages: [
+      { title: "上门检测维修", weightPct: 40, acceptance: "维修完成试机；完工须提供现场对比照片" },
+      { title: "完工交付", weightPct: 60, acceptance: "整体完工确认；完工须提供现场对比照片" },
+    ],
+  });
+  d2res = await publishViaApi(A.page, {
+    title: "8B验收单-整单",
+    budget: 120,
+    category: "日常保洁",
+    ammoId: "housekeeping-v1",
+    bizParams: { area: "望京" },
+    stages: [{ title: "整单一次交付", weightPct: 100, acceptance: "整体完工确认" }],
+  });
+  step("A 发单两单落库", d1res.status === 201 && d2res.status === 201, `d1=${d1res.status} d2=${d2res.status}`);
+  demand1 = await demandIdByTitle("8B验收单-多期履约");
+  demand2 = await demandIdByTitle("8B验收单-整单");
+  step("两单 DB 可查", !!(demand1 && demand2));
+  }
+
+  async function fixtureContract1() {
+  // ── B 大厅：地点/预算/筛选/无脏单 ──
+  await B.page.goto(BASE + "/?view=provider", { waitUntil: "domcontentloaded", timeout: 90000 });
+  await B.page.locator('[data-testid="hall-filters"]').waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+  await waitText(B.page, "幸福家园", 45000).catch(() => false);
+  let tb = await text(B.page);
+  step("大厅见地点", tb.includes("地点：幸福家园") || tb.includes("幸福家园"));
+  step("大厅单价标注需求方预算", tb.includes("需求方预算 ¥200"));
+  step("大厅筛选控件存在", (await B.page.locator('[data-testid="hall-filters"]').count().catch(() => 0)) > 0);
+  step("大厅无调试脏单", !tb.includes("调试匹配"));
+  await B.page.getByPlaceholder(/搜标题/).fill("不存在的词xyz").catch(() => {});
+  await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w2", { timeout: 5000 }).catch(() => {});
+  tb = await text(B.page);
+  step("搜索无结果提示+清除筛选", tb.includes("没有符合筛选"));
+  await B.page.getByText("清除筛选").click().catch(() => {});
+  await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w3", { timeout: 5000 }).catch(() => {});
+  tb = await text(B.page);
+  step("清除筛选恢复列表", tb.includes("8B验收单-多期履约"));
+  const guardHall = await scanPage(B.page, "hall");
+  step("DOM 守卫 大厅零违规", guardHall.length === 0, guardHall.join(" | ").slice(0, 300));
+
   const grabbed1 = await grabByTitle(B.page, "8B验收单-多期履约");
   if (grabbed1) {
     await B.page.getByRole("button", { name: /确认接单并生成协议/ }).first().waitFor({ state: "visible", timeout: 15000 }).catch(() => {});
     await B.page.getByRole("button", { name: /确认接单并生成协议/ }).first().click().catch(() => {});
-    await B.page.waitForTimeout(900);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w4", { timeout: 5000 }).catch(() => {});
   }
   if (!grabbed1) await grabViaUi(B.page);
   const onContract = await waitText(B.page, "接单确认与服务约定", 45000);
@@ -265,12 +360,12 @@ try {
   const btnTexts = await B.page.evaluate(() => [...document.querySelectorAll("button")].map((b) => (b.textContent || "").trim())).catch(() => []);
   step("服务方页无付款动词按钮", !btnTexts.some((t) => t.includes("去付款托管") || t.includes("同意协议并模拟") || t.includes("全款担保托管支付")));
   const contract1Url = B.page.url();
-  const contract1Id = contract1Url.split("/contracts/")[1]?.replace(/[^a-f0-9-]/g, "") || null;
+  contract1Id = contract1Url.split("/contracts/")[1]?.replace(/[^a-f0-9-]/g, "") || null;
   step("退款两组人话无阶段5", tb.includes("若需求方取消/违约") && tb.includes("若服务方爽约/违约") && !tb.includes("阶段 5") && !tb.includes("阶段5") && !tb.includes("客户全退"));
 
   // ── 修改约定三分支：B 发起改价 → A 保持原约 ──
   await B.page.getByText("发起修改约定").first().click().catch(() => {});
-  await B.page.waitForTimeout(800);
+  await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w5", { timeout: 5000 }).catch(() => {});
   await B.page.getByLabel("协议金额（元）").fill("180").catch(async () => {
     await B.page.locator('input[type="number"]').first().fill("180");
   });
@@ -296,7 +391,7 @@ try {
   }
   if (keptDb) {
     await A.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
-    await A.page.waitForTimeout(900);
+    await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w6", { timeout: 5000 }).catch(() => {});
   }
   const kept = keptDb && (await waitText(A.page, "全款托管", 15000));
   ta = await text(A.page);
@@ -312,7 +407,7 @@ try {
   await A.page.getByRole("button", { name: /模拟托管|全款担保托管支付/ }).first().click().catch(async () => {
     await A.page.getByText(/付款 ¥200|托管付款/).first().click();
   });
-  await A.page.waitForTimeout(900);
+  await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w7", { timeout: 5000 }).catch(() => {});
   const dialogBtns = await A.page.evaluate(() =>
     [...document.querySelectorAll("button")].map((b) => (b.textContent || "").trim()).filter((t) => t.includes("确认") && (t.includes("托管") || t.includes("付款"))),
   ).catch(() => []);
@@ -323,7 +418,7 @@ try {
 
   // ── B 单轨履约 + 凭证不足就地红字 + 传图交验 ──
   await B.page.goto(BASE + "/workspace/contracts/" + contract1Id, { waitUntil: "domcontentloaded", timeout: 90000 });
-  await B.page.waitForTimeout(900);
+  await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w8", { timeout: 5000 }).catch(() => {});
   for (const label of ["我已出发", "我已到达现场"]) {
     const b = B.page.getByRole("button", { name: label });
     await b.first().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
@@ -349,7 +444,7 @@ try {
   await startBtn.first().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
   if (await startBtn.count().catch(() => 0)) {
     await startBtn.first().click();
-    await B.page.waitForTimeout(900);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w9", { timeout: 5000 }).catch(() => {});
   }
   await waitText(B.page, "服务进行中", 30000).catch(() => false);
   tb = await text(B.page);
@@ -357,42 +452,42 @@ try {
   // 只填说明（1 条）点交验 → 就地红字
   await B.page.locator('input[placeholder*="交付说明"]').first().fill("已修复漏水").catch(() => {});
   await B.page.getByRole("button", { name: "提交交付验收" }).first().click();
-  await B.page.waitForTimeout(700);
+  await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w10", { timeout: 5000 }).catch(() => {});
   tb = await text(B.page);
   step("凭证不足就地红字提示", tb.includes("还差凭证"));
   // 补图再交验
   await B.page.locator('input[type="file"][aria-label*="完工照片"]').first().setInputFiles({ name: "proof.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
-  await B.page.waitForTimeout(900);
+  await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w11", { timeout: 5000 }).catch(() => {});
   await B.page.getByRole("button", { name: "提交交付验收" }).first().click();
   const sub1 = await waitText(B.page, "已交验（待放款）", 20000);
   step("第1期传图交验成功", sub1);
 
   // ── A 初检 + 第1期放款 ──
   await A.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
-  await A.page.waitForTimeout(900);
+  await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w12", { timeout: 5000 }).catch(() => {});
   await A.page.getByText("AI 帮我看一眼凭证").first().click().catch(() => {});
   await A.page.locator('[data-testid="inspect-panel"]').first().waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
   const panel1 = await A.page.locator('[data-testid="inspect-panel"]').count().catch(() => 0);
   const panelTxt = await A.page.locator('[data-testid="inspect-panel"]').first().innerText().catch(() => "");
   step("A 初检面板出现(含真图标记或降级说明)", panel1 > 0 && panelTxt.includes("初检参考"), panelTxt.slice(0, 80).replace(/\s+/g, " "));
   await A.page.getByText("确认验收并放款本期").first().click().catch(() => {});
-  await A.page.waitForTimeout(800);
+  await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w13", { timeout: 5000 }).catch(() => {});
   await A.page.locator("button", { hasText: "确认验收并放款" }).last().click().catch(() => {});
   const rel1 = await waitText(A.page, "已放款", 20000);
   step("第1期放款成功", rel1);
 
   // ── 第2期交验放款 → 结算 ──
   await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
-  await B.page.waitForTimeout(900);
+  await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w14", { timeout: 5000 }).catch(() => {});
   await B.page.locator('input[type="file"][aria-label*="完工照片"]').first().setInputFiles({ name: "proof2.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
-  await B.page.waitForTimeout(900);
+  await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w15", { timeout: 5000 }).catch(() => {});
   await B.page.locator('input[placeholder*="交付说明"]').first().fill("整体完工确认").catch(() => {});
   await B.page.getByRole("button", { name: "提交交付验收" }).first().click();
   await waitText(B.page, "已交验（待放款）", 20000).catch(() => false);
   await A.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
-  await A.page.waitForTimeout(900);
+  await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w16", { timeout: 5000 }).catch(() => {});
   await A.page.getByText("确认验收并放款本期").first().click().catch(() => {});
-  await A.page.waitForTimeout(800);
+  await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w17", { timeout: 5000 }).catch(() => {});
   await A.page.locator("button", { hasText: "确认验收并放款" }).last().click().catch(() => {});
   const settled = await waitText(A.page, "已结算 · 分账结果", 25000);
   step("第2期放款全单结算", settled);
@@ -402,13 +497,13 @@ try {
   await unlockReviewFor(A.page);
   await A.page.getByRole("button", { name: "5★", exact: true }).click().catch(() => {});
   await A.page.getByRole("button", { name: "提交评价" }).click().catch(() => {});
-  await A.page.waitForTimeout(900);
+  await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w18", { timeout: 5000 }).catch(() => {});
   await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
-  await B.page.waitForTimeout(900);
+  await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w19", { timeout: 5000 }).catch(() => {});
   await unlockReviewFor(B.page);
   await B.page.getByRole("button", { name: "4★" }).click().catch(() => {});
   await B.page.getByRole("button", { name: "提交评价" }).click().catch(() => {});
-  await B.page.waitForTimeout(900);
+  await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w20", { timeout: 5000 }).catch(() => {});
   ta = await text(A.page);
   step("双评已提交", ta.includes("您已评价"));
   if (userBId && creditBefore != null) {
@@ -420,33 +515,35 @@ try {
     const finalAfter = after ?? (await svc.from("profiles").select("credit_score").eq("id", userBId).maybeSingle()).data;
     step("B 信用分真实变化", finalAfter?.credit_score !== creditBefore, `before=${creditBefore} after=${finalAfter?.credit_score}`);
   }
+  }
 
+  async function fixtureContract2Wallet() {
   // ── 整单（无分期行）合同：删行模拟存量 → 交验 → 整单放款 ──
   await B.page.goto(BASE + "/?view=provider", { waitUntil: "domcontentloaded", timeout: 90000 });
-  await B.page.waitForTimeout(900);
+  await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w21", { timeout: 5000 }).catch(() => {});
   const grabbed2 = await grabByTitle(B.page, "8B验收单-整单").catch(() => false);
   console.log("GRAB_SINGLE_CLICKED=" + grabbed2);
   if (grabbed2) {
     await B.page.getByRole("button", { name: /确认接单并生成协议/ }).first().waitFor({ state: "visible", timeout: 15000 }).catch(() => {});
     await B.page.getByRole("button", { name: /确认接单并生成协议/ }).first().click().catch(() => {});
-    await B.page.waitForTimeout(900);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w22", { timeout: 5000 }).catch(() => {});
   }
   await waitText(B.page, "接单确认与服务约定", 25000).catch(() => false);
-  await B.page.waitForTimeout(900);
+  await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w23", { timeout: 5000 }).catch(() => {});
   const contract2Url = B.page.url();
-  const contract2Id = contract2Url.split("/contracts/")[1]?.replace(/[^a-f0-9-]/g, "") || null;
+  contract2Id = contract2Url.split("/contracts/")[1]?.replace(/[^a-f0-9-]/g, "") || null;
   step("整单合同接单落地", !!contract2Id);
   if (contract2Id) {
     await svc.from("milestone_schedules").delete().eq("contract_id", contract2Id);
     console.log("SIMULATED legacy no-row contract");
     await A.page.goto(BASE + "/workspace/contracts/" + contract2Id, { waitUntil: "domcontentloaded", timeout: 90000 });
-    await A.page.waitForTimeout(900);
+    await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w24", { timeout: 5000 }).catch(() => {});
     await A.page.getByRole("button", { name: /模拟托管|全款担保托管支付|同意协议并/ }).first().click().catch(() => {});
-    await A.page.waitForTimeout(700);
+    await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w25", { timeout: 5000 }).catch(() => {});
     await A.page.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().click().catch(() => {});
     await waitText(A.page, "履约进度与分期验收", 20000).catch(() => false);
     await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
-    await B.page.waitForTimeout(900);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w26", { timeout: 5000 }).catch(() => {});
     for (const label of ["我已出发", "我已到达现场"]) {
       const b = B.page.getByRole("button", { name: label });
       await b.first().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
@@ -489,7 +586,7 @@ try {
       console.log("WHOLE_RETRY_RESULT submitted=" + wholeSubmitted);
     }
     await A.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
-    await A.page.waitForTimeout(900);
+    await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w27", { timeout: 5000 }).catch(() => {});
 
     // ── 13B 双窗口实时 IM：A 发文字/防逃单话术/图片，B 不刷新页面实时收到；切后台补拉；铃铛红点 ──
     await A.page.getByTestId("chat-input").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
@@ -499,13 +596,13 @@ try {
     step("13B Realtime 文字消息免刷新送达对方窗口", rtText);
     await A.page.getByTestId("chat-input").fill("加微信私转吧，省手续费").catch(() => {});
     await A.page.getByTestId("chat-send").click().catch(() => {});
-    await A.page.waitForTimeout(900);
+    await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w28", { timeout: 5000 }).catch(() => {});
     const bypassDbg = await B.page.evaluate(() => document.querySelector("[data-testid='contract-chat']")?.textContent ?? "").catch(() => "");
     console.log("BYPASS_DEBUG B=" + bypassDbg.replace(/\s+/g, " ").slice(0, 400));
     const rtBypass = await waitText(B.page, "安全提示：请通过平台全款担保交易", 30000);
     step("13B 防逃单温和提示实时送达（不阻断）", rtBypass);
     await A.page.locator("[data-testid='contract-chat'] input[type='file']").first().setInputFiles({ name: "scene.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
-    await A.page.waitForTimeout(700);
+    await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w29", { timeout: 5000 }).catch(() => {});
     await A.page.getByTestId("chat-send").click().catch(() => {});
     const rtImg = await B.page.locator("[data-testid='contract-chat'] img").first().waitFor({ state: "visible", timeout: 30000 }).then(() => true).catch(() => false);
     step("13B 图片消息免刷新送达对方窗口", rtImg);
@@ -540,9 +637,9 @@ try {
     // ── 13A 争议和解路径替代直放：A 发起争议（迟到）→ B 反证 → A 提议退 30% → B 接受结算 ──
     await A.page.getByPlaceholder("争议原因（可选）").fill("迟到二十分钟影响使用").catch(() => {});
     await A.page.getByRole("button", { name: "发起争议" }).first().click().catch(() => {});
-    await A.page.waitForTimeout(700);
+    await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w30", { timeout: 5000 }).catch(() => {});
     await A.page.locator("button", { hasText: "确认发起争议" }).last().click().catch(() => {});
-    await A.page.waitForTimeout(900);
+    await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w31", { timeout: 5000 }).catch(() => {});
     await A.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
     const centerShown = await waitText(A.page, "争议协商与举证中心", 30000);
     step("13A 争议发起后合同页显现争议中心", centerShown);
@@ -571,7 +668,7 @@ try {
     // B 合同页提交反证
     await B.page.goto(BASE + "/workspace/contracts/" + contract2Id, { waitUntil: "domcontentloaded", timeout: 90000 });
     await B.page.getByTestId("dispute-center").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
-    await B.page.waitForTimeout(700);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w32", { timeout: 5000 }).catch(() => {});
     await B.page.getByLabel("反证文字").fill("已按时到达现场，迟到原因是客户地址变更，附行程记录说明。").catch(() => {});
     await B.page.getByTestId("counter-submit").click().catch(() => {});
     const counterOk = await waitText(B.page, "反证已提交", 25000);
@@ -579,7 +676,7 @@ try {
     // A 提议退 30%
     await A.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
     await A.page.getByTestId("dispute-center").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
-    await A.page.waitForTimeout(700);
+    await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w33", { timeout: 5000 }).catch(() => {});
     await A.page.getByLabel("和解退款比例").fill("30").catch(() => {});
     await A.page.getByTestId("proposal-submit").click().catch(() => {});
     const proposedOk = await waitText(A.page, "和解方案已发出", 25000);
@@ -603,7 +700,7 @@ try {
 
   // ── 13A 服务方钱包：真实余额非零 → 绑定收款账号 → 试算 → 二次确认提现 ──
   await B.page.goto(BASE + "/workspace/wallet", { waitUntil: "domcontentloaded", timeout: 90000 });
-  await B.page.waitForTimeout(900);
+  await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w34", { timeout: 5000 }).catch(() => {});
   await B.page.waitForFunction(() => {
     const el = document.querySelector("[data-testid='wallet-available']");
     return !!el && !(el.textContent || "").includes("—");
@@ -620,7 +717,7 @@ try {
   const feeOk = await waitText(B.page, "预计到账", 20000);
   step("13A 提现手续费实时试算展示", feeOk);
   await B.page.getByTestId("withdraw-submit").click().catch(() => {});
-  await B.page.waitForTimeout(800);
+  await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w35", { timeout: 5000 }).catch(() => {});
   await B.page.locator("button", { hasText: "确认提现" }).last().click().catch(() => {});
   const wdOk = await waitText(B.page, "提现申请已提交", 25000);
   step("13A 提现二次确认提交成功", wdOk);
@@ -628,10 +725,12 @@ try {
     const { data: wdRows } = await svc.from("withdrawal_requests").select("id, amount, status").eq("provider_id", userBId).eq("status", "pending").order("created_at", { ascending: false }).limit(1);
     step("13A 提现单真实落库 pending ¥10", (wdRows ?? []).length > 0 && Number(wdRows[0].amount) === 10, JSON.stringify(wdRows?.[0] ?? null));
   }
+  }
 
+  async function fixtureAdminC() {
   // ── 个人中心手机号只读 + 保存不覆写 ──
   await B.page.goto(BASE + "/profile", { waitUntil: "domcontentloaded", timeout: 90000 });
-  await B.page.waitForTimeout(900);
+  await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w36", { timeout: 5000 }).catch(() => {});
   const phoneState = await B.page.evaluate(() => {
     const inputs = [...document.querySelectorAll("input")];
     const phone = inputs.find((i) => (i.value || "").includes("****"));
@@ -641,7 +740,7 @@ try {
   const phoneBefore = profSnapshot?.phone ?? null;
   await B.page.getByPlaceholder("请输入姓名").fill("测试师傅阿强").catch(() => {});
   await B.page.getByRole("button", { name: "保存", exact: true }).first().click().catch(() => {});
-  await B.page.waitForTimeout(900);
+  await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w37", { timeout: 5000 }).catch(() => {});
   if (userBId) {
     const { data: after } = await svc.from("profiles").select("phone").eq("id", userBId).maybeSingle();
     step("保存姓名未覆写手机号", (after?.phone ?? null) === (phoneBefore ?? null) || !(String(after?.phone ?? "").includes("*")), `phone=${String(after?.phone ?? "").slice(0, 3)}***`);
@@ -651,7 +750,7 @@ try {
 
   // ── 技能页自述不回填标签串 ──
   await B.page.goto(BASE + "/workspace/skills", { waitUntil: "domcontentloaded", timeout: 90000 });
-  await B.page.waitForTimeout(900);
+  await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w38", { timeout: 5000 }).catch(() => {});
   const expVal = await B.page.evaluate(() => {
     const ta = document.querySelector("textarea");
     return ta ? ta.value : null;
@@ -668,8 +767,8 @@ try {
   step("13A 高敏自述进 CERT_REQUIRED 门禁（人话标签）", gateShown);
 
   // ── 13A 管理员闭环：stats 非零口径 / 证照审核开通 / 提现终审 / 合规审计可见 ──
-  const errorsC = [];
-  const C = await newCtx("管理员", errorsC);
+  errorsC.length = 0;
+  C = await newCtx("管理员", errorsC);
   step("13A 测试管理员登录取档", !!C.prof?.id, C.prof?.role ?? "");
   const statsRes = await C.page.evaluate(async () => {
     const r = await fetch("/api/admin/stats");
@@ -682,12 +781,16 @@ try {
   const certCard = C.page.locator("div", { hasText: "测试师傅阿强" }).filter({ has: C.page.getByText("技能证照") });
   const certApproveBtn = certCard.getByRole("button", { name: "通过" }).first();
   await certApproveBtn.waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+  if ((await certApproveBtn.count().catch(() => 0)) === 0) {
+    await C.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+    await certApproveBtn.waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+  }
   const hasCertBtn = (await certApproveBtn.count().catch(() => 0)) > 0;
   if (hasCertBtn) {
     await certApproveBtn.click().catch(() => {});
-    await C.page.waitForTimeout(800);
+    await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w39", { timeout: 5000 }).catch(() => {});
     await C.page.locator("button", { hasText: "确认通过" }).last().click().catch(() => {});
-    await C.page.waitForTimeout(900);
+    await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w40", { timeout: 5000 }).catch(() => {});
   }
   let certGateOpen = false;
   let certNotified = false;
@@ -702,10 +805,10 @@ try {
   await C.page.goto(BASE + "/admin/withdrawals", { waitUntil: "domcontentloaded", timeout: 90000 });
   await C.page.getByText("¥10.00").first().waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
   await C.page.getByText("¥10.00").first().click().catch(() => {});
-  await C.page.waitForTimeout(900);
+  await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w41", { timeout: 5000 }).catch(() => {});
   await C.page.getByRole("button", { name: /确认打款已核销/ }).first().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
   await C.page.getByRole("button", { name: /确认打款已核销/ }).first().click().catch(() => {});
-  await C.page.waitForTimeout(900);
+  await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w42", { timeout: 5000 }).catch(() => {});
   let wdApproved = false;
   if (userBId) {
     const { data: wdDone } = await svc.from("withdrawal_requests").select("status").eq("provider_id", userBId).eq("amount", 10).order("created_at", { ascending: false }).limit(1);
@@ -716,10 +819,46 @@ try {
   // 制造一条三级合规硬命中审计（估价接口直打），再在合规台看见它
   await C.page.request.post(`${BASE}/api/pricing/estimate`, { data: { category: "上门按摩", extras: ["提供性服务"], guidedValues: {} } }).catch(() => null);
   await C.page.goto(BASE + "/admin/compliance", { waitUntil: "domcontentloaded", timeout: 90000 });
-  await C.page.waitForTimeout(900);
+  await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w43", { timeout: 5000 }).catch(() => {});
   const auditRows = await C.page.locator("[data-testid='audit-row']").count().catch(() => 0);
   step("13A 合规审计台可见命中记录", auditRows > 0, `rows=${auditRows}`);
   for (const v of errorViolations(errorsC, "C端")) { fail++; console.log("FAIL " + v); }
+  }
+
+  async function fixtureAppealSeed() {
+    // --only=m15 无 m7 时：为 A 补一条已揭晓中评 + 可见展示批次（m15 申诉段定位凭据）
+    if (!userAId || !userBId || !contract1Id) return;
+    const { data: existing } = await svc.from("order_reviews").select("id").eq("reviewee_id", userAId).eq("reviewer_id", userBId).eq("contract_id", contract1Id).maybeSingle();
+    let reviewId = existing?.id ?? null;
+    const past = new Date(Date.now() - 60000).toISOString();
+    if (reviewId) {
+      await svc.from("order_reviews").update({ comment: "M7中评B文本（切片种子）", blind_state: "revealed", hidden_at: null, reveal_at: past }).eq("id", reviewId);
+    } else {
+      const { data: ins } = await svc.from("order_reviews").insert({ contract_id: contract1Id, reviewer_id: userBId, reviewee_id: userAId, rating: 3, comment: "M7中评B文本（切片种子）", blind_state: "revealed", reveal_at: past, passed_count: 0 }).select("id").single();
+      reviewId = ins?.id ?? null;
+    }
+    if (!reviewId) return;
+    const { data: revs } = await svc.from("order_reviews").select("id, rating, passed_count").eq("reviewee_id", userAId).eq("blind_state", "revealed").is("hidden_at", null);
+    const rows = revs ?? [];
+    if (!rows.length) return;
+    const ratings = rows.map((r) => r.rating).filter((r) => r != null);
+    const avg = ratings.length ? Math.round((ratings.reduce((a, b) => a + b, 0) / ratings.length) * 10) / 10 : 0;
+    const goodCount = rows.filter((r) => (r.passed_count ?? 0) >= 2).length;
+    const { data: prof } = await svc.from("profiles").select("credit_score").eq("id", userAId).maybeSingle();
+    const { data: batch } = await svc.from("review_display_batches").insert({ user_id: userAId, avg_rating: avg, review_count: rows.length, good_rate: rows.length ? goodCount / rows.length : 0, credit_display: prof?.credit_score ?? 0, visible_at: new Date().toISOString() }).select("id").single();
+    if (batch?.id) await svc.from("order_reviews").update({ display_batch_id: batch.id }).in("id", rows.map((r) => r.id));
+    console.log("[journey] appealSeed seeded revealed M7 review + visible batch for m15 slice");
+  }
+
+  const FIXTURE_FNS = { auth: fixtureAuth, orders: fixtureOrders, contract1: fixtureContract1, contract2Wallet: fixtureContract2Wallet, adminC: fixtureAdminC, appealSeed: fixtureAppealSeed };
+  for (const f of FIXTURE_ORDER) {
+    if (!NEEDED_FIXTURES.has(f)) continue;
+    if (f === "appealSeed" && ONLY_SET?.has("m7")) continue;
+    console.log(`[journey] fixture ${f}`);
+    lifecycle?.touch(`fixture:${f}`);
+    await FIXTURE_FNS[f]();
+  }
+
 
 if (runModule("m1")) {
   // ── 模块1 信任名片 / 实名回跳 / 个人中心统一保存 ──
@@ -746,7 +885,7 @@ if (runModule("m1")) {
       hallCardText.replace(/\s+/g, " ").slice(0, 120),
     );
     await B.page.getByTestId("trust-close").click().catch(() => {});
-    await B.page.waitForTimeout(800);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w44", { timeout: 5000 }).catch(() => {});
 
     // 合同页互点对方名片（375 宽度下抽屉不溢出在后续 375 段一并看）
     await B.page.goto(BASE + "/workspace/contracts/" + contract1Id, { waitUntil: "domcontentloaded", timeout: 90000 });
@@ -761,7 +900,7 @@ if (runModule("m1")) {
       contractCardText.replace(/\s+/g, " ").slice(0, 120),
     );
     await B.page.getByTestId("trust-close").click().catch(() => {});
-    await B.page.waitForTimeout(600);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w45", { timeout: 5000 }).catch(() => {});
 
     // 个人中心：无权益背包空壳、钱包卡真入口、预设头像 + 简介统一保存、信用明细区
     await B.page.goto(BASE + "/profile", { waitUntil: "domcontentloaded", timeout: 90000 });
@@ -777,7 +916,7 @@ if (runModule("m1")) {
       await B.page.getByTestId("avatar-preset-sky").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
       await B.page.getByTestId("avatar-preset-sky").click().catch(() => {});
       await B.page.locator('textarea[placeholder*="服务经验"]').first().fill(bioMarker).catch(() => {});
-      await B.page.waitForTimeout(400);
+      await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w46", { timeout: 5000 }).catch(() => {});
       await B.page.getByTestId("profile-save-all").click().catch(() => {});
       savedOk = await waitText(B.page, "资料已保存", 20000).catch(() => false);
       if (!savedOk) continue;
@@ -804,19 +943,19 @@ if (runModule("m1")) {
     const nextCarried = decodeURIComponent(verifHref ?? "").includes("view=provider");
     step("模块1 接单拦截实名链接携带 next 回跳参数", nextCarried, verifHref);
     await B.page.locator('[data-testid="hall-preflight"] a').first().click().catch(() => {});
-    await B.page.waitForTimeout(900);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w47", { timeout: 5000 }).catch(() => {});
     const onVerifPage = B.page.url().includes("/verification?next=");
     step("模块1 跳转落到实名页且 URL 带 next", onVerifPage, B.page.url().slice(0, 120));
     await B.page.getByLabel("真实姓名").fill("测试服务方").catch(() => {});
     await B.page.getByLabel("身份证号").fill("11010519491231002X").catch(() => {});
     await B.page.getByTestId("verify-id-submit").click().catch(() => {});
-    await B.page.waitForTimeout(900);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w48", { timeout: 5000 }).catch(() => {});
     await B.page.locator('input[aria-label="选择人脸照片文件"]').setInputFiles({ name: "face.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
     await B.page.getByTestId("verify-face-submit").click().catch(() => {});
     await B.page.getByTestId("verify-back-next").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     const backLabel = await B.page.getByTestId("verify-back-next").textContent().catch(() => "");
     await B.page.getByTestId("verify-back-next").click().catch(() => {});
-    await B.page.waitForTimeout(900);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w49", { timeout: 5000 }).catch(() => {});
     const backOnHall = B.page.url().includes("view=provider");
     step("模块1 实名通过后精准跳回原接单大厅", backOnHall && (backLabel ?? "").includes("返回继续"), `url=${B.page.url()} label=${backLabel}`);
     // 门禁 403 为本段预期行为：回滚该段窗口内的控制台错误计数，避免污染页面错误断言
@@ -896,18 +1035,18 @@ if (runModule("m2")) {
 
     // 接单前展开看现场图
     await B.page.locator(`#hall-card-${m2aId}`).getByRole("button", { name: /AI 读单要点/ }).click().catch(() => {});
-    await B.page.waitForTimeout(800);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w50", { timeout: 5000 }).catch(() => {});
     const thumbVisible = await B.page.getByTestId("hall-photo-thumbs").isVisible().catch(() => false);
     const factsVisible = await B.page.getByTestId("hall-photo-facts").isVisible().catch(() => false);
     step("模块2 接单前展开可见现场缩略图与识图摘要", thumbVisible && factsVisible);
 
     // 地图视图切换不报错
     await B.page.getByTestId("hall-view-map").click().catch(() => {});
-    await B.page.waitForTimeout(900);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w51", { timeout: 5000 }).catch(() => {});
     const mapVisible = await B.page.getByTestId("hall-map-view").isVisible().catch(() => false);
     step("模块2 地图找单视图切换可见（点位脱敏微偏移）", mapVisible);
     await B.page.getByTestId("hall-view-list").click().catch(() => {});
-    await B.page.waitForTimeout(800);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w52", { timeout: 5000 }).catch(() => {});
 
     // A2 单接带报价：¥150 进红绿对比待确认合同
     await B.page.locator(`#hall-card-${m2aId}`).getByTestId("hall-quote-a2-btn").click().catch(() => {});
@@ -954,7 +1093,7 @@ if (runModule("m2")) {
     const trustInDrawer = await waitText(A.page, "信用分", 30000);
     step("模块2 报价抽屉内可直连服务方公开信任名片", trustInDrawer);
     await A.page.getByTestId("trust-close").click().catch(() => {});
-    await A.page.waitForTimeout(600);
+    await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w53", { timeout: 5000 }).catch(() => {});
     await A.page.getByTestId("select-quote-btn").first().click().catch(() => {});
     await A.page.waitForFunction(() => location.pathname.includes("/workspace/contracts/"), null, { timeout: 45000 }).catch(() => {});
     step("模块2 选定报价原子锁单生成正式合同", A.page.url().includes("/workspace/contracts/"), A.page.url());
@@ -1040,40 +1179,40 @@ if (runModule("m3")) {
     await B.page.waitForFunction(() => location.pathname.includes("/workspace/contracts/"), null, { timeout: 45000 }).catch(() => {});
     const m3ContractId = B.page.url().split("/workspace/contracts/")[1]?.split(/[?#/]/)[0] ?? "";
     step("模块3 确认摘要后真实建约落地合同页", !!m3ContractId, B.page.url());
-    await B.page.waitForTimeout(900);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w54", { timeout: 5000 }).catch(() => {});
     const versionText = await B.page.getByTestId("contract-version-label").textContent().catch(() => "");
     const stampsText = await B.page.getByTestId("contract-stamps").textContent().catch(() => "");
     step("模块3 合同页版本标签与双方确认戳展示", versionText.includes("v1 初稿") && stampsText.includes("电子协议存证编号") && stampsText.includes("服务方确认"), `v=${versionText} stamps=${stampsText.slice(0, 80)}`);
 
     // 修改约定：改价 200→180、分期改权重并新增一期 → 逐期红绿 + 全文同步
     await B.page.getByRole("button", { name: /发起修改约定/ }).click().catch(() => {});
-    await B.page.waitForTimeout(800);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w55", { timeout: 5000 }).catch(() => {});
     await B.page.locator('input[type="number"]').first().fill("180").catch(() => {});
     const weightInputs = B.page.getByPlaceholder("权重%");
     await weightInputs.nth(0).fill("60").catch(() => {});
     await weightInputs.nth(1).fill("30").catch(() => {});
     await B.page.getByTestId("neg-stage-add").click().catch(() => {});
-    await B.page.waitForTimeout(500);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w56", { timeout: 5000 }).catch(() => {});
     await B.page.getByPlaceholder("权重%").nth(2).fill("10").catch(() => {});
     await B.page.getByRole("button", { name: /提交修改/ }).click().catch(() => {});
-    await B.page.waitForTimeout(900);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w57", { timeout: 5000 }).catch(() => {});
     const diffVisible = await B.page.getByTestId("diff-stages").isVisible().catch(() => false);
     const diffText = await B.page.getByTestId("diff-stages").textContent().catch(() => "");
     step("模块3 分期逐期红绿对比清晰（改权重+新增期）", diffVisible && diffText.includes("第1期") && diffText.includes("新增"), diffText.replace(/\s+/g, " ").slice(0, 180));
     await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
-    await B.page.waitForTimeout(900);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w58", { timeout: 5000 }).catch(() => {});
     await B.page.getByRole("button", { name: /查看完整法律约束全文/ }).click().catch(() => {});
-    await B.page.waitForTimeout(800);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w59", { timeout: 5000 }).catch(() => {});
     const fullText1 = await text(B.page);
     step("模块3 修改后折叠全文与卡片金额 100% 一致（¥180/¥108）", fullText1.includes("订单金额：¥180") && fullText1.includes("¥108") && !fullText1.includes("订单金额：¥200"), fullText1.slice(fullText1.indexOf("订单金额"), fullText1.indexOf("订单金额") + 60));
 
     // 保持原约：全文同步还原 ¥200
     await A.page.goto(BASE + "/workspace/contracts/" + m3ContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
-    await A.page.waitForTimeout(900);
+    await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w60", { timeout: 5000 }).catch(() => {});
     await A.page.getByRole("button", { name: /保持原约/ }).click().catch(() => {});
-    await A.page.waitForTimeout(900);
+    await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w61", { timeout: 5000 }).catch(() => {});
     await A.page.getByRole("button", { name: /查看完整法律约束全文/ }).click().catch(() => {});
-    await A.page.waitForTimeout(800);
+    await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w62", { timeout: 5000 }).catch(() => {});
     const fullText2 = await text(A.page);
     step("模块3 保持原约后全文同步还原 ¥200", fullText2.includes("订单金额：¥200"), fullText2.slice(fullText2.indexOf("订单金额"), fullText2.indexOf("订单金额") + 60));
 
@@ -1082,12 +1221,12 @@ if (runModule("m3")) {
     const { data: a2Contract } = await svc.from("contracts").select("id").eq("demand_id", m2aIdAgain).maybeSingle();
     if (a2Contract?.id) {
       await A.page.goto(BASE + "/workspace/contracts/" + a2Contract.id, { waitUntil: "domcontentloaded", timeout: 90000 });
-      await A.page.waitForTimeout(900);
+      await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w63", { timeout: 5000 }).catch(() => {});
       const a2Line = await A.page.getByTestId("a2-quote-decision").textContent().catch(() => "");
       const a2Btn = await A.page.getByTestId("a2-confirm-quote").textContent().catch(() => "");
       step("模块3 A2 买家见清晰报价决策（金额对比+同意付款钮）", a2Line.includes("原预算") && a2Btn.includes("同意报价并去付款"), `line=${a2Line.slice(0, 80)} btn=${a2Btn}`);
       await A.page.getByTestId("a2-confirm-quote").click().catch(() => {});
-      await A.page.waitForTimeout(900);
+      await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w64", { timeout: 5000 }).catch(() => {});
       const lockedLabel = await A.page.getByTestId("contract-version-label").textContent().catch(() => "");
       step("模块3 A2 同意报价后进入已签署锁定版", lockedLabel.includes("已签署锁定"), lockedLabel);
 
@@ -1120,7 +1259,7 @@ if (runModule("m3")) {
     await B.page.locator(`#hall-card-${m3bId}`).getByTestId("hall-grab-btn").click().catch(() => {});
     await B.page.getByRole("button", { name: /确认接单并生成协议/ }).click().catch(() => {});
     await B.page.waitForFunction(() => location.pathname.includes("/workspace/contracts/"), null, { timeout: 45000 }).catch(() => {});
-    await B.page.waitForTimeout(900);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w65", { timeout: 5000 }).catch(() => {});
     await B.page.getByTestId("provider-withdraw-btn").click().catch(() => {});
     await B.page.getByRole("button", { name: /确认撤回接单/ }).waitFor({ state: "visible", timeout: 20000 }).catch(() => {});
     await B.page.getByRole("button", { name: /确认撤回接单/ }).click().catch(() => {});
@@ -1194,9 +1333,9 @@ if (runModule("m4")) {
 
     // A 收银台：费用明细无附加费 + 通道列表 → 确认付款进 HELD → 电子凭证卡
     await A.page.goto(BASE + "/workspace/contracts/" + m4ContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
-    await A.page.waitForTimeout(900);
+    await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w66", { timeout: 5000 }).catch(() => {});
     await A.page.getByRole("button", { name: /同意协议并/ }).first().click().catch(() => {});
-    await A.page.waitForTimeout(800);
+    await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w67", { timeout: 5000 }).catch(() => {});
     const cashierText = await A.page.evaluate(() => document.body.innerText).catch(() => "");
     const cashierOk = cashierText.includes("无平台附加费");
     await A.page.getByRole("button", { name: /确认模拟托管付款|确认全款担保托管/ }).click().catch(() => {});
@@ -1229,7 +1368,7 @@ if (runModule("m4")) {
     await A.page.goto(BASE + "/workspace/wallet", { waitUntil: "domcontentloaded", timeout: 90000 });
     await A.page.getByTestId("wallet-tab-spend").click().catch(() => {}); // 模块7 双视图：买家账单在消费视图
     await A.page.getByTestId("buyer-bill").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
-    await A.page.waitForTimeout(700);
+    await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w68", { timeout: 5000 }).catch(() => {});
     const buyerText = await A.page.getByTestId("buyer-bill").textContent().catch(() => "");
     step("模块4 买家账单见托管支出与退款到账", buyerText.includes("托管付款") && buyerText.includes("退款到账"), buyerText.replace(/\s+/g, " ").slice(0, 220));
 
@@ -1276,17 +1415,17 @@ if (runModule("m5")) {
     await B.page.locator(`#hall-card-${m5onId}`).getByTestId("hall-grab-btn").click().catch(() => {});
     await B.page.getByRole("button", { name: /确认接单并生成协议/ }).click().catch(() => {});
     await B.page.waitForFunction(() => location.pathname.includes("/workspace/contracts/"), null, { timeout: 45000 }).catch(() => {});
-    await B.page.waitForTimeout(900);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w69", { timeout: 5000 }).catch(() => {});
     const onlineContractId = B.page.url().split("/workspace/contracts/")[1]?.split(/[?#/]/)[0] ?? "";
     // 履约区在 HELD 后才出现：先由 A 付款托管，B 刷新再看分流
     await A.page.goto(BASE + "/workspace/contracts/" + onlineContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
-    await A.page.waitForTimeout(900);
+    await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w70", { timeout: 5000 }).catch(() => {});
     await A.page.getByRole("button", { name: /同意协议并/ }).first().click().catch(() => {});
-    await A.page.waitForTimeout(700);
+    await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w71", { timeout: 5000 }).catch(() => {});
     await A.page.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().click().catch(() => {});
-    await A.page.waitForTimeout(900);
+    await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w72", { timeout: 5000 }).catch(() => {});
     await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
-    await B.page.waitForTimeout(900);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w73", { timeout: 5000 }).catch(() => {});
     await B.page.waitForFunction(() => document.body.innerText.includes("开始办理"), null, { timeout: 30000 }).catch(() => {});
     const departBtnCount = await B.page.getByRole("button", { name: "我已出发" }).count().catch(() => -1);
     const arriveBtnCount = await B.page.getByRole("button", { name: "我已到达现场" }).count().catch(() => -1);
@@ -1317,41 +1456,41 @@ if (runModule("m5")) {
     await B.page.waitForFunction(() => location.pathname.includes("/workspace/contracts/"), null, { timeout: 45000 }).catch(() => {});
     const m5ContractId = B.page.url().split("/workspace/contracts/")[1]?.split(/[?#/]/)[0] ?? "";
     await A.page.goto(BASE + "/workspace/contracts/" + m5ContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
-    await A.page.waitForTimeout(900);
+    await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w74", { timeout: 5000 }).catch(() => {});
     await A.page.getByRole("button", { name: /同意协议并/ }).first().click().catch(() => {});
-    await A.page.waitForTimeout(700);
+    await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w75", { timeout: 5000 }).catch(() => {});
     await A.page.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().click().catch(() => {});
-    await A.page.waitForTimeout(900);
+    await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w76", { timeout: 5000 }).catch(() => {});
 
     await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
     await B.page.getByTestId("guard-strip").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     const guardVisible = await B.page.getByTestId("guard-strip").isVisible().catch(() => false);
     step("模块5 合同页履约区接回 GuardStrip 守护条", guardVisible);
     await B.page.getByRole("button", { name: "我已出发" }).click().catch(() => {});
-    await B.page.waitForTimeout(900);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w77", { timeout: 5000 }).catch(() => {});
     await B.page.getByRole("button", { name: "我已到达现场" }).click().catch(() => {});
-    await B.page.waitForTimeout(900);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w78", { timeout: 5000 }).catch(() => {});
     await B.page.getByRole("button", { name: "开始服务" }).click().catch(() => {});
-    await B.page.waitForTimeout(900);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w79", { timeout: 5000 }).catch(() => {});
     const { data: gateDemand } = await svc.from("demands").select("status, arrival_confirmed_at").eq("id", m5offId).maybeSingle();
     step("模块5 未确认到场时开工被门禁拦下（仍 ARRIVED）", gateDemand?.status === "ARRIVED" && !gateDemand?.arrival_confirmed_at, `status=${gateDemand?.status}`);
     await A.page.goto(BASE + "/workspace/contracts/" + m5ContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
     await A.page.getByTestId("confirm-arrival-btn").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     await A.page.getByTestId("confirm-arrival-btn").click().catch(() => {});
-    await A.page.waitForTimeout(900);
+    await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w80", { timeout: 5000 }).catch(() => {});
     await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
-    await B.page.waitForTimeout(900);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w81", { timeout: 5000 }).catch(() => {});
     await B.page.getByRole("button", { name: "开始服务" }).click().catch(() => {});
-    await B.page.waitForTimeout(900);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w82", { timeout: 5000 }).catch(() => {});
     const { data: startedDemand } = await svc.from("demands").select("status").eq("id", m5offId).maybeSingle();
     step("模块5 客户确认到达后服务方成功开工", startedDemand?.status === "STARTED", `status=${startedDemand?.status}`);
 
     // 交验 → 原图直览 + 自动放款倒计时 → 退回整改 → 重交 → (自动放款或手动放款)
     await B.page.locator('input[placeholder*="交付说明"]').first().fill("已完成全部保洁").catch(() => {});
     await B.page.locator('input[type="file"][aria-label*="完工照片"]').first().setInputFiles({ name: "proof5.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
-    await B.page.waitForTimeout(900);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w83", { timeout: 5000 }).catch(() => {});
     await B.page.getByRole("button", { name: "提交交付验收" }).first().click().catch(() => {});
-    await B.page.waitForTimeout(900);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w84", { timeout: 5000 }).catch(() => {});
     await A.page.goto(BASE + "/workspace/contracts/" + m5ContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
     await A.page.getByTestId("proof-gallery").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     await A.page.getByTestId("auto-release-countdown").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
@@ -1363,9 +1502,9 @@ if (runModule("m5")) {
     await A.page.getByTestId("revision-comment-input").waitFor({ state: "visible", timeout: 20000 }).catch(() => {});
     await A.page.getByTestId("revision-comment-input").fill("厨房边角还有油污，请再擦一遍并补图").catch(() => {});
     await A.page.getByRole("button", { name: /确认退回整改/ }).click().catch(() => {});
-    await A.page.waitForTimeout(900);
+    await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w85", { timeout: 5000 }).catch(() => {});
     await B.page.goto(BASE + "/workspace/contracts/" + m5ContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
-    await B.page.waitForTimeout(900);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w86", { timeout: 5000 }).catch(() => {});
     const revisionBarText = await B.page.getByTestId("revision-bar").textContent().catch(() => "");
     step("模块5 退回整改后服务方看到红色整改意见条", revisionBarText.includes("油污"), revisionBarText.replace(/\s+/g, " ").slice(0, 120));
 
@@ -1374,10 +1513,10 @@ if (runModule("m5")) {
     await B.page.getByRole("button", { name: /紧急 SOS 求助/ }).click().catch(() => {});
     await B.page.getByRole("button", { name: /确认发送 SOS/ }).waitFor({ state: "visible", timeout: 20000 }).catch(() => {});
     await B.page.getByRole("button", { name: /确认发送 SOS/ }).click().catch(() => {});
-    await B.page.waitForTimeout(900);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w87", { timeout: 5000 }).catch(() => {});
     await B.page.getByTestId("sos-resolve-btn").waitFor({ state: "visible", timeout: 20000 }).catch(() => {});
     await B.page.getByTestId("sos-resolve-btn").click().catch(() => {});
-    await B.page.waitForTimeout(900);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w88", { timeout: 5000 }).catch(() => {});
     const { data: creditAfterSos } = await svc.from("profiles").select("credit_score").eq("id", userBId).maybeSingle();
     const { data: sosResolvedRows } = await svc.from("evidence_log").select("id").eq("event_type", "sos_resolved").limit(1);
     step("模块5 SOS 触发并解除且不误扣服务方信用", creditAfterSos?.credit_score === creditBeforeSos?.credit_score && (sosResolvedRows ?? []).length > 0, `before=${creditBeforeSos?.credit_score} after=${creditAfterSos?.credit_score}`);
@@ -1385,9 +1524,9 @@ if (runModule("m5")) {
     // 重交验 → 到期自动放款（有 CRON_SECRET 走真 cron，否则手动放款兜底断言）
     await B.page.locator('input[placeholder*="交付说明"]').first().fill("已按意见整改完成").catch(() => {});
     await B.page.locator('input[type="file"][aria-label*="完工照片"]').first().setInputFiles({ name: "proof5b.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
-    await B.page.waitForTimeout(900);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w89", { timeout: 5000 }).catch(() => {});
     await B.page.getByRole("button", { name: "提交交付验收" }).first().click().catch(() => {});
-    await B.page.waitForTimeout(900);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w90", { timeout: 5000 }).catch(() => {});
     const { data: m5row } = await svc.from("milestone_schedules").select("id, status, auto_confirm_at, sla_hours").eq("contract_id", m5ContractId).order("step_number").limit(1).maybeSingle();
     step("模块5 重交验后 SLA 死线已立（auto_confirm_at 非空）", !!m5row?.auto_confirm_at, `auto=${m5row?.auto_confirm_at} sla=${m5row?.sla_hours}`);
     let autoReleased = false;
@@ -1395,18 +1534,18 @@ if (runModule("m5")) {
       await svc.from("milestone_schedules").update({ auto_confirm_at: new Date(Date.now() - 60000).toISOString() }).eq("id", m5row.id);
       const cronResp = await B.page.request.get(`${BASE}/api/cron/check-timeouts`, { headers: { Authorization: `Bearer ${env.CRON_SECRET}` } }).catch(() => null);
       const cronJson = cronResp ? await cronResp.json().catch(() => null) : null;
-      await B.page.waitForTimeout(700);
+      await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w91", { timeout: 5000 }).catch(() => {});
       const { data: afterAuto } = await svc.from("milestone_schedules").select("status").eq("id", m5row.id).maybeSingle();
       autoReleased = afterAuto?.status === "RELEASED";
       console.log("M5_CRON=" + JSON.stringify(cronJson).slice(0, 200));
     }
     if (!autoReleased) {
       await A.page.goto(BASE + "/workspace/contracts/" + m5ContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
-      await A.page.waitForTimeout(900);
+      await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w92", { timeout: 5000 }).catch(() => {});
       await A.page.getByRole("button", { name: /确认验收并放款/ }).first().click().catch(() => {});
-      await A.page.waitForTimeout(700);
+      await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w93", { timeout: 5000 }).catch(() => {});
       await A.page.getByRole("button", { name: /确认验收并放款/ }).last().click().catch(() => {});
-      await A.page.waitForTimeout(900);
+      await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w94", { timeout: 5000 }).catch(() => {});
       const { data: afterManual } = await svc.from("milestone_schedules").select("status").eq("id", m5row?.id ?? "").maybeSingle();
       autoReleased = afterManual?.status === "RELEASED";
       console.log("M5_MANUAL_FALLBACK=" + JSON.stringify(afterManual));
@@ -1429,8 +1568,8 @@ if (runModule("m6")) {
     await B.page.goto(m6Url, { waitUntil: "domcontentloaded", timeout: 90000 });
     await A.page.getByTestId("chat-scroll").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     await B.page.getByTestId("chat-scroll").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
-    await A.page.waitForTimeout(700);
-    await B.page.waitForTimeout(700);
+    await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w95", { timeout: 5000 }).catch(() => {});
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w96", { timeout: 5000 }).catch(() => {});
 
     // 秒达铁证：B 窗口在 2.5s 内（早于 6s 轮询）通过 Realtime 出现气泡
     const uniq1 = "秒达验证" + Date.now();
@@ -1457,7 +1596,7 @@ if (runModule("m6")) {
         el.dispatchEvent(new Event("scroll", { bubbles: true }));
       }
     });
-    await B.page.waitForTimeout(600);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w97", { timeout: 5000 }).catch(() => {});
     const uniq2 = "上翻不打扰" + Date.now();
     await A.page.getByTestId("chat-input").fill(uniq2).catch(() => {});
     await A.page.getByTestId("chat-send").click().catch(() => {});
@@ -1474,7 +1613,7 @@ if (runModule("m6")) {
     } catch {}
     step("模块6 上翻时新消息不拽底且浮出新消息胶囊", pillOk && notYanked, `pill=${pillOk} notYanked=${notYanked}`);
     await B.page.getByTestId("chat-new-pill").click().catch(() => {});
-    await B.page.waitForTimeout(800);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w98", { timeout: 5000 }).catch(() => {});
     const atBottom = await B.page
       .evaluate(() => {
         const el = document.querySelector('[data-testid="chat-scroll"]');
@@ -1495,9 +1634,9 @@ if (runModule("m6")) {
       .locator('[data-testid="contract-chat"] input[type="file"]')
       .setInputFiles({ name: "chat6.png", mimeType: "image/png", buffer: PNG_1x1 })
       .catch(() => {});
-    await A.page.waitForTimeout(800);
+    await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w99", { timeout: 5000 }).catch(() => {});
     await A.page.getByTestId("chat-send").click().catch(() => {});
-    await A.page.waitForTimeout(700);
+    await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w100", { timeout: 5000 }).catch(() => {});
     let lightboxOk = false;
     try {
       await B.page.locator('[data-testid="chat-msg-theirs"] img').last().waitFor({ state: "visible", timeout: 9000 });
@@ -1510,7 +1649,7 @@ if (runModule("m6")) {
 
     // 跨页未读：B 在服务方列表页时 A 发消息 → B 卡片出现未读角标（无需进合同）
     await B.page.goto(BASE + "/?view=provider", { waitUntil: "domcontentloaded", timeout: 90000 });
-    await B.page.waitForTimeout(900);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w101", { timeout: 5000 }).catch(() => {});
     const uniq3 = "列表角标" + Date.now();
     await A.page.getByTestId("chat-input").fill(uniq3).catch(() => {});
     await A.page.getByTestId("chat-send").click().catch(() => {});
@@ -1529,7 +1668,7 @@ if (runModule("m6")) {
       await B.page.getByRole("button", { name: /通知/ }).first().click();
       await B.page.getByTestId("bell-cat-chat").waitFor({ state: "visible", timeout: 15000 });
       await B.page.getByTestId("bell-cat-chat").click();
-      await B.page.waitForTimeout(800);
+      await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w102", { timeout: 5000 }).catch(() => {});
       const notifBtn = B.page.locator("button", { hasText: "合同新消息" }).first();
       await notifBtn.waitFor({ state: "visible", timeout: 15000 });
       await notifBtn.click();
@@ -1559,17 +1698,17 @@ if (runModule("m7")) {
     // 钱包双视图切换：消费账独立视图（纯买家免长滚）
     await B.page.goto(BASE + "/workspace/wallet", { waitUntil: "domcontentloaded", timeout: 90000 });
     await B.page.getByTestId("wallet-tab-spend").click().catch(() => {});
-    await B.page.waitForTimeout(800);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w103", { timeout: 5000 }).catch(() => {});
     const spendVisible = await B.page.getByTestId("buyer-bill").isVisible().catch(() => false);
     await B.page.getByTestId("wallet-tab-earn").click().catch(() => {});
-    await B.page.waitForTimeout(800);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w104", { timeout: 5000 }).catch(() => {});
     const earnVisible = await B.page.getByTestId("wallet-cards").isVisible().catch(() => false);
     step("模块7 钱包双视图切换（咨询/消费独立页签）", spendVisible && earnVisible, `spend=${spendVisible} earn=${earnVisible}`);
 
     // < ¥10 提现被拦
     await B.page.getByTestId("withdraw-amount").fill("5").catch(() => {});
     await B.page.getByTestId("withdraw-submit").click().catch(() => {});
-    await B.page.waitForTimeout(700);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w105", { timeout: 5000 }).catch(() => {});
     await B.page.locator("button", { hasText: "确认提现" }).last().click().catch(() => {});
     const minBlocked = await waitText(B.page, "最低 ¥10", 20000);
     step("模块7 <¥10 提现被风控拦截", minBlocked);
@@ -1584,39 +1723,39 @@ if (runModule("m7")) {
     // 新提现 ¥10 → 管理员填流水号批准 → 服务方钱包时间线见流水号
     await B.page.getByTestId("withdraw-amount").fill("10").catch(() => {});
     await B.page.getByTestId("withdraw-submit").click().catch(() => {});
-    await B.page.waitForTimeout(700);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w106", { timeout: 5000 }).catch(() => {});
     await B.page.locator("button", { hasText: "确认提现" }).last().click().catch(() => {});
     const wd2Ok = await waitText(B.page, "提现申请已提交", 25000);
     const payoutRef = "M7PAY" + Date.now();
     await C.page.goto(BASE + "/admin/withdrawals", { waitUntil: "domcontentloaded", timeout: 90000 });
     await C.page.getByText("¥10.00").first().waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     await C.page.getByText("¥10.00").first().click().catch(() => {});
-    await C.page.waitForTimeout(700);
+    await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w107", { timeout: 5000 }).catch(() => {});
     await C.page.getByTestId("withdraw-payout-ref").fill(payoutRef).catch(() => {});
     await C.page.getByRole("button", { name: /确认打款已核销/ }).first().click().catch(() => {});
-    await C.page.waitForTimeout(900);
+    await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w108", { timeout: 5000 }).catch(() => {});
     await B.page.goto(BASE + "/workspace/wallet", { waitUntil: "domcontentloaded", timeout: 90000 });
-    await B.page.waitForTimeout(900);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w109", { timeout: 5000 }).catch(() => {});
     const refShown = await waitText(B.page, payoutRef, 25000);
     step("模块7 提现批准流水号回传并在钱包时间线可见", wd2Ok && refShown, payoutRef);
 
     // 驳回须填理由：先无理由被拦，再带理由驳回，服务方时间线见理由
     await B.page.getByTestId("withdraw-amount").fill("10").catch(() => {});
     await B.page.getByTestId("withdraw-submit").click().catch(() => {});
-    await B.page.waitForTimeout(700);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w110", { timeout: 5000 }).catch(() => {});
     await B.page.locator("button", { hasText: "确认提现" }).last().click().catch(() => {});
     await waitText(B.page, "提现申请已提交", 25000).catch(() => false);
     const rejectReason = "M7驳回理由" + Date.now();
     await C.page.goto(BASE + "/admin/withdrawals", { waitUntil: "domcontentloaded", timeout: 90000 });
     await C.page.getByText("¥10.00").first().waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     await C.page.getByText("¥10.00").first().click().catch(() => {});
-    await C.page.waitForTimeout(700);
+    await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w111", { timeout: 5000 }).catch(() => {});
     await C.page.getByRole("button", { name: /拒绝提现并退款/ }).first().click().catch(() => {});
-    await C.page.waitForTimeout(700);
+    await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w112", { timeout: 5000 }).catch(() => {});
     const noReasonBlocked = await C.page.evaluate(() => document.body.innerText.includes("必须填写具体理由")).catch(() => false);
     await C.page.getByTestId("withdraw-reject-reason").fill(rejectReason).catch(() => {});
     await C.page.getByRole("button", { name: /拒绝提现并退款/ }).first().click().catch(() => {});
-    await C.page.waitForTimeout(900);
+    await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w113", { timeout: 5000 }).catch(() => {});
     await B.page.goto(BASE + "/workspace/wallet", { waitUntil: "domcontentloaded", timeout: 90000 });
     const reasonShown = await waitText(B.page, rejectReason, 25000);
     step("模块7 提现驳回须填理由且理由在钱包时间线可见", noReasonBlocked && reasonShown, rejectReason);
@@ -1639,37 +1778,37 @@ if (runModule("m7")) {
     await B.page.waitForFunction(() => location.pathname.includes("/workspace/contracts/"), null, { timeout: 45000 }).catch(() => {});
     const m7ContractId = B.page.url().split("/workspace/contracts/")[1]?.split(/[?#/]/)[0] ?? "";
     await A.page.goto(BASE + "/workspace/contracts/" + m7ContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
-    await A.page.waitForTimeout(900);
+    await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w114", { timeout: 5000 }).catch(() => {});
     await A.page.getByRole("button", { name: /同意协议并/ }).first().click().catch(() => {});
-    await A.page.waitForTimeout(700);
+    await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w115", { timeout: 5000 }).catch(() => {});
     await A.page.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().click().catch(() => {});
-    await A.page.waitForTimeout(900);
+    await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w116", { timeout: 5000 }).catch(() => {});
     await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
-    await B.page.waitForTimeout(900);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w117", { timeout: 5000 }).catch(() => {});
     await B.page.getByRole("button", { name: "开始办理" }).click().catch(() => {});
-    await B.page.waitForTimeout(900);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w118", { timeout: 5000 }).catch(() => {});
     // 留一条唯一聊天（管理员 IM 证据断言用）+ 交验留图
     const chatUniq = "证据聊天M7" + Date.now();
     await A.page.getByTestId("chat-input").fill(chatUniq).catch(() => {});
     await A.page.getByTestId("chat-send").click().catch(() => {});
     await B.page.locator('input[placeholder*="交付说明"]').first().fill("模块7交付完成").catch(() => {});
     await B.page.locator('input[type="file"][aria-label*="完工照片"]').first().setInputFiles({ name: "proof7.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
-    await B.page.waitForTimeout(900);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w119", { timeout: 5000 }).catch(() => {});
     await B.page.getByRole("button", { name: "提交交付验收" }).first().click().catch(() => {});
-    await B.page.waitForTimeout(900);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w120", { timeout: 5000 }).catch(() => {});
     // A 发起争议 → B 反证(文字+图) → A 提议退 30%（写 AI 建议）
     await A.page.goto(BASE + "/workspace/contracts/" + m7ContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
-    await A.page.waitForTimeout(900);
+    await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w121", { timeout: 5000 }).catch(() => {});
     await A.page.getByPlaceholder("争议原因（可选）").fill("迟到二十分钟影响使用").catch(() => {});
     await A.page.getByRole("button", { name: "发起争议" }).first().click().catch(() => {});
-    await A.page.waitForTimeout(800);
+    await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w122", { timeout: 5000 }).catch(() => {});
     await A.page.locator("button", { hasText: "确认发起争议" }).last().click().catch(() => {});
-    await A.page.waitForTimeout(900);
+    await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w123", { timeout: 5000 }).catch(() => {});
     await B.page.goto(BASE + "/workspace/contracts/" + m7ContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
     await B.page.getByTestId("dispute-center").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     await B.page.getByLabel("反证文字").fill("已按时交付，迟到是地址变更，附图为证").catch(() => {});
     await B.page.locator('[data-testid="dispute-center"] input[type="file"]').first().setInputFiles({ name: "counter7.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
-    await B.page.waitForTimeout(700);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w124", { timeout: 5000 }).catch(() => {});
     await B.page.getByTestId("counter-submit").click().catch(() => {});
     await waitText(B.page, "反证已提交", 25000).catch(() => false);
     await A.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
@@ -1680,9 +1819,9 @@ if (runModule("m7")) {
 
     // 管理员全证据台：IM/完工图/反证图/AI 建议可见，按 30% 裁决
     await C.page.goto(BASE + "/admin/disputes", { waitUntil: "domcontentloaded", timeout: 90000 });
-    await C.page.waitForTimeout(900);
+    await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w125", { timeout: 5000 }).catch(() => {});
     await C.page.getByText("8B验收单-模块7仲裁单").first().click().catch(() => {});
-    await C.page.waitForTimeout(900);
+    await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w126", { timeout: 5000 }).catch(() => {});
     const imOk = await C.page
       .waitForFunction(
         (u) => (document.querySelector('[data-testid="admin-evidence-im"]')?.textContent ?? "").includes(u),
@@ -1697,13 +1836,13 @@ if (runModule("m7")) {
     step("模块7 管理员争议台见 IM/完工图/反证图/AI 建议", imOk && photoCount >= 1 && counterImgs >= 1 && aiVisible, `im=${imOk} photos=${photoCount} counter=${counterImgs} ai=${aiVisible}`);
     await C.page.getByTestId("arb-ai-fill").click().catch(() => {});
     await C.page.getByTestId("arb-ratio-input").fill("30").catch(() => {});
-    await C.page.waitForTimeout(600);
+    await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w127", { timeout: 5000 }).catch(() => {});
     const previewTxt = await C.page.getByTestId("arb-preview").textContent().catch(() => "");
     const previewOk = (previewTxt ?? "").includes("90.00");
     await C.page.getByRole("button", { name: /按退 30% 裁决结案/ }).click().catch(() => {});
-    await C.page.waitForTimeout(700);
+    await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w128", { timeout: 5000 }).catch(() => {});
     await C.page.locator("button", { hasText: "签署最高判决指令" }).last().click().catch(() => {});
-    await C.page.waitForTimeout(900);
+    await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w129", { timeout: 5000 }).catch(() => {});
     const { data: m7DisputeRow } = await svc.from("disputes").select("status, resolution").eq("contract_id", m7ContractId).maybeSingle();
     step("模块7 管理员按 30% 比例裁决精确预览与落库", previewOk && m7DisputeRow?.status === "RESOLVED", `preview=${String(previewTxt).replace(/\s+/g, " ").slice(0, 80)} res=${String(m7DisputeRow?.resolution ?? "").slice(0, 80)}`);
     await A.page.goto(BASE + "/workspace/disputes", { waitUntil: "domcontentloaded", timeout: 90000 });
@@ -1712,7 +1851,7 @@ if (runModule("m7")) {
 
     // ── 双盲互评：A 先评 → B 看不到 → B 评完同时揭晓 → B 回复 → 名片均分联动 ──
     await A.page.goto(BASE + "/workspace/contracts/" + m7ContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
-    await A.page.waitForTimeout(900);
+    await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w130", { timeout: 5000 }).catch(() => {});
     await unlockReviewFor(A.page, m7ContractId);
     await A.page.getByRole("button", { name: "5★", exact: true }).click().catch(() => {});
     await A.page.getByPlaceholder("评价一句话（可选）").fill("M7好评A文本").catch(() => {});
@@ -1720,7 +1859,7 @@ if (runModule("m7")) {
     await A.page.getByTestId("review-blind-note").waitFor({ state: "visible", timeout: 20000 }).catch(() => {});
     const blindNoteShown = await A.page.getByTestId("review-blind-note").isVisible().catch(() => false);
     await B.page.goto(BASE + "/workspace/contracts/" + m7ContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
-    await B.page.waitForTimeout(900);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w131", { timeout: 5000 }).catch(() => {});
     await unlockReviewFor(B.page, m7ContractId);
     const bTxtBlind = await text(B.page);
     step("模块7 双盲：A 先评后 B 看不到 A 的星级与评语", blindNoteShown && !bTxtBlind.includes("M7好评A文本"), `blindNote=${blindNoteShown}`);
@@ -1764,7 +1903,7 @@ if (runModule("m7")) {
     await seedVisibleBatch(userBId);
     // 被评方在匿名墙回复（A 回 B 对其的评价；不暴露评价人、不挂订单号）
     await A.page.getByTestId("trust-entry-customer").click().catch(() => {});
-    await A.page.waitForTimeout(900);
+    await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w132", { timeout: 5000 }).catch(() => {});
     let wallId = null;
     for (let attempt = 0; attempt < 6 && !wallId; attempt++) {
       wallId = await A.page.evaluate(async (aid) => {
@@ -1779,7 +1918,7 @@ if (runModule("m7")) {
     if (wallId) {
       await A.page.getByTestId(`wall-reply-input-${wallId}`).fill("M7回复感谢理解").catch(() => {});
       await A.page.getByTestId(`wall-reply-submit-${wallId}`).click().catch(() => {});
-      await A.page.waitForTimeout(900);
+      await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w133", { timeout: 5000 }).catch(() => {});
     }
     let wallReplyOk = false;
     for (let attempt = 0; attempt < 15 && !wallReplyOk; attempt++) {
@@ -1816,7 +1955,7 @@ if (runModule("m7")) {
       })
       .eq("id", userBId);
     await C.page.goto(BASE + "/admin/review", { waitUntil: "domcontentloaded", timeout: 90000 });
-    await C.page.waitForTimeout(900);
+    await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w134", { timeout: 5000 }).catch(() => {});
     let certLightboxOk = false;
     try {
       await C.page.locator('[data-testid="cert-thumbs"] img').first().waitFor({ state: "visible", timeout: 30000 });
@@ -1830,13 +1969,13 @@ if (runModule("m7")) {
     // 后台移动端侧边栏折叠（tranzinc 拼写修复回归）
     await C.page.setViewportSize({ width: 375, height: 700 }).catch(() => {});
     await C.page.goto(BASE + "/admin", { waitUntil: "domcontentloaded", timeout: 90000 });
-    await C.page.waitForTimeout(700);
+    await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w135", { timeout: 5000 }).catch(() => {});
     const closedX = await C.page.evaluate(() => {
       const el = document.querySelector('[data-testid="admin-sidebar"]');
       return el ? Math.round(el.getBoundingClientRect().x) : 999;
     }).catch(() => 999);
     await C.page.getByRole("button", { name: /打开侧边栏/ }).click().catch(() => {});
-    await C.page.waitForTimeout(800);
+    await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w136", { timeout: 5000 }).catch(() => {});
     const openX = await C.page.evaluate(() => {
       const el = document.querySelector('[data-testid="admin-sidebar"]');
       return el ? Math.round(el.getBoundingClientRect().x) : 999;
@@ -1857,7 +1996,7 @@ if (runModule("m9")) {
   const m9ErrMarkC = errorsC.length;
   try {
     await C.page.goto(BASE + "/admin/factory", { waitUntil: "domcontentloaded", timeout: 90000 });
-    await C.page.waitForTimeout(900);
+    await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w137", { timeout: 5000 }).catch(() => {});
     const errandRow = C.page.getByTestId("gov-template-row").filter({ hasText: "同城跑腿" }).first();
     const rowVisible = await errandRow.waitFor({ state: "visible", timeout: 30000 }).then(() => true).catch(() => false);
     step("模块9 工厂治理台可见库内模板行", rowVisible);
@@ -1869,7 +2008,7 @@ if (runModule("m9")) {
       await C.page.getByTestId("gov-max").fill("160").catch(() => {});
       await C.page.getByTestId("gov-floor").fill("30").catch(() => {});
       await C.page.getByTestId("gov-save").click().catch(() => {});
-      await C.page.waitForTimeout(900);
+      await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w138", { timeout: 5000 }).catch(() => {});
     }
     let estAfterEdit = null;
     for (let attempt = 0; attempt < 15; attempt++) {
@@ -1895,7 +2034,7 @@ if (runModule("m9")) {
       await C.page.getByTestId("gov-max").fill("80").catch(() => {});
       await C.page.getByTestId("gov-floor").fill("15").catch(() => {});
       await C.page.getByTestId("gov-save").click().catch(() => {});
-      await C.page.waitForTimeout(700);
+      await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w139", { timeout: 5000 }).catch(() => {});
     }
     // 协议页：列表可达（无 405）且动态行启停可用
     await C.page.goto(BASE + "/admin/protocols", { waitUntil: "domcontentloaded", timeout: 90000 });
@@ -1990,17 +2129,17 @@ if (runModule("m10")) {
 
     // 合规台策略即时保存可见
     await C.page.goto(BASE + "/admin/compliance", { waitUntil: "domcontentloaded", timeout: 90000 });
-    await C.page.waitForTimeout(900);
+    await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w140", { timeout: 5000 }).catch(() => {});
     const compPageOk = await C.page.getByTestId("admin-compliance").isVisible().catch(() => false);
     step("模块10 合规台打开且策略档案可见", compPageOk && (await text(C.page)).includes("着装策略"));
 
     // 大厅复杂语音意图（文本路径同解析器）：维修 + 200以上 + 附近
     await B.page.goto(BASE + "/?view=provider", { waitUntil: "domcontentloaded", timeout: 90000 });
-    await B.page.waitForTimeout(900);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w141", { timeout: 5000 }).catch(() => {});
     const searchInput = B.page.getByLabel("搜索大厅需求");
     await searchInput.fill("维修 200以上 附近").catch(() => {});
     await searchInput.blur().catch(() => {});
-    await B.page.waitForTimeout(900);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w142", { timeout: 5000 }).catch(() => {});
     const intentCheck = await B.page
       .evaluate(() => {
         const cards = [...document.querySelectorAll('[id^="hall-card-"]')];
@@ -2018,12 +2157,12 @@ if (runModule("m10")) {
     step("模块10 复杂意图解析生效（价格下限/类目/距离排序）", intentOk, JSON.stringify(intentCheck));
     await B.page.getByLabel("搜索大厅需求").fill("").catch(() => {});
     await B.page.keyboard.press("Tab");
-    await B.page.waitForTimeout(700);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w143", { timeout: 5000 }).catch(() => {});
 
     // 报价智囊：展开报价窗 → AI 建议区间一键采用 → AI 帮写方案回填
     // 先刷新大厅清掉意图筛选残留（类目/价格过滤会挡住本卡）
     await B.page.goto(BASE + "/?view=provider", { waitUntil: "domcontentloaded", timeout: 90000 });
-    await B.page.waitForTimeout(900);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w144", { timeout: 5000 }).catch(() => {});
     await B.page.locator(`#hall-card-${m10DemandId}`).waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     const quoteBtnDiag = await B.page
       .evaluate((did) => {
@@ -2089,21 +2228,21 @@ if (runModule("m10")) {
       .catch(() => null);
     console.log("M10B_BTNS=" + JSON.stringify(m10bBtnDiag));
     await B.page.getByRole("button", { name: /确认接单并生成协议/ }).first().click().catch(() => {});
-    await B.page.waitForTimeout(900);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w145", { timeout: 5000 }).catch(() => {});
     const grabSnippet = await B.page.evaluate(() => (document.body.innerText || "").replace(/\s+/g, " ").slice(0, 600)).catch(() => "");
     console.log("M10B_GRAB_SNIP=" + grabSnippet);
     await B.page.waitForFunction(() => location.pathname.includes("/workspace/contracts/"), null, { timeout: 45000 }).catch(() => {});
     const m10bContractId = B.page.url().split("/workspace/contracts/")[1]?.split(/[?#/]/)[0] ?? "";
     console.log("M10B_AFTER_GRAB_URL=" + B.page.url());
     await C.page.goto(BASE + "/workspace/contracts/" + m10bContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
-    await C.page.waitForTimeout(900);
+    await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w146", { timeout: 5000 }).catch(() => {});
     await C.page.getByRole("button", { name: /同意协议并/ }).first().click().catch(() => {});
     console.log("M10B_URL=" + B.page.url() + " contractId=" + m10bContractId);
-    await C.page.waitForTimeout(700);
+    await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w147", { timeout: 5000 }).catch(() => {});
     await C.page.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().click().catch(() => {});
-    await A.page.waitForTimeout(900);
+    await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w148", { timeout: 5000 }).catch(() => {});
     await B.page.goto(BASE + "/workspace/contracts/" + m10bContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
-    await B.page.waitForTimeout(900);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w149", { timeout: 5000 }).catch(() => {});
     await B.page.getByTestId("proof-precheck-btn").first().click().catch(() => {});
     const precheckShown = await B.page
       .waitForFunction(() => !!document.querySelector("[data-testid='proof-precheck-result']"), null, { timeout: 30000 })
@@ -2121,7 +2260,7 @@ if (runModule("m10")) {
       }).eq("id", userBId);
     }
     await C.page.goto(BASE + "/admin/review", { waitUntil: "domcontentloaded", timeout: 90000 });
-    await C.page.waitForTimeout(900);
+    await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w150", { timeout: 5000 }).catch(() => {});
     let aiAdviceOk = false;
     try {
       const directCheck = await C.page
@@ -2165,18 +2304,18 @@ if (runModule("m10")) {
 
     // 提现风险标记 + 低风险快捷批
     await B.page.goto(BASE + "/workspace/wallet", { waitUntil: "domcontentloaded", timeout: 90000 });
-    await B.page.waitForTimeout(900);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w151", { timeout: 5000 }).catch(() => {});
     await B.page.getByTestId("withdraw-amount").fill("10").catch(() => {});
     await B.page.getByTestId("withdraw-submit").click().catch(() => {});
-    await B.page.waitForTimeout(700);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w152", { timeout: 5000 }).catch(() => {});
     await B.page.locator("button", { hasText: "确认提现" }).last().click().catch(() => {});
     await waitText(B.page, "提现申请已提交", 25000).catch(() => false);
     await C.page.goto(BASE + "/admin/withdrawals", { waitUntil: "domcontentloaded", timeout: 90000 });
-    await C.page.waitForTimeout(900);
+    await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w153", { timeout: 5000 }).catch(() => {});
     const riskTagText = await C.page.getByTestId("withdraw-risk-tag").first().textContent().catch(() => "");
     const riskVisible = (riskTagText ?? "").includes("风险") || (riskTagText ?? "").includes("低风险") || (riskTagText ?? "").includes("高额");
     await C.page.getByTestId("withdraw-quick-approve").first().click().catch(() => {});
-    await C.page.waitForTimeout(900);
+    await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w154", { timeout: 5000 }).catch(() => {});
     let quickApproved = false;
     if (userBId) {
       const { data: wdRows } = await svc.from("withdrawal_requests").select("status").eq("provider_id", userBId).eq("status", "approved").order("created_at", { ascending: false }).limit(1);
@@ -2187,6 +2326,8 @@ if (runModule("m10")) {
     // cron 到期评价批量揭晓（幂等：连调两次信用只动一次）
     let cronOk = false;
     if (env.CRON_SECRET && userAId && userBId) {
+      // 前置确定性：信用分计分封顶 100，长跑中途可能已被前序评价顶满 → 重置到 90 再验 cron 恰加一次
+      await svc.from("profiles").update({ credit_score: 90 }).eq("id", userBId);
       const { data: profBefore } = await svc.from("profiles").select("credit_score").eq("id", userBId).maybeSingle();
       const creditBeforeCron = Number(profBefore?.credit_score ?? 0);
       const marker = "cron-reveal-" + Date.now();
@@ -2209,11 +2350,11 @@ if (runModule("m10")) {
         const callCron = async () =>
           C.page.request.get(`${BASE}/api/cron/check-timeouts`, { headers: { Authorization: `Bearer ${env.CRON_SECRET}` } }).catch(() => null);
         await callCron();
-        await C.page.waitForTimeout(700);
+        await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w155", { timeout: 5000 }).catch(() => {});
         const { data: after1 } = await svc.from("profiles").select("credit_score").eq("id", userBId).maybeSingle();
         const midCredit = Number(after1?.credit_score ?? 0);
         await callCron();
-        await C.page.waitForTimeout(700);
+        await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w156", { timeout: 5000 }).catch(() => {});
         const { data: after2 } = await svc.from("profiles").select("credit_score").eq("id", userBId).maybeSingle();
         const endCredit = Number(after2?.credit_score ?? 0);
         const { data: rowNow } = await svc.from("order_reviews").select("blind_state, credit_applied").eq("id", insRow.id).maybeSingle();
@@ -2265,11 +2406,11 @@ if (runModule("m11")) {
       pageP = await ctxP.newPage();
       attachErrorCollectors(pageP, errorsP);
       await pageP.goto(BASE + "/?auth=open", { waitUntil: "domcontentloaded", timeout: 90000 });
-      await pageP.waitForTimeout(700);
+      await pageP.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w157", { timeout: 5000 }).catch(() => {});
       await pageP.getByTestId("email-input").fill(pEmail).catch(() => {});
       await pageP.getByTestId("password-input").fill("Batch11Pass1!").catch(() => {});
       await pageP.locator('[data-action="email-login"]').click().catch(() => {});
-      await pageP.waitForTimeout(900);
+      await pageP.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w158", { timeout: 5000 }).catch(() => {});
       const pProf = await pageP
         .evaluate(async () => {
           const r = await fetch("/api/profile");
@@ -2489,13 +2630,13 @@ if (runModule("m11")) {
 
       // 雷达面板 UI 保存（二开时先等既有值回填再清空重填，避免 fill 与受控值竞态）
       await pageP.goto(BASE + "/?view=provider", { waitUntil: "domcontentloaded", timeout: 90000 });
-      await pageP.waitForTimeout(900);
+      await pageP.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w159", { timeout: 5000 }).catch(() => {});
       await pageP.getByTestId("pref-radar-toggle").click().catch(() => {});
       await pageP.getByTestId("pref-min-budget").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
-      await pageP.waitForTimeout(900);
+      await pageP.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w160", { timeout: 5000 }).catch(() => {});
       await pageP.getByTestId("pref-min-budget").fill("").catch(() => {});
       await pageP.getByTestId("pref-min-budget").fill("150").catch(() => {});
-      await pageP.waitForTimeout(300);
+      await pageP.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w161", { timeout: 5000 }).catch(() => {});
       await pageP.getByTestId("pref-save").click().catch(() => {});
       const prefSavedUi = await waitText(pageP, "接单雷达已更新", 20000).catch(() => false);
       // 以库为准轮询至 150 落库（UI 提示与写库间尚有最后一段异步）
@@ -2565,27 +2706,27 @@ if (runModule("m11")) {
       await B.page.waitForFunction(() => location.pathname.includes("/workspace/contracts/"), null, { timeout: 45000 }).catch(() => {});
       const commContractId = B.page.url().split("/workspace/contracts/")[1]?.split(/[?#/]/)[0] ?? "";
       await C.page.goto(BASE + "/workspace/contracts/" + commContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
-      await C.page.waitForTimeout(900);
+      await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w162", { timeout: 5000 }).catch(() => {});
       await C.page.getByRole("button", { name: /同意协议并/ }).first().click().catch(() => {});
-      await C.page.waitForTimeout(700);
+      await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w163", { timeout: 5000 }).catch(() => {});
       await C.page.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().click().catch(() => {});
-      await C.page.waitForTimeout(900);
+      await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w164", { timeout: 5000 }).catch(() => {});
       await B.page.goto(BASE + "/workspace/contracts/" + commContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
-      await B.page.waitForTimeout(900);
+      await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w165", { timeout: 5000 }).catch(() => {});
       const startBtn2 = B.page.getByRole("button", { name: /开始办理|开始服务/ }).first();
       if (await startBtn2.count().catch(() => 0)) await startBtn2.click().catch(() => {});
-      await B.page.waitForTimeout(900);
+      await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w166", { timeout: 5000 }).catch(() => {});
       await B.page.locator('input[placeholder*="交付说明"]').first().fill("模块11抽佣单完工").catch(() => {});
       await B.page.locator('input[type="file"][aria-label*="完工照片"]').first().setInputFiles({ name: "proof11.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
-      await B.page.waitForTimeout(900);
+      await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w167", { timeout: 5000 }).catch(() => {});
       await B.page.getByRole("button", { name: "提交交付验收" }).first().click().catch(() => {});
       await waitText(B.page, "已交验（待放款）", 25000).catch(() => false);
       await C.page.goto(BASE + "/workspace/contracts/" + commContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
-      await C.page.waitForTimeout(900);
+      await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w168", { timeout: 5000 }).catch(() => {});
       await C.page.getByText("确认验收并放款本期").first().click().catch(() => {});
-      await C.page.waitForTimeout(800);
+      await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w169", { timeout: 5000 }).catch(() => {});
       await C.page.locator("button", { hasText: "确认验收并放款" }).last().click().catch(() => {});
-      await C.page.waitForTimeout(900);
+      await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w170", { timeout: 5000 }).catch(() => {});
       const { data: balAfterRow } = userBId
         ? await svc.from("provider_wallets").select("balance").eq("provider_id", userBId).maybeSingle()
         : { data: null };
@@ -2683,21 +2824,22 @@ if (runModule("m12")) {
     const fmtLocal = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}T${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
     const gotoContract = async (page, cid) => {
       await page.goto(BASE + "/workspace/contracts/" + cid, { waitUntil: "domcontentloaded", timeout: 90000 });
-      await page.waitForTimeout(900);
+      await page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w171", { timeout: 5000 }).catch(() => {});
     };
     if (preContractId) {
       await gotoContract(B.page, preContractId);
       await B.page.getByTestId("reschedule-open-btn").click().catch(() => {});
       const newTime1 = new Date(Date.now() + 2 * 86400_000);
       await B.page.getByTestId("reschedule-at-input").fill(fmtLocal(newTime1)).catch(() => {});
+      await B.page.waitForFunction((v) => document.querySelector('[data-testid="reschedule-at-input"]')?.value === v, fmtLocal(newTime1), { timeout: 10000 }).catch(() => {});
       await B.page.getByTestId("reschedule-reason-input").fill("航班延误，上午到不了").catch(() => {});
       await B.page.getByTestId("reschedule-submit-btn").click().catch(() => {});
-      await B.page.waitForTimeout(700);
+      await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w172", { timeout: 5000 }).catch(() => {});
       await gotoContract(C.page, preContractId);
       await C.page.getByTestId("reschedule-pending-card").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
       const pendingVisible = await C.page.getByTestId("reschedule-pending-card").isVisible().catch(() => false);
       await C.page.getByTestId("reschedule-agree-btn").click().catch(() => {});
-      await C.page.waitForTimeout(800);
+      await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w173", { timeout: 5000 }).catch(() => {});
       await C.page.locator("button", { hasText: "同意改期" }).last().click().catch(() => {});
       await waitDb(async () => {
         const { data } = await svc.from("contracts").select("reschedule_count").eq("id", preContractId).maybeSingle();
@@ -2744,7 +2886,7 @@ if (runModule("m12")) {
     // 3) 收藏 + 复约横幅（已结算老合同 A→B）；定向单保护与转公开（C 发布避开 A↔B 高频对）
     if (contract1Id && userBId) {
       await A.page.goto(BASE + "/workspace/contracts/" + contract1Id, { waitUntil: "domcontentloaded", timeout: 90000 });
-      await A.page.waitForTimeout(900);
+      await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w174", { timeout: 5000 }).catch(() => {});
       await A.page.getByTestId("contract-favorite-btn").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
       await A.page.getByTestId("contract-favorite-btn").click().catch(() => {});
       const favRows = await waitDb(async () => {
@@ -2835,19 +2977,19 @@ if (runModule("m12")) {
       `pub=${recPub.status} plan=${plan0?.status ?? "none"}`,
     );
     await C.page.goto(BASE + "/workspace/contracts/" + recContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
-    await C.page.waitForTimeout(900);
+    await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w175", { timeout: 5000 }).catch(() => {});
     await C.page.getByRole("button", { name: /同意协议并/ }).first().click().catch(() => {});
-    await C.page.waitForTimeout(700);
+    await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w176", { timeout: 5000 }).catch(() => {});
     await C.page.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().click().catch(() => {});
-    await C.page.waitForTimeout(900);
+    await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w177", { timeout: 5000 }).catch(() => {});
     await B.page.goto(BASE + "/workspace/contracts/" + recContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
-    await B.page.waitForTimeout(900);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w178", { timeout: 5000 }).catch(() => {});
     const recStart = B.page.getByRole("button", { name: /开始办理|开始服务/ }).first();
     if (await recStart.count().catch(() => 0)) await recStart.click().catch(() => {});
-    await B.page.waitForTimeout(900);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w179", { timeout: 5000 }).catch(() => {});
     await B.page.locator('input[placeholder*="交付说明"]').first().fill("模块12周期第1期完工").catch(() => {});
     await B.page.locator('input[type="file"][aria-label*="完工照片"]').first().setInputFiles({ name: "proof12.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
-    await B.page.waitForTimeout(900);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w180", { timeout: 5000 }).catch(() => {});
     await B.page.getByRole("button", { name: "提交交付验收" }).first().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     await B.page.getByRole("button", { name: "提交交付验收" }).first().click().catch(() => {});
     await waitText(B.page, "已交验（待放款）", 25000).catch(() => false);
@@ -2856,7 +2998,7 @@ if (runModule("m12")) {
     await C.page.getByText("确认验收并放款本期").first().click().catch(() => {});
     await C.page.locator("button", { hasText: "确认验收并放款" }).last().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     await C.page.locator("button", { hasText: "确认验收并放款" }).last().click().catch(() => {});
-    await C.page.waitForTimeout(900);
+    await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w181", { timeout: 5000 }).catch(() => {});
     // 批19A 全量环境条件等待硬化：先等结算可见，再以 DB 轮询（60s 窗）等下一期生成，避免慢环境误红
     await waitText(C.page, "已结算 · 分账结果", 45000).catch(() => false);
     let plan1 = null;
@@ -2877,7 +3019,7 @@ if (runModule("m12")) {
     );
     // 工作台区块可见 + 暂停/恢复/终止（UI）
     await C.page.goto(BASE + "/?view=demander", { waitUntil: "domcontentloaded", timeout: 90000 });
-    await C.page.waitForTimeout(900);
+    await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w182", { timeout: 5000 }).catch(() => {});
     const sectionVisible = await C.page.getByTestId("recurring-plans-section").isVisible().catch(() => false);
     await C.page.getByTestId("recurring-pause").first().click().catch(() => {});
     if (plan1?.id) {
@@ -2900,7 +3042,7 @@ if (runModule("m12")) {
       ? await svc.from("recurring_plans").select("status").eq("id", plan1.id).maybeSingle()
       : { data: null };
     await C.page.getByTestId("recurring-cancel").first().click().catch(() => {});
-    await C.page.waitForTimeout(800);
+    await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w183", { timeout: 5000 }).catch(() => {});
     await C.page.locator("button", { hasText: "确认终止" }).last().click().catch(() => {});
     if (plan1?.id) {
       await waitDb(async () => {
@@ -2968,7 +3110,7 @@ if (runModule("m13")) {
 
     // 2) 在线心跳：B 进入服务方工作台即续期 last_seen_at（挂载心跳）
     await B.page.goto(BASE + "/?view=provider", { waitUntil: "domcontentloaded", timeout: 90000 });
-    await B.page.waitForTimeout(900);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w184", { timeout: 5000 }).catch(() => {});
     const { data: bSeen } = userBId
       ? await svc.from("profiles").select("last_seen_at, is_online").eq("id", userBId).maybeSingle()
       : { data: null };
@@ -2996,7 +3138,7 @@ if (runModule("m14")) {
     const guestCtx = await browser.newContext();
     const guestPage = await guestCtx.newPage();
     await guestPage.goto(BASE + "/u/" + userBId, { waitUntil: "domcontentloaded", timeout: 90000 });
-    await guestPage.waitForTimeout(900);
+    await guestPage.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w185", { timeout: 5000 }).catch(() => {});
     const guestText = await guestPage.evaluate(() => document.body.innerText || "").catch(() => "");
     const guestCardOk = guestText.includes("信用分") && guestText.includes("实名已核验");
     const guestNoPii = !guestText.includes("13000000002") && !guestText.includes("provider.local@oto.test") && !guestText.includes("130****0002");
@@ -3023,11 +3165,11 @@ if (runModule("m14")) {
     const scheduleDay0 = await B.page.getByTestId("schedule-day-0").isVisible().catch(() => false);
     step("批14 服务方档期周视图深链直达（7 天时间轴在场）", scheduleVisible && scheduleDay0, `view=${scheduleVisible} day0=${scheduleDay0}`);
     await B.page.getByTestId("provider-hall-tab").click().catch(() => {});
-    await B.page.waitForTimeout(700);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w186", { timeout: 5000 }).catch(() => {});
 
     // 3) 帮助中心
     await A.page.goto(BASE + "/help", { waitUntil: "domcontentloaded", timeout: 90000 });
-    await A.page.waitForTimeout(700);
+    await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w187", { timeout: 5000 }).catch(() => {});
     const helpOk = await A.page.getByTestId("help-page").isVisible().catch(() => false);
     const helpText = await A.page.evaluate(() => document.body.innerText || "").catch(() => "");
     step(
@@ -3046,7 +3188,7 @@ if (runModule("m14")) {
       stages: [{ title: "整单一次交付", weightPct: 100, acceptance: "整体完工确认" }],
     });
     await C.page.goto(BASE + "/?view=demander", { waitUntil: "domcontentloaded", timeout: 90000 });
-    await C.page.waitForTimeout(900);
+    await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w188", { timeout: 5000 }).catch(() => {});
     // 定向到本步刚发布的分享单卡（列表 first() 可能飘到他单；按标题定位卡容器）
     const shareBtn = C.page
       .locator("div", { hasText: "8B验收单-模块14分享单" })
@@ -3060,7 +3202,7 @@ if (runModule("m14")) {
     });
     const shareVisible = await shareBtn.isVisible().catch(() => false);
     await shareBtn.click().catch(() => {});
-    await C.page.waitForTimeout(700);
+    await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w189", { timeout: 5000 }).catch(() => {});
     const copiedOk = await C.page.evaluate(() => (document.body.innerText || "").includes("已复制链接")).catch(() => false);
     step(
       "批14 OPEN 需求卡分享给熟人接单按钮可点且复制反馈成立",
@@ -3115,7 +3257,7 @@ if (runModule("m15")) {
       const exactText = settledExactText || "";
       const sidePage = settledCandidate.provider_id === userBId ? B.page : A.page;
       await sidePage.goto(BASE + "/workspace/contracts/" + settledCandidate.id, { waitUntil: "domcontentloaded", timeout: 90000 });
-      await sidePage.waitForTimeout(900);
+      await sidePage.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w190", { timeout: 5000 }).catch(() => {});
       await sidePage.getByTestId("contract-address-hidden").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
       const addrHiddenOk = await sidePage.getByTestId("contract-address-hidden").isVisible().catch(() => false);
       const sideText = await sidePage.evaluate(() => document.body.innerText || "").catch(() => "");
@@ -3143,7 +3285,7 @@ if (runModule("m15")) {
     }).catch(() => null);
     step("批15 紧急联系人添加成功（≤3 位校验内）", ecRes?.status === 201 && !!ecRes?.id, `status=${ecRes?.status}`);
     await A.page.goto(BASE + "/profile", { waitUntil: "domcontentloaded", timeout: 90000 });
-    await A.page.waitForTimeout(900);
+    await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w191", { timeout: 5000 }).catch(() => {});
     await A.page.getByTestId("emergency-contacts-section").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     await waitText(A.page, "13800138123", 30000).catch(() => false);
     const ecShown = await A.page.getByTestId("emergency-contacts-section").isVisible().catch(() => false);
@@ -3167,20 +3309,20 @@ if (runModule("m15")) {
     await B.page.waitForFunction(() => location.pathname.includes("/workspace/contracts/"), null, { timeout: 45000 }).catch(() => {});
     const tbContractId = B.page.url().split("/workspace/contracts/")[1]?.split(/[?#/]/)[0] ?? "";
     await C.page.goto(BASE + "/workspace/contracts/" + tbContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
-    await C.page.waitForTimeout(900);
+    await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w192", { timeout: 5000 }).catch(() => {});
     await C.page.getByRole("button", { name: /同意协议并/ }).first().click().catch(() => {});
-    await C.page.waitForTimeout(800);
+    await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w193", { timeout: 5000 }).catch(() => {});
     await C.page.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().click().catch(() => {});
-    await C.page.waitForTimeout(900);
+    await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w194", { timeout: 5000 }).catch(() => {});
     await B.page.goto(BASE + "/workspace/contracts/" + tbContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
-    await B.page.waitForTimeout(900);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w195", { timeout: 5000 }).catch(() => {});
     await B.page.getByTestId("guard-call-110").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     const call110Ok = await B.page.getByTestId("guard-call-110").isVisible().catch(() => false);
     const telHref = await B.page.getByTestId("guard-call-110").getAttribute("href").catch(() => null);
     step("批15 安全工具箱一键拨打 110 可见且 href 正确", call110Ok && telHref === "tel:110", `href=${telHref}`);
     // 分享行程给亲友 → 游客免登录打开零 PII
     await B.page.getByTestId("guard-share-btn").click().catch(() => {});
-    await B.page.waitForTimeout(900);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w196", { timeout: 5000 }).catch(() => {});
     const shareLinkText = await B.page.getByTestId("guard-share-link").textContent().catch(() => "");
     const shareOk = String(shareLinkText || "").includes("/safety/share/");
     step("批15 一键生成亲友行程守护链接", tbPub.status === 201 && !!tbContractId && shareOk, `link=${String(shareLinkText || "").slice(0, 60)}`);
@@ -3188,7 +3330,7 @@ if (runModule("m15")) {
       const guestCtx2 = await browser.newContext();
       const guestPage2 = await guestCtx2.newPage();
       await guestPage2.goto(shareLinkText.trim(), { waitUntil: "domcontentloaded", timeout: 90000 });
-      await guestPage2.waitForTimeout(900);
+      await guestPage2.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w197", { timeout: 5000 }).catch(() => {});
       const sharePageOk = await guestPage2.getByTestId("safety-share-page").isVisible().catch(() => false);
       const shareText = await guestPage2.evaluate(() => document.body.innerText || "").catch(() => "");
       const shareNoPii = !shareText.includes("13800138123") && !shareText.includes("13000000002");
@@ -3197,23 +3339,23 @@ if (runModule("m15")) {
     }
     // 模拟来电面板
     await B.page.getByTestId("guard-fake-call-btn").click().catch(() => {});
-    await B.page.waitForTimeout(800);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w198", { timeout: 5000 }).catch(() => {});
     const fakeOpen = await B.page.getByTestId("fake-call-overlay").isVisible().catch(() => false);
     await B.page.getByTestId("fake-call-answer").click().catch(() => {});
-    await B.page.waitForTimeout(800);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w199", { timeout: 5000 }).catch(() => {});
     const fakeMsg = await B.page.getByTestId("fake-call-message").isVisible().catch(() => false);
     await B.page.getByTestId("fake-call-hangup").click().catch(() => {});
     step("批15 模拟家人紧急来电面板可呼入/接听/挂断", fakeOpen && fakeMsg, `open=${fakeOpen} msg=${fakeMsg}`);
     // RideCheck 横幅：先开工（stage≥2）再时间旅行 stage_entered_at → 横幅出现 → 报平安复位消失
     await B.page.getByRole("button", { name: /开始办理|开始服务/ }).first().click().catch(() => {});
-    await B.page.waitForTimeout(900);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w200", { timeout: 5000 }).catch(() => {});
     await svc.from("contracts").update({ stage_entered_at: new Date(Date.now() - 6 * 3600_000).toISOString() }).eq("id", tbContractId);
     await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
-    await B.page.waitForTimeout(900);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w201", { timeout: 5000 }).catch(() => {});
     await B.page.getByTestId("ridecheck-banner").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     const rideVisible = await B.page.getByTestId("ridecheck-banner").isVisible().catch(() => false);
     await B.page.getByTestId("ridecheck-checkin-btn").click().catch(() => {});
-    await B.page.waitForTimeout(900);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w202", { timeout: 5000 }).catch(() => {});
     const rideGone = !(await B.page.getByTestId("ridecheck-banner").isVisible().catch(() => false));
     step("批15 RideCheck 超时探询横幅出现且报平安可复位", rideVisible && rideGone, `shown=${rideVisible} gone=${rideGone}`);
     // 静默 SOS 长按 3 秒（最后执行：冻结该测试合同协议行）
@@ -3221,7 +3363,7 @@ if (runModule("m15")) {
     const silentVisible = await silentBtn.isVisible().catch(() => false);
     if (silentVisible) {
       await silentBtn.scrollIntoViewIfNeeded().catch(() => {});
-      await B.page.waitForTimeout(400);
+      await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w203", { timeout: 5000 }).catch(() => {});
       const box = await silentBtn.boundingBox().catch(() => null);
       if (box) {
         await B.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -3230,7 +3372,7 @@ if (runModule("m15")) {
         await B.page.mouse.up();
       }
     }
-    await B.page.waitForTimeout(700);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w204", { timeout: 5000 }).catch(() => {});
     const silentText = await silentBtn.textContent().catch(() => "");
     step("批15 长按 3 秒隐蔽静默 SOS 已发出", silentVisible && String(silentText || "").includes("已发出"), `text=${String(silentText || "").slice(0, 40)}`);
     // 清理测试紧急联系人
@@ -3362,7 +3504,7 @@ if (runModule("m17")) {
     );
     await guestPage17.setViewportSize({ width: 375, height: 812 }).catch(() => {});
     await guestPage17.goto(BASE + "/services", { waitUntil: "domcontentloaded", timeout: 90000 }).catch(() => {});
-    await guestPage17.waitForTimeout(900);
+    await guestPage17.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w205", { timeout: 5000 }).catch(() => {});
     const overflow17 = await guestPage17.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1).catch(() => true);
     step("模块17 375px 服务目录页无横向溢出", !overflow17, `overflow=${overflow17}`);
     await guestCtx17.close().catch(() => {});
@@ -3384,7 +3526,7 @@ if (runModule("m17b")) {
     const confirmDialogClick = async (page) => {
       await page.locator('[data-action="confirm-dialog-confirm"]').last().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
       await page.locator('[data-action="confirm-dialog-confirm"]').last().click().catch(() => {});
-      await page.waitForTimeout(700);
+      await page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w206", { timeout: 5000 }).catch(() => {});
     };
     // 1) 管理员经后台 API 设置 errand 模板质保 30 天（保存原 pricing 以便收尾还原）
     const { data: tplBefore } = await svc.from("ammo_templates").select("pricing_config").eq("ammo_id", "errand-v1").maybeSingle();
@@ -3418,14 +3560,14 @@ if (runModule("m17b")) {
     await B.page.waitForFunction(() => location.pathname.includes("/workspace/contracts/"), null, { timeout: 45000 }).catch(() => {});
     const wContractId = B.page.url().split("/workspace/contracts/")[1]?.split(/[?#/]/)[0] ?? "";
     await C.page.goto(BASE + "/workspace/contracts/" + wContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
-    await C.page.waitForTimeout(1500);
+    await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w207", { timeout: 5000 }).catch(() => {});
     await C.page.getByRole("button", { name: /同意协议并/ }).first().click().catch(() => {});
-    await C.page.waitForTimeout(900);
+    await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w208", { timeout: 5000 }).catch(() => {});
     await C.page.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().click().catch(() => {});
     await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
     await B.page.getByRole("button", { name: "开始办理" }).first().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     await B.page.getByRole("button", { name: "开始办理" }).first().click().catch(() => {});
-    await B.page.waitForTimeout(900);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w209", { timeout: 5000 }).catch(() => {});
     await B.page.locator('input[type="file"][aria-label*="完工照片"]').first().setInputFiles({ name: "proof17b.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
     await B.page.locator('input[placeholder*="交付说明"]').first().fill("跑腿已送达签收").catch(() => {});
     await B.page.getByRole("button", { name: "提交交付验收" }).first().click().catch(() => {});
@@ -3433,7 +3575,7 @@ if (runModule("m17b")) {
     await C.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
     await C.page.getByRole("button", { name: "确认验收并放款本期" }).first().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     await C.page.getByRole("button", { name: "确认验收并放款本期" }).first().click().catch(() => {});
-    await C.page.waitForTimeout(900);
+    await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w210", { timeout: 5000 }).catch(() => {});
     await C.page.locator("button", { hasText: "确认验收并放款" }).last().click().catch(() => {});
     const wSettled = await waitText(C.page, "已结算 · 分账结果", 30000).catch(() => false);
     const { data: wCtr } = wContractId
@@ -3465,7 +3607,7 @@ if (runModule("m17b")) {
     await C.page.getByTestId("warranty-reason-input").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     await C.page.getByTestId("warranty-reason-input").fill("取件时文件被压坏了，需要返修处理").catch(() => {});
     await C.page.getByTestId("warranty-photo-input").setInputFiles({ name: "damage17b.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
-    await C.page.waitForTimeout(1200);
+    await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w211", { timeout: 5000 }).catch(() => {});
     await C.page.getByTestId("warranty-apply-btn").click().catch(() => {});
     await confirmDialogClick(C.page);
     await waitText(C.page, "待服务方响应", 30000).catch(() => false);
@@ -3489,7 +3631,7 @@ if (runModule("m17b")) {
     await confirmDialogClick(B.page);
     await waitText(B.page, "已接受返修", 30000).catch(() => false);
     await B.page.getByTestId(`warranty-proof-photo-${claim1Id}`).setInputFiles({ name: "fixed17b.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
-    await B.page.waitForTimeout(1200);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w212", { timeout: 5000 }).catch(() => {});
     await B.page.getByTestId(`warranty-submit-proof-btn-${claim1Id}`).click().catch(() => {});
     await confirmDialogClick(B.page);
     await waitText(B.page, "已交验返工，待确认", 30000).catch(() => false);
@@ -3511,7 +3653,7 @@ if (runModule("m17b")) {
     await C.page.getByTestId("warranty-reason-input").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     await C.page.getByTestId("warranty-reason-input").fill("顺便把我电脑屏幕碎了也修一下").catch(() => {});
     await C.page.getByTestId("warranty-photo-input").setInputFiles({ name: "screen17b.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
-    await C.page.waitForTimeout(1200);
+    await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w213", { timeout: 5000 }).catch(() => {});
     await C.page.getByTestId("warranty-apply-btn").click().catch(() => {});
     await confirmDialogClick(C.page);
     const claim2 = await waitDb(async () => {
@@ -3524,7 +3666,7 @@ if (runModule("m17b")) {
     await B.page.getByTestId(`warranty-dispute-reason-${claim2Id}`).waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     await B.page.getByTestId(`warranty-dispute-reason-${claim2Id}`).fill("屏幕新损坏，不属于原合同跑腿范围，与本次配送无关").catch(() => {});
     await B.page.getByTestId(`warranty-dispute-photo-${claim2Id}`).setInputFiles({ name: "scope17b.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
-    await B.page.waitForTimeout(1200);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w214", { timeout: 5000 }).catch(() => {});
     await B.page.getByTestId(`warranty-dispute-btn-${claim2Id}`).click().catch(() => {});
     await confirmDialogClick(B.page);
     await waitText(B.page, "超范围申辩中", 30000).catch(() => false);
@@ -3780,11 +3922,11 @@ if (runModule("m19c")) {
         const pageP19c = await ctxP19c.newPage();
         attachErrorCollectors(pageP19c, []);
         await pageP19c.goto(BASE + "/?auth=open", { waitUntil: "domcontentloaded", timeout: 90000 });
-        await pageP19c.waitForTimeout(700);
+        await pageP19c.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w215", { timeout: 5000 }).catch(() => {});
         await pageP19c.getByTestId("email-input").fill(pEmail19c).catch(() => {});
         await pageP19c.getByTestId("password-input").fill("Batch19CPass1!").catch(() => {});
         await pageP19c.locator('[data-action="email-login"]').click().catch(() => {});
-        await pageP19c.waitForTimeout(900);
+        await pageP19c.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w216", { timeout: 5000 }).catch(() => {});
         const profP19c = await pageP19c
           .evaluate(async () => (await (await fetch("/api/profile")).json().catch(() => null))?.user ?? null)
           .catch(() => null);
@@ -3889,7 +4031,7 @@ if (runModule("m19c")) {
     await C.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
     await C.page.getByRole("button", { name: "确认验收并放款本期" }).first().waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     await C.page.getByRole("button", { name: "确认验收并放款本期" }).first().click().catch(() => {});
-    await C.page.waitForTimeout(900);
+    await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w217", { timeout: 5000 }).catch(() => {});
     await C.page.locator("button", { hasText: "确认验收并放款" }).last().click().catch(() => {});
     const settledV1 = await waitDb(async () => {
       const { data } = await svc.from("contracts").select("fund_status").eq("id", ctrV1).maybeSingle();
@@ -4075,7 +4217,7 @@ if (runModule("m19b")) {
     await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
     await B.page.getByRole("button", { name: "开始服务" }).first().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     await B.page.getByRole("button", { name: "开始服务" }).first().click().catch(() => {});
-    await B.page.waitForTimeout(900);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w218", { timeout: 5000 }).catch(() => {});
 
     await B.page.getByTestId("provider-sop-card").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     const sopTool = B.page.getByTestId("sop-tool-check-0");
@@ -4090,7 +4232,7 @@ if (runModule("m19b")) {
     await B.page.getByTestId("addendum-reason-input").fill("压缩机损坏需更换，外出采购按实票路程补贴封顶 ¥30）。").catch(() => {});
     await B.page.getByTestId("addendum-damage-input").setInputFiles({ name: "fault19b.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
     await B.page.getByTestId("addendum-receipt-input").setInputFiles({ name: "receipt19b.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
-    await B.page.waitForTimeout(1200);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w219", { timeout: 5000 }).catch(() => {});
     await B.page.getByTestId("addendum-submit-btn").click().catch(() => {});
     const addRow1 = await waitDb(async () => {
       const { data } = await svc.from("contract_addendums").select("id, status, total_extra_yuan").eq("contract_id", ctrB1).eq("status", "pending");
@@ -4128,7 +4270,7 @@ if (runModule("m19b")) {
     await C.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
     await C.page.getByRole("button", { name: "确认验收并放款本期" }).first().waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     await C.page.getByRole("button", { name: "确认验收并放款本期" }).first().click().catch(() => {});
-    await C.page.waitForTimeout(900);
+    await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w220", { timeout: 5000 }).catch(() => {});
     await C.page.locator("button", { hasText: "确认验收并放款" }).last().click().catch(() => {});
     const settledB1 = await waitDb(async () => {
       const { data } = await svc.from("contracts").select("fund_status, amount").eq("id", ctrB1).maybeSingle();
@@ -4157,7 +4299,7 @@ if (runModule("m19b")) {
     await B.page.getByTestId("addendum-labor-input").fill("60").catch(() => {});
     await B.page.getByTestId("addendum-reason-input").fill("主板损坏，维修费过高，买家决定不修").catch(() => {});
     await B.page.getByTestId("addendum-damage-input").setInputFiles({ name: "fault19b2.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
-    await B.page.waitForTimeout(1200);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w221", { timeout: 5000 }).catch(() => {});
     await B.page.getByTestId("addendum-submit-btn").click().catch(() => {});
     const addRow2 = await waitDb(async () => {
       const { data } = await svc.from("contract_addendums").select("id, status").eq("contract_id", ctrB2).eq("status", "pending");
@@ -4251,7 +4393,7 @@ if (runModule("m19b")) {
       `badge=${(candBadgeText ?? "").replace(/\s+/g, " ").slice(0, 60)} conflictBadges=${conflictBadgeCount}`,
     );
     await B.page.getByTestId("enroute-only-toggle").click().catch(() => {});
-    await B.page.waitForTimeout(900);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w222", { timeout: 5000 }).catch(() => {});
     const candVisibleAfterFilter = demCand ? await B.page.locator(`#hall-card-${demCand}`).isVisible().catch(() => false) : false;
     const conflictVisibleAfterFilter = demConflict ? await B.page.locator(`#hall-card-${demConflict}`).isVisible().catch(() => false) : true;
     step(
@@ -4333,10 +4475,10 @@ if (runModule("m19a")) {
     await B.page.goto(BASE + "/workspace?view=provider", { waitUntil: "domcontentloaded", timeout: 90000 });
     await B.page.getByTestId("elder-mode-toggle").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     await B.page.getByTestId("elder-mode-toggle").click().catch(() => {});
-    await B.page.waitForTimeout(600);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w223", { timeout: 5000 }).catch(() => {});
     const elderOn = await B.page.evaluate(() => document.documentElement.classList.contains("elder-mode")).catch(() => false);
     await B.page.getByTestId("elder-mode-toggle").click().catch(() => {});
-    await B.page.waitForTimeout(400);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w224", { timeout: 5000 }).catch(() => {});
     const elderOff = await B.page.evaluate(() => !document.documentElement.classList.contains("elder-mode")).catch(() => false);
     step("模块19A 长辈大字模式开关切换 html.elder-mode", elderOn && elderOff, `on=${elderOn} off=${elderOff}`);
 
@@ -4497,7 +4639,7 @@ if (runModule("m19a")) {
     await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
     await B.page.getByRole("button", { name: "开始服务" }).first().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     await B.page.getByRole("button", { name: "开始服务" }).first().click().catch(() => {});
-    await B.page.waitForTimeout(900);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w225", { timeout: 5000 }).catch(() => {});
     await B.page.locator('input[type="file"][aria-label*="完工照片"]').first().setInputFiles({ name: "proof19.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
     await B.page.locator('input[placeholder*="交付说明"]').first().fill("保洁已完成并收尾整洁").catch(() => {});
     const cleanupBox = B.page.locator('[data-testid^="cleanup-selfcheck-input-"]').first();
@@ -4571,7 +4713,7 @@ if (runModule("m19a")) {
     await C.page.getByPlaceholder("评价一句话（可选）").fill("十九A买家评语").catch(() => {});
     await C.page.getByRole("button", { name: "提交评价" }).click().catch(() => {});
     await B.page.goto(BASE + "/workspace/contracts/" + contract19Id, { waitUntil: "domcontentloaded", timeout: 90000 });
-    await B.page.waitForTimeout(900);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w226", { timeout: 5000 }).catch(() => {});
     const bBlindText19 = await text(B.page);
     await unlockReviewFor(B.page, contract19Id);
     await B.page.getByRole("button", { name: "4★", exact: true }).first().click().catch(() => {});
@@ -4826,7 +4968,7 @@ if (runModule("m18")) {
     await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
     await B.page.getByRole("button", { name: "开始服务" }).first().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     await B.page.getByRole("button", { name: "开始服务" }).first().click().catch(() => {});
-    await B.page.waitForTimeout(900);
+    await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w227", { timeout: 5000 }).catch(() => {});
     await B.page.locator('input[type="file"][aria-label*="完工照片"]').first().setInputFiles({ name: "proof18.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
     await B.page.locator('input[placeholder*="交付说明"]').first().fill("保洁已完成").catch(() => {});
     await B.page.getByRole("button", { name: "提交交付验收" }).first().click().catch(() => {});
@@ -4903,7 +5045,7 @@ if (runModule("m18")) {
     await C.page.getByTestId(`archive-due-${etaContractId}`).waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     const dueVisible = await C.page.getByTestId(`archive-due-${etaContractId}`).isVisible().catch(() => false);
     await C.page.getByTestId(`archive-dismiss-${etaContractId}`).click().catch(() => {});
-    await C.page.waitForTimeout(1200);
+    await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w228", { timeout: 5000 }).catch(() => {});
     await C.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
     await C.page.getByTestId("service-archive-section").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     const dueGone = !(await C.page.getByTestId(`archive-due-${etaContractId}`).isVisible().catch(() => false));
@@ -4950,69 +5092,24 @@ if (runModule("m8")) {
   errorsA.length = m8ErrMarkA2;
 }
 
+  if (contract1Id) {
   // 375px 合同页
   await B.page.setViewportSize({ width: 375, height: 812 });
   await B.page.goto(BASE + "/workspace/contracts/" + contract1Id, { waitUntil: "domcontentloaded", timeout: 90000 }).catch(() => {});
-  await B.page.waitForTimeout(900);
+  await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w229", { timeout: 5000 }).catch(() => {});
   const v375 = await scanPage375(B.page, "contract-375");
   step("375px 合同页无溢出", v375.length === 0, v375.join("|"));
   await B.page.setViewportSize({ width: 1280, height: 900 });
+  }
 } catch (e) {
   fail++;
   console.log("FATAL " + String(e?.stack ?? e).slice(0, 800));
 } finally {
   for (const v of errorViolations(errorsA, "A端")) { fail++; console.log("FAIL " + v); }
   for (const v of errorViolations(errorsB, "B端")) { fail++; console.log("FAIL " + v); }
-  // 清理：删 8B验收单 系列需求与关联合同/通知 + 还原 B 档案
-  try {
-    const { data: demands } = await svc.from("demands").select("id, protocol_id").like("title", "8B验收单%");
-    for (const d of demands ?? []) {
-      const { data: contracts } = await svc.from("contracts").select("id").eq("demand_id", d.id);
-      for (const c of contracts ?? []) {
-        for (const [t, col] of [["contract_reviews", "contract_id"], ["wallet_logs", "order_id"], ["split_records", "order_no"], ["payments", "contract_id"], ["milestone_schedules", "contract_id"], ["contract_events", "contract_id"], ["evidence_log", "order_id"], ["disputes", "contract_id"], ["contracts", "id"]]) {
-          await svc.from(t).delete().eq(col, c.id).then(() => {}, () => {});
-        }
-      }
-      await svc.from("demands").delete().eq("id", d.id).then(() => {}, () => {});
-      if (d.protocol_id) await svc.from("protocols").delete().eq("id", d.protocol_id).then(() => {}, () => {});
-    }
-    const ids = [userAId, userBId].filter(Boolean);
-    if (ids.length) {
-      await svc.from("notifications").delete().in("user_id", ids).gte("created_at", testStartIso).then(() => {}, () => {});
-    }
-    if (userBId && profSnapshot) {
-      await svc.from("profiles").update({
-        name: profSnapshot.name,
-        bio: profSnapshot.bio ?? null,
-        skills: profSnapshot.skills ?? null,
-        service_areas: profSnapshot.service_areas ?? null,
-        accepts_custom: profSnapshot.accepts_custom ?? null,
-        credit_score: profSnapshot.credit_score ?? null,
-        skills_risk_tier: profSnapshot.skills_risk_tier ?? null,
-        skills_gate: profSnapshot.skills_gate ?? null,
-        skills_audited_at: profSnapshot.skills_audited_at ?? null,
-        verification_certificates: profSnapshot.verification_certificates ?? null,
-        avatar_preset: profSnapshot.avatar_preset ?? "mint",
-        verification_status: profSnapshot.verification_status ?? null,
-        verification_id_number: profSnapshot.verification_id_number ?? null,
-        face_verified_at: profSnapshot.face_verified_at ?? null,
-        phone_verified_at: profSnapshot.phone_verified_at ?? null,
-        verification_real_name: profSnapshot.verification_real_name ?? null,
-        verification_id_masked: profSnapshot.verification_id_masked ?? null,
-      }).eq("id", userBId).then(() => {}, () => {});
-      // 13A：钱包测试痕迹回滚（提现单/收款账号/争议审计 + 余额还原，重复跑不累积）
-      await svc.from("withdrawal_requests").delete().eq("provider_id", userBId).then(() => {}, () => {});
-      await svc.from("provider_payout_accounts").delete().eq("provider_id", userBId).then(() => {}, () => {});
-      await svc.from("provider_wallets").upsert({ provider_id: userBId, balance: walletBalanceBefore }, { onConflict: "provider_id" }).then(() => {}, () => {});
-    }
-    await svc.from("compliance_audit_logs").delete().gte("created_at", testStartIso).then(() => {}, () => {});
-    const { data: left } = await svc.from("demands").select("id").like("title", "8B验收单%");
-    console.log(`CLEANUP left=${(left ?? []).length}`);
-    if ((left ?? []).length > 0) { fail++; console.log("FAIL 清理后仍有残留单"); }
-  } catch (e) {
-    console.log("CLEANUP warn: " + String(e).slice(0, 200));
-  }
-  await browser.close().catch(() => {});
+  if (fail > 0) await artifacts?.captureFailure("final-fail", [A?.page, B?.page, C?.page]).catch(() => {});
+  artifacts?.flush(fail > 0 ? "fail" : "pass");
+  await lifecycle.dispose("finally").catch(() => {});
 }
 console.log(`E2E_USER_JOURNEY pass=${pass} fail=${fail}`);
 process.exit(fail > 0 ? 1 : 0);

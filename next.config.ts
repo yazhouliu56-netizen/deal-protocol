@@ -9,6 +9,8 @@ const withSerwist = withSerwistInit({
 
 const nextConfig: NextConfig = {
   output: "standalone",
+  // 本地回环跨源（127.0.0.1 / [::1] 调 localhost 服务）放行开发源，消 HMR 跨源拦截
+  allowedDevOrigins: ["localhost", "127.0.0.1", "[::1]"],
   serverExternalPackages: ["ws", "bufferutil", "utf-8-validate"],
   typescript: {
     ignoreBuildErrors: true,

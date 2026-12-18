@@ -140,9 +140,12 @@ self.addEventListener("notificationclick", (event) => {
 //  - 导航：isOnline → 网络优先（fetch 失败落兜底）；离线 → 直接读
 //    /offline 兜底页（绝不在离线时发起 fetch）。
 //  - 同源 GET 静态资源（chunk/css/js）：缓存优先（离线可用，在线回填）。
+//  - /api/* 一律绕过缓存直连网络：业务接口响应入缓存会被缓存优先钉住旧数据
+//    （实证：大厅 hall 空列表被钉住后新单永远看不见，E2E 生产模式必挂）。
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith("/api/")) return;
   if (event.request.mode === "navigate") {
     event.respondWith(
       (async () => {
