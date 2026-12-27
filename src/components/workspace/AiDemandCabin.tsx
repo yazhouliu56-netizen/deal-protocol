@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import {
   emptyDraft,
@@ -27,7 +27,7 @@ import { buildDemandBodyFromDraft, type QuoteMode } from "@/lib/demand/draft-to-
 import { useCabinHabitMemory } from "./useCabinHabitMemory";
 import { maskPublicArea } from "@/lib/demand/public-area";
 import { downscaleImageDataUrl, downscalePhotoToDataUrl } from "@/lib/photo";
-import { Camera, Hand, HeartPulse, Truck, Wrench, type LucideIcon } from "lucide-react";
+import { Hand, HeartPulse, Truck, Wrench, type LucideIcon } from "lucide-react";
 import { WebGeoSrc } from "@/adapters/geo/geoAdapter";
 import dynamic from "next/dynamic";
 
@@ -72,6 +72,10 @@ export interface AiDemandCabinProps {
   onRequestLogin?: () => void;
   /** 批20：家庭名义/直签摘要（DemanderView 发单面板状态，透传预览卡）。 */
   batch20Summary?: string;
+  /** 22A：家庭/直签发单面板插槽（由 DemanderView 持有状态，开聊后收进草案卡高级约定抽屉）。 */
+  advancedSlot?: ReactNode;
+  /** 22A：开聊状态回调（欢迎态 → 双栏切换时通知父级收起直签快捷面板）。 */
+  onStartedChange?: (started: boolean) => void;
 }
 
 interface ChatMsg {
@@ -127,7 +131,7 @@ async function makeThumbFromDataUrl(dataUrl: string): Promise<string | null> {
  * AI 语音对话需求舱（5B）：一句话进 → 多轮引导 → 协议草案实时生长 → 一键真实发单。
  * 语音双通道：原生 Web Speech 实时出字（hook 内优先）/ 录音转写兜底；播报受右上角开关控制。
  */
-export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmoIdFor, isAuthed = true, onRequestLogin, batch20Summary }: AiDemandCabinProps) {
+export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmoIdFor, isAuthed = true, onRequestLogin, batch20Summary, advancedSlot, onStartedChange }: AiDemandCabinProps) {
   const voice = useVoiceConversation();
   const [messages, setMessages] = useState<ChatMsg[]>([{ role: "assistant", text: WELCOME }]);
   const [input, setInput] = useState("");
@@ -150,6 +154,8 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
   // 批19C 多席位拓扑（默认 1:1 不变；仅已接线的 1 对多/0 佣金搭子局可展开选择）
   const [topologyMode, setTopologyMode] = useState<"one_to_one" | "one_to_many" | "buddy_meetup">("one_to_one");
   const [topologyOpen, setTopologyOpen] = useState(false);
+  // 22A：草案卡高级约定抽屉（默认收起；识别到对应意图/已定制非默认项时自动亮出）
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [providerSlotsDraft, setProviderSlotsDraft] = useState("2");
   const isRepairishDraft = /维修|安装|装修|装机|家电|空调|洗衣机|冰箱|热水器|水电|电脑/.test(draft.category);
   // 批12：A1 极速预授权直签 + 周期重复服务 + 复约定向（发单时随单落库）
@@ -286,6 +292,8 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
   const [busyStage, setBusyStage] = useState(0);
   // 模块10 合规申诉：被拦截文本暂存，点【申诉复核】直达合规台审计队列
   const [appealText, setAppealText] = useState<string | null>(null);
+  // 22A：首次发送/通话结束即记开聊（合规拦截等仅助手气泡的路径也要展开对话区可见反馈）
+  const [hasInteracted, setHasInteracted] = useState(false);
   const publishingRef = useRef(false);
   const publishReqIdRef = useRef<string | null>(null);
   const prevStagesRef = useRef<SuggestedStage[]>([]);
@@ -586,6 +594,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
     setPublishMsg(null);
     setInput("");
     setPreviewVersion(0);
+    setHasInteracted(false);
     try {
       window.sessionStorage.removeItem("oto:cabin:v1");
     } catch {
@@ -594,6 +603,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
   }, [live]);
 
   const hangupLive = useCallback(() => {
+    setHasInteracted(true);
     live.disconnect();
     setCameraSuggest(null);
     appendMsg("assistant", "通话结束，右侧草案已保留完整——可以继续打字补充，也可以直接确认发布匹配。");
@@ -642,6 +652,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
       const text = rawText.trim();
       const pics = withPhotos ?? photos;
       if ((!text && pics.length === 0) || busyRef.current) return;
+      setHasInteracted(true);
       // 12 批三级合规：🔴违法红线前端先拦不发请求；🟠场景偏好放行并给温和中立提醒（不扣涉黄帽子）。
       const compNow = text ? checkContentCompliance(text, { category: draftRef.current.category }) : null;
       if (compNow?.tier === "hard") {
@@ -1215,6 +1226,8 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
         // 9 批成功即清草稿：清空草案与暂存，只留成功状态卡，避免原样草案诱发重复发布。
         manualDirtyRef.current.clear();
         publishReqIdRef.current = null;
+        setPreviewVersion(0);
+        setHasInteracted(false);
         setDraft(emptyDraft());
         setResult(null);
         setStages([]);
@@ -1229,7 +1242,8 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
         setRebookTarget(null);
         prevStagesRef.current = [];
         setRespBaseline(null);
-        setMessages([{ role: "assistant", text: "✅ 已成功发布！可去下方订单列表查看，或点此【发新需求】。" }]);
+        // 22A 成功提示三合一：气泡不再复述成功文案，只留欢迎语；唯一成功卡见 published-card。
+        setMessages([{ role: "assistant", text: WELCOME }]);
         setShowPublishedCard(true);
         setPublishedDemandId(r.demandId ?? null);
         setPublishedQuoteMode(quoteMode);
@@ -1352,10 +1366,35 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
     setPatchSuggestion(null);
   }, [patchSuggestion, handleDraftChange, toggleOnlineOnly]);
 
+  // 22A 欢迎态判定：已有对话/草案字段/胶囊预填即展开双栏；未开聊单列居中大留白，只留输入舱。
+  const started =
+    previewVersion > 0 ||
+    messages.some((m) => m.role === "user") ||
+    Boolean(draft.category) ||
+    hasInteracted;
+  useEffect(() => {
+    onStartedChange?.(started);
+  }, [started, onStartedChange]);
+  // 高级约定偏离默认标准单时抽屉自动亮出（恶劣天气/多人/预授权/周期/定向预约）
+  const advancedActive =
+    severeWeather ||
+    topologyMode !== "one_to_one" ||
+    preAuthorized ||
+    recurringOn ||
+    Boolean(rebookTarget);
+  const advancedEffectiveOpen = advancedOpen || advancedActive;
+
   return (
-    <div className="grid items-start gap-4 lg:grid-cols-[3fr_2fr]">
+    <div className={started ? "grid items-start gap-4 lg:grid-cols-[3fr_2fr]" : "mx-auto w-full max-w-2xl"}>
       {/* 左：对话舱 */}
-      <div className="duo-card flex min-h-[480px] min-w-0 flex-col p-4 sm:p-5">
+      <div className={`duo-card flex min-w-0 flex-col p-4 sm:p-5 ${started ? "min-h-[480px]" : ""}`}>
+        {!started && (
+          <div className="pb-4 pt-2 text-center">
+            <h2 className="text-xl font-bold text-[var(--color-duo-eel)]">你好，今天想办什么事？</h2>
+            <p className="mt-1 text-sm text-[var(--color-duo-wolf)]">打字或语音说一句，AI 帮你拟定带保障的协议草案。</p>
+          </div>
+        )}
+        {started && (
         <div className="mb-2 flex items-center justify-end">
           <button
             type="button"
@@ -1365,56 +1404,11 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
             ↺ 新建需求 / 清空重来
           </button>
         </div>
-        {/* 6 批 C 位：拍照识物发单（差异化入口，点击直达相册/相机） */}
-        <button
-          type="button"
-          onClick={() => {
-            if (!isAuthed) {
-              appendMsg("assistant", "登录后即可传图识别现场并估量需求，当前草案已保留，登录完成后回来继续即可。");
-              onRequestLogin?.();
-              return;
-            }
-            fileRef.current?.click();
-          }}
-          className="mb-3 flex w-full items-center gap-3 rounded-3xl border border-[var(--color-duo-blue)]/40 bg-gradient-to-r from-[var(--color-duo-blue-mist)] to-white px-4 py-3 text-left shadow-sm transition hover:brightness-105"
-          data-testid="photo-publish-entry"
-        >
-          <span aria-hidden className="text-[var(--color-duo-blue-ink)]"><Camera className="size-7" aria-hidden="true" /></span>
-          <span className="min-w-0">
-            <span className="block text-sm font-bold text-[var(--color-duo-eel)]">拍现场照发单</span>
-            <span className="block text-xs leading-5 text-[var(--color-duo-wolf)]">
-              拍漏水/维修/家政/搬家现场，AI 自动看图估量，并把完工对比照片写进验收条款
-            </span>
-          </span>
-          <span aria-hidden className="ml-auto shrink-0 text-[var(--color-duo-blue-ink)]">→</span>
-        </button>
-        <div className="flex flex-wrap gap-2 pb-3" aria-label="情境示例">
-          {EXAMPLES.map((ex, exIdx) => (
-            <button
-              key={ex.label}
-              type="button"
-              disabled={busy}
-              onClick={() => {
-                // 模块1：游客点情境胶囊走本地预设冷启动（0 Token），登录用户走真实解读链。
-                if (!isAuthed) {
-                  sendGuestPreset(ex);
-                  return;
-                }
-                void send(ex.sentence, undefined, { forceSwitch: !!draftRef.current.category });
-              }}
-              className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[var(--color-duo-swan)] bg-white px-3.5 py-1.5 text-sm text-[var(--color-duo-eel)] shadow-sm transition hover:border-[var(--color-duo-blue)] hover:bg-[var(--color-duo-blue-mist)] disabled:opacity-50"
-            >
-              <span aria-hidden><ex.icon className="size-5 text-[var(--color-duo-blue-ink)]" aria-hidden="true" /></span>
-              {ex.label}
-              {capsulePriceFor(ex.preset.category) != null && (
-                <span aria-hidden="true" data-testid={`capsule-price-${exIdx}`} className="text-xs font-bold text-[var(--color-duo-blue-ink)]">
-                  · ¥{capsulePriceFor(ex.preset.category)} 起
-                </span>
-              )}
-            </button>
-          ))}
-        </div>
+        )}
+        {/* 22A：拍现场照大白框下线，传图入口统一收进底部输入舱 📷 钮 */}
+        {/* 22A：灵感胶囊移至输入舱下方且仅欢迎态渲染（见输入舱后） */}
 
+        {started && (
         <div ref={scrollRef} className="max-h-[380px] flex-1 space-y-3 overflow-y-auto pr-1" data-testid="chat-scroll">
           {messages.map((m, i) => (
             <div
@@ -1556,6 +1550,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
             </div>
           )}
         </div>
+        )}
 
         {photos.length > 0 && (
           <p className="pt-2 text-xs text-[var(--color-duo-blue-ink)]">
@@ -1696,259 +1691,44 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
             ↑
           </button>
         </div>
+
+        {/* 22A 欢迎态：输入舱下方 4 枚起价灵感胶囊 + 一行克制信任细字 */}
+        {!started && (
+          <div className="flex flex-wrap justify-center gap-2 pt-3" aria-label="情境示例">
+            {EXAMPLES.map((ex, exIdx) => (
+              <button
+                key={ex.label}
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  // 模块1：游客点情境胶囊走本地预设冷启动（0 Token），登录用户走真实解读链。
+                  if (!isAuthed) {
+                    sendGuestPreset(ex);
+                    return;
+                  }
+                  void send(ex.sentence, undefined, { forceSwitch: !!draftRef.current.category });
+                }}
+                className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[var(--color-duo-swan)] bg-white px-3.5 py-1.5 text-sm text-[var(--color-duo-eel)] shadow-sm transition hover:border-[var(--color-duo-blue)] hover:bg-[var(--color-duo-blue-mist)] disabled:opacity-50"
+              >
+                <span aria-hidden><ex.icon className="size-5 text-[var(--color-duo-blue-ink)]" aria-hidden="true" /></span>
+                {ex.label}
+                {capsulePriceFor(ex.preset.category) != null && (
+                  <span aria-hidden="true" data-testid={`capsule-price-${exIdx}`} className="text-xs font-bold text-[var(--color-duo-blue-ink)]">
+                    · ¥{capsulePriceFor(ex.preset.category)} 起
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+        )}
+        <p className="pt-3 text-center text-[11px] leading-4 text-[var(--color-duo-hare)]" data-testid="cabin-trust-line">
+          全款托管担保 · 验收后放款 · 实名 AES 加密 · 结案 24h 自动隐门牌 · 线下履约行程守护
+        </p>
       </div>
 
-      {/* 右：协议草案实时生长预览 */}
-      <div key={previewVersion} className={`min-w-0 ${previewVersion > 0 ? "duo-grow" : ""}`}>
-        {/* 模块2 地址双保险：定位/常用地址/地图选点/纯线上；精确门牌仅成交后可见 */}
-        <section className="duo-card mb-3 p-4" data-testid="address-panel">
-          <h3 className="text-sm font-bold text-[var(--color-duo-eel)]">
-            📍 服务地点
-            <span className="ml-2 text-xs font-medium text-[var(--color-duo-wolf)]">
-              {onlineOnly ? "纯线上远程交付 · 不限距离" : `大厅只看脱敏商圈：${maskPublicArea(exactAddress || draft.area)}`}
-            </span>
-          </h3>
-          {!onlineOnly && (
-            <input
-              aria-label="精确门牌（仅成交后服务方可见）"
-              data-testid="exact-address-input"
-              value={exactAddress}
-              onChange={(e) => setExactAddress(e.target.value)}
-              placeholder="精确门牌（仅成交后服务方可见，如 幸福家园3号楼2单元802室）"
-              className="mt-2 min-h-[48px] w-full rounded-2xl border border-[var(--color-duo-swan)] bg-white px-3.5 text-base text-[var(--color-duo-eel)] outline-none focus:border-[var(--color-duo-blue)]"
-            />
-          )}
-          <div className="mt-2 flex flex-wrap gap-1.5">
-            <button
-              type="button"
-              onClick={() => void locateCurrent()}
-              data-testid="locate-current-btn"
-              className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-blue-mist)] px-3.5 text-xs font-bold text-[var(--color-duo-blue-ink)] hover:brightness-105"
-            >
-              📍 一键当前定位
-            </button>
-            <button
-              type="button"
-              aria-pressed={mapOpen}
-              onClick={() => setMapOpen((v) => !v)}
-              data-testid="map-pick-toggle"
-              className="inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-blue)] bg-white px-3.5 text-xs font-bold text-[var(--color-duo-blue-ink)] hover:bg-[var(--color-duo-blue-mist)]"
-            >
-              🗺️ 地图选点
-            </button>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={onlineOnly}
-              onClick={() => toggleOnlineOnly(!onlineOnly)}
-              data-testid="online-only-toggle"
-              className={`inline-flex min-h-[44px] items-center rounded-full px-3.5 text-xs font-bold shadow-sm ${
-                onlineOnly
-                  ? "bg-[var(--color-duo-green)] text-neutral-900"
-                  : "border border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-wolf)]"
-              }`}
-            >
-              💻 纯线上远程交付{onlineOnly ? " ✓" : ""}
-            </button>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={severeWeather}
-              onClick={() => setSevereWeather((v) => !v)}
-              data-testid="severe-weather-toggle"
-              className={`inline-flex min-h-[44px] items-center rounded-full px-3.5 text-xs font-bold shadow-sm ${
-                severeWeather
-                  ? "bg-amber-400 text-neutral-900"
-                  : "border border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-wolf)]"
-              }`}
-            >
-              🌧️ 恶劣天气出勤{severeWeather ? " ✓" : ""}
-            </button>
-          </div>
-          {severeWeather && (
-            <p className="mt-1.5 text-[11px] leading-4 text-[var(--color-duo-wolf)]" data-testid="severe-weather-note">
-              已标识恶劣天气（暴雨/暴雪/台风/极寒高温）：参考价将透明追加 +20% 出勤补贴，全额归出勤服务方。
-            </p>
-          )}
-          {/* 批19C 多人协作折叠选项（默认 1:1；搭子局为 0 佣金互助模式） */}
-          <div className="mt-2 rounded-2xl border border-[var(--color-duo-swan)] bg-[var(--color-duo-polar)] p-3" data-testid="topology-picker">
-            <button
-              type="button"
-              aria-expanded={topologyOpen}
-              data-testid="topology-toggle"
-              onClick={() => setTopologyOpen((v) => !v)}
-              className="inline-flex min-h-[44px] items-center gap-1.5 text-sm font-bold text-[var(--color-duo-eel)]"
-            >
-              👥 多人协作 / 拼单 / 互助搭子模式{topologyMode !== "one_to_one" ? `（${topologyMode === "buddy_meetup" ? "🤝 0佣金搭子局" : topologyMode}）` : ""}
-              <span aria-hidden="true">{topologyOpen ? "▾" : "▸"}</span>
-            </button>
-            {topologyOpen && (
-              <div className="mt-1.5">
-                <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="契约拓扑模式">
-                  {(
-                    [
-                      ["one_to_one", "1 对 1（默认）"],
-                      ["one_to_many", "1 对多招人"],
-                      ["buddy_meetup", "🤝 0佣金搭子局"],
-                    ] as const
-                  ).map(([mode, label]) => (
-                    <button
-                      key={mode}
-                      type="button"
-                      role="radio"
-                      aria-checked={topologyMode === mode}
-                      data-testid={`topology-mode-${mode}`}
-                      onClick={() => setTopologyMode(mode)}
-                      className={`inline-flex min-h-[44px] items-center rounded-full px-3 text-xs font-bold shadow-sm ${
-                        topologyMode === mode
-                          ? "bg-[var(--color-duo-blue)] text-white"
-                          : "border border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-wolf)]"
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-                {topologyMode === "one_to_many" && (
-                  <label className="mt-2 flex items-center gap-2 text-xs font-medium text-[var(--color-duo-eel)]">
-                    招募服务方人数
-                    <input type="number" min={1} max={20} data-testid="topology-provider-slots" aria-label="服务方席位数" className="min-h-[44px] w-20 rounded-lg border border-[var(--color-duo-swan)] bg-white px-2 py-1 text-base" value={providerSlotsDraft} onChange={(e) => setProviderSlotsDraft(e.target.value)} />
-                    <span className="text-[var(--color-duo-hare)]">每位独立占席、各算各钱</span>
-                  </label>
-                )}
-                {topologyMode === "buddy_meetup" && (
-                  <p className="mt-1.5 text-[11px] leading-4 text-[var(--color-duo-wolf)]" data-testid="buddy-mode-note">
-                    🤝 0% 佣金互助搭子局：仅收 ¥1~¥5 防放鸽子守约金（碰面签到全额退回）；免费额度有限、超额缴 ¥1 诚意金；禁发公众号/楼盘/引流广告。
-                  </p>
-                )}
-              </div>
-            )}
-          </div>
-          {isRepairishDraft && (
-            <div className="mt-2 rounded-2xl border border-[var(--color-duo-swan)] bg-[var(--color-duo-polar)] p-3" data-testid="material-mode-picker">
-              <p className="text-xs font-bold text-[var(--color-duo-eel)]">🧰 材料模式（维修/安装类必选，写入合同）</p>
-              <div className="mt-1.5 flex flex-wrap gap-1.5" role="radiogroup" aria-label="材料模式">
-                {(
-                  [
-                    ["labor_only", "纯人工 · 自备材料"],
-                    ["all_inclusive", "一口价包工包料"],
-                    ["inspect_first", "先检测定损"],
-                  ] as const
-                ).map(([mode, label]) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    role="radio"
-                    aria-checked={materialMode === mode}
-                    data-testid={`material-mode-${mode}`}
-                    onClick={() => setMaterialMode(mode)}
-                    className={`inline-flex min-h-[44px] items-center rounded-full px-3 text-xs font-bold shadow-sm ${
-                      materialMode === mode
-                        ? "bg-[var(--color-duo-blue)] text-white"
-                        : "border border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-wolf)]"
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-              <p className="mt-1.5 text-[11px] leading-4 text-[var(--color-duo-wolf)]">
-                {materialMode === "labor_only" && "自备配件错漏无法装时，仍按约付基础空跑/检测费。"}
-                {materialMode === "all_inclusive" && "约定范围内工时与材料一口价；超约增项须先增项单确认再施工。"}
-                {materialMode === "inspect_first" && "先上门检测定损：继续修检测费抵扣，不修仅结检测费。"}
-              </p>
-              {(materialMode === "inspect_first" || materialMode === "labor_only") && (
-                <label className="mt-1.5 flex items-center gap-2 text-xs font-medium text-[var(--color-duo-eel)]">
-                  预设上门检测费（元）
-                  <input
-                    type="number"
-                    min={0}
-                    inputMode="decimal"
-                    data-testid="inspection-fee-input"
-                    aria-label="上门检测费"
-                    className="min-h-[44px] w-24 rounded-lg border border-[var(--color-duo-swan)] bg-white px-2 py-1 text-base"
-                    value={inspectionFeeDraft}
-                    onChange={(e) => setInspectionFeeDraft(e.target.value)}
-                  />
-                </label>
-              )}
-            </div>
-          )}
-          {geoPoint && (
-            <p className="mt-1.5 text-[11px] text-[var(--color-duo-wolf)]" data-testid="geo-point-readout">
-              已选坐标 {geoPoint.lat.toFixed(4)}, {geoPoint.lng.toFixed(4)}（发布时随单落库算距离）
-            </p>
-          )}
-          {mapOpen && !onlineOnly && (
-            <div className="mt-2">
-              <div className="h-[220px] overflow-hidden rounded-2xl border border-[var(--color-duo-swan)]">
-                <MapViewLazy
-                  className="h-full w-full"
-                  focus={geoPoint ?? undefined}
-                  dots={geoPoint ? [{ id: "pick", position: geoPoint, hot: 1, category: "选点" }] : []}
-                  onMapClick={(p) => setGeoPoint(p)}
-                />
-              </div>
-              <p className="mt-1 text-[11px] text-[var(--color-duo-wolf)]">点地图任意位置即设为服务地点；地图加载慢/失败时直接输入商圈名同样可用。</p>
-            </div>
-          )}
-          {isAuthed && (
-            <div className="mt-2 flex flex-wrap items-center gap-1.5">
-              {addressBook.length > 0 && (
-                <select
-                  aria-label="选择常用地址"
-                  data-testid="saved-address-select"
-                  defaultValue=""
-                  onChange={(e) => pickSavedAddress(e.target.value)}
-                  className="min-h-[44px] rounded-full border border-[var(--color-duo-swan)] bg-white px-3 text-xs text-[var(--color-duo-eel)]"
-                >
-                  <option value="" disabled>📑 选择常用地址</option>
-                  {addressBook.map((a) => (
-                    <option key={a.id} value={a.id}>{a.label} · {a.public_area}</option>
-                  ))}
-                </select>
-              )}
-              <input
-                aria-label="常用地址备注名"
-                value={addrLabel}
-                onChange={(e) => setAddrLabel(e.target.value)}
-                placeholder="备注名（家/公司…）"
-                className="min-h-[44px] min-w-0 flex-1 rounded-full border border-[var(--color-duo-swan)] bg-white px-3 text-base sm:max-w-44"
-              />
-              <button
-                type="button"
-                onClick={() => void saveCurrentToBook()}
-                data-testid="save-address-btn"
-                className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-green)] px-3.5 text-xs font-bold text-neutral-900 shadow-sm hover:brightness-105"
-              >
-                存为常用地址
-              </button>
-            </div>
-          )}
-          {addrMsg && (
-            <p className="mt-1.5 text-xs text-[var(--color-duo-blue-ink)]" role="status">{addrMsg}</p>
-          )}
-        </section>
-        <CabinRetentionControls
-          rebookTarget={rebookTarget}
-          onClearRebookTarget={() => setRebookTarget(null)}
-          preAuthorized={preAuthorized}
-          onPreAuthorizedChange={setPreAuthorized}
-          quoteMode={quoteMode}
-          recurringOn={recurringOn}
-          onRecurringOnChange={setRecurringOn}
-          recurringFreq={recurringFreq}
-          onRecurringFreqChange={setRecurringFreq}
-          recurringCycles={recurringCycles}
-          onRecurringCyclesChange={setRecurringCycles}
-          preauthConfirmOpen={preauthConfirmOpen}
-          onPreauthConfirmCancel={() => setPreauthConfirmOpen(false)}
-          onPreauthConfirm={() => {
-            setPreauthConfirmOpen(false);
-            preauthConfirmedRef.current = true;
-            void handleConfirmPublish();
-          }}
-        />
+      {/* 右：唯一合体草案卡（22A：地点操作与高级约定全部收进同一张卡，不再多框堆叠） */}
+      {started && (
+      <div key={previewVersion} className="min-w-0 duo-grow">
         <ProtocolPreviewCard
           draft={draft}
           domainProfile={result?.domainProfile ?? null}
@@ -1986,8 +1766,278 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
           focusSignal={focusSignal}
           privacyOnlineOnly={onlineOnly}
           batch20Summary={batch20Summary}
+          locationSlot={
+            <div className="mt-2" data-testid="address-panel">
+              <p className="text-xs text-[var(--color-duo-wolf)]">
+                {onlineOnly ? "纯线上远程交付 · 不限距离" : `大厅只看脱敏商圈：${maskPublicArea(exactAddress || draft.area)} · 精确门牌仅成交后服务方可见`}
+              </p>
+              {!onlineOnly && (
+                <input
+                  aria-label="精确门牌（仅成交后服务方可见）"
+                  data-testid="exact-address-input"
+                  value={exactAddress}
+                  onChange={(e) => setExactAddress(e.target.value)}
+                  placeholder="精确门牌（仅成交后服务方可见，如 幸福家园3号楼2单元802室）"
+                  className="mt-2 min-h-[48px] w-full rounded-2xl border border-[var(--color-duo-swan)] bg-white px-3.5 text-base text-[var(--color-duo-eel)] outline-none focus:border-[var(--color-duo-blue)]"
+                />
+              )}
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void locateCurrent()}
+                  data-testid="locate-current-btn"
+                  className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-blue-mist)] px-3.5 text-xs font-bold text-[var(--color-duo-blue-ink)] hover:brightness-105"
+                >
+                  📍 一键当前定位
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={mapOpen}
+                  onClick={() => setMapOpen((v) => !v)}
+                  data-testid="map-pick-toggle"
+                  className="inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-blue)] bg-white px-3.5 text-xs font-bold text-[var(--color-duo-blue-ink)] hover:bg-[var(--color-duo-blue-mist)]"
+                >
+                  🗺️ 地图选点
+                </button>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={onlineOnly}
+                  onClick={() => toggleOnlineOnly(!onlineOnly)}
+                  data-testid="online-only-toggle"
+                  className={`inline-flex min-h-[44px] items-center rounded-full px-3.5 text-xs font-bold shadow-sm ${
+                    onlineOnly
+                      ? "bg-[var(--color-duo-green)] text-neutral-900"
+                      : "border border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-wolf)]"
+                  }`}
+                >
+                  💻 纯线上远程交付{onlineOnly ? " ✓" : ""}
+                </button>
+              </div>
+              {geoPoint && (
+                <p className="mt-1.5 text-[11px] text-[var(--color-duo-wolf)]" data-testid="geo-point-readout">
+                  已选坐标 {geoPoint.lat.toFixed(4)}, {geoPoint.lng.toFixed(4)}（发布时随单落库算距离）
+                </p>
+              )}
+              {mapOpen && !onlineOnly && (
+                <div className="mt-2">
+                  <div className="h-[220px] overflow-hidden rounded-2xl border border-[var(--color-duo-swan)]">
+                    <MapViewLazy
+                      className="h-full w-full"
+                      focus={geoPoint ?? undefined}
+                      dots={geoPoint ? [{ id: "pick", position: geoPoint, hot: 1, category: "选点" }] : []}
+                      onMapClick={(p) => setGeoPoint(p)}
+                    />
+                  </div>
+                  <p className="mt-1 text-[11px] text-[var(--color-duo-wolf)]">点地图任意位置即设为服务地点；地图加载慢/失败时直接输入商圈名同样可用。</p>
+                </div>
+              )}
+              {isAuthed && (
+                <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                  {addressBook.length > 0 && (
+                    <select
+                      aria-label="选择常用地址"
+                      data-testid="saved-address-select"
+                      defaultValue=""
+                      onChange={(e) => pickSavedAddress(e.target.value)}
+                      className="min-h-[44px] rounded-full border border-[var(--color-duo-swan)] bg-white px-3 text-xs text-[var(--color-duo-eel)]"
+                    >
+                      <option value="" disabled>📑 选择常用地址</option>
+                      {addressBook.map((a) => (
+                        <option key={a.id} value={a.id}>{a.label} · {a.public_area}</option>
+                      ))}
+                    </select>
+                  )}
+                  <input
+                    aria-label="常用地址备注名"
+                    value={addrLabel}
+                    onChange={(e) => setAddrLabel(e.target.value)}
+                    placeholder="备注名（家/公司…）"
+                    className="min-h-[44px] min-w-0 flex-1 rounded-full border border-[var(--color-duo-swan)] bg-white px-3 text-base sm:max-w-44"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void saveCurrentToBook()}
+                    data-testid="save-address-btn"
+                    className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-green)] px-3.5 text-xs font-bold text-neutral-900 shadow-sm hover:brightness-105"
+                  >
+                    存为常用地址
+                  </button>
+                </div>
+              )}
+              {addrMsg && (
+                <p className="mt-1.5 text-xs text-[var(--color-duo-blue-ink)]" role="status">{addrMsg}</p>
+              )}
+            </div>
+          }
+          advancedSlot={
+            <div className="mt-4 border-t border-[var(--color-duo-swan)] pt-3">
+              <button
+                type="button"
+                data-testid="advanced-drawer-toggle"
+                aria-expanded={advancedEffectiveOpen}
+                onClick={() => setAdvancedOpen((v) => !v)}
+                className="inline-flex min-h-[44px] w-full items-center gap-1.5 rounded-full border border-[var(--color-duo-swan)] bg-white px-4 text-sm font-bold text-[var(--color-duo-eel)] shadow-sm hover:bg-[var(--color-duo-polar)]"
+              >
+                ⚙ 高级约定（默认标准 1 对 1 · 点击定制）
+                {advancedActive && <span className="rounded-full bg-[var(--color-duo-green)] px-2 py-0.5 text-[11px] font-black text-neutral-900">已定制</span>}
+                <span aria-hidden="true" className="ml-auto">{advancedEffectiveOpen ? "▴" : "▾"}</span>
+              </button>
+              {advancedEffectiveOpen && (
+                <div className="mt-3 space-y-3" data-testid="advanced-drawer">
+                  <div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={severeWeather}
+                      onClick={() => setSevereWeather((v) => !v)}
+                      data-testid="severe-weather-toggle"
+                      className={`inline-flex min-h-[44px] items-center rounded-full px-3.5 text-xs font-bold shadow-sm ${
+                        severeWeather
+                          ? "bg-amber-400 text-neutral-900"
+                          : "border border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-wolf)]"
+                      }`}
+                    >
+                      🌧️ 恶劣天气出勤{severeWeather ? " ✓" : ""}
+                    </button>
+                    {severeWeather && (
+                      <p className="mt-1.5 text-[11px] leading-4 text-[var(--color-duo-wolf)]" data-testid="severe-weather-note">
+                        已标识恶劣天气（暴雨/暴雪/台风/极寒高温）：参考价将透明追加 +20% 出勤补贴，全额归出勤服务方。
+                      </p>
+                    )}
+                  </div>
+                  {/* 批19C 多人协作折叠选项（默认 1:1；搭子局为 0 佣金互助模式） */}
+                  <div className="rounded-2xl border border-[var(--color-duo-swan)] bg-[var(--color-duo-polar)] p-3" data-testid="topology-picker">
+                    <button
+                      type="button"
+                      aria-expanded={topologyOpen}
+                      data-testid="topology-toggle"
+                      onClick={() => setTopologyOpen((v) => !v)}
+                      className="inline-flex min-h-[44px] items-center gap-1.5 text-sm font-bold text-[var(--color-duo-eel)]"
+                    >
+                      👥 多人协作 / 拼单 / 互助搭子模式{topologyMode !== "one_to_one" ? `（${topologyMode === "buddy_meetup" ? "🤝 0佣金搭子局" : topologyMode}）` : ""}
+                      <span aria-hidden="true">{topologyOpen ? "▾" : "▸"}</span>
+                    </button>
+                    {topologyOpen && (
+                      <div className="mt-1.5">
+                        <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="契约拓扑模式">
+                          {(
+                            [
+                              ["one_to_one", "1 对 1（默认）"],
+                              ["one_to_many", "1 对多招人"],
+                              ["buddy_meetup", "🤝 0佣金搭子局"],
+                            ] as const
+                          ).map(([mode, label]) => (
+                            <button
+                              key={mode}
+                              type="button"
+                              role="radio"
+                              aria-checked={topologyMode === mode}
+                              data-testid={`topology-mode-${mode}`}
+                              onClick={() => setTopologyMode(mode)}
+                              className={`inline-flex min-h-[44px] items-center rounded-full px-3 text-xs font-bold shadow-sm ${
+                                topologyMode === mode
+                                  ? "bg-[var(--color-duo-blue)] text-white"
+                                  : "border border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-wolf)]"
+                              }`}
+                            >
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+                        {topologyMode === "one_to_many" && (
+                          <label className="mt-2 flex items-center gap-2 text-xs font-medium text-[var(--color-duo-eel)]">
+                            招募服务方人数
+                            <input type="number" min={1} max={20} data-testid="topology-provider-slots" aria-label="服务方席位数" className="min-h-[44px] w-20 rounded-lg border border-[var(--color-duo-swan)] bg-white px-2 py-1 text-base" value={providerSlotsDraft} onChange={(e) => setProviderSlotsDraft(e.target.value)} />
+                            <span className="text-[var(--color-duo-hare)]">每位独立占席、各算各钱</span>
+                          </label>
+                        )}
+                        {topologyMode === "buddy_meetup" && (
+                          <p className="mt-1.5 text-[11px] leading-4 text-[var(--color-duo-wolf)]" data-testid="buddy-mode-note">
+                            🤝 0% 佣金互助搭子局：仅收 ¥1~¥5 防放鸽子守约金（碰面签到全额退回）；免费额度有限、超额缴 ¥1 诚意金；禁发公众号/楼盘/引流广告。
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  {isRepairishDraft && (
+                    <div className="rounded-2xl border border-[var(--color-duo-swan)] bg-[var(--color-duo-polar)] p-3" data-testid="material-mode-picker">
+                      <p className="text-xs font-bold text-[var(--color-duo-eel)]">🧰 材料模式（维修/安装类必选，写入合同）</p>
+                      <div className="mt-1.5 flex flex-wrap gap-1.5" role="radiogroup" aria-label="材料模式">
+                        {(
+                          [
+                            ["labor_only", "纯人工 · 自备材料"],
+                            ["all_inclusive", "一口价包工包料"],
+                            ["inspect_first", "先检测定损"],
+                          ] as const
+                        ).map(([mode, label]) => (
+                          <button
+                            key={mode}
+                            type="button"
+                            role="radio"
+                            aria-checked={materialMode === mode}
+                            data-testid={`material-mode-${mode}`}
+                            onClick={() => setMaterialMode(mode)}
+                            className={`inline-flex min-h-[44px] items-center rounded-full px-3 text-xs font-bold shadow-sm ${
+                              materialMode === mode
+                                ? "bg-[var(--color-duo-blue)] text-white"
+                                : "border border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-wolf)]"
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                      <p className="mt-1.5 text-[11px] leading-4 text-[var(--color-duo-wolf)]">
+                        {materialMode === "labor_only" && "自备配件错漏无法装时，仍按约付基础空跑/检测费。"}
+                        {materialMode === "all_inclusive" && "约定范围内工时与材料一口价；超约增项须先增项单确认再施工。"}
+                        {materialMode === "inspect_first" && "先上门检测定损：继续修检测费抵扣，不修仅结检测费。"}
+                      </p>
+                      {(materialMode === "inspect_first" || materialMode === "labor_only") && (
+                        <label className="mt-1.5 flex items-center gap-2 text-xs font-medium text-[var(--color-duo-eel)]">
+                          预设上门检测费（元）
+                          <input
+                            type="number"
+                            min={0}
+                            inputMode="decimal"
+                            data-testid="inspection-fee-input"
+                            aria-label="上门检测费"
+                            className="min-h-[44px] w-24 rounded-lg border border-[var(--color-duo-swan)] bg-white px-2 py-1 text-base"
+                            value={inspectionFeeDraft}
+                            onChange={(e) => setInspectionFeeDraft(e.target.value)}
+                          />
+                        </label>
+                      )}
+                    </div>
+                  )}
+                  <CabinRetentionControls
+                    rebookTarget={rebookTarget}
+                    onClearRebookTarget={() => setRebookTarget(null)}
+                    preAuthorized={preAuthorized}
+                    onPreAuthorizedChange={setPreAuthorized}
+                    quoteMode={quoteMode}
+                    recurringOn={recurringOn}
+                    onRecurringOnChange={setRecurringOn}
+                    recurringFreq={recurringFreq}
+                    onRecurringFreqChange={setRecurringFreq}
+                    recurringCycles={recurringCycles}
+                    onRecurringCyclesChange={setRecurringCycles}
+                    preauthConfirmOpen={preauthConfirmOpen}
+                    onPreauthConfirmCancel={() => setPreauthConfirmOpen(false)}
+                    onPreauthConfirm={() => {
+                      setPreauthConfirmOpen(false);
+                      preauthConfirmedRef.current = true;
+                      void handleConfirmPublish();
+                    }}
+                  />
+                  {advancedSlot}
+                </div>
+              )}
+            </div>
+          }
         />
       </div>
+      )}
 
       {showPublishedCard && (
         <div
@@ -1996,26 +2046,16 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
           role="status"
         >
           <p className="font-bold">✅ 已成功发布！</p>
-          <p className="mt-1">可去下方订单列表查看，或直接开始下一单。</p>
+          <p className="mt-1">可在「我的订单」查看这笔需求，或直接开始下一单。</p>
           <div className="mt-2 flex flex-wrap gap-2">
             <button
               type="button"
               data-testid="published-view-btn"
               onClick={() => {
-                // 模块8 发布直达：定位并短暂高亮刚发布的那张订单卡（无 id 时回落滚到底部列表）
-                const el = publishedDemandId
-                  ? document.querySelector(`[data-demand-card="${publishedDemandId}"]`)
-                  : null;
-                if (el) {
-                  el.scrollIntoView({ behavior: "smooth", block: "center" });
-                  const node = el as HTMLElement;
-                  node.style.boxShadow = "0 0 0 4px #58cc02";
-                  window.setTimeout(() => {
-                    node.style.boxShadow = "";
-                  }, 2500);
-                } else {
-                  window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
-                }
+                // 22A 发布直达：订单已剥离至 /workspace/orders，带 highlight 深链定位高亮
+                window.location.href = publishedDemandId
+                  ? `/workspace/orders?highlight=${encodeURIComponent(publishedDemandId)}`
+                  : "/workspace/orders";
               }}
               className="inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-blue)] bg-white px-4 text-sm font-bold text-[var(--color-duo-blue-ink)] shadow-sm"
             >
@@ -2023,6 +2063,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
             </button>
             <button
               type="button"
+              data-testid="published-new-btn"
               onClick={resetCabin}
               className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-green)] px-4 text-sm font-bold text-neutral-900 shadow-sm"
             >
@@ -2032,13 +2073,10 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
         </div>
       )}
 
-      {publishMsg && (
+      {/* 22A 成功只留 published-card 一处；此处仅失败时展示错误提示 */}
+      {publishMsg && !publishMsg.ok && (
         <div
-          className={`rounded-3xl px-4 py-3 text-sm lg:col-span-2 ${
-            publishMsg.ok
-              ? "bg-[var(--color-duo-blue-mist)] text-[var(--color-duo-blue-ink)]"
-              : "bg-red-50 text-red-700"
-          }`}
+          className="rounded-3xl bg-red-50 px-4 py-3 text-sm text-red-700 lg:col-span-2"
           role="status"
         >
           {publishMsg.message}

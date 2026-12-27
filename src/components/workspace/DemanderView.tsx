@@ -49,7 +49,10 @@ const labelCls = "block text-sm font-medium text-[var(--color-duo-wolf)]";
 const primaryBtn =
   "inline-flex min-h-[44px] items-center justify-center rounded-full bg-[var(--color-duo-green)] shadow-sm px-5 py-2 text-sm font-medium text-neutral-900 hover:brightness-105 disabled:opacity-50";
 
-export default function DemanderView({ capsulePrices }: { capsulePrices?: Record<string, number> } = {}) {
+export default function DemanderView({
+  capsulePrices,
+  ordersOnly = false,
+}: { capsulePrices?: Record<string, number>; ordersOnly?: boolean } = {}) {
   const router = useRouter();
   const { user } = useSession();
   const [templates, setTemplates] = useState<TemplateRow[]>([]);
@@ -74,6 +77,17 @@ export default function DemanderView({ capsulePrices }: { capsulePrices?: Record
   }, []);
   // 5B：AI 对话舱为默认主角；传统填表下沉折叠。
   const [showLegacyForm, setShowLegacyForm] = useState(false);
+  // 22A：对话舱是否已开聊（欢迎态隐藏右栏）；自带直签快捷面板仅欢迎态按需展开，开聊后收进草案卡高级约定。
+  const [cabinStarted, setCabinStarted] = useState(false);
+  const [b20QuickOpen, setB20QuickOpen] = useState(false);
+  // 22A：订单页高亮深链（发布成功直达）
+  const [highlightId, setHighlightId] = useState<string | null>(null);
+  useEffect(() => {
+    try {
+      const h = new URLSearchParams(window.location.search).get("highlight");
+      if (h) queueMicrotask(() => setHighlightId(h));
+    } catch { /* 参数不可用按普通列表 */ }
+  }, []);
   const [sentence, setSentence] = useState("");
   const [genBusy, setGenBusy] = useState(false);
   const [genMsg, setGenMsg] = useState("");
@@ -275,6 +289,13 @@ export default function DemanderView({ capsulePrices }: { capsulePrices?: Record
     },
     enabled: !!user?.id,
   });
+
+  // 22A：订单深链高亮定位（列表加载完成后滚动到目标单）
+  useEffect(() => {
+    if (!highlightId || demandsLoading) return;
+    const el = document.querySelector(`[data-demand-card="${highlightId}"]`);
+    if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [highlightId, demandsLoading, demands]);
 
   const selectedTemplate = templates.find((t) => t.ammo_id === ammoId);
 
@@ -525,23 +546,38 @@ export default function DemanderView({ capsulePrices }: { capsulePrices?: Record
 
   return (
     <div className="space-y-8">
-      {user?.id && <OnboardingChecklist userId={user.id} />}
-      {/* 5B AI 对话舱（默认主角）+ 折叠传统填表入口 */}
+      {!ordersOnly && user?.id && <OnboardingChecklist userId={user.id} />}
+      {/* 5B AI 对话舱（默认主角）+ 折叠传统填表入口；22A 订单列表剥离至 /workspace/orders */}
+      {!ordersOnly && (
+      <>
       <section>
-        <div className="flex items-center justify-between gap-3 pb-3">
-          <h2 className="text-lg font-bold text-[var(--color-duo-eel)]">AI 对话发单</h2>
+        <div className="flex items-center justify-end gap-2 pb-3">
+          <h2 className="sr-only">AI 对话发单</h2>
+          {!cabinStarted && (
+            <button
+              type="button"
+              data-testid="b20-quick-toggle"
+              onClick={() => setB20QuickOpen((v) => !v)}
+              aria-expanded={b20QuickOpen}
+              className="inline-flex min-h-[44px] shrink-0 items-center rounded-full border border-[var(--color-duo-swan)] bg-white px-3.5 py-1.5 text-xs text-[var(--color-duo-wolf)] shadow-sm hover:bg-[var(--color-duo-polar)]"
+            >
+              {b20QuickOpen ? "收起直签/家庭发单" : "更多方式：自带直签 / 家庭发单"}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setShowLegacyForm((v) => !v)}
             aria-expanded={showLegacyForm}
             className="inline-flex min-h-[44px] shrink-0 items-center rounded-full border border-[var(--color-duo-swan)] bg-white px-3.5 py-1.5 text-xs text-[var(--color-duo-wolf)] shadow-sm hover:bg-[var(--color-duo-polar)]"
           >
-            {showLegacyForm ? "收起传统填表" : "切换传统手动填表"}
+            {showLegacyForm ? "收起传统填表" : "更多方式：切换手动填表"}
           </button>
         </div>
-        <div className="pb-3">
-          <Batch20PublishPanel value={b20Publish} onChange={setB20Publish} authed={!!user} />
-        </div>
+        {b20QuickOpen && !cabinStarted && (
+          <div className="pb-3">
+            <Batch20PublishPanel value={b20Publish} onChange={setB20Publish} authed={!!user} />
+          </div>
+        )}
         <AiDemandCabin
           batch20Summary={
             b20Publish.directOn
@@ -550,6 +586,8 @@ export default function DemanderView({ capsulePrices }: { capsulePrices?: Record
                 ? `以家庭名义发单${b20Publish.fixedProviderId ? " · 优先家庭严选固定熟人师傅" : ""}，户主可同步查看并代付。`
                 : undefined
           }
+          advancedSlot={<Batch20PublishPanel value={b20Publish} onChange={setB20Publish} authed={!!user} />}
+          onStartedChange={setCabinStarted}
           capsuleStartPrices={capsulePrices}
           onPublish={publishFromCabin}
           knownAmmoIdFor={(category) => templates.find((t) => t.category === category)?.ammo_id ?? null}
@@ -560,10 +598,17 @@ export default function DemanderView({ capsulePrices }: { capsulePrices?: Record
           }}
         />
       </section>
+      <div className="flex justify-center">
+        <Link href="/workspace/orders" className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[var(--color-duo-swan)] bg-white px-4 text-sm font-bold text-[var(--color-duo-blue-ink)] shadow-sm hover:bg-[var(--color-duo-blue-mist)]">
+          查看我的订单 →
+        </Link>
+      </div>
+      </>
+      )}
 
-      <RecurringPlans />
+      {ordersOnly && <RecurringPlans />}
 
-      {showLegacyForm && (
+      {!ordersOnly && showLegacyForm && (
       <section className="duo-card p-5">
         <h2 className="text-lg font-bold text-[var(--color-duo-eel)]">发布新需求（传统填表）</h2>
         <p className="mt-1 text-sm text-[var(--color-duo-wolf)]">选模板（或一句话生成新模板）→ 填预算与时间 → 系统自动匹配服务方并通知到对方铃铛。</p>
@@ -774,6 +819,7 @@ export default function DemanderView({ capsulePrices }: { capsulePrices?: Record
       </section>
       )}
 
+      {ordersOnly && (
       <section>
         <h2 className="text-lg font-bold text-[var(--color-duo-eel)]">我发布的需求与进行中订单</h2>
         {demandsLoading ? (
@@ -784,7 +830,7 @@ export default function DemanderView({ capsulePrices }: { capsulePrices?: Record
               icon={Inbox}
               desc="还没有发布过需求，先在上方发一单试试。"
               action="发布第一笔需求"
-              onAction={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+              onAction={() => router.push("/?view=demander")}
               testId="demands-empty"
               launchTestId="demands-empty-action"
             />
@@ -794,7 +840,7 @@ export default function DemanderView({ capsulePrices }: { capsulePrices?: Record
           {demands.map((d) => {
             const contract = contractByDemand[d.id];
             return (
-              <div key={d.id} data-demand-card={d.id} className="flex flex-wrap items-center gap-3 rounded-2xl border border-[var(--color-duo-swan)] bg-white px-4 py-3 shadow-sm">
+              <div key={d.id} data-demand-card={d.id} className={`flex flex-wrap items-center gap-3 rounded-2xl border border-[var(--color-duo-swan)] bg-white px-4 py-3 shadow-sm ${highlightId === d.id ? "ring-4 ring-[var(--color-duo-green)]/60" : ""}`}>
                 <div className="min-w-0 flex-1">
                   <div className="truncate font-medium text-[var(--color-duo-eel)]">{d.title}</div>
                   <div className="mt-0.5 text-xs text-[var(--color-duo-wolf)]">
@@ -858,6 +904,8 @@ export default function DemanderView({ capsulePrices }: { capsulePrices?: Record
           })}
         </div>
       </section>
+
+      )}
 
       <ConfirmDialog
         open={confirmCancel !== null}

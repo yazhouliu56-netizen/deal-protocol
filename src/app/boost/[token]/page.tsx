@@ -68,7 +68,7 @@ export default function BoostPage({ params }: { params: Promise<{ token: string 
   };
 
   return (
-    <main className="mx-auto w-full max-w-xl space-y-4 px-4 py-8">
+    <div className="mx-auto w-full max-w-xl space-y-4 px-4 py-8">
       <h1 className="text-xl font-black text-[var(--color-duo-eel)]">为这单服务助力立减</h1>
       {err && <p className="rounded-2xl bg-[var(--color-duo-blue-mist)] px-4 py-3 text-sm font-bold">{err}</p>}
       {summary && (
@@ -98,6 +98,6 @@ export default function BoostPage({ params }: { params: Promise<{ token: string 
           {msg && <p className="text-sm font-bold text-[var(--color-duo-blue-ink)]">{msg}</p>}
         </section>
       )}
-    </main>
+    </div>
   );
 }

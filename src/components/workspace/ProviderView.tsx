@@ -112,7 +112,7 @@ function friendlyTime(iso: string): string {
   return `${d.getMonth() + 1}月${d.getDate()}日 ${hm}`;
 }
 
-export default function ProviderView() {
+export default function ProviderView({ ordersOnly = false }: { ordersOnly?: boolean } = {}) {
   const router = useRouter();
   const { user } = useSession();
   const { setView } = useWorkspaceView();
@@ -222,6 +222,8 @@ export default function ProviderView() {
   const [locMsg, setLocMsg] = useState("");
   // 批11 接单雷达偏好（radius 0=全城；quiet 空=无免打扰）
   const [prefOpen, setPrefOpen] = useState(false);
+  // 22A：筛选与接单雷达抽屉（类目/排序/距离/顺路 + 雷达偏好统一收纳，默认收起）
+  const [filterOpen, setFilterOpen] = useState(false);
   const [prefRadius, setPrefRadius] = useState<string>("0");
   const [prefMinBudget, setPrefMinBudget] = useState("");
   const [prefQuiet, setPrefQuiet] = useState("");
@@ -639,7 +641,9 @@ export default function ProviderView() {
 
   return (
     <div className="space-y-8">
-      {user?.id && <OnboardingChecklist userId={user.id} />}
+      {!ordersOnly && user?.id && <OnboardingChecklist userId={user.id} />}
+      {!ordersOnly && (
+      <>
       {matchNotes.length > 0 && (
         <section className="rounded-3xl border border-[var(--color-duo-green)]/40 bg-[var(--color-duo-polar)] p-4">
           <h2 className="text-sm font-bold text-[var(--color-duo-green-ink)]">最新匹配推送（真实通知）</h2>
@@ -711,127 +715,29 @@ export default function ProviderView() {
       <section>
         <h2 className="text-lg font-bold text-[var(--color-duo-eel)]">需求大厅（可接单）</h2>
         <p className="mt-1 text-sm text-[var(--color-duo-wolf)]">点【立即接单】即确认接下这单；接单要点源自需求方要约，AI 只是辅助整理成协议，跳到协议页与需求方确认后担保付款。</p>
-        {/* 模块2 接单位置 + 视图切换 */}
-        <div className="mt-2 flex flex-wrap items-center gap-2" data-testid="hall-location-bar">
-          <span className="text-xs text-[var(--color-duo-wolf)]">
-            {viewerGate?.hasLocation ? "已设置接单位置，大厅按真实距离展示" : "未设置接单位置，距离将不显示"}
-          </span>
-          <button
-            type="button"
-            onClick={() => void setMyLocation()}
-            className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-blue-mist)] px-3.5 text-xs font-bold text-[var(--color-duo-blue-ink)] hover:brightness-105"
-          >
-            <MapPin className="mr-1 inline size-4" aria-hidden="true" />一键设置我的接单位置
-          </button>
-          {locMsg && <span className="text-xs text-[var(--color-duo-blue-ink)]" role="status">{locMsg}</span>}
-          <span className="ml-auto flex gap-1.5" role="group" aria-label="视图切换">
-            <button
-              type="button"
-              aria-pressed={viewMode === "list"}
-              data-testid="hall-view-list"
-              onClick={() => setViewMode("list")}
-              className={`inline-flex min-h-[44px] items-center rounded-full px-3.5 text-xs font-bold ${viewMode === "list" ? "bg-[var(--color-duo-eel)] text-white" : "border border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-wolf)]"}`}
-            >
-              <LayoutGrid className="mr-1 inline size-4" aria-hidden="true" />列表视图
-            </button>
-            <button
-              type="button"
-              aria-pressed={viewMode === "map"}
-              data-testid="hall-view-map"
-              onClick={() => setViewMode("map")}
-              className={`inline-flex min-h-[44px] items-center rounded-full px-3.5 text-xs font-bold ${viewMode === "map" ? "bg-[var(--color-duo-eel)] text-white" : "border border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-wolf)]"}`}
-            >
-              <MapIcon className="mr-1 inline size-4" aria-hidden="true" />地图找单
-            </button>
-          </span>
-        </div>
-        {/* 批11 接单雷达偏好：半径/最低预算/免打扰/仅擅长/在线开关，推送前过滤生效 */}
-        <div className="mt-2 rounded-2xl border border-[var(--color-duo-swan)] bg-white p-3 shadow-sm" data-testid="pref-radar-panel">
-          <button
-            type="button"
-            aria-expanded={prefOpen}
-            data-testid="pref-radar-toggle"
-            onClick={() => setPrefOpen((v) => !v)}
-            className="inline-flex min-h-[44px] items-center gap-1 rounded-full bg-[var(--color-duo-blue-mist)] px-3.5 text-xs font-bold text-[var(--color-duo-blue-ink)]"
-          >
-            <SlidersHorizontal className="size-4" aria-hidden="true" />接单雷达偏好 {prefOpen ? "▾" : "▸"}
-            {!prefOnline && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] text-amber-800">推送已关</span>}
-          </button>
-          {prefOpen && (
-            <div className="mt-3 grid gap-3 sm:grid-cols-2" data-testid="pref-radar-form">
-              <div>
-                <label htmlFor="pref-radius" className="block text-xs font-bold text-[var(--color-duo-wolf)]">接单半径</label>
-                <select
-                  id="pref-radius"
-                  data-testid="pref-radius"
-                  value={prefRadius}
-                  onChange={(e) => setPrefRadius(e.target.value)}
-                  className="mt-1 min-h-[44px] w-full rounded-2xl border border-[var(--color-duo-swan)] bg-white px-3 text-base text-[var(--color-duo-eel)]"
-                >
-                  <option value="3">3 公里</option>
-                  <option value="5">5 公里</option>
-                  <option value="10">10 公里</option>
-                  <option value="20">20 公里</option>
-                  <option value="0">全城（不限）</option>
-                </select>
-              </div>
-              <div>
-                <label htmlFor="pref-min-budget" className="block text-xs font-bold text-[var(--color-duo-wolf)]">最低接单预算（元，留空=不限）</label>
-                <input
-                  id="pref-min-budget"
-                  data-testid="pref-min-budget"
-                  inputMode="decimal"
-                  value={prefMinBudget}
-                  onChange={(e) => setPrefMinBudget(e.target.value)}
-                  placeholder="如 200"
-                  className="mt-1 min-h-[44px] w-full rounded-2xl border border-[var(--color-duo-swan)] bg-white px-3 text-base text-[var(--color-duo-eel)]"
-                />
-              </div>
-              <div>
-                <label htmlFor="pref-quiet" className="block text-xs font-bold text-[var(--color-duo-wolf)]">免打扰时段（HH:MM-HH:MM，留空=无）</label>
-                <input
-                  id="pref-quiet"
-                  data-testid="pref-quiet-hours"
-                  value={prefQuiet}
-                  onChange={(e) => setPrefQuiet(e.target.value)}
-                  placeholder="如 23:00-07:00"
-                  className="mt-1 min-h-[44px] w-full rounded-2xl border border-[var(--color-duo-swan)] bg-white px-3 text-base text-[var(--color-duo-eel)]"
-                />
-              </div>
-              <div className="flex flex-col gap-2 pt-1">
-                <label className="inline-flex min-h-[44px] items-center gap-2 text-sm font-medium text-[var(--color-duo-eel)]">
-                  <input type="checkbox" data-testid="pref-preferred-only" checked={prefOnly} onChange={(e) => setPrefOnly(e.target.checked)} className="size-4" />
-                  仅推送擅长标签的单
-                </label>
-                <label className="inline-flex min-h-[44px] items-center gap-2 text-sm font-medium text-[var(--color-duo-eel)]">
-                  <input type="checkbox" data-testid="pref-online" checked={prefOnline} onChange={(e) => setPrefOnline(e.target.checked)} className="size-4" />
-                  开启接单推送（关=静默不推）
-                </label>
-              </div>
-              <div className="flex flex-wrap items-center gap-2 sm:col-span-2">
+        {/* 22A 一条吸顶筛选栏：定位状态 + 搜索/语音 + 筛选与雷达抽屉 + 列表/地图切换 */}
+        <div className="sticky top-16 z-30 mt-3 rounded-2xl border border-[var(--color-duo-swan)] bg-white/85 p-2 shadow-sm backdrop-blur-xl" data-testid="hall-filter-bar">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs text-[var(--color-duo-wolf)]" data-testid="hall-location-bar">
+              <span className={`h-2 w-2 rounded-full ${viewerGate?.hasLocation ? "bg-[var(--color-duo-green)]" : "bg-amber-400"}`} aria-hidden="true" />
+              {viewerGate?.hasLocation ? "已设接单位置" : "未设位置"}
+              {!viewerGate?.hasLocation && (
                 <button
                   type="button"
-                  data-testid="pref-save"
-                  disabled={prefBusy}
-                  onClick={() => void savePrefs()}
-                  className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-green)] px-4 text-sm font-bold text-neutral-900 disabled:opacity-50"
+                  onClick={() => void setMyLocation()}
+                  className="inline-flex min-h-[36px] items-center rounded-full bg-[var(--color-duo-blue-mist)] px-2.5 text-xs font-bold text-[var(--color-duo-blue-ink)] hover:brightness-105"
                 >
-                  {prefBusy ? "保存中…" : "保存雷达偏好"}
+                  <MapPin className="mr-1 inline size-4" aria-hidden="true" />一键定位
                 </button>
-                {prefMsg && <span className="text-xs text-[var(--color-duo-blue-ink)]" role="status">{prefMsg}</span>}
-              </div>
-            </div>
-          )}
-        </div>
-        {hall.length > 0 && (
-          <div className="mt-3 flex flex-wrap gap-2" data-testid="hall-filters">
+              )}
+            </span>
             <input
               value={hallQuery}
               onChange={(e) => setHallQuery(e.target.value)}
               onBlur={() => { if (hallQuery.trim()) applyHallIntent(hallQuery); }}
               placeholder="搜标题 / 地点 / 关键词"
               aria-label="搜索大厅需求"
-              className="min-h-[44px] min-w-0 flex-1 rounded-full border border-[var(--color-duo-swan)] bg-white px-3.5 text-base text-[var(--color-duo-eel)] shadow-sm focus:border-[var(--color-duo-blue)] focus:outline-none sm:max-w-56"
+              className="min-h-[44px] min-w-0 flex-1 rounded-full border border-[var(--color-duo-swan)] bg-white px-3.5 text-base text-[var(--color-duo-eel)] shadow-sm focus:border-[var(--color-duo-blue)] focus:outline-none sm:max-w-64"
             />
             <button
               type="button"
@@ -852,60 +758,175 @@ export default function ProviderView() {
                   onError: (m) => setErrorMsg(m),
                 });
               }}
-              className={`flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full text-lg ${voice.listening ? "voice-listening bg-[var(--color-duo-green)]" : "bg-[var(--color-duo-blue-mist)]"}`}
+              className={`flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full ${voice.listening ? "voice-listening bg-[var(--color-duo-green)]" : "bg-[var(--color-duo-blue-mist)]"}`}
             >
               <Mic className="size-5" aria-hidden="true" />
             </button>
-            <select
-              value={hallCat}
-              onChange={(e) => setHallCat(e.target.value)}
-              aria-label="按类目筛选"
-              className="min-h-[44px] rounded-full border border-[var(--color-duo-swan)] bg-white px-3 text-sm text-[var(--color-duo-eel)] shadow-sm"
-            >
-              <option value="all">全部类目</option>
-              {hallCats.map((c) => (
-                <option key={c} value={c}>{c}</option>
-              ))}
-            </select>
-            <select
-              value={hallSort}
-              onChange={(e) => setHallSort(e.target.value as "new" | "budget" | "time" | "distance")}
-              aria-label="排序方式"
-              className="min-h-[44px] rounded-full border border-[var(--color-duo-swan)] bg-white px-3 text-sm text-[var(--color-duo-eel)] shadow-sm"
-            >
-              <option value="new">最新发布</option>
-              <option value="budget">预算从高到低</option>
-              <option value="time">约定时间最近</option>
-              <option value="distance">离我最近</option>
-            </select>
-            <select
-              value={hallDist}
-              onChange={(e) => setHallDist(e.target.value as typeof hallDist)}
-              aria-label="按距离筛选"
-              data-testid="hall-dist-filter"
-              className="min-h-[44px] rounded-full border border-[var(--color-duo-swan)] bg-white px-3 text-sm text-[var(--color-duo-eel)] shadow-sm"
-            >
-              <option value="all">全部距离</option>
-              <option value="3">3km 内</option>
-              <option value="5">5km 内</option>
-              <option value="10">10km 内</option>
-              <option value="online">纯线上</option>
-            </select>
             <button
               type="button"
-              aria-pressed={enrouteOnly}
-              data-testid="enroute-only-toggle"
-              onClick={() => setEnrouteOnly((v) => !v)}
-              className={`inline-flex min-h-[44px] items-center rounded-full px-3 text-sm font-bold shadow-sm ${
-                enrouteOnly
-                  ? "bg-[var(--color-duo-green)] text-neutral-900"
-                  : "border border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-wolf)]"
-              }`}
+              data-testid="hall-filter-toggle"
+              aria-expanded={filterOpen}
+              onClick={() => setFilterOpen((v) => !v)}
+              className={`inline-flex min-h-[44px] items-center gap-1 rounded-full px-3.5 text-xs font-bold shadow-sm ${filterOpen ? "bg-[var(--color-duo-eel)] text-white" : "border border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-eel)] hover:bg-[var(--color-duo-polar)]"}`}
             >
-              🎯 仅看顺路好单{enrouteOnly ? " ✓" : ""}
+              <SlidersHorizontal className="size-4" aria-hidden="true" />筛选与接单雷达 {filterOpen ? "▾" : "▸"}
+              {!prefOnline && <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] text-amber-800">推送已关</span>}
             </button>
+            <span className="ml-auto flex gap-1.5" role="group" aria-label="视图切换">
+              <button
+                type="button"
+                aria-pressed={viewMode === "list"}
+                data-testid="hall-view-list"
+                onClick={() => setViewMode("list")}
+                className={`inline-flex min-h-[44px] items-center rounded-full px-3 text-xs font-bold ${viewMode === "list" ? "bg-[var(--color-duo-eel)] text-white" : "border border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-wolf)]"}`}
+              >
+                <LayoutGrid className="mr-1 inline size-4" aria-hidden="true" />列表
+              </button>
+              <button
+                type="button"
+                aria-pressed={viewMode === "map"}
+                data-testid="hall-view-map"
+                onClick={() => setViewMode("map")}
+                className={`inline-flex min-h-[44px] items-center rounded-full px-3 text-xs font-bold ${viewMode === "map" ? "bg-[var(--color-duo-eel)] text-white" : "border border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-wolf)]"}`}
+              >
+                <MapIcon className="mr-1 inline size-4" aria-hidden="true" />地图
+              </button>
+            </span>
           </div>
-        )}
+          {locMsg && <p className="mt-1.5 text-xs text-[var(--color-duo-blue-ink)]" role="status">{locMsg}</p>}
+          {filterOpen && (
+            <div className="mt-2 space-y-3 border-t border-[var(--color-duo-swan)] pt-3" data-testid="hall-filter-drawer">
+              <div className="flex flex-wrap gap-2" data-testid="hall-filters">
+                <select
+                  value={hallCat}
+                  onChange={(e) => setHallCat(e.target.value)}
+                  aria-label="按类目筛选"
+                  className="min-h-[44px] rounded-full border border-[var(--color-duo-swan)] bg-white px-3 text-sm text-[var(--color-duo-eel)] shadow-sm"
+                >
+                  <option value="all">全部类目</option>
+                  {hallCats.map((c) => (
+                    <option key={c} value={c}>{c}</option>
+                  ))}
+                </select>
+                <select
+                  value={hallSort}
+                  onChange={(e) => setHallSort(e.target.value as "new" | "budget" | "time" | "distance")}
+                  aria-label="排序方式"
+                  className="min-h-[44px] rounded-full border border-[var(--color-duo-swan)] bg-white px-3 text-sm text-[var(--color-duo-eel)] shadow-sm"
+                >
+                  <option value="new">最新发布</option>
+                  <option value="budget">预算从高到低</option>
+                  <option value="time">约定时间最近</option>
+                  <option value="distance">离我最近</option>
+                </select>
+                <select
+                  value={hallDist}
+                  onChange={(e) => setHallDist(e.target.value as typeof hallDist)}
+                  aria-label="按距离筛选"
+                  data-testid="hall-dist-filter"
+                  className="min-h-[44px] rounded-full border border-[var(--color-duo-swan)] bg-white px-3 text-sm text-[var(--color-duo-eel)] shadow-sm"
+                >
+                  <option value="all">全部距离</option>
+                  <option value="3">3km 内</option>
+                  <option value="5">5km 内</option>
+                  <option value="10">10km 内</option>
+                  <option value="online">纯线上</option>
+                </select>
+                <button
+                  type="button"
+                  aria-pressed={enrouteOnly}
+                  data-testid="enroute-only-toggle"
+                  onClick={() => setEnrouteOnly((v) => !v)}
+                  className={`inline-flex min-h-[44px] items-center rounded-full px-3 text-sm font-bold shadow-sm ${
+                    enrouteOnly
+                      ? "bg-[var(--color-duo-green)] text-neutral-900"
+                      : "border border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-wolf)]"
+                  }`}
+                >
+                  🎯 仅看顺路好单{enrouteOnly ? " ✓" : ""}
+                </button>
+              </div>
+              {/* 批11 接单雷达偏好：半径/最低预算/免打扰/仅擅长/在线开关，推送前过滤生效（22A 收进筛选抽屉） */}
+              <div className="rounded-2xl border border-[var(--color-duo-swan)] bg-white p-3 shadow-sm" data-testid="pref-radar-panel">
+                <button
+                  type="button"
+                  aria-expanded={prefOpen}
+                  data-testid="pref-radar-toggle"
+                  onClick={() => setPrefOpen((v) => !v)}
+                  className="inline-flex min-h-[44px] items-center gap-1 rounded-full bg-[var(--color-duo-blue-mist)] px-3.5 text-xs font-bold text-[var(--color-duo-blue-ink)]"
+                >
+                  <SlidersHorizontal className="size-4" aria-hidden="true" />接单雷达偏好 {prefOpen ? "▾" : "▸"}
+                  {!prefOnline && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] text-amber-800">推送已关</span>}
+                </button>
+                {prefOpen && (
+                  <div className="mt-3 grid gap-3 sm:grid-cols-2" data-testid="pref-radar-form">
+                    <div>
+                      <label htmlFor="pref-radius" className="block text-xs font-bold text-[var(--color-duo-wolf)]">接单半径</label>
+                      <select
+                        id="pref-radius"
+                        data-testid="pref-radius"
+                        value={prefRadius}
+                        onChange={(e) => setPrefRadius(e.target.value)}
+                        className="mt-1 min-h-[44px] w-full rounded-2xl border border-[var(--color-duo-swan)] bg-white px-3 text-base text-[var(--color-duo-eel)]"
+                      >
+                        <option value="3">3 公里</option>
+                        <option value="5">5 公里</option>
+                        <option value="10">10 公里</option>
+                        <option value="20">20 公里</option>
+                        <option value="0">全城（不限）</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label htmlFor="pref-min-budget" className="block text-xs font-bold text-[var(--color-duo-wolf)]">最低接单预算（元，留空=不限）</label>
+                      <input
+                        id="pref-min-budget"
+                        data-testid="pref-min-budget"
+                        inputMode="decimal"
+                        value={prefMinBudget}
+                        onChange={(e) => setPrefMinBudget(e.target.value)}
+                        placeholder="如 200"
+                        className="mt-1 min-h-[44px] w-full rounded-2xl border border-[var(--color-duo-swan)] bg-white px-3 text-base text-[var(--color-duo-eel)]"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="pref-quiet" className="block text-xs font-bold text-[var(--color-duo-wolf)]">免打扰时段（HH:MM-HH:MM，留空=无）</label>
+                      <input
+                        id="pref-quiet"
+                        data-testid="pref-quiet-hours"
+                        value={prefQuiet}
+                        onChange={(e) => setPrefQuiet(e.target.value)}
+                        placeholder="如 23:00-07:00"
+                        className="mt-1 min-h-[44px] w-full rounded-2xl border border-[var(--color-duo-swan)] bg-white px-3 text-base text-[var(--color-duo-eel)]"
+                      />
+                    </div>
+                    <div className="flex flex-col gap-2 pt-1">
+                      <label className="inline-flex min-h-[44px] items-center gap-2 text-sm font-medium text-[var(--color-duo-eel)]">
+                        <input type="checkbox" data-testid="pref-preferred-only" checked={prefOnly} onChange={(e) => setPrefOnly(e.target.checked)} className="size-4" />
+                        仅推送擅长标签的单
+                      </label>
+                      <label className="inline-flex min-h-[44px] items-center gap-2 text-sm font-medium text-[var(--color-duo-eel)]">
+                        <input type="checkbox" data-testid="pref-online" checked={prefOnline} onChange={(e) => setPrefOnline(e.target.checked)} className="size-4" />
+                        开启接单推送（关=静默不推）
+                      </label>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 sm:col-span-2">
+                      <button
+                        type="button"
+                        data-testid="pref-save"
+                        disabled={prefBusy}
+                        onClick={() => void savePrefs()}
+                        className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-green)] px-4 text-sm font-bold text-neutral-900 disabled:opacity-50"
+                      >
+                        {prefBusy ? "保存中…" : "保存雷达偏好"}
+                      </button>
+                      {prefMsg && <span className="text-xs text-[var(--color-duo-blue-ink)]" role="status">{prefMsg}</span>}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
         {grabbingId && (
           <div className="mt-3">
             <AiProgressCard steps={["读取需求动态条款", "匹配行业保障规范", "正在撰写专属《智能协议》…"]} />
@@ -969,24 +990,27 @@ export default function ProviderView() {
                 <div className="min-w-0 flex-1">
                   <div className="truncate font-medium text-[var(--color-duo-eel)]">
                     {d.title}
-                    {d.isTargetedForMe && d.targetProtected && (
+                    {/* 22A L1 单徽互斥：定向邀约 &gt; 家庭严选 &gt; 顺路好单，只显最高优先级一枚 */}
+                    {d.isTargetedForMe && d.targetProtected ? (
                       <span className="ml-2 inline-flex items-center gap-0.5 rounded-full bg-amber-400 px-2 py-0.5 align-middle text-[11px] font-bold text-neutral-900" data-testid="hall-target-badge"><Target className="size-3.5" aria-hidden="true" />定向邀约</span>
-                    )}
-                    {d.isHouseholdFixedForMe && (
+                    ) : d.isHouseholdFixedForMe ? (
                       <span className="ml-2 inline-flex items-center gap-0.5 rounded-full bg-[var(--color-duo-green)] px-2 py-0.5 align-middle text-[11px] font-bold text-neutral-900" data-testid={`hall-household-fixed-badge-${d.id}`}>★ 家庭严选优先</span>
-                    )}
+                    ) : d.enroute ? (
+                      <span className="ml-2 inline-flex items-center gap-0.5 rounded-full bg-amber-400 px-2 py-0.5 align-middle text-[11px] font-black text-neutral-900" data-testid={`hall-enroute-badge-${d.id}`}>{d.enroute.label}</span>
+                    ) : null}
                   </div>
                   <div className="mt-0.5 line-clamp-2 text-xs text-[var(--color-duo-wolf)]">{d.description ?? ""}</div>
-                  {focus && (
-                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                  {/* 22A L2 标签截断：场景 + 最多 2 标签，其余收成 +n；关注点明细进展开区 */}
+                  {focus && (focus.scene || focus.tags.length > 0) && (
+                    <div className="mt-1 flex flex-wrap items-center gap-1.5">
                       {focus.scene && (
                         <span className="rounded-full bg-[var(--color-duo-green)] px-2 py-0.5 text-[11px] font-bold text-neutral-900">{focus.scene}</span>
                       )}
-                      {focus.tags.map((t) => (
+                      {focus.tags.slice(0, 2).map((t) => (
                         <span key={t} className="rounded-full bg-[var(--color-duo-blue-mist)] px-2 py-0.5 text-[11px] font-medium text-[var(--color-duo-blue-ink)]">{t}</span>
                       ))}
-                      {focus.values.length > 0 && (
-                        <span className="text-[11px] text-[var(--color-duo-wolf)]">关注点：{focus.values.join(" · ")}</span>
+                      {focus.tags.length > 2 && (
+                        <span className="text-[11px] font-bold text-[var(--color-duo-wolf)]">+{focus.tags.length - 2}</span>
                       )}
                     </div>
                   )}
@@ -1005,19 +1029,7 @@ export default function ProviderView() {
                     ) : d.distanceKm != null ? (
                       <span className="ml-1 font-bold text-[var(--color-duo-blue-ink)]"> · 距您 {d.distanceKm} km</span>
                     ) : null}
-                    {d.matchLabel && (
-                      <span className="ml-1 rounded-full bg-[var(--color-duo-green)]/15 px-2 py-0.5 text-[11px] font-bold text-[var(--color-duo-green-ink)]">
-                        {d.matchLabel}
-                      </span>
-                    )}
-                    {d.enroute && (
-                      <span
-                        className="ml-1 inline-flex items-center rounded-full bg-amber-400 px-2 py-0.5 text-[11px] font-black text-neutral-900"
-                        data-testid={`hall-enroute-badge-${d.id}`}
-                      >
-                        {d.enroute.label}
-                      </span>
-                    )}
+                    {/* 22A：匹配标签与顺路徽移出元信息行（顺路已入 L1 单徽，匹配标签进展开区） */}
                   </div>
                   {/* 模块2 事前防呆：实名/持证/撞时段在点单前直观预亮 */}
                   {(viewerGate || d.riskHigh || slotConflict(d)) && (
@@ -1047,20 +1059,7 @@ export default function ProviderView() {
                       )}
                     </div>
                   )}
-                  {d.demander && (
-                    <button
-                      type="button"
-                      data-testid="hall-demander-trust"
-                      onClick={() => setTrustUserId(d.demander!.id)}
-                      className="mt-1.5 inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-[var(--color-duo-swan)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--color-duo-eel)] shadow-sm hover:border-[var(--color-duo-blue)]"
-                    >
-                      <AvatarPreset preset={d.demander.avatarPreset} label={d.demander.displayName} size={22} />
-                      需求方：{d.demander.displayName}
-                      {d.demander.verified && <span className="inline-flex items-center gap-0.5 text-[var(--color-duo-green-ink)]"><ShieldCheck className="size-3.5" aria-hidden="true" />实名</span>}
-                      <span className="text-[var(--color-duo-wolf)]">信用 {d.demander.creditScore}</span>
-                    </button>
-                  )}
-                  {/* 6 批供给方经纪人：10 秒读单要点 + 听一听（忙碌师傅免细看） */}
+                  {/* 22A 卡面只留展开钮；需求方名片/听一听/关注点/匹配标签全部收入展开区 */}
                   <div className="mt-2 flex flex-wrap gap-2">
                     <button
                       type="button"
@@ -1068,28 +1067,52 @@ export default function ProviderView() {
                       aria-expanded={expandedId === d.id}
                       className="inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-blue)] bg-white px-3.5 py-1.5 text-xs font-medium text-[var(--color-duo-blue-ink)] shadow-sm hover:bg-[var(--color-duo-blue-mist)]"
                     >
-                      <Sparkles className="mr-1 inline size-4" aria-hidden="true" />AI 读单要点
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => toggleSpeak(d, focus)}
-                      aria-pressed={speakingId === d.id}
-                      className={`inline-flex min-h-[44px] items-center rounded-full px-3.5 py-1.5 text-xs font-medium shadow-sm transition ${
-                        speakingId === d.id
-                          ? "bg-[var(--color-duo-eel)] text-white"
-                          : "border border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-eel)] hover:bg-[var(--color-duo-polar)]"
-                      }`}
-                    >
-                      {speakingId === d.id ? (
-                        <span className="inline-flex items-center gap-1"><Square className="size-4" aria-hidden="true" />停止播报</span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1"><Volume2 className="size-4" aria-hidden="true" />听一听要点</span>
-                      )}
+                      <Sparkles className="mr-1 inline size-4" aria-hidden="true" />{expandedId === d.id ? "收起要点" : "AI 读单要点"}
                     </button>
                   </div>
                   {expandedId === d.id && (
                     <div className="duo-rise mt-2 rounded-2xl bg-[var(--color-duo-blue-mist)] px-3 py-2 text-xs leading-5 text-[var(--color-duo-blue-ink)]">
-                      <p>{buildDemandReadingText(d, focus)}</p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {d.demander && (
+                          <button
+                            type="button"
+                            data-testid="hall-demander-trust"
+                            onClick={() => setTrustUserId(d.demander!.id)}
+                            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-[var(--color-duo-swan)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--color-duo-eel)] shadow-sm hover:border-[var(--color-duo-blue)]"
+                          >
+                            <AvatarPreset preset={d.demander.avatarPreset} label={d.demander.displayName} size={22} />
+                            需求方：{d.demander.displayName}
+                            {d.demander.verified && <span className="inline-flex items-center gap-0.5 text-[var(--color-duo-green-ink)]"><ShieldCheck className="size-3.5" aria-hidden="true" />实名</span>}
+                            <span className="text-[var(--color-duo-wolf)]">信用 {d.demander.creditScore}</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => toggleSpeak(d, focus)}
+                          aria-pressed={speakingId === d.id}
+                          className={`inline-flex min-h-[44px] items-center rounded-full px-3.5 py-1.5 text-xs font-medium shadow-sm transition ${
+                            speakingId === d.id
+                              ? "bg-[var(--color-duo-eel)] text-white"
+                              : "border border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-eel)] hover:bg-[var(--color-duo-polar)]"
+                          }`}
+                        >
+                          {speakingId === d.id ? (
+                            <span className="inline-flex items-center gap-1"><Square className="size-4" aria-hidden="true" />停止播报</span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1"><Volume2 className="size-4" aria-hidden="true" />听一听要点</span>
+                          )}
+                        </button>
+                        {d.matchLabel && (
+                          <span className="rounded-full bg-[var(--color-duo-green)]/15 px-2 py-0.5 text-[11px] font-bold text-[var(--color-duo-green-ink)]">{d.matchLabel}</span>
+                        )}
+                      </div>
+                      <p className="mt-2">{buildDemandReadingText(d, focus)}</p>
+                      {focus && focus.values.length > 0 && (
+                        <p className="mt-1">关注点：{focus.values.join(" · ")}</p>
+                      )}
+                      {focus && focus.tags.length > 2 && (
+                        <p className="mt-1">全部标签：{focus.tags.join(" · ")}</p>
+                      )}
                       {focus && focus.thumbs.length > 0 && (
                         <div className="mt-2 flex flex-wrap gap-2" data-testid="hall-photo-thumbs">
                           {focus.thumbs.map((u, i) => (
@@ -1242,6 +1265,9 @@ export default function ProviderView() {
         </>
       )}
 
+      </>
+      )}
+
       <section>
         <h2 className="text-lg font-bold text-[var(--color-duo-eel)]">我参与的合同</h2>
         {hallLoading ? (
@@ -1292,7 +1318,7 @@ export default function ProviderView() {
         </div>
       </section>
 
-      <RecurringPlans />
+      {ordersOnly && <RecurringPlans />}
 
       {/* 模块3 接单前确认摘要：抽佣与预计净得透明后再建约 */}
       <ConfirmDialog

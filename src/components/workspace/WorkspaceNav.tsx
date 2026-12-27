@@ -15,7 +15,7 @@ import { useSession } from "@/components/SessionProvider";
 import { isAdminProfile } from "@/lib/role";
 import { useNotifications } from "@/components/providers/NotificationProvider";
 import { getBrowserSupabase } from "@/lib/supabase-browser";
-import { Bell, BellOff, Gem, Glasses, Handshake, House, Scale, Scroll, ShieldCheck, Volume2, VolumeX, Wallet } from "lucide-react";
+import { Bell, BellOff, ChevronDown, ClipboardList, Gem, Glasses, Handshake, House, Scale, Scroll, ShieldCheck, Sparkles, Volume2, VolumeX, Wallet } from "lucide-react";
 import { applyElderModeClass, readElderModePref, writeElderModePref } from "@/lib/elder-mode";
 import { stopSpeaking } from "@/lib/speak";
 import { readVoiceBroadcastPref, writeVoiceBroadcastPref } from "@/lib/voice-pref";
@@ -59,9 +59,6 @@ export function notifCategoryOf(n: NotifRow): NotifCategory {
   return "order";
 }
 
-const quickBtn =
-  "inline-flex min-h-[44px] items-center whitespace-nowrap rounded-full border border-[var(--color-duo-swan)] bg-white px-3 py-1 text-sm text-[var(--color-duo-wolf)] hover:bg-[var(--color-duo-polar)]";
-
 export default function WorkspaceShell({ children }: { children: ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -71,6 +68,9 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
   // notifs 由 NotificationProvider 上下文提供（见下方 useNotifications 解构）。
   const [bellOpen, setBellOpen] = useState(false);
   const bellRef = useRef<HTMLDivElement>(null);
+  // 22A 头像下拉菜单：低频入口与三开关统一收纳，菜单常挂 DOM（关闭时 hidden）保文本检索
+  const [avatarOpen, setAvatarOpen] = useState(false);
+  const avatarRef = useRef<HTMLDivElement>(null);
   // 水合门（4B 修复）：挂载前两端统一渲染登录确认占位，mounted 后才按真实会话分支，
   // 杜绝 SSR loading 占位 vs 客户端直出登录卡/快捷按钮的首帧 DOM 分叉。
   const [mounted, setMounted] = useState(false);
@@ -173,6 +173,15 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
     document.addEventListener("mousedown", onDoc);
     return () => document.removeEventListener("mousedown", onDoc);
   }, [bellOpen]);
+
+  useEffect(() => {
+    if (!avatarOpen) return;
+    const onDoc = (e: MouseEvent) => {
+      if (avatarRef.current && !avatarRef.current.contains(e.target as Node)) setAvatarOpen(false);
+    };
+    document.addEventListener("mousedown", onDoc);
+    return () => document.removeEventListener("mousedown", onDoc);
+  }, [avatarOpen]);
 
   const unread = unreadCount;
 
@@ -295,7 +304,7 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
       return (
         <>
           {guestHeader}
-          <main className="mx-auto max-w-6xl px-4 py-6">{children}</main>
+          <div className="mx-auto max-w-6xl px-4 py-6">{children}</div>
         </>
       );
     }
@@ -349,72 +358,70 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
     );
   }
 
+  const displayName = profile?.name || user.name || user.email || "我";
+  const avatarInitial = displayName.trim().charAt(0) || "我";
+  const mainTabCls = (active: boolean) =>
+    `inline-flex min-h-[44px] items-center rounded-full px-3.5 text-sm font-bold ${active ? "bg-[var(--color-duo-green)] text-neutral-900 shadow-sm" : "text-[var(--color-duo-wolf)] hover:bg-[var(--color-duo-polar)]"}`;
+  const avatarItemCls =
+    "flex min-h-[44px] items-center gap-2 rounded-xl px-3 text-sm text-[var(--color-duo-eel)] hover:bg-[var(--color-duo-polar)]";
+
   return (
     <ViewContext.Provider value={{ view, setView: setViewAndUrl }}>
-      <header className="sticky top-0 z-40 border-b border-[var(--color-duo-swan)]/70 bg-white/75 shadow-[0_1px_16px_rgba(15,23,42,0.04)] backdrop-blur-xl">
-        <div className="mx-auto max-w-6xl px-4">
-          <div className="flex flex-wrap items-center gap-2 py-2.5">
-            <Link href="/" className="flex items-center gap-2 text-base font-bold text-[var(--color-duo-eel)]">
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--color-duo-blue)] text-white">
-                <Scroll className="size-4" />
-              </span>
-              通用 OTO 智能交易平台
+      {/* 22A 单层 60px 玻璃顶栏：Logo + 角色分段 + 三主 Tab + 铃铛 + 头像菜单（低频入口全收纳） */}
+      <header className="sticky top-0 z-40 border-b border-[var(--color-duo-swan)]/70 bg-white/80 backdrop-blur-xl">
+        <div className="mx-auto flex min-h-[60px] max-w-6xl items-center gap-2 px-3 py-1.5 sm:px-4">
+          <Link href="/" className="flex shrink-0 items-center gap-2 text-base font-bold text-[var(--color-duo-eel)]">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--color-duo-blue)] text-white">
+              <Scroll className="size-4" />
+            </span>
+            <span className="hidden sm:inline">通用 OTO 智能交易平台</span>
+            <span className="sm:hidden">通用 OTO</span>
+          </Link>
+
+          <div className="flex shrink-0 rounded-full border border-[var(--color-duo-swan)] bg-[var(--color-duo-polar)] p-1 text-xs sm:text-sm" role="tablist" aria-label="身份视角切换">
+            <button
+              role="tab"
+              aria-selected={view === "demander"}
+              onClick={() => setViewAndUrl("demander")}
+              className={`min-h-[36px] rounded-full px-2.5 py-1 transition-colors sm:px-3.5 ${view === "demander" ? "bg-[var(--color-duo-green)] font-bold text-neutral-900 shadow-sm" : "text-[var(--color-duo-wolf)] hover:bg-white"}`}
+            >
+              需求方
+            </button>
+            <button
+              role="tab"
+              aria-selected={view === "provider"}
+              onClick={() => setViewAndUrl("provider")}
+              className={`min-h-[36px] rounded-full px-2.5 py-1 transition-colors sm:px-3.5 ${view === "provider" ? "bg-[var(--color-duo-eel)] font-bold text-white shadow-sm" : "text-[var(--color-duo-wolf)] hover:bg-white"}`}
+            >
+              服务方
+            </button>
+          </div>
+
+          <nav className="ml-1 hidden items-center gap-1 md:flex" aria-label="主导航">
+            <Link
+              href="/?view=demander"
+              onClick={() => setViewAndUrl("demander")}
+              data-testid="nav-tab-ai"
+              className={mainTabCls(pathname === "/" && view === "demander")}
+            >
+              AI 发单
             </Link>
+            <Link href="/workspace/orders" data-testid="nav-tab-orders" className={mainTabCls(pathname.startsWith("/workspace/orders"))}>
+              我的订单
+            </Link>
+            <Link href="/workspace/wallet" data-testid="nav-wallet" className={mainTabCls(pathname.startsWith("/workspace/wallet"))}>
+              我的钱包
+            </Link>
+          </nav>
 
-            <span className="hidden font-medium text-[var(--color-duo-eel)] sm:inline">
-              {profile?.name || user.name || user.email}
-            </span>
-            {/* 4B 移动胶囊：375px 下仍可见实名与信用（不再整组隐藏） */}
-            <span className="inline-flex items-center gap-1 rounded-full bg-[var(--color-duo-blue-mist)] px-2 py-1 text-[11px] font-medium text-[var(--color-duo-blue-ink)]">
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${profile?.verification_status === "approved" ? "bg-[var(--color-duo-green)]" : "bg-[var(--color-duo-hare)]"}`}
-              />
-              {verificationLabel(profile?.verification_status)} · 信用 {profile?.credit_score ?? "—"}
-            </span>
-
-            <div className="ml-auto flex items-center gap-2 text-sm text-[var(--color-duo-wolf)]">
-
-            {/* 5B：语音播报一键开关（状态本地持久化；关闭立即打断当前播报） */}
-            <button
-              onClick={toggleVoice}
-              aria-pressed={voiceOn}
-              className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[var(--color-duo-swan)] bg-white px-3 py-1 text-sm text-[var(--color-duo-wolf)] hover:bg-[var(--color-duo-polar)]"
-            >
-              <span aria-hidden>{voiceOn ? <Volume2 className="size-4" aria-hidden="true" /> : <VolumeX className="size-4" aria-hidden="true" />}</span>
-              <span className="hidden sm:inline">语音播报</span>
-              <span>{voiceOn ? "：开" : "：关"}</span>
-            </button>
-
-            {/* 批19A：一键长辈大字高对比模式（本地持久化，开启后全局放大字号并提高对比） */}
-            <button
-              onClick={toggleElder}
-              aria-pressed={elderOn}
-              data-testid="elder-mode-toggle"
-              className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[var(--color-duo-swan)] bg-white px-3 py-1 text-sm text-[var(--color-duo-wolf)] hover:bg-[var(--color-duo-polar)]"
-            >
-              <span aria-hidden><Glasses className="size-4" aria-hidden="true" /></span>
-              <span className="hidden sm:inline">长辈大字模式</span>
-              <span>：{elderOn ? "开" : "关"}</span>
-            </button>
-
-            <button
-              onClick={toggleNotifAlert}
-              aria-pressed={notifAlertOn}
-              data-testid="notif-alert-toggle"
-              className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[var(--color-duo-swan)] bg-white px-3 py-1 text-sm text-[var(--color-duo-wolf)] hover:bg-[var(--color-duo-polar)]"
-            >
-              <span aria-hidden>{notifAlertOn ? <Bell className="size-4" aria-hidden="true" /> : <BellOff className="size-4" aria-hidden="true" />}</span>
-              <span className="hidden sm:inline">新消息提醒</span>
-              <span>：{notifAlertOn ? "开" : "关"}</span>
-            </button>
-
+          <div className="ml-auto flex items-center gap-1.5">
             <div className="relative" ref={bellRef}>
               <button
                 onClick={() => setBellOpen((v) => !v)}
-                className="relative inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-swan)] bg-white px-3 py-1 hover:bg-[var(--color-duo-polar)]"
+                className="relative inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[var(--color-duo-swan)] bg-white px-2 hover:bg-[var(--color-duo-polar)]"
                 aria-label="通知铃铛"
               >
-                <Bell className="mr-1 inline size-4" aria-hidden="true" />通知
+                <Bell className="size-5" aria-hidden="true" />
                 {unread > 0 && (
                   <span className="absolute -right-1 -top-1 min-w-5 rounded-full bg-red-600 px-1 text-center text-[11px] font-bold text-white">
                     {unread}
@@ -429,7 +436,6 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
                       全部已读
                     </button>
                   </div>
-                  {/* 模块6 分类筛选：全部 / 订单动态 / 聊天消息 / 安全与争议 */}
                   <div className="flex flex-wrap gap-1.5 border-b border-[var(--color-duo-swan)] px-3 py-2" role="tablist" aria-label="通知分类">
                     {([
                       ["all", "全部"],
@@ -483,50 +489,129 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
                 </div>
               )}
             </div>
-            </div>
-          </div>
 
-          {/* 双身份分段控件：窄屏全宽分段、桌面收拢；切换同步写回 ?view=（刷新/返回不丢视角） */}
-          <div className="pb-1.5">
-            <div className="flex w-full rounded-full border border-[var(--color-duo-swan)] bg-[var(--color-duo-polar)] p-1 text-sm sm:w-auto" role="tablist" aria-label="身份视角切换">
+            <div className="relative" ref={avatarRef}>
               <button
-                role="tab"
-                aria-selected={view === "demander"}
-                onClick={() => setViewAndUrl("demander")}
-                className={`min-h-[44px] flex-1 rounded-full px-3 py-2 transition-colors sm:flex-none sm:px-4 ${view === "demander" ? "bg-[var(--color-duo-green)] font-medium text-neutral-900 shadow-sm" : "text-[var(--color-duo-wolf)] hover:bg-white"}`}
+                type="button"
+                data-testid="workspace-avatar-btn"
+                aria-haspopup="menu"
+                aria-expanded={avatarOpen}
+                aria-label="个人菜单"
+                onClick={() => setAvatarOpen((v) => !v)}
+                className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[var(--color-duo-swan)] bg-white py-1 pl-1 pr-2 hover:bg-[var(--color-duo-polar)]"
               >
-                我是需求方（找人办事）
+                <span className="flex size-8 items-center justify-center rounded-full bg-[var(--color-duo-blue-mist)] text-sm font-black text-[var(--color-duo-blue-ink)]" aria-hidden="true">
+                  {avatarInitial}
+                </span>
+                <ChevronDown className="size-4 text-[var(--color-duo-wolf)]" aria-hidden="true" />
               </button>
-              <button
-                role="tab"
-                aria-selected={view === "provider"}
-                onClick={() => setViewAndUrl("provider")}
-                className={`min-h-[44px] flex-1 rounded-full px-3 py-2 transition-colors sm:flex-none sm:px-4 ${view === "provider" ? "bg-[var(--color-duo-eel)] font-medium text-white shadow-sm" : "text-[var(--color-duo-wolf)] hover:bg-white"}`}
+              <div
+                role="menu"
+                aria-label="个人菜单"
+                className={`${avatarOpen ? "block" : "hidden"} absolute right-0 top-full z-50 mt-2 w-64 max-w-[calc(100vw-2rem)] rounded-2xl border border-[var(--color-duo-swan)] bg-white p-2 shadow-xl`}
               >
-                我是服务方（接单赚钱）
-              </button>
+                <div className="border-b border-[var(--color-duo-swan)] px-3 py-2">
+                  <p className="truncate text-sm font-bold text-[var(--color-duo-eel)]">{displayName}</p>
+                  <p className="mt-0.5 flex items-center gap-1.5 text-xs text-[var(--color-duo-wolf)]">
+                    <span className={`h-1.5 w-1.5 rounded-full ${profile?.verification_status === "approved" ? "bg-[var(--color-duo-green)]" : "bg-[var(--color-duo-hare)]"}`} />
+                    {verificationLabel(profile?.verification_status)} · 信用 {profile?.credit_score ?? "—"}
+                  </p>
+                </div>
+                <nav className="py-1" aria-label="个人功能">
+                  <Link href="/profile" className={avatarItemCls} role="menuitem">个人中心</Link>
+                  <Link href="/workspace/skills" className={avatarItemCls} role="menuitem">我的技能档案</Link>
+                  <Link href="/workspace/family" data-testid="nav-family" className={avatarItemCls} role="menuitem">
+                    <House className="size-4" aria-hidden="true" />家庭空间
+                  </Link>
+                  <Link href="/workspace/partners" data-testid="nav-partners" className={avatarItemCls} role="menuitem">
+                    <Handshake className="size-4" aria-hidden="true" />合作生态
+                  </Link>
+                  <Link href="/workspace/membership" data-testid="nav-membership" className={avatarItemCls} role="menuitem">
+                    <Gem className="size-4" aria-hidden="true" />安心护航会员
+                  </Link>
+                  <Link href="/workspace/disputes" data-testid="nav-disputes" className={avatarItemCls} role="menuitem">
+                    <Scale className="size-4" aria-hidden="true" />我的争议
+                  </Link>
+                  <Link href="/help" data-testid="nav-help" className={avatarItemCls} role="menuitem">帮助中心</Link>
+                  {isAdminProfile(user) && (
+                    <Link href="/admin/dashboard" data-testid="nav-admin" className={`${avatarItemCls} font-bold text-[var(--color-duo-blue-ink)]`} role="menuitem">
+                      <ShieldCheck className="size-4" aria-hidden="true" />管理后台
+                    </Link>
+                  )}
+                </nav>
+                <div className="space-y-1 border-t border-[var(--color-duo-swan)] py-1">
+                  <button
+                    type="button"
+                    onClick={toggleElder}
+                    aria-pressed={elderOn}
+                    data-testid="elder-mode-toggle"
+                    className={`${avatarItemCls} w-full text-left`}
+                  >
+                    <Glasses className="size-4 shrink-0" aria-hidden="true" />
+                    <span className="flex-1">长辈大字模式</span>
+                    <span className="text-xs font-bold text-[var(--color-duo-wolf)]">{elderOn ? "开" : "关"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={toggleVoice}
+                    aria-pressed={voiceOn}
+                    data-testid="voice-broadcast-toggle"
+                    className={`${avatarItemCls} w-full text-left`}
+                  >
+                    <span aria-hidden>{voiceOn ? <Volume2 className="size-4" aria-hidden="true" /> : <VolumeX className="size-4" aria-hidden="true" />}</span>
+                    <span className="flex-1">语音播报</span>
+                    <span className="text-xs font-bold text-[var(--color-duo-wolf)]">{voiceOn ? "开" : "关"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={toggleNotifAlert}
+                    aria-pressed={notifAlertOn}
+                    data-testid="notif-alert-toggle"
+                    className={`${avatarItemCls} w-full text-left`}
+                  >
+                    <span aria-hidden>{notifAlertOn ? <Bell className="size-4" aria-hidden="true" /> : <BellOff className="size-4" aria-hidden="true" />}</span>
+                    <span className="flex-1">新消息提醒</span>
+                    <span className="text-xs font-bold text-[var(--color-duo-wolf)]">{notifAlertOn ? "开" : "关"}</span>
+                  </button>
+                </div>
+                <div className="border-t border-[var(--color-duo-swan)] py-1">
+                  <button type="button" role="menuitem" onClick={() => void logout()} className={`${avatarItemCls} w-full text-left text-red-700`}>
+                    退出登录
+                  </button>
+                </div>
+              </div>
             </div>
-            <p className="pt-1 text-center text-[11px] leading-4 text-[var(--color-duo-wolf)] sm:text-left">同一账号 · 双工作区自由切换</p>
           </div>
         </div>
       </header>
-      <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-2 px-4 py-2">
-        <Link href="/" className={quickBtn}>工作台大厅</Link>
-        <Link href="/workspace/skills" className={quickBtn}>我的技能档案（AI 预审）</Link>
-        <Link href="/workspace/wallet" className={quickBtn} data-testid="nav-wallet"><Wallet className="mr-1 inline size-4" aria-hidden="true" />我的钱包</Link>
-        <Link href="/workspace/family" className={quickBtn} data-testid="nav-family"><House className="mr-1 inline size-4" aria-hidden="true" />家庭空间</Link>
-        <Link href="/workspace/partners" className={quickBtn} data-testid="nav-partners"><Handshake className="mr-1 inline size-4" aria-hidden="true" />合作生态</Link>
-        <Link href="/workspace/membership" className={quickBtn} data-testid="nav-membership"><Gem className="mr-1 inline size-4" aria-hidden="true" />安心护航会员</Link>
-        <Link href="/workspace/disputes" className={quickBtn} data-testid="nav-disputes"><Scale className="mr-1 inline size-4" aria-hidden="true" />我的争议</Link>
-        <Link href="/help" className={quickBtn} data-testid="nav-help">帮助中心</Link>
-        {isAdminProfile(user) && (
-          <Link href="/admin/dashboard" className={`${quickBtn} border-[var(--color-duo-blue)] text-[var(--color-duo-blue-ink)]`} data-testid="nav-admin">
-            <ShieldCheck className="mr-1 inline size-4" aria-hidden="true" />管理后台
+      <div className="mx-auto max-w-6xl px-4 py-6 pb-24 md:pb-6">{children}</div>
+      {/* 22A 移动端底部主导航（375px 顶栏只留 Logo + 角色 + 铃铛 + 头像） */}
+      <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-[var(--color-duo-swan)] bg-white/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl md:hidden" aria-label="移动主导航">
+        <div className="flex">
+          <Link
+            href="/?view=demander"
+            onClick={() => setViewAndUrl("demander")}
+            data-testid="nav-tab-ai-m"
+            className={`flex min-h-[56px] flex-1 flex-col items-center justify-center gap-0.5 text-xs font-bold ${pathname === "/" && view === "demander" ? "text-[var(--color-duo-blue-ink)]" : "text-[var(--color-duo-wolf)]"}`}
+          >
+            <Sparkles className="size-5" aria-hidden="true" />AI 发单
           </Link>
-        )}
-        <button onClick={() => void logout()} className={`${quickBtn} ml-auto`}>退出登录</button>
-      </div>
-      <main className="mx-auto max-w-6xl px-4 py-6">{children}</main>
+          <Link
+            href="/workspace/orders"
+            data-testid="nav-tab-orders-m"
+            className={`flex min-h-[56px] flex-1 flex-col items-center justify-center gap-0.5 text-xs font-bold ${pathname.startsWith("/workspace/orders") ? "text-[var(--color-duo-blue-ink)]" : "text-[var(--color-duo-wolf)]"}`}
+          >
+            <ClipboardList className="size-5" aria-hidden="true" />我的订单
+          </Link>
+          <Link
+            href="/workspace/wallet"
+            data-testid="nav-wallet-m"
+            className={`flex min-h-[56px] flex-1 flex-col items-center justify-center gap-0.5 text-xs font-bold ${pathname.startsWith("/workspace/wallet") ? "text-[var(--color-duo-blue-ink)]" : "text-[var(--color-duo-wolf)]"}`}
+          >
+            <Wallet className="size-5" aria-hidden="true" />我的钱包
+          </Link>
+        </div>
+      </nav>
     </ViewContext.Provider>
   );
 }

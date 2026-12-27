@@ -101,8 +101,8 @@ export default function MembershipPage() {
         const j = (await r.json().catch(() => null)) as { rescheduleCardsGranted?: number } | null;
         setNote(
           family
-            ? `家庭护航会员已开通（本地测试通道），全家同步生效；本次发放豁免卡 ${j?.rescheduleCardsGranted ?? 4} 张。`
-            : `超级会员已开通（本地测试通道，30天），礼包豁免卡 ${j?.rescheduleCardsGranted ?? 0} 张已入账。`,
+            ? `家庭护航会员已开通，全家同步生效；本次发放豁免卡 ${j?.rescheduleCardsGranted ?? 4} 张。`
+            : `超级会员已开通（30天有效），礼包豁免卡 ${j?.rescheduleCardsGranted ?? 0} 张已入账。`,
         );
         await load();
       } else {
@@ -118,9 +118,9 @@ export default function MembershipPage() {
   if (loading) return null;
   if (!user) {
     return (
-      <main className="mx-auto max-w-2xl px-4 py-10">
+      <div className="mx-auto max-w-2xl px-4 py-10">
         <p className="rounded-2xl bg-white p-5 text-base text-[var(--color-duo-eel)] shadow-sm">请先登录后查看安心护航会员。</p>
-      </main>
+      </div>
     );
   }
 
@@ -129,7 +129,7 @@ export default function MembershipPage() {
   const waiverCards = (data?.vouchers ?? []).filter((v) => v.voucher_type === "reschedule_waiver");
 
   return (
-    <main className="mx-auto max-w-2xl space-y-4 px-4 py-8" data-testid="membership-page">
+    <div className="mx-auto max-w-2xl space-y-4 px-4 py-8" data-testid="membership-page">
       <section className="rounded-3xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm" data-testid="membership-card">
         <h1 className="flex items-center gap-2 text-xl font-bold text-[var(--color-duo-eel)]">
           <Crown className="size-6 text-amber-500" aria-hidden="true" /> <Gem className="size-5 text-[var(--color-duo-blue-ink)]" aria-hidden="true" /> 安心护航会员（双身份通用）
@@ -173,7 +173,7 @@ export default function MembershipPage() {
               onClick={() => void activate(false)}
               className="inline-flex min-h-[44px] items-center rounded-full bg-amber-400 px-5 text-sm font-bold text-neutral-900 shadow-sm active:scale-[0.98]"
             >
-              {busy ? "开通中…" : "开通超级会员（测试通道模拟）"}
+              {busy ? "开通中…" : "开通超级会员"}
             </button>
             {householdId && (
               <button
@@ -219,6 +219,6 @@ export default function MembershipPage() {
           查看钱包与流水 →
         </Link>
       </section>
-    </main>
+    </div>
   );
 }

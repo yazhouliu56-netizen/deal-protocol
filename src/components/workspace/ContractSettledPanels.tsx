@@ -46,7 +46,7 @@ export function ContractEscrowReceipt({ receipt }: { receipt: EscrowReceiptLike 
       <div className="mt-2 grid gap-1.5 text-sm leading-6 sm:grid-cols-2">
         <p><span className="font-medium text-[var(--color-duo-wolf)]">托管流水号：</span>{receipt.provider_payment_id ?? "—"}</p>
         <p><span className="font-medium text-[var(--color-duo-wolf)]">实付金额：</span><b className="text-[var(--color-duo-eel)]">{formatYuan(Number(receipt.amount ?? 0))}</b>（与合同全款一致）</p>
-        <p><span className="font-medium text-[var(--color-duo-wolf)]">支付渠道：</span>{receipt.channel === "mock" ? "本地测试通道（模拟托管）" : (receipt.channel ?? "—")}</p>
+        <p><span className="font-medium text-[var(--color-duo-wolf)]">支付渠道：</span>{receipt.channel === "mock" ? (process.env.NODE_ENV === "production" ? "平台担保托管" : "本地测试通道（模拟托管）") : (receipt.channel ?? "—")}</p>
         <p><span className="font-medium text-[var(--color-duo-wolf)]">托管时间：</span>{receipt.created_at ? new Date(receipt.created_at).toLocaleString("zh-CN", { hour12: false }) : "—"}</p>
       </div>
       <p className="mt-1.5 text-[11px] text-[var(--color-duo-hare)]">本凭证由平台支付台账生成，流水号可在「我的钱包 · 消费与退款账单」中核对。</p>

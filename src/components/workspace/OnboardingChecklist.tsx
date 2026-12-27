@@ -15,6 +15,8 @@ const DISMISS_KEY = "oto:onboarding-dismissed";
 export default function OnboardingChecklist({ userId }: { userId: string }) {
   const [state, setState] = useState<OnboardingState | null>(null);
   const [dismissed, setDismissed] = useState(false);
+  // 22A：默认收拢为轻巧胶囊「新手引导 X/3」，点击展开清单，避免首屏强占半屏。
+  const [expanded, setExpanded] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -63,6 +65,24 @@ export default function OnboardingChecklist({ userId }: { userId: string }) {
         <Check className="size-4 shrink-0" aria-hidden="true" />
         <span>快速上手已完成，安心发单接单吧。</span>
       </section>
+    );
+  }
+
+  if (!expanded) {
+    const doneCount = steps.filter((s) => s.done).length;
+    return (
+      <div className="flex justify-end">
+        <button
+          type="button"
+          data-testid="onboarding-toggle"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(true)}
+          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[var(--color-duo-swan)] bg-white px-3.5 text-xs font-bold text-[var(--color-duo-blue-ink)] shadow-sm hover:bg-[var(--color-duo-blue-mist)]"
+        >
+          <Sparkles className="size-4" aria-hidden="true" />
+          新手引导 {doneCount}/{steps.length}
+        </button>
+      </div>
     );
   }
 

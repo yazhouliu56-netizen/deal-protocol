@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type {
   DomainProfile,
   GuidedField,
@@ -67,6 +67,10 @@ export interface ProtocolPreviewCardProps {
   privacyOnlineOnly?: boolean;
   /** 批20：家庭归因/直签摘要行（发单面板状态同步展示，缺省不渲染）。 */
   batch20Summary?: string;
+  /** 22A：地点操作区插槽（定位/地图/常用地址/纯线上，渲染于时间与地点约定区内，单一数据源）。 */
+  locationSlot?: ReactNode;
+  /** 22A：卡片底部高级约定抽屉插槽（低频选项统一收纳，缺省不渲染）。 */
+  advancedSlot?: ReactNode;
 }
 
 const chipCls =
@@ -207,6 +211,8 @@ export default function ProtocolPreviewCard({
   focusSignal,
   privacyOnlineOnly,
   batch20Summary,
+  locationSlot,
+  advancedSlot,
 }: ProtocolPreviewCardProps) {
   const [showFull, setShowFull] = useState(false);
   const [showBasis, setShowBasis] = useState(false);
@@ -442,6 +448,8 @@ export default function ProtocolPreviewCard({
                 autoEditSignal={focusSignal?.fieldLabel === "服务地点" ? focusSignal.n : 0}
               />
             </div>
+            {/* 22A 地点唯一数据源：精确定位/门牌子行与商圈行同卡同源，不再双框双状态分裂 */}
+            {locationSlot}
           </section>
 
           {/* ③ 总金额、担保状态与分期里程碑 */}
@@ -820,6 +828,9 @@ export default function ProtocolPreviewCard({
           </div>
         </div>
       )}
+
+      {/* 22A 高级约定抽屉：低频定制项统一收纳于卡片底部，默认不展开 */}
+      {advancedSlot}
 
       <div className="mt-auto pt-5">
         {missingItems && missingItems.length > 0 ? (

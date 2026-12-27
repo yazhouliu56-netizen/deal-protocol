@@ -51,7 +51,7 @@ export default function AdminOverviewPage() {
     if (!session) return;
     if (!isAdminProfile(session)) {
       queueMicrotask(() => {
-        setLoadErr("当前账号不是管理员：统计接口将返回无权访问。请用测试管理员账号登录。");
+        setLoadErr("当前账号无管理后台权限，统计数据不可见。");
         setLoading(false);
       });
       return;

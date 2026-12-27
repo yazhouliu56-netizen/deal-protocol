@@ -123,9 +123,9 @@ export default function PartnersPage() {
   if (loading) return null;
   if (!user) {
     return (
-      <main className="mx-auto max-w-2xl px-4 py-10">
+      <div className="mx-auto max-w-2xl px-4 py-10">
         <p className="rounded-2xl bg-white p-5 text-base text-[var(--color-duo-eel)] shadow-sm">请先登录后进入合作生态。</p>
-      </main>
+      </div>
     );
   }
 
@@ -137,7 +137,7 @@ export default function PartnersPage() {
   if (capTeam) capabilities.push("team_management");
 
   return (
-    <main className="mx-auto max-w-3xl space-y-4 px-4 py-8" data-testid="partners-page">
+    <div className="mx-auto max-w-3xl space-y-4 px-4 py-8" data-testid="partners-page">
       <section className="rounded-3xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm">
         <h1 className="flex items-center gap-2 text-xl font-bold text-[var(--color-duo-eel)]">
           <Handshake className="size-6 text-[var(--color-duo-blue-ink)]" aria-hidden="true" /> 合作生态
@@ -362,6 +362,6 @@ export default function PartnersPage() {
           )}
         </section>
       )}
-    </main>
+    </div>
   );
 }

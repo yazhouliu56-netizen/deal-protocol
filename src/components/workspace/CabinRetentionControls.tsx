@@ -116,7 +116,7 @@ export default function CabinRetentionControls(props: CabinRetentionControlsProp
         onConfirm={onPreauthConfirm}
         body={
           <div className="space-y-2 text-sm leading-6 text-[var(--color-duo-eel)]">
-            <p><b>暂不扣款</b>：现在不会产生任何真实交易（本地测试通道预锁定）。</p>
+            <p><b>暂不扣款</b>：现在不会产生任何真实交易（仅预锁定，成交托管后生效）。</p>
             <p>有人<b>接单瞬间</b>将自动完成全款托管生效，服务方直接开始履约，无需你再手动付款一次。</p>
             <p>无人接单时取消或过期，不产生真实交易；¥1 诚意发布金（如适用）按既有规则独立校验，成交托管后自动原路退回。</p>
           </div>

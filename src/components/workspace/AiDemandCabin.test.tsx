@@ -152,8 +152,8 @@ describe("AiDemandCabin 对话舱", () => {
     const onPublish = vi.fn(async () => ({ ok: true, message: "发布成功！系统已开始为你匹配服务方。" }));
     const c = mount(<AiDemandCabin onPublish={onPublish} />);
 
-    // 欢迎与四示例
-    expect(c.textContent).toContain("今天需要找人帮什么忙");
+    // 欢迎与四示例（22A 欢迎态标题，问候语气泡收进开聊后对话区）
+    expect(c.textContent).toContain("今天想办什么事");
     expect(c.textContent).toContain("同城急件跑腿");
     expect(c.textContent).toContain("医院陪护看护");
     expect(c.textContent).toContain("卫生间/厨房装修");
@@ -200,7 +200,8 @@ describe("AiDemandCabin 对话舱", () => {
     const biz = body.bizParams as Record<string, unknown>;
     const focus = biz.domainFocus as Record<string, unknown>;
     expect((focus.guided as Record<string, string>).itemInfo).toBe("易碎品");
-    expect(c.textContent).toContain("发布成功！系统已开始为你匹配服务方。");
+    // 22A 成功提示三合一：只剩 published-card 一处成功面（不再有 publishMsg 成功横幅复述）
+    expect(c.querySelector("[data-testid='published-card']")?.textContent).toContain("已成功发布");
   });
 
   it("7B 实时通话：未登录点击走登录引导；已登录 idle 态显示通话按钮", async () => {
@@ -255,7 +256,7 @@ describe("AiDemandCabin 对话舱", () => {
     liveMockState.state = "idle";
   });
 
-  it("信息不完备时确认按钮禁用并提示还差什么", () => {
+  it("信息不完备时确认按钮禁用并提示还差什么", async () => {
     interpretQueue.push({
       draft: { category: "同城跑腿", time: "", area: "", budgetYuan: 0, note: "" },
       missing: ["time", "area", "budget"],
@@ -267,6 +268,12 @@ describe("AiDemandCabin 对话舱", () => {
     });
     const onPublish = vi.fn(async () => ({ ok: true }));
     const c = mount(<AiDemandCabin onPublish={onPublish} />);
+    // 22A：欢迎态不渲染草案卡，先点灵感胶囊开聊（队列首响即信息不完备草案）
+    const chip = [...c.querySelectorAll("button")].find((b) => b.textContent?.includes("同城急件跑腿"))!;
+    await act(async () => {
+      chip.click();
+      await wait(30);
+    });
     const confirm = [...c.querySelectorAll("button")].find((b) => b.textContent?.includes("确认协议草案并发布匹配"))!;
     expect((confirm as HTMLButtonElement).disabled).toBe(true);
     expect(c.textContent).toContain("期望时间");

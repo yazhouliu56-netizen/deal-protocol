@@ -333,7 +333,8 @@ try {
   async function fixtureContract1() {
   // ── B 大厅：地点/预算/筛选/无脏单 ──
   await B.page.goto(BASE + "/?view=provider", { waitUntil: "domcontentloaded", timeout: 90000 });
-  await B.page.locator('[data-testid="hall-filters"]').waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+  await B.page.getByTestId("hall-filter-toggle").click().catch(() => {});
+    await B.page.locator('[data-testid="hall-filters"]').waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
   await waitText(B.page, "幸福家园", 45000).catch(() => false);
   let tb = await text(B.page);
   step("大厅见地点", tb.includes("地点：幸福家园") || tb.includes("幸福家园"));
@@ -878,7 +879,8 @@ if (runModule("m1")) {
     step("模块1 新鲜需求单发布（大厅名片载体）", m1res.status === 201, `status=${m1res.status}`);
 
     await B.page.goto(BASE + "/?view=provider", { waitUntil: "domcontentloaded", timeout: 90000 });
-    await B.page.getByTestId("hall-demander-trust").first().waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    await B.page.getByRole("button", { name: /AI 读单要点/ }).first().click().catch(() => {});
+      await B.page.getByTestId("hall-demander-trust").first().waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     await B.page.getByTestId("hall-demander-trust").first().click().catch(() => {});
     await B.page.getByTestId("trust-profile-modal").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     await B.page.waitForFunction(() => (document.querySelector('[data-testid="trust-profile-modal"]')?.textContent ?? "").includes("信用分"), null, { timeout: 45000 }).catch(() => {});
@@ -940,7 +942,8 @@ if (runModule("m1")) {
     const bErrMark = errorsB.length;
     await svc.from("profiles").update({ verification_status: "unverified", verification_id_number: null, face_verified_at: null, phone_verified_at: verifSnap?.phone_verified_at ?? new Date().toISOString() }).eq("id", userBId);
     await B.page.goto(BASE + "/?view=provider", { waitUntil: "domcontentloaded", timeout: 90000 });
-    await B.page.getByTestId("hall-demander-trust").first().waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    await B.page.getByRole("button", { name: /AI 读单要点/ }).first().click().catch(() => {});
+      await B.page.getByTestId("hall-demander-trust").first().waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     // 模块2 起：未实名在点单前即预亮（按钮禁用 + 预亮链接），拦截入口改走预亮链接
     await B.page.locator('[data-testid="hall-preflight"] a').first().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     const verifHref = await B.page.locator('[data-testid="hall-preflight"] a').first().getAttribute("href").catch(() => "");
@@ -1086,7 +1089,8 @@ if (runModule("m2")) {
     const quoteSubmitted = await waitText(B.page, "报价已提交", 30000);
     step("模块2 B 模式报价提交成功", quoteSubmitted);
 
-    await A.page.goto(BASE + "/", { waitUntil: "domcontentloaded", timeout: 90000 });
+    // 22A：订单列表已剥离至 /workspace/orders，报价入口随之迁移
+    await A.page.goto(BASE + "/workspace/orders?highlight=" + encodeURIComponent(m2bId), { waitUntil: "domcontentloaded", timeout: 90000 });
     await A.page.getByTestId("demand-quotes-entry").first().waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     await A.page.getByTestId("demand-quotes-entry").first().click().catch(() => {});
     await A.page.getByTestId("quotes-drawer").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
@@ -2635,6 +2639,7 @@ if (runModule("m11")) {
       // 雷达面板 UI 保存（二开时先等既有值回填再清空重填，避免 fill 与受控值竞态）
       await pageP.goto(BASE + "/?view=provider", { waitUntil: "domcontentloaded", timeout: 90000 });
       await pageP.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w159", { timeout: 5000 }).catch(() => {});
+      await pageP.getByTestId("hall-filter-toggle").click().catch(() => {});
       await pageP.getByTestId("pref-radar-toggle").click().catch(() => {});
       await pageP.getByTestId("pref-min-budget").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
       await pageP.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w160", { timeout: 5000 }).catch(() => {});
@@ -3487,8 +3492,10 @@ if (runModule("m17")) {
     const presetOk = await waitText(guestPage17, "参考方案预填", 30000).catch(() => false);
     step("模块17 攻略页 CTA 导流回首页对话舱并带出预填场景", presetOk, `url=${guestPage17.url().slice(0, 140)}`);
     await guestPage17.goto(BASE + "/", { waitUntil: "domcontentloaded", timeout: 90000 }).catch(() => {});
-    await guestPage17.getByTestId("home-trust-bar").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
-    const trustText = await guestPage17.getByTestId("home-trust-bar").textContent().catch(() => "");
+    await guestPage17.getByTestId("cabin-trust-line").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    const trustText = await guestPage17.getByTestId("cabin-trust-line").textContent().catch(() => "");
+    // 22A：胶囊仅欢迎态渲染；预填恢复态先回新建再取起价锚
+    await guestPage17.getByRole("button", { name: /新建需求/ }).first().click().catch(() => {});
     const capsulePrice = guestPage17.locator('[data-testid^="capsule-price-"]').first();
     await capsulePrice.waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     const capsuleText = await capsulePrice.textContent().catch(() => "");
@@ -3503,6 +3510,7 @@ if (runModule("m17")) {
         (capsuleText || "").includes("起"),
       `capsule=${capsuleText}`,
     );
+    await guestPage17.getByRole("button", { name: /同城急件跑腿/ }).first().click().catch(() => {});
     await guestPage17.getByTestId("draft-privacy-note").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     const privacyVisible = await guestPage17.getByTestId("draft-privacy-note").isVisible().catch(() => false);
     const privacyText = await guestPage17.getByTestId("draft-privacy-note").textContent().catch(() => "");
@@ -4401,6 +4409,7 @@ if (runModule("m19b")) {
         (candBadgeText ?? "").includes("顺路好单") && conflictBadgeCount === 0,
       `badge=${(candBadgeText ?? "").replace(/\s+/g, " ").slice(0, 60)} conflictBadges=${conflictBadgeCount}`,
     );
+    await B.page.getByTestId("hall-filter-toggle").click().catch(() => {});
     await B.page.getByTestId("enroute-only-toggle").click().catch(() => {});
     await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w222", { timeout: 5000 }).catch(() => {});
     const candVisibleAfterFilter = demCand ? await B.page.locator(`#hall-card-${demCand}`).isVisible().catch(() => false) : false;
@@ -4482,6 +4491,7 @@ if (runModule("m19a")) {
 
     // 4) 长辈大字模式开关（html.elder-mode 生效后关闭还原）
     await B.page.goto(BASE + "/workspace?view=provider", { waitUntil: "domcontentloaded", timeout: 90000 });
+    await B.page.getByTestId("workspace-avatar-btn").click().catch(() => {});
     await B.page.getByTestId("elder-mode-toggle").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     await B.page.getByTestId("elder-mode-toggle").click().catch(() => {});
     await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w223", { timeout: 5000 }).catch(() => {});

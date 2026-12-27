@@ -628,8 +628,12 @@ export default function ContractWorkspace() {
   const isProvider = !!user && contract?.provider_id === user.id;
   const isParty = isCustomer || isProvider;
   const isDev = process.env.NODE_ENV !== "production";
-  // 4A 环境感知支付通道：与服务端 PAYMENT_CHANNEL 同口径的公开镜像，未配置默认 mock。
-  const isMockPay = (process.env.NEXT_PUBLIC_PAYMENT_CHANNEL ?? "mock") === "mock";
+  // 22A 环境感知支付通道：仅明确配置 mock、或非生产环境未配置时按本地测试通道口径；
+  // 生产构建未配置正式通道时不再默认 mock 冒充测试通道，改为显式提示联系配置。
+  const payChannelCfg = process.env.NEXT_PUBLIC_PAYMENT_CHANNEL;
+  const isProdEnv = process.env.NODE_ENV === "production";
+  const isMockPay = payChannelCfg === "mock" || (!isProdEnv && !payChannelCfg);
+  const payConfigMissing = isProdEnv && !payChannelCfg;
   const amountLabel = String(terms.amountYuan ?? contract?.amount ?? "");
   // 8A 退款人话分组（与 calcContractRefund 同源折算本单金额）。
   const refundGroups = buildRefundGroups(
@@ -820,7 +824,9 @@ export default function ContractWorkspace() {
     act("pay", async () => {
       // 8B 实测揪出：不显式传通道时服务端默认走 PAYMENT_CHANNEL 环境（本地为 wechat），
       // 返回 200 预支付参数却不推进托管——按钮显示「模拟托管」但点了没反应。显式对齐 UI 通道。
-      const ch = process.env.NEXT_PUBLIC_PAYMENT_CHANNEL || "mock";
+      const ch =
+        process.env.NEXT_PUBLIC_PAYMENT_CHANNEL ||
+        (process.env.NODE_ENV !== "production" ? "mock" : "");
       const r = await postJson("/api/payment/create", {
         contractId,
         channel: ch,
@@ -1138,6 +1144,7 @@ export default function ContractWorkspace() {
             <p className="text-xs text-[var(--color-duo-wolf)]">当前可用通道：{payChannels.map((c) => c.label).join(" / ")}</p>
           )}
           {isMockPay && <p className="text-amber-700">当前为本地测试通道（模拟托管），不会真实扣款。</p>}
+          {payConfigMissing && <p className="text-amber-700">正式支付通道尚未配置，请联系平台完成配置后再付款。</p>}
         </div>
       ),
       confirmLabel: isMockPay ? "确认模拟托管付款" : "确认全款担保托管",
@@ -2002,6 +2009,7 @@ export default function ContractWorkspace() {
           <p className="mt-1 text-sm text-[var(--color-duo-wolf)]">
             协议已锁定。点击后按合同金额全款进入平台担保托管，履约验收后逐期放款。
             {isMockPay && "（当前为本地测试通道，模拟托管不会真实扣款。）"}
+            {payConfigMissing && "（正式支付通道尚未配置，请联系平台完成配置。）"}
           </p>
           <button onClick={askPay} disabled={busy === "pay"} className={`${primaryBtn} mt-3`}>
             {busy === "pay" ? "托管中…" : payActionLabel(isMockPay, amountLabel)}

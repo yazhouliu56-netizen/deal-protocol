@@ -188,16 +188,16 @@ export default function FamilyPage() {
   if (loading) return null;
   if (!user) {
     return (
-      <main className="mx-auto max-w-2xl px-4 py-10">
+      <div className="mx-auto max-w-2xl px-4 py-10">
         <p className="rounded-2xl bg-white p-5 text-base text-[var(--color-duo-eel)] shadow-sm">请先登录后进入家庭空间。</p>
-      </main>
+      </div>
     );
   }
 
   const pendingPay = orders.filter((d) => d.demander_id !== user.id && ["OPEN", "BOOKED", "ASSIGNED"].includes(d.status));
 
   return (
-    <main className="mx-auto max-w-3xl space-y-4 px-4 py-8" data-testid="family-page">
+    <div className="mx-auto max-w-3xl space-y-4 px-4 py-8" data-testid="family-page">
       <section className="rounded-3xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm">
         <h1 className="flex items-center gap-2 text-xl font-bold text-[var(--color-duo-eel)]">
           <House className="size-6 text-[var(--color-duo-blue-ink)]" aria-hidden="true" /> 家庭空间
@@ -560,7 +560,7 @@ export default function FamilyPage() {
                 }}
                 className={`${btnCls} bg-amber-400 text-neutral-900`}
               >
-                {busy === "membership" ? "开通中…" : "开通家庭护航会员（测试通道）"}
+                {busy === "membership" ? "开通中…" : "开通家庭护航会员"}
               </button>
               <Link href="/workspace/membership" className={`${btnCls} border border-amber-300 bg-white text-amber-900`}>
                 查看护航权益
@@ -569,6 +569,6 @@ export default function FamilyPage() {
           </section>
         </>
       )}
-    </main>
+    </div>
   );
 }

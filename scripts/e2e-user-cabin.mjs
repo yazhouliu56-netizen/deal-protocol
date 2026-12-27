@@ -303,7 +303,7 @@ try {
     await rp.getByTestId("register-submit").click().catch(() => {});
     const regOk = await rp.waitForFunction(() => {
       const t = document.body.innerText;
-      return !document.querySelector('[data-testid="guest-login-btn"]') && t.includes("语音播报");
+      return !document.querySelector('[data-testid="guest-login-btn"]') && t.includes("今天想办什么事");
     }, null, { timeout: 45000 }).then(() => true).catch(() => false);
     step("模块1 邮箱注册全链落地登录态", regOk);
     await regCtx.close().catch(() => {});
@@ -354,6 +354,7 @@ try {
   if (runSection("main")) {
   // ── 模块2 地址双保险 + 接单模式：精确门牌输入、存常用地址、纯线上开关、报价模式手切 ──
   {
+    await page.getByRole("button", { name: /同城急件跑腿/ }).first().click().catch(() => {});
     const panelVisible = await page.getByTestId("address-panel").waitFor({ state: "visible", timeout: 30000 }).then(() => true).catch(() => false);
     step("模块2 对话舱右侧见地址面板", panelVisible);
     await page.getByTestId("exact-address-input").fill("幸福家园3号楼2单元802室").catch(() => {});
@@ -401,6 +402,7 @@ try {
 
 
   // ── 8C 中途切换品类（老板截图原样复现 → 真实服务端 switch_demand 清洗）──
+  await page.getByRole("button", { name: /新建需求/ }).first().click().catch(() => {});
   await page.getByText("90分钟上门按摩").first().click();
   const sw1 = await waitFor(async () => (await bodyText()).includes("上门按摩") && (await bodyText()).includes("请提供详细地址"), "按摩草案");
   step("切换前：按摩草案生成", sw1);
@@ -526,7 +528,7 @@ try {
   await page.getByRole("button", { name: /新建需求/ }).first().click();
   await page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w18", { timeout: 5000 }).catch(() => {});
   tSw = await bodyText();
-  step("↺新建需求清空草案", tSw.includes("在左侧说一句话或拍张现场照"));
+  step("↺新建需求清空草案", tSw.includes("今天想办什么事"));
 
   // 1) 示例胶囊 → 微件渲染（chips + toggle + 真文本输入框）
   await page.getByText("同城急件跑腿").first().click();
@@ -663,21 +665,22 @@ try {
   step("全程手改未被覆盖", t.includes("明天下午三点") && t.includes("国贸A座") && t.includes("¥45"), `time=${t.includes("明天下午三点")} area=${t.includes("国贸A座")} budget45=${t.includes("¥45")}`);
 
   // 6) 切视角 + 刷新暂存保留
-  await page.getByText("我是服务方").first().click();
+  await page.getByRole("tab", { name: "服务方", exact: true }).first().click();
   await page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w32", { timeout: 5000 }).catch(() => {});
-  await page.getByText("我是需求方").first().click();
+  await page.getByRole("tab", { name: "需求方", exact: true }).first().click();
   await page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w33", { timeout: 5000 }).catch(() => {});
   t = await bodyText();
   step("切视角草稿保留", t.includes("明天下午三点") && t.includes("其他"));
   await page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
   await page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w34", { timeout: 5000 }).catch(() => {});
+  await waitFor(async () => (await bodyText()).includes("明天下午三点"), "reload-restore", 30000);
   t = await bodyText();
   step("刷新后草稿保留（sessionStorage）", t.includes("明天下午三点") && t.includes("5kg以内"));
 
   // ── 模块8 Live 桥确定性验证（非生产测试桥触发同一 onPatch/冻结回调）──
   const m8ErrMark = bag.length;
   try {
-    const bridgeOk = await page.evaluate(() => !!window.__otoCabinLive).catch(() => false);
+    const bridgeOk = await waitFor(async () => page.evaluate(() => !!window.__otoCabinLive).catch(() => false), "live-bridge", 30000);
     step("模块8 测试桥就绪（dev）", bridgeOk);
     if (bridgeOk) {
       // 手改锁：预算已手改 ¥45，Live patch 999 不得覆盖且给出建议条
@@ -759,7 +762,7 @@ try {
     const b = [...document.querySelectorAll("button")].find((x) => (x.textContent || "").includes("确认协议草案并发布匹配"));
     if (b) { b.click(); b.click(); }
   }).catch(() => {});
-  const pub = await waitFor(async () => (await bodyText()).includes("发布成功"), "发布成功", 30000);
+  const pub = await waitFor(async () => (await bodyText()).includes("已成功发布"), "已成功发布", 30000);
   step("真实发布落库成功", pub);
   if (svc) {
     await sleep(1500);
@@ -788,14 +791,12 @@ try {
     await page.getByTestId("published-view-btn").waitFor({ state: "visible", timeout: 20000 }).catch(() => {});
     await page.getByTestId("published-view-btn").click().catch(() => {});
     await page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w42", { timeout: 5000 }).catch(() => {});
-    const cardInView = await page
-      .evaluate((id) => {
+    const cardInView = await waitFor(async () => page.evaluate((id) => {
         const el = document.querySelector(`[data-demand-card="${id}"]`);
         if (!el) return false;
         const r = el.getBoundingClientRect();
         return r.top < window.innerHeight && r.bottom > 0;
-      }, publishedDemandId)
-      .catch(() => false);
+      }, publishedDemandId).catch(() => false), "published-card-in-view", 30000);
     step("模块8 发布成功一键直达定位并高亮新需求卡", cardInView);
   }
   }
@@ -807,10 +808,13 @@ try {
     let appealOk = false;
     for (let attempt = 0; attempt < 2 && !appealOk; attempt++) {
       const appealInput = page.getByTestId("chat-input").first();
+      await appealInput.waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
       await appealInput.scrollIntoViewIfNeeded().catch(() => {});
       // fill 直达受控输入（不依赖点击命中点，避开吸顶层遮挡焦点丢失）
       await appealInput.fill("提供上门性服务").catch(() => {});
-      await appealInput.press("Enter").catch(() => page.keyboard.press("Enter"));
+      // 22A：等发送钮 enabled（水合+受控态就绪）后点发送钮，防抢跑空发（独立切片冷启动尤甚）
+      await page.waitForFunction(() => { const b = [...document.querySelectorAll("button")].find((x) => x.getAttribute("aria-label") === "发送"); return !!b && !b.disabled; }, null, { timeout: 30000 }).catch(() => {});
+      await page.getByRole("button", { name: "发送" }).first().click().catch(() => appealInput.press("Enter").catch(() => page.keyboard.press("Enter")));
       try {
         await page.getByTestId("compliance-appeal-btn").waitFor({ state: "visible", timeout: 15000 });
         await page.getByTestId("compliance-appeal-btn").click();
@@ -837,7 +841,8 @@ try {
   // ── 模块9 情绪价值三档 + 夜间因子（按摩单草案）──
   const m9ErrMark = bag.length;
   try {
-    await page.getByText("90分钟上门按摩").first().click().catch(() => {});
+    await page.getByRole("button", { name: /新建需求/ }).first().click().catch(() => {});
+  await page.getByText("90分钟上门按摩").first().click().catch(() => {});
     let tiersOk = false;
     let tierAmount = "";
     try {
@@ -887,6 +892,11 @@ try {
   try {
     await page.goto(BASE + "/", { waitUntil: "domcontentloaded", timeout: 90000 });
     await page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w45", { timeout: 5000 }).catch(() => {});
+    // 22A：欢迎态先点灵感胶囊开聊展开草案卡，再打开高级约定抽屉
+    await page.getByRole("button", { name: /新建需求/ }).first().click().catch(() => {});
+  await page.getByRole("button", { name: /同城急件跑腿/ }).first().click().catch(() => {});
+    await page.getByTestId("advanced-drawer-toggle").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    await page.getByTestId("advanced-drawer-toggle").click().catch(() => {});
     const preToggle = page.getByTestId("preauth-toggle");
     await preToggle.scrollIntoViewIfNeeded().catch(() => {});
     const preVisible = await preToggle.isVisible().catch(() => false);
@@ -939,7 +949,14 @@ try {
     await page.goto(BASE + "/?view=demander", { waitUntil: "domcontentloaded", timeout: 90000 });
     await page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w48", { timeout: 5000 }).catch(() => {});
     const doneVisible = await page.getByTestId("onboarding-done-bar").isVisible().catch(() => false);
-    const checklistVisible = await page.getByTestId("onboarding-checklist").isVisible().catch(() => false);
+    let checklistVisible = await page.getByTestId("onboarding-checklist").isVisible().catch(() => false);
+    if (!doneVisible && !checklistVisible) {
+      // 22A：清单默认收拢为胶囊，先展开再断言
+      await page.getByTestId("onboarding-toggle").click().catch(() => {});
+      checklistVisible = await page.getByTestId("onboarding-checklist").isVisible().catch(() => false);
+    }
+    // 22A：帮助入口收进头像菜单
+    await page.getByTestId("workspace-avatar-btn").click().catch(() => {});
     const navHelpVisible = await page.getByTestId("nav-help").isVisible().catch(() => false);
     const footerHelpVisible = await page.getByTestId("footer-help").isVisible().catch(() => false);
     step(
@@ -968,7 +985,8 @@ try {
       await page.unroute("**/api/publish/interpret");
       await page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
       await page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w50", { timeout: 5000 }).catch(() => {});
-      await page.getByText("医院陪护看护").first().click().catch(() => {});
+      await page.getByRole("button", { name: /新建需求/ }).first().click().catch(() => {});
+  await page.getByText("医院陪护看护").first().click().catch(() => {});
       await waitFor(async () => (await bodyText()).includes("陪") , "real llm", 60000);
       console.log("REAL_LLM_SMOKE=done(non-blocking)");
     } catch (e) {
