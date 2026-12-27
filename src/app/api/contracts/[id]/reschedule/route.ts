@@ -12,7 +12,9 @@ import { logComplianceHit } from "@/lib/compliance/audit-log";
  */
 export const POST = withAuth(async (req, user, ...args) => {
   const contractId = (await (args[0] as { params: Promise<{ id: string }> }).params).id;
-  const body = (await req.json().catch(() => ({}))) as { newStartsAt?: unknown; reason?: unknown };
+  const body = (await req.json().catch(() => ({}))) as { newStartsAt?: unknown; reason?: unknown; useWaiverCard?: unknown };
+  // 批20 D：豁免卡勾选意向（缺省视为愿意使用，兼容既有直调；显式 false 不消耗卡）
+  const waiverWanted = body.useWaiverCard !== false;
   const newStartsAt = typeof body.newStartsAt === "string" ? body.newStartsAt : "";
   const reason = typeof body.reason === "string" ? body.reason.trim().slice(0, 300) : "";
   const newMs = Date.parse(newStartsAt);
@@ -64,7 +66,7 @@ export const POST = withAuth(async (req, user, ...args) => {
       }
     } catch { /* terms 缺席按非临近 */ }
     const pendingBusy = parseRescheduleRequest(c.reschedule_request)?.status === "pending";
-    const consumable = (overLimit || nearStart) && (gate0.ok || overLimit) && !pendingBusy;
+    const consumable = waiverWanted && (overLimit || nearStart) && (gate0.ok || overLimit) && !pendingBusy;
     if (consumable) {
       try {
         const { consumeRescheduleWaiverCard } = await import("@/lib/membership/service");

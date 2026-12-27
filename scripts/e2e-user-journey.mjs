@@ -37,15 +37,17 @@ const ONLY_ALIASES = {
   m19a: ["m19a"],
   m19b: ["m19b"],
   m19c: ["m19c"],
+  m20: ["m20"],
+  batch20: ["m20"],
   retention: ["m18", "m19a", "m19b", "m19c"],
 };
-const MODULE_KEYS = ["m1", "m2", "m3", "m4", "m5", "m6", "m7", "m8", "m9", "m10", "m11", "m12", "m13", "m14", "m15", "m17", "m17b", "m18", "m19a", "m19b", "m19c"];
+const MODULE_KEYS = ["m1", "m2", "m3", "m4", "m5", "m6", "m7", "m8", "m9", "m10", "m11", "m12", "m13", "m14", "m15", "m17", "m17b", "m18", "m19a", "m19b", "m19c", "m20"];
 const MODULE_DEPS = {
   m1: ["contract1"], m2: [], m3: [], m4: [], m5: [], m6: ["contract1"],
   m7: ["contract2Wallet", "adminC"], m8: ["orders"], m9: ["adminC"],
   m10: ["contract1", "adminC"], m11: ["adminC"], m12: ["contract1", "adminC"],
   m13: [], m14: ["adminC"], m15: ["adminC", "contract1", "appealSeed"],
-  m17: [], m17b: ["adminC"], m18: ["adminC"], m19a: ["adminC"], m19b: ["adminC"], m19c: ["adminC"],
+  m17: [], m17b: ["adminC"], m18: ["adminC"], m19a: ["adminC"], m19b: ["adminC"], m19c: ["adminC"], m20: ["adminC"],
 };
 const MODULE_PREREQS = { m3: ["m2"] }; // m3 的 A2 段复用 m2 的隐私单待确认合同（原全量顺序依赖）
 const FIXTURE_ORDER = ["auth", "orders", "contract1", "contract2Wallet", "adminC", "appealSeed"];
@@ -5095,6 +5097,355 @@ if (runModule("m8")) {
     step("模块8 轻量段执行异常", false, String(e?.stack ?? e).slice(0, 200));
   }
   errorsA.length = m8ErrMarkA2;
+}
+
+if (runModule("m20")) {
+  // ── 模块20 家庭空间/护航继承/合作组织拆账/自带直签4%（批20 D+E）──
+  const m20ErrA = errorsA.length;
+  const m20ErrB = errorsB.length;
+  const m20ErrC = errorsC.length;
+  try {
+    const userCId20 = C.prof?.id ?? null;
+    const api20 = async (page, path, method, body) =>
+      page.evaluate(async ({ path: p, method: m, body: b }) => {
+        const r = await fetch(p, {
+          method: m,
+          headers: { "content-type": "application/json" },
+          body: b === undefined ? undefined : JSON.stringify(b),
+        });
+        return { status: r.status, json: await r.json().catch(() => null) };
+      }, { path, method, body }).catch(() => null);
+    const grab20 = async (demandId) => {
+      await B.page.goto(BASE + "/?view=provider", { waitUntil: "domcontentloaded", timeout: 90000 });
+      await B.page.locator(`#hall-card-${demandId}`).waitFor({ state: "visible", timeout: 45000 }).catch(async () => {
+        await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+        await B.page.locator(`#hall-card-${demandId}`).waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+      });
+      const fixedBadge = await B.page.getByTestId(`hall-household-fixed-badge-${demandId}`).isVisible().catch(() => false);
+      await B.page.locator(`#hall-card-${demandId}`).getByTestId("hall-grab-btn").click().catch(() => {});
+      await B.page.getByRole("button", { name: /确认接单并生成协议/ }).first().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+      await B.page.getByRole("button", { name: /确认接单并生成协议/ }).first().click().catch(() => {});
+      await B.page.waitForFunction(() => location.pathname.includes("/workspace/contracts/"), null, { timeout: 45000 }).catch(() => {});
+      let cid = B.page.url().split("/workspace/contracts/")[1]?.split(/[?#/]/)[0] ?? "";
+      if (!cid) {
+        const { data: ctr } = await svc.from("contracts").select("id").eq("demand_id", demandId).order("created_at", { ascending: false }).limit(1);
+        cid = (ctr ?? [])[0]?.id ?? "";
+      }
+      return { contractId: cid, fixedBadge };
+    };
+    const settleOnline20 = async (customerPage, contractId, tag) => {
+      await B.page.goto(BASE + "/workspace/contracts/" + contractId, { waitUntil: "domcontentloaded", timeout: 90000 });
+      const startBtn = B.page.getByRole("button", { name: /开始办理|开始服务/ }).first();
+      await startBtn.waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+      if (await startBtn.count().catch(() => 0)) await startBtn.click().catch(() => {});
+      await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w20" + tag + "a", { timeout: 5000 }).catch(() => {});
+      await B.page.locator('input[placeholder*="交付说明"]').first().fill("模块20完工交付").catch(() => {});
+      await B.page.locator('input[type="file"][aria-label*="完工照片"]').first().setInputFiles({ name: "proof20.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
+      await B.page.getByRole("button", { name: "提交交付验收" }).first().click().catch(() => {});
+      await waitText(B.page, "已交验（待放款）", 30000).catch(() => false);
+      await customerPage.goto(BASE + "/workspace/contracts/" + contractId, { waitUntil: "domcontentloaded", timeout: 90000 });
+      await customerPage.getByText("确认验收并放款本期").first().waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+      await customerPage.getByText("确认验收并放款本期").first().click().catch(() => {});
+      await customerPage.locator("button", { hasText: "确认验收并放款" }).last().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+      await customerPage.locator("button", { hasText: "确认验收并放款" }).last().click().catch(() => {});
+      return waitDb(async () => {
+        const { data } = await svc.from("contracts").select("fund_status").eq("id", contractId).maybeSingle();
+        return data?.fund_status === "SETTLED" ? data : null;
+      }, 90000);
+    };
+    const payEscrow20 = async (customerPage, contractId) => {
+      await customerPage.goto(BASE + "/workspace/contracts/" + contractId, { waitUntil: "domcontentloaded", timeout: 90000 });
+      await customerPage.getByRole("button", { name: /同意协议并/ }).first().waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+      await customerPage.getByRole("button", { name: /同意协议并/ }).first().click().catch(() => {});
+      await customerPage.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+      await customerPage.locator("button", { hasText: /确认模拟托管付款|确认全款担保付款|确认全款担保托管/ }).last().click().catch(() => {});
+      return waitDb(async () => {
+        const { data } = await svc.from("contracts").select("fund_status").eq("id", contractId).maybeSingle();
+        return data?.fund_status === "HELD" ? data : null;
+      }, 45000);
+    };
+    const balOf20 = async (uid) => {
+      const { data } = await svc.from("provider_wallets").select("balance").eq("provider_id", uid).maybeSingle();
+      return Number(data?.balance ?? 0);
+    };
+
+    // ── 夹具：B 在线+技能+定位；A↔B/C↔B 已结算回拨 31 天避互刷环；清黑名单 ──
+    if (userCId20 && userBId) {
+      await svc.from("user_blocks").delete().eq("blocker_id", userCId20).eq("blocked_id", userBId);
+      await svc.from("user_blocks").delete().eq("blocker_id", userBId).eq("blocked_id", userCId20);
+    }
+    if (userAId && userBId) {
+      await svc.from("user_blocks").delete().eq("blocker_id", userAId).eq("blocked_id", userBId);
+      await svc.from("user_blocks").delete().eq("blocker_id", userBId).eq("blocked_id", userAId);
+    }
+    const aged20 = new Date(Date.now() - 31 * 86400000).toISOString();
+    if (userAId && userBId) {
+      await svc.from("contracts").update({ settled_at: aged20, updated_at: aged20 }).eq("customer_id", userAId).eq("provider_id", userBId).eq("fund_status", "SETTLED");
+    }
+    if (userCId20 && userBId) {
+      await svc.from("contracts").update({ settled_at: aged20, updated_at: aged20 }).eq("customer_id", userCId20).eq("provider_id", userBId).eq("fund_status", "SETTLED");
+    }
+    // B 在本模块内先置非会员纯口径（前轮切片若给 B 开通过），护航持卡人统一为 A
+    if (userBId) await svc.from("user_memberships").update({ status: "expired" }).eq("user_id", userBId);
+    if (userCId20) await svc.from("user_memberships").update({ status: "expired" }).eq("user_id", userCId20);
+    await B.page.evaluate(async () => {
+      await fetch("/api/profile", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ is_online: true, skills: ["日常保洁", "家电维修"] }) }).catch(() => null);
+      await fetch("/api/provider/location", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ latitude: 39.99, longitude: 116.4712 }) }).catch(() => null);
+    }).catch(() => {});
+    const supply20 = await waitDb(async () => {
+      const { data } = await svc.from("provider_categories").select("id").eq("user_id", userBId).eq("category", "家政保洁");
+      return (data ?? []).length >= 1 ? data : null;
+    }, 15000);
+    if (!supply20 && userBId) {
+      await svc.from("provider_categories").upsert({ user_id: userBId, category: "家政保洁", is_online: true, current_location: "POINT(116.4712 39.99)" }, { onConflict: "user_id,category" });
+    }
+
+    // ── 场景1：建家庭 → 邀请码加长辈 → 手机号邀师傅入组 → 共享清洗 → 固定师傅 → 护航开通 ──
+    const hhCreate = await api20(A.page, "/api/household", "POST", { name: "模块20家庭" });
+    const group20 = hhCreate?.json?.group ?? null;
+    step("模块20 A 创建家庭得邀请码", hhCreate?.status === 201 && !!group20?.id && !!group20?.invite_code, `status=${hhCreate?.status}`);
+    const groupId20 = group20?.id ?? "";
+    const inviteCode20 = group20?.invite_code ?? "";
+    const cJoin = groupId20 ? await api20(C.page, "/api/household/join", "POST", { inviteCode: inviteCode20, role: "elder_member" }) : null;
+    step("模块20 C 凭邀请码加入为长辈成员", cJoin?.status === 200 && cJoin?.json?.group?.id === groupId20, `status=${cJoin?.status}`);
+    const { data: bProf20 } = userBId ? await svc.from("profiles").select("phone").eq("id", userBId).maybeSingle() : { data: null };
+    const bPhone20 = (bProf20?.phone ?? "").trim();
+    let bJoinMode = "code";
+    if (groupId20 && /^[0-9]{11}$/.test(bPhone20)) {
+      const inv = await api20(A.page, "/api/household/invite", "POST", { accountGroupId: groupId20, phone: bPhone20, role: "elder_member" });
+      if (inv?.status === 200) bJoinMode = "phone";
+    }
+    if (bJoinMode === "code" && groupId20) {
+      await api20(B.page, "/api/household/join", "POST", { inviteCode: inviteCode20, role: "elder_member" });
+    }
+    const { data: gmRows20 } = groupId20 ? await svc.from("group_members").select("user_id, member_role").eq("group_id", groupId20) : { data: [] };
+    step(
+      "模块20 家庭成员入组（邀请码/手机号双路，含长辈与师傅）",
+      (gmRows20 ?? []).length >= 3,
+      `mode=${bJoinMode} members=${(gmRows20 ?? []).length}`,
+    );
+    const shared20 = groupId20 ? await api20(A.page, "/api/household/shared", "PUT", {
+      accountGroupId: groupId20,
+      sharedAssets: { address: "北京市朝阳区望京街1号", taboos: "忌油漆味", password: "不应保存", phone: "13000000000" },
+    }) : null;
+    const { data: groupDb20 } = groupId20 ? await svc.from("account_groups").select("shared_assets").eq("id", groupId20).maybeSingle() : { data: null };
+    const assets20 = groupDb20?.shared_assets ?? {};
+    step(
+      "模块20 共享常备信息白名单清洗（地址保留、敏感键剥离）",
+      shared20?.status === 200 && assets20.address === "北京市朝阳区望京街1号" && assets20.password === undefined && assets20.phone === undefined,
+      JSON.stringify(assets20).slice(0, 160),
+    );
+    const fixedAdd20 = groupId20 ? await api20(A.page, "/api/household/fixed-providers", "POST", { accountGroupId: groupId20, providerId: userBId, note: "模块20张师傅", isPriority: true }) : null;
+    step("模块20 家庭严选固定师傅添加成功", fixedAdd20?.status === 200, `status=${fixedAdd20?.status}`);
+    const memberActivate20 = groupId20 ? await api20(A.page, "/api/household/membership", "POST", { accountGroupId: groupId20 }) : null;
+    const { data: cards20 } = userAId ? await svc.from("user_vouchers").select("id, status").eq("user_id", userAId).eq("voucher_type", "reschedule_waiver").eq("status", "available") : { data: [] };
+    step(
+      "模块20 家庭护航开通发 4 张豁免卡",
+      memberActivate20?.status === 200 && (cards20 ?? []).length >= 4,
+      `status=${memberActivate20?.status} cards=${(cards20 ?? []).length} granted=${memberActivate20?.json?.rescheduleCardsGranted}`,
+    );
+
+    // A 家庭页 UI：邀请码可见 + DOM 守卫 + 待代付队列（发单后）
+    await A.page.goto(BASE + "/workspace/family", { waitUntil: "domcontentloaded", timeout: 90000 });
+    await A.page.getByTestId("family-invite-code").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    const familyCodeText = await A.page.getByTestId("family-invite-code").textContent().catch(() => "");
+    const guardFamily = await scanPage(A.page, "family20");
+    step("模块20 家庭页 UI 邀请码可见且 DOM 守卫零违规", (familyCodeText || "").trim() === inviteCode20 && guardFamily.length === 0, `code=${familyCodeText} guard=${guardFamily.join("|").slice(0, 160)}`);
+
+    // ── C 长辈以家庭名义发单 → B 大厅见固定徽标并接单 → 合同质保 +30 快照 ──
+    const hhPub = await publishViaApi(C.page, {
+      title: "8B验收单-模块20家庭单",
+      budget: 200,
+      category: "日常保洁",
+      ammoId: "housekeeping-v1",
+      bizParams: { area: "望京街区", onlineOnly: true },
+      stages: [{ title: "整单一次交付", weightPct: 100, acceptance: "整体完工确认" }],
+      accountGroupId: groupId20,
+    });
+    const hhDemandId = await demandIdByTitle("8B验收单-模块20家庭单");
+    const { data: hhDemandRow } = hhDemandId ? await svc.from("demands").select("account_group_id, demander_id").eq("id", hhDemandId).maybeSingle() : { data: null };
+    step(
+      "模块20 长辈家庭单落库带家庭归因",
+      hhPub.status === 201 && !!hhDemandId && hhDemandRow?.account_group_id === groupId20,
+      `pub=${hhPub.status} demand=${hhDemandId}`,
+    );
+    // A 家庭页待代付队列可见（长辈单醒目给户主；轮询等订单查询落定）
+    await A.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+    let pendingVisibleA = false;
+    if (hhDemandId) {
+      await A.page.getByTestId(`family-pending-${hhDemandId}`).waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+      pendingVisibleA = await A.page.getByTestId(`family-pending-${hhDemandId}`).isVisible().catch(() => false);
+    }
+    step("模块20 户主在家庭页见长辈待代付队列", pendingVisibleA, `demand=${hhDemandId}`);
+    const balBeforeHh = userBId ? await balOf20(userBId) : 0;
+    const grabHh = hhDemandId ? await grab20(hhDemandId) : { contractId: "", fixedBadge: false };
+    const { data: hhContract20 } = grabHh.contractId ? await svc.from("contracts").select("account_group_id, household_warranty_bonus_days, terms").eq("id", grabHh.contractId).maybeSingle() : { data: null };
+    let hhTerms20 = {};
+    try { hhTerms20 = hhContract20?.terms ? JSON.parse(hhContract20.terms) : {}; } catch { hhTerms20 = {}; }
+    step(
+      "模块20 大厅固定徽标+家庭合同质保 +30 快照",
+      grabHh.fixedBadge && hhContract20?.account_group_id === groupId20 && hhContract20?.household_warranty_bonus_days === 30 && hhTerms20.householdMemberDoubleProtection === true,
+      `badge=${grabHh.fixedBadge} bonus=${hhContract20?.household_warranty_bonus_days}`,
+    );
+    const hhPaid = grabHh.contractId ? await payEscrow20(C.page, grabHh.contractId) : null;
+    let badgeVisibleC = false;
+    if (grabHh.contractId) {
+      await C.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+      await C.page.getByTestId("household-double-protection-badge").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+      badgeVisibleC = await C.page.getByTestId("household-double-protection-badge").isVisible().catch(() => false);
+    }
+    step("模块20 合同页双倍保障徽标可见且托管成功", !!hhPaid && badgeVisibleC, `paid=${!!hhPaid} badge=${badgeVisibleC}`);
+    // 超限改期消耗豁免卡（回拨计数到 2 次上限后发起，勾选使用）
+    if (grabHh.contractId) await svc.from("contracts").update({ reschedule_count: 2 }).eq("id", grabHh.contractId);
+    const resched20 = grabHh.contractId ? await api20(C.page, `/api/contracts/${grabHh.contractId}/reschedule`, "POST", {
+      newStartsAt: new Date(Date.now() + 2 * 86400000).toISOString(),
+      reason: "模块20超限改期测试",
+      useWaiverCard: true,
+    }) : null;
+    const { data: hhContractAfter20 } = grabHh.contractId ? await svc.from("contracts").select("reschedule_request").eq("id", grabHh.contractId).maybeSingle() : { data: null };
+    let rr20 = {};
+    try {
+      const rawRr = hhContractAfter20?.reschedule_request;
+      rr20 = (typeof rawRr === "string" ? JSON.parse(rawRr) : rawRr) ?? {};
+    } catch { rr20 = {}; }
+    const { data: usedCards20 } = userAId ? await svc.from("user_vouchers").select("id").eq("user_id", userAId).eq("voucher_type", "reschedule_waiver").eq("status", "used").eq("used_contract_id", grabHh.contractId) : { data: [] };
+    step(
+      "模块20 超 2 次改期消耗 1 张豁免卡放行",
+      resched20?.status === 200 && rr20.waiverCardUsed === true && (usedCards20 ?? []).length >= 1,
+      `status=${resched20?.status} waiver=${String(rr20.waiverCardUsed)} used=${(usedCards20 ?? []).length}`,
+    );
+    if (grabHh.contractId) {
+      await api20(B.page, `/api/contracts/${grabHh.contractId}/reschedule/respond`, "POST", { action: "agree" }).catch(() => {});
+    }
+    const hhSettled = grabHh.contractId ? await settleOnline20(C.page, grabHh.contractId, "hh") : null;
+    const { data: feeVoucherUsed20 } = grabHh.contractId ? await svc.from("user_vouchers").select("id, discount_pct").eq("voucher_type", "service_fee_waiver").eq("status", "used").eq("used_contract_id", grabHh.contractId) : { data: [] };
+    const balAfterHh = userBId ? await balOf20(userBId) : 0;
+    step(
+      "模块20 家庭单结算：护航继承下比例免服务费券全额抵扣（服务方实得全额 ¥200）",
+      !!hhSettled && (feeVoucherUsed20 ?? []).length >= 1 && Math.abs(balAfterHh - balBeforeHh - 200) < 0.01,
+      `settled=${!!hhSettled} voucher=${(feeVoucherUsed20 ?? []).length} pct=${(feeVoucherUsed20 ?? [])[0]?.discount_pct} delta=${Math.round((balAfterHh - balBeforeHh) * 100) / 100}`,
+    );
+    const { data: hhLedger20 } = grabHh.contractId ? await svc.from("commission_ledger_entries").select("ledger_kind, amount_yuan").eq("contract_id", grabHh.contractId) : { data: [] };
+    step(
+      "模块20 零佣金结算三本账零落行（券后实收为 0）",
+      !!hhSettled && (hhLedger20 ?? []).length === 0,
+      `ledger=${(hhLedger20 ?? []).length}`,
+    );
+
+    // ── 场景2：合作组织（A 团队长建组织 → B 入队签约 10% → C 推广单结算拆账+推广费 → B 退团）──
+    const orgCreate20 = await api20(A.page, "/api/partners", "POST", { name: "模块20服务队", orgType: "service_team", capabilities: ["promotion", "team_management"] });
+    const org20 = orgCreate20?.json?.org ?? null;
+    step("模块20 A 创建合作组织得推广码", orgCreate20?.status === 201 && !!org20?.id && !!org20?.promo_code, `status=${orgCreate20?.status}`);
+    const orgId20 = org20?.id ?? "";
+    const promo20 = org20?.promo_code ?? "";
+    const bJoinOrg = orgId20 ? await api20(B.page, "/api/partners/join", "POST", { promoCode: promo20 }) : null;
+    const agree20 = orgId20 ? await api20(B.page, "/api/partners/members", "POST", { orgId: orgId20, action: "agree", pct: 10 }) : null;
+    const { data: pmRow20 } = orgId20 && userBId ? await svc.from("partner_members").select("agreed_split_pct, agreed_at, left_at").eq("org_id", orgId20).eq("user_id", userBId).maybeSingle() : { data: null };
+    step(
+      "模块20 B 扫码入队并电子签约 10%（留时间戳）",
+      bJoinOrg?.status === 200 && agree20?.status === 200 && pmRow20?.agreed_split_pct === 10 && !!pmRow20?.agreed_at,
+      `join=${bJoinOrg?.status} agree=${agree20?.status} pct=${pmRow20?.agreed_split_pct}`,
+    );
+    // A 合伙页 UI（推广码可见 + DOM 守卫）
+    await A.page.goto(BASE + "/workspace/partners", { waitUntil: "domcontentloaded", timeout: 90000 });
+    await A.page.getByTestId("partner-promo-code").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    const promoTextA = await A.page.getByTestId("partner-promo-code").textContent().catch(() => "");
+    const guardPartners = await scanPage(A.page, "partners20");
+    step("模块20 合伙页推广码可见且 DOM 守卫零违规", (promoTextA || "").trim() === promo20 && guardPartners.length === 0, `promo=${promoTextA} guard=${guardPartners.join("|").slice(0, 160)}`);
+    const balBBeforeSplit = userBId ? await balOf20(userBId) : 0;
+    const balABeforeSplit = userAId ? await balOf20(userAId) : 0;
+    // 推广侧另建组织（C 主）：与供给侧 A 组织分离，避免同 org_id 自撮合屏蔽推广费
+    const promoOrgCreate20 = await api20(C.page, "/api/partners", "POST", { name: "模块20推广点", orgType: "community_hub", capabilities: ["promotion"] });
+    const promoCode20ForPub = promoOrgCreate20?.json?.org?.promo_code ?? promo20;
+    const partnerPub = await publishViaApi(C.page, {
+      title: "8B验收单-模块20推广单",
+      budget: 200,
+      category: "日常保洁",
+      ammoId: "housekeeping-v1",
+      bizParams: { area: "望京街区", onlineOnly: true },
+      stages: [{ title: "整单一次交付", weightPct: 100, acceptance: "整体完工确认" }],
+      promoCode: promoCode20ForPub,
+    });
+    const partnerDemandId = await demandIdByTitle("8B验收单-模块20推广单");
+    step("模块20 推广码发单归因落库", partnerPub.status === 201 && !!partnerDemandId, `pub=${partnerPub.status}`);
+    const grabPartner = partnerDemandId ? await grab20(partnerDemandId) : { contractId: "", fixedBadge: false };
+    const partnerPaid = grabPartner.contractId ? await payEscrow20(C.page, grabPartner.contractId) : null;
+    const partnerSettled = grabPartner.contractId ? await settleOnline20(C.page, grabPartner.contractId, "pt") : null;
+    const { data: splitLogs20 } = grabPartner.contractId ? await svc.from("wallet_logs").select("provider_id, amount, type, description").eq("order_id", grabPartner.contractId).eq("type", "partner_split") : { data: [] };
+    const splitOut20 = (splitLogs20 ?? []).find((l) => String(l.description ?? "").includes("supply-split") && String(l.provider_id) === String(userBId));
+    const splitIn20 = (splitLogs20 ?? []).find((l) => String(l.description ?? "").includes("supply-split") && String(l.provider_id) === String(userAId));
+    const promoIn20 = (splitLogs20 ?? []).find((l) => String(l.description ?? "").includes("promo-fee") && String(l.provider_id) === String(userCId20));
+    const balBAfterSplit = userBId ? await balOf20(userBId) : 0;
+    const balAAfterSplit = userAId ? await balOf20(userAId) : 0;
+    step(
+      "模块20 结算拆账：10% 入团队长（partner_split 双边）+ 培育期推广费入组织主",
+      !!partnerSettled && !!partnerPaid && !!splitOut20 && Number(splitOut20.amount) < 0 && !!splitIn20 && Number(splitIn20.amount) > 0 && !!promoIn20 && Number(promoIn20.amount) > 0,
+      `split=${JSON.stringify(splitLogs20 ?? []).slice(0, 220)} balB=${balBBeforeSplit}->${balBAfterSplit} balA=${balABeforeSplit}->${balAAfterSplit}`,
+    );
+    const bLeave20 = orgId20 ? await api20(B.page, "/api/partners/members", "POST", { orgId: orgId20, action: "leave" }) : null;
+    const { data: pmAfterLeave20 } = orgId20 && userBId ? await svc.from("partner_members").select("left_at").eq("org_id", orgId20).eq("user_id", userBId).maybeSingle() : { data: null };
+    step("模块20 B 退出团队恢复单体（left_at 落戳）", bLeave20?.status === 200 && !!pmAfterLeave20?.left_at, `status=${bLeave20?.status}`);
+
+    // ── 场景3：自带直签 4%（禁补贴 + 三本账仅底座 + 无券消费）──
+    const directPub = await publishViaApi(A.page, {
+      title: "8B验收单-模块20直签单",
+      budget: 200,
+      category: "日常保洁",
+      ammoId: "housekeeping-v1",
+      bizParams: { area: "望京街区", onlineOnly: true },
+      stages: [{ title: "整单一次交付", weightPct: 100, acceptance: "整体完工确认" }],
+      isDirectContract: true,
+      targetProviderId: userBId,
+    });
+    const directDemandId = await demandIdByTitle("8B验收单-模块20直签单");
+    const grabDirect = directDemandId ? await grab20(directDemandId) : { contractId: "", fixedBadge: false };
+    let directTerms20 = {};
+    let directComm20 = {};
+    if (grabDirect.contractId) {
+      const { data: dc } = await svc.from("contracts").select("terms, is_direct_contract").eq("id", grabDirect.contractId).maybeSingle();
+      try { directTerms20 = dc?.terms ? JSON.parse(dc.terms) : {}; } catch { directTerms20 = {}; }
+      directComm20 = directTerms20.commission ?? {};
+    }
+    const directRateOk = Number(directComm20.effectiveRate ?? 0) === 0.04 && Number(directComm20.commissionYuan ?? 0) === 8;
+    step(
+      "模块20 直签建约固定 4%（¥200 → 佣金 ¥8）",
+      directPub.status === 201 && !!grabDirect.contractId && directRateOk,
+      `pub=${directPub.status} rate=${directComm20.effectiveRate} comm=${directComm20.commissionYuan}`,
+    );
+    const balBBeforeDirect = userBId ? await balOf20(userBId) : 0;
+    const directPaid = grabDirect.contractId ? await payEscrow20(A.page, grabDirect.contractId) : null;
+    const directSettled = grabDirect.contractId ? await settleOnline20(A.page, grabDirect.contractId, "dc") : null;
+    const { data: directLedger20 } = grabDirect.contractId ? await svc.from("commission_ledger_entries").select("ledger_kind, amount_yuan").eq("contract_id", grabDirect.contractId) : { data: [] };
+    const { data: directVoucher20 } = grabDirect.contractId ? await svc.from("user_vouchers").select("id").eq("status", "used").eq("used_contract_id", grabDirect.contractId) : { data: [] };
+    const balBAfterDirect = userBId ? await balOf20(userBId) : 0;
+    const ledgerKinds20 = (directLedger20 ?? []).map((l) => l.ledger_kind);
+    const ledgerSum20 = (directLedger20 ?? []).reduce((s, l) => s + Number(l.amount_yuan ?? 0), 0);
+    step(
+      "模块20 直签结算：4% 实收禁补贴（无券消费、三本账仅底座 ¥8、服务方实得 ¥192）",
+      !!directSettled && !!directPaid && (directVoucher20 ?? []).length === 0 && ledgerKinds20.length === 1 && ledgerKinds20[0] === "base_platform" && Math.abs(ledgerSum20 - 8) < 0.01 && Math.abs(balBAfterDirect - balBBeforeDirect - 192) < 0.01,
+      `kinds=${ledgerKinds20.join(",")} sum=${ledgerSum20} vouchers=${(directVoucher20 ?? []).length} delta=${Math.round((balBAfterDirect - balBBeforeDirect) * 100) / 100}`,
+    );
+
+    // ── UI 收尾：会员页权益 + 家庭页 375 无溢出 ──
+    await A.page.goto(BASE + "/workspace/membership", { waitUntil: "domcontentloaded", timeout: 90000 });
+    await A.page.getByTestId("membership-active-note").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    const memberUiText = await A.page.evaluate(() => document.body.innerText || "").catch(() => "");
+    step(
+      "模块20 会员页 UI 权益与抵扣券在册",
+      memberUiText.includes("一人开通、全家继承") && memberUiText.includes("改期/违约豁免卡") && memberUiText.includes("质保期免费延长 +30 天"),
+      memberUiText.replace(/\s+/g, " ").slice(0, 160),
+    );
+    await A.page.setViewportSize({ width: 375, height: 812 });
+    await A.page.goto(BASE + "/workspace/family", { waitUntil: "domcontentloaded", timeout: 90000 }).catch(() => {});
+    const v375Family = await scanPage375(A.page, "family20-375");
+    step("模块20 375px 家庭页无横向溢出", v375Family.length === 0, v375Family.join("|").slice(0, 200));
+    await A.page.setViewportSize({ width: 1280, height: 900 });
+  } catch (e) {
+    step("模块20 段执行异常", false, String(e?.stack ?? e).slice(0, 240));
+  }
+  errorsA.length = m20ErrA;
+  errorsB.length = m20ErrB;
+  errorsC.length = m20ErrC;
 }
 
   if (contract1Id) {

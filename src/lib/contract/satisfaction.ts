@@ -168,6 +168,7 @@ export async function releaseSatisfactionBase(
   let b20DemandOrgId: string | null = null;
   let b20SupplyOrgId: string | null = null;
   let b20Buddy = false;
+  let b20FeeWaiverOptOut = false;
   try {
     const { loadContractBatch20Fields } = await import("@/lib/settlement/batch20");
     const f = await loadContractBatch20Fields(supabase, contractId, (contract as { terms?: unknown }).terms);
@@ -176,6 +177,7 @@ export async function releaseSatisfactionBase(
     b20DemandOrgId = f.demandPartnerOrgId;
     b20SupplyOrgId = f.supplyPartnerOrgId;
     b20Buddy = f.isZeroCommissionBuddy;
+    b20FeeWaiverOptOut = f.feeWaiverOptOut;
   } catch { /* 批20列缺席按普通单 */ }
   // 批11 三维抽佣：整单快照佣金优先（无快照对总额现算），与逐期放款/试算同源。
   let snapshotCommissionCents: number | undefined;
@@ -216,6 +218,7 @@ export async function releaseSatisfactionBase(
       accountGroupId: b20AccountGroupId,
       isDirectContract: b20IsDirect,
       isZeroCommissionBuddy: b20Buddy,
+      skipFeeWaiver: b20FeeWaiverOptOut,
       category: b20Category,
       commissionableYuan: totalCents / 100,
       grossCommissionCents: baseCommCents,

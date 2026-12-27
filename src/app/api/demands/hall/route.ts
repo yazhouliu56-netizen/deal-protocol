@@ -137,7 +137,7 @@ export const GET = withAuth(async (_req, user) => {
 
   const { data: rows, error } = await svc
     .from("demands")
-    .select("id, title, description, status, price, budget, demander_id, protocol_id, timeslot_start, timeslot_end, created_at, latitude, longitude, target_provider_id, topology_mode, provider_slots, matched_provider_id")
+    .select("id, title, description, status, price, budget, demander_id, protocol_id, timeslot_start, timeslot_end, created_at, latitude, longitude, target_provider_id, topology_mode, provider_slots, matched_provider_id, account_group_id")
     .in("status", ["OPEN", "BOOKED", "ASSIGNED"])
     .not("title", "ilike", "%调试%")
     .not("title", "ilike", "%E2E%")
@@ -148,6 +148,17 @@ export const GET = withAuth(async (_req, user) => {
     return NextResponse.json({ error: "大厅加载失败，请稍后再试" }, { status: 500 });
   }
   const allDemands = (rows ?? []) as Array<Record<string, unknown>>;
+  // 批20 D：我被哪些家庭列为严选固定师傅（大厅卡片优先置顶标记；表缺席按无）
+  const myFixedGroupIds = new Set<string>();
+  try {
+    const { data: fixedRows } = await svc
+      .from("household_fixed_providers")
+      .select("group_id")
+      .eq("provider_id", user.id);
+    for (const r of (fixedRows ?? []) as Array<{ group_id?: string }>) {
+      if (r.group_id) myFixedGroupIds.add(String(r.group_id));
+    }
+  } catch { /* 家庭表缺席无置顶 */ }
   // 批19C 审计修正：ASSIGNED 仅 one_to_many 未满席时回大厅；其余 ASSIGNED 保持原大厅不可见口径。
   const demandIdsForSeats = allDemands
     .filter((d) => d.topology_mode === "one_to_many" && d.status === "ASSIGNED")
@@ -417,6 +428,8 @@ export const GET = withAuth(async (_req, user) => {
       valueType: proto?.valueType,
       commissionOverrideRate: proto?.commissionOverrideRate ?? null,
       isTargetedForMe: !!d.target_provider_id && String(d.target_provider_id) === String(user.id),
+      accountGroupId: d.account_group_id ? String(d.account_group_id) : null,
+      isHouseholdFixedForMe: !!d.account_group_id && myFixedGroupIds.has(String(d.account_group_id)),
       targetProtected: !!d.target_provider_id && isTargetProtected(typeof d.created_at === "string" ? d.created_at : null, Date.now()),
       enroute: enrouteHit
         ? {

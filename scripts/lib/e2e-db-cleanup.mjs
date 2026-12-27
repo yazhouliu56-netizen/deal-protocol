@@ -665,6 +665,21 @@ export async function cleanupE2EData(svc, options = {}) {
     }
   }
 
+  // 批20：佣金账本须在 contracts 前删（合同 FK）；家庭/组织父行级联子行
+  if (mode === "global") {
+    await delAll("commission_ledger_entries");
+    await delAll("account_groups");
+    await delAll("partner_organizations");
+  } else {
+    await delGte("commission_ledger_entries", "created_at", startedAt);
+    await delIds("commission_ledger_entries", "contract_id", contractIds);
+    await delGte("partner_members", "created_at", startedAt);
+    await delGte("household_fixed_providers", "created_at", startedAt);
+    await delGte("group_members", "joined_at", startedAt);
+    await delGte("partner_organizations", "created_at", startedAt);
+    await delGte("account_groups", "created_at", startedAt);
+  }
+
   // contracts → demands → protocols（外键 RESTRICT / NO ACTION 顺序）
   if (mode === "global") await delAll("contracts");
   else {

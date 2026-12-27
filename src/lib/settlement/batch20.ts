@@ -41,6 +41,8 @@ export interface ContractBatch20Fields {
   demandPartnerOrgId: string | null;
   supplyPartnerOrgId: string | null;
   isZeroCommissionBuddy: boolean;
+  /** 批20 D：收银台未勾选免服务费券 → terms.feeWaiverOptOut（结算跳过券消费，会员 2.5% 减免不受影响）。 */
+  feeWaiverOptOut: boolean;
 }
 
 function parseTerms(raw: unknown): Record<string, unknown> {
@@ -66,6 +68,7 @@ export async function loadContractBatch20Fields(svc: Svc, contractId: string, te
     demandPartnerOrgId: typeof terms.demandPartnerOrgId === "string" ? terms.demandPartnerOrgId : null,
     supplyPartnerOrgId: typeof terms.supplyPartnerOrgId === "string" ? terms.supplyPartnerOrgId : null,
     isZeroCommissionBuddy: terms.isZeroCommissionBuddy === true,
+    feeWaiverOptOut: terms.feeWaiverOptOut === true,
   };
   try {
     const { data, error } = await svc
@@ -82,6 +85,7 @@ export async function loadContractBatch20Fields(svc: Svc, contractId: string, te
       demandPartnerOrgId: str(row.demand_partner_org_id) ?? fallback.demandPartnerOrgId,
       supplyPartnerOrgId: str(row.supply_partner_org_id) ?? fallback.supplyPartnerOrgId,
       isZeroCommissionBuddy: row.is_zero_commission_buddy === true || fallback.isZeroCommissionBuddy,
+      feeWaiverOptOut: fallback.feeWaiverOptOut,
     };
   } catch {
     return fallback;
@@ -127,6 +131,8 @@ export async function applyCommissionBenefits(
     commissionableYuan: number;
     grossCommissionCents: number;
     benefitsShielded?: boolean;
+    /** 批20 D：收银台未勾选 → 跳过比例免服务费券（会员减免照常）。 */
+    skipFeeWaiver?: boolean;
     demandPartnerOrgId?: string | null;
     supplyPartnerOrgId?: string | null;
     contractId?: string;
@@ -178,7 +184,7 @@ export async function applyCommissionBenefits(
       base.payableCommissionCents = Math.max(0, Math.round(floored.payableCommissionYuan * 100));
     }
     // 比例免服务费券：惰性确保当月券存在后消费（不开卡成员不发；熔断/自撮合已在上文跳过）。
-    if (input.contractId && base.payableCommissionCents > 0) {
+    if (!input.skipFeeWaiver && input.contractId && base.payableCommissionCents > 0) {
       try {
         await ensureMonthlyFeeWaiverVoucher(svc, eff.holderUserId, nowMs);
         const consumed = await consumeFeeWaiverVoucher(svc, eff.holderUserId, input.contractId, nowMs);

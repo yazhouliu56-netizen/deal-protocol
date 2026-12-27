@@ -12,6 +12,7 @@ import { ModalShell } from "@/components/shared/ModalShell";
 import TrustProfileModal from "./TrustProfileModal";
 import { ListSkeleton } from "./Skeletons";
 import AiDemandCabin, { type CabinPublishResult } from "./AiDemandCabin";
+import Batch20PublishPanel, { EMPTY_BATCH20_PUBLISH, type Batch20PublishValue } from "./Batch20PublishPanel";
 import RecurringPlans from "./RecurringPlans";
 import OnboardingChecklist from "./OnboardingChecklist";
 import DuoEmpty from "@/components/shared/DuoEmpty";
@@ -52,6 +53,25 @@ export default function DemanderView({ capsulePrices }: { capsulePrices?: Record
   const router = useRouter();
   const { user } = useSession();
   const [templates, setTemplates] = useState<TemplateRow[]>([]);
+  // 批20 发单增益：家庭名义/固定熟人/直签（对话舱与传统表共用，POST 时合并）
+  const [b20Publish, setB20Publish] = useState<Batch20PublishValue>(EMPTY_BATCH20_PUBLISH);
+  // 批20 家庭页「一键为其发单」深链：?b20Group=&b20Fixed= 预选家庭与固定师傅
+  useEffect(() => {
+    try {
+      const q = new URLSearchParams(window.location.search);
+      const g = q.get("b20Group");
+      const f = q.get("b20Fixed");
+      if (g || f) {
+        queueMicrotask(() => {
+          setB20Publish((prev) => ({
+            ...prev,
+            accountGroupId: g ?? prev.accountGroupId,
+            fixedProviderId: f ?? prev.fixedProviderId,
+          }));
+        });
+      }
+    } catch { /* 参数不可用按普通发单 */ }
+  }, []);
   // 5B：AI 对话舱为默认主角；传统填表下沉折叠。
   const [showLegacyForm, setShowLegacyForm] = useState(false);
   const [sentence, setSentence] = useState("");
@@ -321,6 +341,32 @@ export default function DemanderView({ capsulePrices }: { capsulePrices?: Record
   // 9 批防重同步锁（传统表 + 对话舱两条发布路径共用同一把锁语义）。
   const publishLockRef = useRef(false);
 
+  // 批20：把家庭归因/固定熟人与直签开关合并进发单体（直签优先于固定熟人作受邀方）
+  const withBatch20Publish = (body: Record<string, unknown>): Record<string, unknown> => {
+    const out: Record<string, unknown> = { ...body };
+    const biz = ((out.bizParams ?? {}) as Record<string, unknown>) ?? {};
+    const nextBiz: Record<string, unknown> = { ...biz };
+    if (b20Publish.accountGroupId) {
+      out.accountGroupId = b20Publish.accountGroupId;
+      nextBiz.accountGroupId = b20Publish.accountGroupId;
+    }
+    if (b20Publish.directOn) {
+      out.isDirectContract = true;
+      nextBiz.isDirectContract = true;
+      const target = b20Publish.directTarget.trim();
+      if (target) {
+        out.targetProviderId = target;
+        nextBiz.targetProviderId = target;
+      }
+      if (b20Publish.directSplitNote.trim()) nextBiz.directSplitPreset = b20Publish.directSplitNote.trim();
+    } else if (b20Publish.fixedProviderId) {
+      out.targetProviderId = b20Publish.fixedProviderId;
+      nextBiz.targetProviderId = b20Publish.fixedProviderId;
+    }
+    out.bizParams = nextBiz;
+    return out;
+  };
+
   const submitDemand = async () => {
     if (publishLockRef.current) return;
     publishLockRef.current = true;
@@ -351,7 +397,7 @@ export default function DemanderView({ capsulePrices }: { capsulePrices?: Record
       const res = await fetch("/api/demands", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({
+        body: JSON.stringify(withBatch20Publish({
           title: title.trim(),
           description: description.trim() || title.trim(),
           budget: Number(budget),
@@ -374,7 +420,7 @@ export default function DemanderView({ capsulePrices }: { capsulePrices?: Record
           ...(dep.depositId ? { publishDepositId: dep.depositId } : {}),
           ...(startsAt ? { startsAt: new Date(startsAt).toISOString() } : {}),
           ...(stageMode === "multi" ? { stages } : {}),
-        }),
+        })),
       });
       const j = (await res.json().catch(() => ({}))) as { error?: string; message?: string; reason?: string; code?: string };
       if (!res.ok) {
@@ -405,10 +451,11 @@ export default function DemanderView({ capsulePrices }: { capsulePrices?: Record
       if (dep.error) {
         return { ok: false, message: dep.error };
       }
+      const merged = withBatch20Publish(body);
       const res = await fetch("/api/demands", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(dep.depositId ? { ...body, publishDepositId: dep.depositId } : body),
+        body: JSON.stringify(dep.depositId ? { ...merged, publishDepositId: dep.depositId } : merged),
       });
       const j = (await res.json().catch(() => ({}))) as { error?: string; message?: string; reason?: string; code?: string; demandId?: string | null };
       if (!res.ok) {
@@ -492,7 +539,17 @@ export default function DemanderView({ capsulePrices }: { capsulePrices?: Record
             {showLegacyForm ? "收起传统填表" : "切换传统手动填表"}
           </button>
         </div>
+        <div className="pb-3">
+          <Batch20PublishPanel value={b20Publish} onChange={setB20Publish} authed={!!user} />
+        </div>
         <AiDemandCabin
+          batch20Summary={
+            b20Publish.directOn
+              ? "本单走自带关系直签托管：平台固定 4%（封顶 ¥200），不叠加补贴券；费用结算时扣除。"
+              : b20Publish.accountGroupId
+                ? `以家庭名义发单${b20Publish.fixedProviderId ? " · 优先家庭严选固定熟人师傅" : ""}，户主可同步查看并代付。`
+                : undefined
+          }
           capsuleStartPrices={capsulePrices}
           onPublish={publishFromCabin}
           knownAmmoIdFor={(category) => templates.find((t) => t.category === category)?.ammo_id ?? null}

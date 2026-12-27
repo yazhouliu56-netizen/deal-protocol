@@ -6,7 +6,7 @@
  * - 培育期（默认 90 天或前 10 单，先到先止）内需求推广费 = 实收佣金 × 20%（可配）；
  * - 同组织自撮合防刷：同 org 互发互接 / 所有者与供需重合照常成交分润，但平台倒贴礼遇全屏蔽。
  */
-export const PARTNER_ORG_TYPES = ["community_hub", "service_team", "online_creator", "licensed_partner"] as const;
+export const PARTNER_ORG_TYPES = ["community_hub", "service_team", "online_creator", "licensed_partner", "other"] as const;
 export type PartnerOrgType = (typeof PARTNER_ORG_TYPES)[number];
 
 export const PARTNER_CAPABILITIES = ["promotion", "team_management"] as const;

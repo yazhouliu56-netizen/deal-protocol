@@ -732,6 +732,17 @@ export const POST = withAuth(async (req, user) => {  const userResult = checkRat
         typeof body.targetProviderId === "string" ? body.targetProviderId
         : typeof b20Biz.targetProviderId === "string" ? (b20Biz.targetProviderId as string)
         : null
+      // 批20 D：直签受邀方支持填手机号（11 位）→ 服务端解析为用户 ID（号码不回显给前端）
+      if (b20TargetRaw && /^1\d{10}$/.test(b20TargetRaw.trim())) {
+        try {
+          const { data: byPhone } = await svc.from("profiles").select("id").eq("phone", b20TargetRaw.trim()).maybeSingle()
+          const resolvedId = (byPhone as { id?: string } | null)?.id
+          if (resolvedId) {
+            body.targetProviderId = resolvedId
+            b20Biz.targetProviderId = resolvedId
+          }
+        } catch { /* 解析失败按原样走 UUID 归一（直签将 400） */ }
+      }
       if (b20DirectWanted && !b20TargetRaw) {
         return NextResponse.json({ error: "自带直签通道须指定受邀服务方（targetProviderId）", code: "DIRECT_PROVIDER_REQUIRED" }, { status: 400 })
       }

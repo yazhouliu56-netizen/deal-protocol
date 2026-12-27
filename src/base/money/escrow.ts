@@ -248,7 +248,7 @@ export interface IComplianceSplitInstruction {
   merchantId: string;
   /** 银行存管大账户 ID（平台唯一资金归集户，持牌机构托管）。 */
   masterAccountId: string;
-  /** 服务者二级虚拟电子子账户 ID（仅记账，无实体资金池）。 */
+  /** 服务者二级虚拟电子子账户 ID（仅记账，无实体资金归集）。 */
   providerSubWalletId: string;
   /** 分账接收方（服务者主账户标识）。 */
   receiverAccountId: string;

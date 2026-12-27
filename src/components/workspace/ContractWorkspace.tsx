@@ -68,6 +68,9 @@ interface ContractRow {
   agreed_by_provider_at?: string | null;
   reschedule_request?: { requestedBy?: string; newStartsAt?: string; reason?: string; requestedAt?: string; status?: string } | null;
   reschedule_count?: number | null;
+  /** 批20：家庭归因/直签标志（徽标与禁补贴提示；缺席按普通单）。 */
+  account_group_id?: string | null;
+  is_direct_contract?: boolean | null;
 }
 interface MilestoneRow {
   id: string;
@@ -104,6 +107,9 @@ interface TermsShape {
   refundRules?: Array<Record<string, unknown>>;
   evidence?: Array<{ type: string; label: string; required: boolean }>;
   commission?: { platform: number; satisfactionHold?: number; commissionYuan?: number; effectiveRate?: number; capped?: boolean };
+  /** 批20：家庭护航质保快照（+30 天加成与双倍保障标识）。 */
+  householdWarrantyBonusDays?: number;
+  householdMemberDoubleProtection?: boolean;
   generatedBy?: string;
   arbitrationAgreement?: boolean;
   customNotes?: string | null;
@@ -309,6 +315,13 @@ export default function ContractWorkspace() {
   const [revisionText, setRevisionText] = useState("");
   const [revisionBusy, setRevisionBusy] = useState(false);
   const [payChannels, setPayChannels] = useState<Array<{ channel: string; label: string }>>([]);
+  // 批20 D：比例免服务费券预读 + 豁免卡可用性（收银台/取消勾选；只读不消费）
+  const [feeWaiverPreview, setFeeWaiverPreview] = useState<{
+    available: boolean; discountPct: number | null; estimatedDiscountYuan: number | null;
+    waiverCardAvailable: boolean; isDirectContract: boolean;
+  } | null>(null);
+  const [feeWaiverOn, setFeeWaiverOn] = useState(true);
+  const [cancelWaiverOn, setCancelWaiverOn] = useState(true);
   // 批12 行前改期 + 已结算收藏/复约
   // 批13：改期面板开窗/时间/原因状态已收归 ContractReschedulePanel
   // 批13：收藏切换状态已收归 ContractSettledActions
@@ -454,6 +467,7 @@ export default function ContractWorkspace() {
     } catch {
       /* 地址读取失败不阻断合同页 */
     }
+
     // 批15 黑名单（我拉黑的人）：驱动门牌即时隐藏与聊天锁死
     void fetch("/api/blocks")
       .then((r) => (r.ok ? r.json() : null))
@@ -576,6 +590,23 @@ export default function ContractWorkspace() {
     };
   }, [loadAll]);
 
+  // 批20 D：免服务费券/豁免卡预读（独立 effect，不侵入 loadAll memoization；失败按无券静默）
+  useEffect(() => {
+    if (!contractId) return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      void fetch(`/api/contracts/${contractId}/fee-waiver-preview`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((j) => {
+          if (!cancelled && j && typeof j.available === "boolean") setFeeWaiverPreview(j);
+        })
+        .catch(() => {});
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [contractId]);
+
   // 付款倒计时每秒跳动
   useEffect(() => {
     if (!contract || contract.fund_status !== "PENDING_HELD" || !contract.payment_deadline) return;
@@ -626,7 +657,7 @@ export default function ContractWorkspace() {
   };
 
   // 批12 行前改期：发起 / 响应（同意经 ConfirmDialog 二次确认在渲染处触发；面板 UI 已抽至 ContractReschedulePanel）
-  const submitReschedule = async (atLocal: string, reasonText: string): Promise<boolean> => {
+  const submitReschedule = async (atLocal: string, reasonText: string, useWaiverCard?: boolean): Promise<boolean> => {
     let succeeded = false;
     await act("reschedule", async () => {
       if (!atLocal) return { ok: false, msg: "请选择新的约定时间。" };
@@ -634,6 +665,7 @@ export default function ContractWorkspace() {
       const r = await postJson(`/api/contracts/${contractId}/reschedule`, {
         newStartsAt: new Date(atLocal).toISOString(),
         reason: reasonText.trim(),
+        ...(useWaiverCard !== undefined ? { useWaiverCard } : {}),
       });
       if (!r.ok) return { ok: false, msg: (r.json as { error?: string }).error || "改期申请失败，请稍后重试。" };
       succeeded = true;
@@ -783,7 +815,12 @@ export default function ContractWorkspace() {
       // 8B 实测揪出：不显式传通道时服务端默认走 PAYMENT_CHANNEL 环境（本地为 wechat），
       // 返回 200 预支付参数却不推进托管——按钮显示「模拟托管」但点了没反应。显式对齐 UI 通道。
       const ch = process.env.NEXT_PUBLIC_PAYMENT_CHANNEL || "mock";
-      const r = await postJson("/api/payment/create", { contractId, channel: ch });
+      const r = await postJson("/api/payment/create", {
+        contractId,
+        channel: ch,
+        // 批20 D：未勾选免服务费券时落 opt-out 意向（结算跳过券消费）；勾选零回归旧体
+        ...(feeWaiverOn ? {} : { feeWaiverOptOut: true }),
+      });
       return r.ok
         ? { ok: true, msg: "" }
         : { ok: false, msg: `付款失败：${r.json.message || r.json.error || `状态码 ${r.status}`}` };
@@ -966,7 +1003,7 @@ export default function ContractWorkspace() {
   const cancelDemand = () =>
     act("cancel-demand", async () => {
       if (!contract?.demand_id) return { ok: false, msg: "合同未关联需求。" };
-      const r = await postJson(`/api/demands/${contract.demand_id}/cancel`, {});
+      const r = await postJson(`/api/demands/${contract.demand_id}/cancel`, { useWaiverCard: cancelWaiverOn });
       return r.ok
         ? { ok: true, msg: "" }
         : { ok: false, msg: `取消失败：${r.json.message || r.json.error || `状态码 ${r.status}`}` };
@@ -1062,6 +1099,27 @@ export default function ContractWorkspace() {
           <p className="rounded-2xl bg-[var(--color-duo-blue-mist)] px-3 py-2 text-[var(--color-duo-blue-ink)]">
             费用明细：合同全款 ¥{amountLabel} · 无平台附加费（所见即所得，平台抽佣只在验收结算分配环节处理）
           </p>
+          {feeWaiverPreview?.available && (
+            <label className="flex min-h-[44px] items-center gap-2 rounded-2xl bg-amber-50 px-3 py-2 text-amber-900" data-testid="cashier-fee-waiver-row">
+              <input
+                type="checkbox"
+                data-testid="cashier-fee-waiver-checkbox"
+                className="size-5 shrink-0 accent-amber-500"
+                checked={feeWaiverOn}
+                onChange={(e) => setFeeWaiverOn(e.target.checked)}
+              />
+              <span>
+                使用比例免服务费券（免 {feeWaiverPreview.discountPct ?? 0}% 平台服务费
+                {feeWaiverPreview.estimatedDiscountYuan != null ? `，预计减免 ¥${feeWaiverPreview.estimatedDiscountYuan}` : ""}）
+                <span className="block text-xs">平台补贴，不扣服务方工钱；勾选后结算时自动抵扣。</span>
+              </span>
+            </label>
+          )}
+          {feeWaiverPreview?.isDirectContract && (
+            <p className="rounded-2xl bg-[var(--color-duo-polar)] px-3 py-2 text-[var(--color-duo-wolf)]" data-testid="cashier-direct-note">
+              本单为自带关系直签托管（固定 4%）：不叠加任何平台补贴券，会员减免不适用。
+            </p>
+          )}
           <ul className="list-disc pl-5 text-[var(--color-duo-eel)]">
             <li>全款锁存平台担保账户，服务方单独不可支取</li>
             <li>验收确认后才逐期放款，未达标款项不会自动打给服务方</li>
@@ -1106,7 +1164,23 @@ export default function ContractWorkspace() {
     setConfirmState({
       title: "按统一规则取消需求",
       danger: true,
-      body: "取消后将按平台统一规则计算费用归属并结束本次委托，操作确认后立即生效。",
+      body: (
+        <div className="space-y-2">
+          <p>取消后将按平台统一规则计算费用归属并结束本次委托，操作确认后立即生效。</p>
+          {feeWaiverPreview?.waiverCardAvailable && (
+            <label className="flex min-h-[44px] items-center gap-2 rounded-2xl bg-amber-50 px-3 py-2 text-amber-900" data-testid="cancel-waiver-row">
+              <input
+                type="checkbox"
+                data-testid="cancel-waiver-checkbox"
+                className="size-5 shrink-0 accent-amber-500"
+                checked={cancelWaiverOn}
+                onChange={(e) => setCancelWaiverOn(e.target.checked)}
+              />
+              使用 1 张改期/违约豁免卡，免除本次取消违约金
+            </label>
+          )}
+        </div>
+      ),
       confirmLabel: "确认取消",
       action: () => void cancelDemand(),
     });
@@ -1931,6 +2005,13 @@ export default function ContractWorkspace() {
 
       {isParty && fund === "HELD" && escrowReceipt && <ContractEscrowReceipt receipt={escrowReceipt} />}
 
+      {/* 批20：家庭会员双倍保障徽标（建约快照 +30 天，托管后至结算全程可见） */}
+      {isParty && terms.householdMemberDoubleProtection === true && (
+        <p className="rounded-2xl bg-[var(--color-duo-blue-mist)] px-4 py-3 text-sm font-bold leading-6 text-[var(--color-duo-blue-ink)]" data-testid="household-double-protection-badge">
+          🛡️ 家庭会员双倍意外与财产保障升级 · 质保期免费延长 +30 天
+        </p>
+      )}
+
       {isParty && fund === "HELD" && (
         <section className="space-y-4 rounded-3xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm">
           <h2 className="font-bold text-[var(--color-duo-eel)]">履约进度与分期验收</h2>
@@ -1942,6 +2023,7 @@ export default function ContractWorkspace() {
             startsAt={terms.startsAt}
             myUserId={user?.id}
             busy={busy}
+            waiverCardAvailable={feeWaiverPreview?.waiverCardAvailable ?? false}
             onSubmit={submitReschedule}
             onAgreeRequest={() => setConfirmState({
               title: "同意改期？",
@@ -2754,7 +2836,7 @@ export default function ContractWorkspace() {
             blockedOther={blockedEither}
           />
 
-          {/* 批17B 质保窗：已结算且快照天数>0 时呈现徽章/返修面板（当事双方可见） */}
+          {/* 批17B 质保窗：已结算且快照天数>0 时呈现徽标/返修面板（当事双方可见） */}
           {isParty && fund === "SETTLED" && warrantyDays > 0 && (
             <ContractWarrantyPanel
               contractId={contractId}

@@ -295,6 +295,7 @@ export async function releaseStageRow(
   let b20DemandOrgId: string | null = null;
   let b20SupplyOrgId: string | null = null;
   let b20Buddy = false;
+  let b20FeeWaiverOptOut = false;
   try {
     const { loadContractBatch20Fields } = await import("@/lib/settlement/batch20");
     const f = await loadContractBatch20Fields(svc, row.contract_id, contract.terms);
@@ -303,6 +304,7 @@ export async function releaseStageRow(
     b20DemandOrgId = f.demandPartnerOrgId;
     b20SupplyOrgId = f.supplyPartnerOrgId;
     b20Buddy = f.isZeroCommissionBuddy;
+    b20FeeWaiverOptOut = f.feeWaiverOptOut;
   } catch { /* 批20列缺席按普通单 */ }
   let commissionRate = 0;
   let channelRates = { wechat: 0, alipay: 0, stripe: 0 };
@@ -350,6 +352,7 @@ export async function releaseStageRow(
       accountGroupId: b20AccountGroupId,
       isDirectContract: b20IsDirect,
       isZeroCommissionBuddy: b20Buddy,
+      skipFeeWaiver: b20FeeWaiverOptOut,
       category: b20Category,
       commissionableYuan: amountYuan,
       grossCommissionCents: commissionCents,

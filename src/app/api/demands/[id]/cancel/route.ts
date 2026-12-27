@@ -12,6 +12,9 @@ import { voidUnmatchedDemand } from "@/lib/demand/unmatched";
  */
 export const POST = withAuth(async (req, user, ...args) => {
   const { id } = await (args[0] as { params: Promise<{ id: string }> }).params;
+  // 批20 D：豁免卡勾选意向（缺省愿意使用兼容直调；显式 false 不消耗卡）
+  const cancelBody = (await req.json().catch(() => ({}))) as { useWaiverCard?: unknown };
+  const waiverWanted = cancelBody.useWaiverCard !== false;
   const svc = getServiceClient();
 
   const { data: demand } = await svc
@@ -111,7 +114,7 @@ export const POST = withAuth(async (req, user, ...args) => {
 
   // 批20 豁免卡路径二（主取消违约金）：本人/同家庭持卡人有可用豁免卡 → 违约金全免（comp_due=0、全额退托管款）。
   let waiverCardUsed = false;
-  if (finalCompensation > 0 && !comp.free) {
+  if (waiverWanted && finalCompensation > 0 && !comp.free) {
     try {
       const { consumeRescheduleWaiverCard } = await import("@/lib/membership/service");
       const { resolveHouseholdMemberIds } = await import("@/lib/settlement/batch20");

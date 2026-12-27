@@ -307,7 +307,7 @@ export default function AdminConfigPage() {
           <Card>
             <CardHeader>
               <CardTitle>保险池</CardTitle>
-              <CardDescription>每单保险费率与资金池分配比例</CardDescription>
+              <CardDescription>每单保险费率与保障额度分配比例</CardDescription>
             </CardHeader>
             <CardContent>
               <div className="mb-4 w-32">

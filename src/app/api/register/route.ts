@@ -11,7 +11,7 @@ const REGISTER_EMAIL_RULE = { windowMs: 3_600_000, maxRequests: 5 };
 
 export async function POST(request: Request) {
   try {
-    const { name, email, password, phone, role, referrerId } = await request.json();
+    const { name, email, password, phone, role, referrerId, partnerPromoCode } = await request.json();
 
     if (!name || !email || !password) {
       return NextResponse.json(
@@ -175,12 +175,25 @@ export async function POST(request: Request) {
       }
     }
 
+    // 批20：合作组织推广码归因（?partner_promo= 透传；码有效且非本人组织主时入团，成为非现金安心升级礼受众。
+    // best-effort：失败不阻断注册主链；入团后仍须在合作生态页电子确认比例才拆账。）
+    let partnerOrgJoined = false;
+    const promoRaw = typeof partnerPromoCode === "string" ? partnerPromoCode.trim().toUpperCase() : "";
+    if (promoRaw && /^[A-Z0-9]{4,16}$/.test(promoRaw)) {
+      try {
+        const { joinOrganizationByPromoCode } = await import("@/lib/partner/service");
+        const joined = await joinOrganizationByPromoCode(provisionClient, userId, promoRaw);
+        partnerOrgJoined = true;
+        void joined;
+      } catch { /* 推广码无效/组织停用按无归因注册 */ }
+    }
+
     // 邮箱确认开启时 signUp 无 session（needs confirmation）；本地确认关闭则前端可直接签入。
     // 批11：回包脱敏——user 对象只回掩码手机号，不外泄刚写入的明文（与列表口径一致）。
     const emailConfirmationRequired = !authData?.session;
     const safeUser = user ? { ...user, phone: user.phone ? maskPhone(String(user.phone)) : user.phone } : user;
     return NextResponse.json(
-      { message: "Registration successful", user: safeUser, emailConfirmationRequired },
+      { message: "Registration successful", user: safeUser, emailConfirmationRequired, partnerOrgJoined },
       { status: 201 }
     );
   } catch (error) {

@@ -50,4 +50,41 @@ describe("批19B SOP 缓存（不重复调模型）", () => {
     expect(res?.guide.tools).toEqual(["万用表"]);
     expect(completeTextMock).not.toHaveBeenCalled();
   });
+
+  it("生成期间条款被并发更新（改期同意刷新 startsAt）时回写合并保新值、不覆盖", async () => {
+    const oldStartsAt = "2026-12-28T01:00:00.000Z";
+    const newStartsAt = "2026-12-30T01:00:00.000Z";
+    const reads = [
+      JSON.stringify({ category: "日常保洁", title: "保洁单", startsAt: oldStartsAt }),
+      // 生成期间被改期同意更新后的最新条款
+      JSON.stringify({ category: "日常保洁", title: "保洁单", startsAt: newStartsAt }),
+    ];
+    let readIdx = 0;
+    let capturedTerms: string | null = null;
+    const updBuilder = {
+      eq: () => updBuilder,
+      select: async () => ({ data: [{ id: "c1" }], error: null }),
+    };
+    const svc = {
+      from: () => ({
+        select: () => ({
+          eq: () => ({
+            maybeSingle: async () => ({
+              data: { id: "c1", terms: reads[Math.min(readIdx++, reads.length - 1)] },
+              error: null,
+            }),
+          }),
+        }),
+        update: (payload: { terms?: string }) => {
+          capturedTerms = payload.terms ?? null;
+          return updBuilder;
+        },
+      }),
+    } as never;
+    const res = await getOrCreateProviderSop(svc, "c1");
+    expect(res?.cached).toBe(false);
+    const written = JSON.parse(capturedTerms ?? "{}") as { startsAt?: string; providerSopGuide?: { tools?: string[] } };
+    expect(written.startsAt).toBe(newStartsAt);
+    expect(written.providerSopGuide?.tools?.length).toBeGreaterThan(0);
+  });
 });

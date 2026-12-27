@@ -30,7 +30,7 @@ export type FundingMode =
   | "milestone_staged"      // 里程碑分期解锁（装修/软件外包）
   | "streaming"             // 按时/按量实时流（网约车/AWS）
   | "subscription"          // 订阅会员（固定周期付费，固定权益）
-  | "subscription_pool"     // 订阅资金池（按月付→按使用分配）
+  | "subscription_pool"     // 订阅权益包（按月付→按使用分配）
   | "split_revenue"         // 动态多方分账（外卖/直播）
   | "crowdfunding"          // 众筹（目标制募资，不到目标全退）
   | "pay_later"             // 后付（信用冻结替代资金托管）
@@ -39,7 +39,7 @@ export type FundingMode =
   | "vesting_cliff"         // 锁定释放/含悬崖期——一笔打入，悬崖期后分期释放
   | "factoring_advance"     // 应收账款保理/垫资——基于应收承诺的平台垫付
   | "collateral_loan"       // 质押借贷——质押资产贷出资金完成交易
-  | "revolving_credit"      // 循环信用池——预放资金池，每完成一笔扣一笔
+  | "revolving_credit"      // 循环信用额度——预设可用额度，每完成一笔扣一笔
   | "money_pool"            // 凑钱/共享池——多人资金汇集到共用池
   | "reimbursement"         // 先付后报销——用户垫付，审核后报销
   | "none"                  // 无资金往来（免费活动/纯约）
@@ -57,7 +57,7 @@ export type ReleaseTrigger =
   | "auto_timeout"                // 超时自动释放
   | "milestone_by_milestone"      // 按里程碑逐个释放
   | "continuous_stream"           // 连续流释放（按时间/用量）
-  | "pool_distribution"           // 资金池按比例分配
+  | "pool_distribution"           // 保障额度按比例分配
   | "dispute_resolved"            // 争议解决后释放
 
 /** 资金修饰器 — 在不改主模式的前提下叠加 */
@@ -134,7 +134,7 @@ export interface SplitRule {
   ratio: number                   // 分成比例 0-1
 }
 
-/** 资金池规则（用于 subscription_pool 模式） */
+/** 订阅权益包规则（用于 subscription_pool 模式） */
 export interface SubscriptionPoolDef {
   period: "monthly" | "yearly"
   price: number

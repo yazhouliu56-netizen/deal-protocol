@@ -69,6 +69,9 @@ interface DemandRow {
   commissionOverrideRate?: number | null;
   isTargetedForMe?: boolean;
   targetProtected?: boolean;
+  /** 批20：家庭归因与「我被该家庭列为严选固定师傅」标记（服务端计算）。 */
+  accountGroupId?: string | null;
+  isHouseholdFixedForMe?: boolean;
   /** 批19B 顺路好单标记（服务端纯时空计算：≤3.5km + 时段缓冲 ≥30 分钟）。 */
   enroute?: { distanceKm: number; bufferMinutes: number; label: string } | null;
   area?: string | null;
@@ -607,6 +610,11 @@ export default function ProviderView() {
       // 顺路置顶排序：按距上一单距离升序
       rows.sort((a, b) => (a.enroute?.distanceKm ?? Number.POSITIVE_INFINITY) - (b.enroute?.distanceKm ?? Number.POSITIVE_INFINITY));
     }
+    // 批20：家庭严选固定师傅单稳定置顶（组内相对顺序不变）
+    const fixedFirst = rows.filter((d) => d.isHouseholdFixedForMe);
+    if (fixedFirst.length > 0) {
+      return [...fixedFirst, ...rows.filter((d) => !d.isHouseholdFixedForMe)];
+    }
     return rows;
   }, [hall, hallCat, hallDist, hallQuery, hallSort, hallMinPrice, hallMaxPrice, focusByProtocol, areaByProtocol, enrouteOnly]);
 
@@ -963,6 +971,9 @@ export default function ProviderView() {
                     {d.title}
                     {d.isTargetedForMe && d.targetProtected && (
                       <span className="ml-2 inline-flex items-center gap-0.5 rounded-full bg-amber-400 px-2 py-0.5 align-middle text-[11px] font-bold text-neutral-900" data-testid="hall-target-badge"><Target className="size-3.5" aria-hidden="true" />定向邀约</span>
+                    )}
+                    {d.isHouseholdFixedForMe && (
+                      <span className="ml-2 inline-flex items-center gap-0.5 rounded-full bg-[var(--color-duo-green)] px-2 py-0.5 align-middle text-[11px] font-bold text-neutral-900" data-testid={`hall-household-fixed-badge-${d.id}`}>★ 家庭严选优先</span>
                     )}
                   </div>
                   <div className="mt-0.5 line-clamp-2 text-xs text-[var(--color-duo-wolf)]">{d.description ?? ""}</div>

@@ -202,6 +202,46 @@ export async function leaveHousehold(svc: Svc, groupId: string, userId: string):
   if (error) throw new HouseholdError("HOUSEHOLD_LEAVE_FAILED", 500, "退出家庭失败");
 }
 
+async function assertHouseholdAdmin(svc: Svc, group: HouseholdGroupRow, actorId: string): Promise<void> {
+  if (group.owner_user_id === actorId) return;
+  const { data } = await svc.from("group_members").select("member_role").eq("group_id", group.id).eq("user_id", actorId).maybeSingle();
+  if ((data as { member_role?: string } | null)?.member_role !== "payer_admin") {
+    throw new HouseholdError("HOUSEHOLD_ADMIN_REQUIRED", 403, "仅代付管理员可调整成员角色或移除成员");
+  }
+}
+
+/** 调整成员角色（户主代付/长辈成员/协同人）：仅代付管理员；户主本人角色不可改。 */
+export async function updateMemberRole(
+  svc: Svc,
+  groupId: string,
+  actorId: string,
+  targetUserId: string,
+  role: HouseholdRole,
+): Promise<HouseholdMemberRow> {
+  if (!isHouseholdRole(role)) throw new HouseholdError("HOUSEHOLD_ROLE_INVALID", 400, "家庭角色不合法");
+  const group = await loadGroup(svc, groupId);
+  await assertHouseholdAdmin(svc, group, actorId);
+  if (group.owner_user_id === targetUserId) throw new HouseholdError("HOUSEHOLD_OWNER_ROLE_LOCKED", 400, "户主角色不可调整");
+  const { data, error } = await svc
+    .from("group_members")
+    .update({ member_role: role })
+    .eq("group_id", groupId)
+    .eq("user_id", targetUserId)
+    .select("*")
+    .maybeSingle();
+  if (error || !data) throw new HouseholdError("HOUSEHOLD_ROLE_UPDATE_FAILED", 404, "成员不存在或角色调整失败");
+  return data as HouseholdMemberRow;
+}
+
+/** 移除成员（代付管理员操作；不可移除户主）。 */
+export async function removeMember(svc: Svc, groupId: string, actorId: string, targetUserId: string): Promise<void> {
+  const group = await loadGroup(svc, groupId);
+  await assertHouseholdAdmin(svc, group, actorId);
+  if (group.owner_user_id === targetUserId) throw new HouseholdError("HOUSEHOLD_OWNER_CANNOT_REMOVE", 400, "户主不可被移除");
+  const { error } = await svc.from("group_members").delete().eq("group_id", groupId).eq("user_id", targetUserId);
+  if (error) throw new HouseholdError("HOUSEHOLD_REMOVE_FAILED", 500, "移除成员失败");
+}
+
 /** 共享常备信息：成员可更新；白名单清洗后与存量合并（空串 = 删除该键）。 */
 export async function updateSharedAssets(
   svc: Svc,

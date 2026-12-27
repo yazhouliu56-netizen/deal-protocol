@@ -70,6 +70,8 @@ export interface AiDemandCabinProps {
   /** 7B：登录态（未登录点实时通话走登录引导）。缺省视为已登录（兼容既有挂载）。 */
   isAuthed?: boolean;
   onRequestLogin?: () => void;
+  /** 批20：家庭名义/直签摘要（DemanderView 发单面板状态，透传预览卡）。 */
+  batch20Summary?: string;
 }
 
 interface ChatMsg {
@@ -125,7 +127,7 @@ async function makeThumbFromDataUrl(dataUrl: string): Promise<string | null> {
  * AI 语音对话需求舱（5B）：一句话进 → 多轮引导 → 协议草案实时生长 → 一键真实发单。
  * 语音双通道：原生 Web Speech 实时出字（hook 内优先）/ 录音转写兜底；播报受右上角开关控制。
  */
-export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmoIdFor, isAuthed = true, onRequestLogin }: AiDemandCabinProps) {
+export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmoIdFor, isAuthed = true, onRequestLogin, batch20Summary }: AiDemandCabinProps) {
   const voice = useVoiceConversation();
   const [messages, setMessages] = useState<ChatMsg[]>([{ role: "assistant", text: WELCOME }]);
   const [input, setInput] = useState("");
@@ -1983,6 +1985,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
           }}
           focusSignal={focusSignal}
           privacyOnlineOnly={onlineOnly}
+          batch20Summary={batch20Summary}
         />
       </div>
 

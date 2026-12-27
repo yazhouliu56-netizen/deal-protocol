@@ -141,8 +141,27 @@ export async function getOrCreateProviderSop(
   const category = typeof terms.category === "string" ? terms.category : "";
   const title = typeof terms.title === "string" ? terms.title : "";
   const guide = await generateProviderSop(category, title);
-  terms.providerSopGuide = guide;
-  terms.providerSopGeneratedAt = new Date().toISOString();
-  await svc.from("contracts").update({ terms: JSON.stringify(terms) }).eq("id", contractId);
+  // 回写防覆盖：生成期间条款可能被并发更新（如改期同意刷新 terms.startsAt）；
+  // 整行回写陈旧副本会抹掉新值。故重读最新 terms 后合并，并以原文做 CAS（terms 未变才落库），
+  // 冲突重试 ≤3 次；仍冲突则放弃落库仅返回引导（下次加载重新生成/命中他人缓存）。
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const { data: fresh } = await svc.from("contracts").select("terms").eq("id", contractId).maybeSingle();
+    const freshRaw = (fresh as { terms?: unknown } | null)?.terms;
+    const freshTerms = parseTerms(freshRaw);
+    const freshCached = sanitizeSopGuide(
+      freshTerms.providerSopGuide,
+      (freshTerms.providerSopGuide as { source?: unknown } | undefined)?.source === "template" ? "template" : "ai",
+    );
+    if (freshCached) return { guide: freshCached, cached: true };
+    const merged = {
+      ...freshTerms,
+      providerSopGuide: guide,
+      providerSopGeneratedAt: new Date().toISOString(),
+    };
+    let query = svc.from("contracts").update({ terms: JSON.stringify(merged) }).eq("id", contractId);
+    if (typeof freshRaw === "string") query = query.eq("terms", freshRaw);
+    const { data: updated } = await query.select("id");
+    if (updated && (updated as unknown[]).length > 0) return { guide, cached: false };
+  }
   return { guide, cached: false };
 }

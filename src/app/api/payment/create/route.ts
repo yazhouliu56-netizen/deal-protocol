@@ -39,15 +39,18 @@ export const POST = withAuth(async (req, user) => {
   const userResult = checkRateLimit(`payment:create:user:${user.id}`, RULE_DEFAULT);
   if (!userResult.allowed) return rateLimitResponse(userResult.resetAt);
   const body = await req.json().catch(() => ({}));
-  const { contractId: rawContractId, orderId, channel: rawChannel, demandId: rawDemandId, voucherId: rawVoucherId } = body as {
+  const { contractId: rawContractId, orderId, channel: rawChannel, demandId: rawDemandId, voucherId: rawVoucherId, feeWaiverOptOut: rawFeeWaiverOptOut } = body as {
     contractId?: string;
     orderId?: string;
     channel?: string;
     demandId?: string;
     /** 批19C 抵扣券（可选）：本人可用券在托管时核销，实付 = 合同额 − 券额，平台贴补记账。 */
     voucherId?: string;
+    /** 批20 D：收银台勾选「不使用比例免服务费券」→ 落 terms.feeWaiverOptOut，结算跳过券消费。 */
+    feeWaiverOptOut?: boolean;
     // amount 字段自 3B 起一律忽略（前端传多少都以合同库内金额为准）
   };
+  const feeWaiverOptOut = rawFeeWaiverOptOut === true;
 
   const contractId = rawContractId ?? orderId;
   if (!contractId) {
@@ -90,6 +93,7 @@ export const POST = withAuth(async (req, user) => {
       termsObj = contract.terms ? (JSON.parse(contract.terms) as Record<string, unknown>) : {};
     } catch { /* 坏 JSON 按空条款锁定 */ }
     termsObj.arbitrationAgreement = true;
+    if (feeWaiverOptOut) termsObj.feeWaiverOptOut = true;
     const { data: locked } = await svc
       .from("contracts")
       .update({
@@ -104,6 +108,15 @@ export const POST = withAuth(async (req, user) => {
       return NextResponse.json({ error: "合同状态已变更，请刷新后重试" }, { status: 409 });
     }
     contract.negotiation_status = "LOCKED";
+  } else if (feeWaiverOptOut && negStatus === "LOCKED") {
+    // 批20 D：已锁定合同补落免券意向（结算侧读 terms 跳过券消费）
+    try {
+      const termsObj: Record<string, unknown> = contract.terms ? (JSON.parse(contract.terms) as Record<string, unknown>) : {};
+      if (termsObj.feeWaiverOptOut !== true) {
+        termsObj.feeWaiverOptOut = true;
+        await svc.from("contracts").update({ terms: JSON.stringify(termsObj) }).eq("id", contractId);
+      }
+    } catch { /* terms 损坏按原样，结算按有券处理 */ }
   }
 
   if (contract.fund_status === "HELD") {

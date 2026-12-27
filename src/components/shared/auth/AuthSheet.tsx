@@ -463,6 +463,21 @@ export default function AuthSheet() {
               return undefined;
             }
           })(),
+          // 批20：合作组织推广码透传（?partner_promo= 优先，其次 ?ref= 非 UUID 时按推广码）
+          partnerPromoCode: (() => {
+            try {
+              const q = new URLSearchParams(window.location.search);
+              const promo = q.get("partner_promo") ?? q.get("partnerPromo");
+              if (promo && /^[A-Za-z0-9]{4,16}$/.test(promo.trim())) return promo.trim().toUpperCase();
+              const ref = q.get("ref");
+              if (ref && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(ref) && /^[A-Za-z0-9]{4,16}$/.test(ref.trim())) {
+                return ref.trim().toUpperCase();
+              }
+              return undefined;
+            } catch {
+              return undefined;
+            }
+          })(),
         }),
       });
       const data = (await res.json().catch(() => null)) as { error?: string; message?: string } | null;

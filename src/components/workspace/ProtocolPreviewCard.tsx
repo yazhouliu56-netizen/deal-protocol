@@ -65,6 +65,8 @@ export interface ProtocolPreviewCardProps {
   focusSignal?: FocusSignal | null;
   /** 批17A：纯线上单标志（发布确认上方隐私明示双文案；缺省按线下口径）。 */
   privacyOnlineOnly?: boolean;
+  /** 批20：家庭归因/直签摘要行（发单面板状态同步展示，缺省不渲染）。 */
+  batch20Summary?: string;
 }
 
 const chipCls =
@@ -204,6 +206,7 @@ export default function ProtocolPreviewCard({
   onQuoteModeChange,
   focusSignal,
   privacyOnlineOnly,
+  batch20Summary,
 }: ProtocolPreviewCardProps) {
   const [showFull, setShowFull] = useState(false);
   const [showBasis, setShowBasis] = useState(false);
@@ -724,6 +727,11 @@ export default function ProtocolPreviewCard({
           {/* ④ 行业保障与违约赔付摘要 */}
           <section className={blockCls("guarantee")} data-block="guarantee">
             <BlockTitle>行业保障与违约赔付</BlockTitle>
+            {batch20Summary && (
+              <p className="mt-1 rounded-2xl bg-[var(--color-duo-blue-mist)] px-3 py-2 text-xs leading-5 text-[var(--color-duo-blue-ink)]" data-testid="preview-batch20-summary">
+                {batch20Summary}
+              </p>
+            )}
             {liveProtocolPreview && liveProtocolPreview.breachNotes.length > 0 ? (
               <ul className="mt-1 space-y-1.5 text-sm leading-6 text-[var(--color-duo-wolf)]">
                 {liveProtocolPreview.breachNotes.map((b, i) => (
