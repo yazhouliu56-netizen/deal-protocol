@@ -12,7 +12,7 @@ export default function RootNotFound() {
       data-testid="root-not-found"
     >
       <div className="flex w-full max-w-sm flex-col items-center gap-2 rounded-3xl border-2 border-[var(--color-duo-swan)] border-b-[6px] bg-white p-6 text-center">
-        <span className="text-4xl" aria-hidden="true">🧭</span>
+        <span className="text-4xl" aria-hidden="true"></span>
         <p className="text-lg font-extrabold text-[var(--color-duo-eel)]">页面走丢了</p>
         <p className="text-xs text-[var(--color-duo-wolf)]">
           链接可能已失效，或该需求你无权查看

@@ -94,7 +94,7 @@ export default function GuidedWidget({ field, disabled, onAnswer, onVoiceAnswer 
                 onClick={() => onVoiceAnswer(field)}
                 className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full bg-[var(--color-duo-blue-mist)] text-lg text-[var(--color-duo-blue-ink)] disabled:opacity-50"
               >
-                🎙️
+                
               </button>
             )}
             <button
@@ -217,7 +217,7 @@ export default function GuidedWidget({ field, disabled, onAnswer, onVoiceAnswer 
           onClick={() => onVoiceAnswer(field)}
           className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full bg-[var(--color-duo-blue-mist)] text-lg text-[var(--color-duo-blue-ink)] disabled:opacity-50"
         >
-          🎙️
+          
         </button>
       )}
       <button

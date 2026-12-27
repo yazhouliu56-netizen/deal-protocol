@@ -231,7 +231,7 @@ export default function ProtocolPreviewCard({
     !privacySensitive &&
     (needsComparisonPhoto ?? (facts.length > 0 || stages.some((s) => s.acceptance.includes("对比照片"))));
   const staged = stagedEnabled ?? stages.length > 1;
-  // 12 批三级合规横幅：🔴违法红线红色拦截并禁用发布；🟠场景偏好琥珀色温和提醒（不禁用、不扣帽子）。
+  // 12 批三级合规横幅：违法红线红色拦截并禁用发布；场景偏好琥珀色温和提醒（不禁用、不扣帽子）。
   const compliance = checkTextsCompliance(
     [
       ...(liveProtocolPreview?.responsibilities ?? []),

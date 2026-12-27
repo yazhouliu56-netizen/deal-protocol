@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation"
 import { useState } from "react"
 import {
   LayoutDashboard, Scale, Settings, Gavel, Wallet, Menu, X, ShieldCheck,
-  TrendingUp, Flag, BookOpen, Star, Factory,
+  TrendingUp, Flag, BookOpen, Star, Factory, ScrollText, House,
 } from "lucide-react"
 
 // 模块7 后台收敛：根概览 /admin 为唯一正门，dashboard 降为「深度看板」子页；
@@ -43,6 +43,14 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
           {sidebarOpen ? <X className="size-5" /> : <Menu className="size-5" />}
         </button>
         <span className="text-sm font-bold text-[var(--color-duo-eel)]">管理后台</span>
+        <Link
+          href="/"
+          data-testid="admin-mobile-home"
+          className="ml-auto inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[var(--color-duo-swan)] bg-white px-3 text-xs font-bold text-[var(--color-duo-blue-ink)]"
+        >
+          <House className="size-4" aria-hidden="true" />
+          回站首页
+        </Link>
       </div>
 
       {/* Overlay for mobile */}
@@ -56,13 +64,13 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       {/* Sidebar */}
       <aside
         data-testid="admin-sidebar"
-        className={`fixed inset-y-0 left-0 z-40 flex w-60 flex-col border-r border-[var(--color-duo-swan)] bg-white transition-transform duration-200 lg:static lg:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-40 flex w-60 flex-col border-r border-[var(--color-duo-swan)] bg-white transition-transform duration-200 lg:fixed lg:translate-x-0 ${
           sidebarOpen ? "translate-x-0" : "-translate-x-full"
         }`}
       >
         <div className="flex h-14 items-center gap-2 border-b border-[var(--color-duo-swan)] px-5">
-          <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--color-duo-blue)] text-xs font-bold text-white">
-            dp
+          <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--color-duo-blue)] text-white">
+            <ScrollText className="size-4" aria-hidden="true" />
           </span>
           <span className="text-sm font-bold text-[var(--color-duo-eel)]">
             管理控制台
@@ -111,11 +119,11 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
         <div className="border-t border-[var(--color-duo-swan)] p-4">
           <Link
-            href="/admin"
+            href="/"
             className="flex items-center gap-2 text-xs text-[var(--color-duo-hare)] hover:text-[var(--color-duo-wolf)]"
           >
-            <LayoutDashboard className="size-3.5" />
-            返回管理概览
+            <House className="size-3.5" aria-hidden="true" />
+            返回主工作台
           </Link>
         </div>
       </aside>

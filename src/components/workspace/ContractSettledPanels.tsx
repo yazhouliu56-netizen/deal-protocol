@@ -242,7 +242,7 @@ export function ContractWarrantyPanel(props: {
         <ShieldCheck className="size-5 text-[var(--color-duo-green-ink)]" aria-hidden="true" />
         {inWarranty ? (
           <span className="rounded-full bg-[var(--color-duo-green)] px-3 py-1 text-sm font-bold text-neutral-900" data-testid="warranty-badge">
-            🛡️ 质保保护中（剩余 {remaining} 天）
+            质保保护中（剩余 {remaining} 天）
           </span>
         ) : (
           <span className="rounded-full bg-zinc-200 px-3 py-1 text-sm font-bold text-zinc-600" data-testid="warranty-expired-badge">

@@ -27,7 +27,7 @@ export default function ConfirmArrivalButton({ demandId }: { demandId: string })
   if (phase === "done") {
     return (
       <p data-testid="arrival-confirmed" className="text-xs font-bold text-[var(--color-duo-green-ink)]">
-        ✅ 已确认师傅到达{autoRecord ? " · 🔴 录音保护中" : ""}
+        ✅ 已确认师傅到达{autoRecord ? " · 录音保护中" : ""}
       </p>
     );
   }
@@ -41,7 +41,7 @@ export default function ConfirmArrivalButton({ demandId }: { demandId: string })
         onClick={confirm}
         className="touch-target w-full rounded-xl bg-[var(--color-duo-green)] px-3 py-2.5 text-xs font-extrabold text-neutral-900 disabled:opacity-50"
       >
-        {phase === "sending" ? "确认中…" : "📍 师傅到了，我确认"}
+        {phase === "sending" ? "确认中…" : "师傅到了，我确认"}
       </button>
       {phase === "error" && (
         <p className="mt-1 text-xs font-bold text-red-700">确认失败，请重试</p>

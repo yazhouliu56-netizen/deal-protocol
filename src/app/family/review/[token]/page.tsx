@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import { getServiceClient } from "@/lib/supabase-client";
 import { loadFamilyReview } from "@/lib/family/review-token";
 import FamilyConfirmButton from "./FamilyConfirmButton";
+import PublicShell from "@/components/shared/PublicShell";
+import { Users } from "lucide-react";
 
 /**
  * 批19A 子女只读把关页（免登录）：大字高对比核对类目/金额/阶段/约定时间，
@@ -31,20 +33,20 @@ export default async function FamilyReviewPage({ params }: { params: Promise<{ t
           ? "这份把关链接已过期（有效期 7 天），请让家人重新生成一份再核对。"
           : "这份把关链接无效或已被撤销，请确认链接完整后重试，或让家人重新生成。";
     return (
-      <div className="mx-auto max-w-xl px-4 py-10">
-        <div className="rounded-3xl border border-[var(--color-duo-swan)] bg-white p-6 shadow-sm" data-testid="family-review-invalid">
-          <h1 className="text-2xl font-bold text-[var(--color-duo-eel)]">👨‍👩‍👧 家人协助核对</h1>
+      <PublicShell maxWidth="max-w-xl">
+        <div className="rounded-2xl border border-[var(--color-duo-swan)] bg-white p-6 shadow-sm" data-testid="family-review-invalid">
+          <h1 className="flex items-center gap-2 text-2xl font-bold text-[var(--color-duo-eel)]"><Users className="size-6 text-[var(--color-duo-blue-ink)]" aria-hidden="true" />家人协助核对</h1>
           <p className="mt-3 text-lg leading-8 text-[var(--color-duo-eel)]">{reasonText}</p>
         </div>
-      </div>
+      </PublicShell>
     );
   }
 
   return (
-    <div className="mx-auto max-w-xl px-4 py-8">
-      <div className="rounded-3xl border border-[var(--color-duo-swan)] bg-white p-6 shadow-sm" data-testid="family-review-card">
+    <PublicShell maxWidth="max-w-xl">
+      <div className="rounded-2xl border border-[var(--color-duo-swan)] bg-white p-6 shadow-sm" data-testid="family-review-card">
         <h1 className="flex items-center gap-2 text-2xl font-bold text-[var(--color-duo-eel)]">
-          <span aria-hidden="true">👨‍👩‍👧</span> 家人协助核对（只读摘要）
+          <Users className="size-6 text-[var(--color-duo-blue-ink)]" aria-hidden="true" />家人协助核对（只读摘要）
         </h1>
         <p className="mt-2 text-base leading-7 text-[var(--color-duo-wolf)]">
           这是家人发来请您帮忙把关的服务订单摘要（不含任何隐私联系方式）。请核对下面金额与内容无误后点确认；如需付款，请让家人本人在平台内完成。
@@ -96,6 +98,6 @@ export default async function FamilyReviewPage({ params }: { params: Promise<{ t
           点确认只是帮家人留痕「已核对过」，不会替任何人付款，也不会改变订单状态。
         </p>
       </div>
-    </div>
+    </PublicShell>
   );
 }

@@ -165,7 +165,7 @@ export default function OrderFulfillmentClient({
         (payload) => {
           const newStatus = (payload.new as Partial<DemandDetail>).status
           if (newStatus && newStatus !== demandStatusRef.current) {
-            toast(`🔔 订单状态已更新: ${newStatus}`)
+            toast(`订单状态已更新: ${newStatus}`)
           }
           setDemand((prev) => ({ ...prev, ...(payload.new as Partial<DemandDetail>) }) as DemandDetail)
         },

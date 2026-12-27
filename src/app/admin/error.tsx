@@ -16,7 +16,7 @@ export default function AdminError({
       data-testid="admin-error"
     >
       <div className="flex w-full max-w-sm flex-col items-center gap-2 rounded-3xl border-2 border-[var(--color-duo-swan)] border-b-[6px] bg-white p-6">
-        <span className="text-4xl" aria-hidden="true">🛠️</span>
+        <span className="text-4xl" aria-hidden="true"></span>
         <h2 className="text-lg font-extrabold text-[var(--color-duo-eel)]">管理后台加载异常</h2>
         <p className="text-xs text-[var(--color-duo-wolf)]">
           {error.message || "管理后台数据加载失败，请稍后重试"}

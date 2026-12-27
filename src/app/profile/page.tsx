@@ -15,6 +15,7 @@ import { AVATAR_PRESETS } from '@/lib/avatar-presets';
 import AvatarPreset from '@/components/shared/AvatarPreset';
 import ShareQrPoster from "@/components/shared/ShareQrPoster";
 import ProfileSafetySettings from "@/components/workspace/ProfileSafetySettings";
+import { PublicShellHeader } from "@/components/shared/PublicShell";
 import ServiceArchivePanel from "@/components/workspace/ServiceArchivePanel";
 import {
   Crown, Shield,
@@ -288,6 +289,7 @@ export default function ProfilePage() {
   return (
     <div className="min-h-screen bg-[var(--color-duo-polar)] text-[var(--color-duo-eel)] p-4 sm:p-8 font-sans relative">
       <div className="max-w-6xl mx-auto space-y-6 relative z-10">
+        <PublicShellHeader />
         {/* Top Header */}
         <div className="flex items-center justify-between pb-4 border-b-2 border-[var(--color-duo-swan)]">
           <div>

@@ -843,7 +843,7 @@ export default function ProviderView({ ordersOnly = false }: { ordersOnly?: bool
                       : "border border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-wolf)]"
                   }`}
                 >
-                  🎯 仅看顺路好单{enrouteOnly ? " ✓" : ""}
+                  仅看顺路好单{enrouteOnly ? " ✓" : ""}
                 </button>
               </div>
               {/* 批11 接单雷达偏好：半径/最低预算/免打扰/仅擅长/在线开关，推送前过滤生效（22A 收进筛选抽屉） */}

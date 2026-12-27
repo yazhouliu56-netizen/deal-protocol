@@ -22,7 +22,7 @@ import { TOUCH_TARGET } from "@/base/platform/touch-targets";
  *   时间 / 订单号水印，产出 SHA-256 存证指纹；
  * - 紧接在前端异步调用 `detectImageForgery` 五信号快筛（EXIF/哈希/水印/ELA/AI），
  *   产出结构化存证载荷 `IProofCaptureResult`；
- * - 预览：带水印缩略图 + SHA-256 标签 + 🔬 鉴真徽标（置信度/风险等级）+ 【重新拍摄】/【确认使用】；
+ * - 预览：带水印缩略图 + SHA-256 标签 + 鉴真徽标（置信度/风险等级）+ 【重新拍摄】/【确认使用】；
  * - CRITICAL 伪造即时告警（红线 4 零信任物理感知）；
  * - 触控按钮高度 ≥ 48px + `-webkit-tap-highlight-color: transparent`；
  * - 水印/鉴真函数可注入（测试 / 真机降级），缺省走引擎默认实现。
@@ -259,18 +259,18 @@ export default function ProofCamera({
     <div className="proof-camera" data-testid="proof-camera" data-phase={phase}>
       <style>{CAMERA_CSS}</style>
       <div className="proof-camera-geo" data-geo-locked={geoLocked ? "1" : "0"}>
-        {geoLocked ? "📍 GPS 已锁定" : "📍 定位未就绪 · 坐标占位"}
+        {geoLocked ? "GPS 已锁定" : "定位未就绪 · 坐标占位"}
       </div>
 
       <div className="proof-camera-frame">
         {phase === "idle" && (
           <div className="proof-camera-frame-idle">
             <div className="proof-camera-lens" aria-hidden="true">
-              📷
+              
             </div>
             <div className="proof-camera-hint">4:3 环境相机直拍 · 禁止相册选取</div>
             <div className="proof-camera-hint">
-              拍摄后将自动压制时间 / GPS / 订单水印 + 🔬 五信号鉴真
+              拍摄后将自动压制时间 / GPS / 订单水印 + 五信号鉴真
             </div>
           </div>
         )}
@@ -278,7 +278,7 @@ export default function ProofCamera({
         {phase === "processing" && (
           <div className="proof-camera-frame-idle">
             <div className="proof-camera-lens" aria-hidden="true">⏳</div>
-            <div className="proof-camera-hint">{forgeryLoading ? "🔬 鉴真检测中…" : "压制水印中…"}</div>
+            <div className="proof-camera-hint">{forgeryLoading ? "鉴真检测中…" : "压制水印中…"}</div>
           </div>
         )}
 
@@ -295,7 +295,7 @@ export default function ProofCamera({
             {forgeryReport && (
               <div className="proof-camera-forgery" data-testid="proof-forgery">
                 <DuoPill tone={badgeToneFor(forgeryReport.riskLevel)} variant="dark" dataAttrs={{ "data-forgery-badge": "" }}>
-                  🔬 鉴真 {Math.round(forgeryReport.overallConfidence * 100)}% · {forgeryReport.riskLevel}
+                  鉴真 {Math.round(forgeryReport.overallConfidence * 100)}% · {forgeryReport.riskLevel}
                 </DuoPill>
                 <DuoPill tone="neutral" variant="dark" dataAttrs={{ "data-sha-tag": "" }}>
                   SHA-256 {result.sha256.slice(0, 12)}…
@@ -384,7 +384,7 @@ export default function ProofCamera({
             disabled={phase === "processing"}
             data-action="capture"
           >
-            {phase === "processing" ? (forgeryLoading ? "🔬 鉴真检测中…" : "压制水印中…") : "📷 拍照打卡"}
+            {phase === "processing" ? (forgeryLoading ? "鉴真检测中…" : "压制水印中…") : "拍照打卡"}
           </DuoButton>
         </div>
       )}

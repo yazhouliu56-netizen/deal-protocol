@@ -241,7 +241,7 @@ export default function ConversationalBiView() {
   return (
     <section className="bg-white p-6 rounded-2xl shadow-sm border border-zinc-100">
       <div className="flex items-center justify-between mb-4 flex-wrap gap-2">
-        <h2 className="text-xl font-black">💬 对话式数据 BI</h2>
+        <h2 className="text-xl font-black">对话式数据 BI</h2>
         <span className="text-xs font-mono text-zinc-400">L3-M5 · LLM 归因增强 / 规则确定性兜底</span>
       </div>
 
@@ -295,10 +295,10 @@ export default function ConversationalBiView() {
         <div className="mt-6 space-y-6">
           <div className="p-4 rounded-xl bg-gradient-to-br from-blue-50 to-indigo-50 border border-blue-100">
             <div className="flex items-center gap-2 text-sm text-zinc-500 mb-1 flex-wrap">
-              <span className="font-mono">📊 {report.title}</span>
+              <span className="font-mono">{report.title}</span>
               <span className="text-xs">({formatRange(report.timeRange)})</span>
             </div>
-            <p className="text-zinc-700 text-sm leading-relaxed">🧠 {report.summary}</p>
+            <p className="text-zinc-700 text-sm leading-relaxed">{report.summary}</p>
           </div>
 
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -319,7 +319,7 @@ export default function ConversationalBiView() {
 
           {report.suggestedFollowUps.length > 0 && (
             <div>
-              <p className="text-xs text-zinc-400 font-medium mb-2">💡 继续追问</p>
+              <p className="text-xs text-zinc-400 font-medium mb-2">继续追问</p>
               <div className="flex flex-wrap gap-2">
                 {report.suggestedFollowUps.map((f) => (
                   <button

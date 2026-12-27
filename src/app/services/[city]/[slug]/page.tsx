@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { BadgeCheck, ClipboardCheck, EyeOff, Lock, ShieldCheck, Zap } from "lucide-react";
 import { getServiceClient } from "@/lib/supabase-client";
+import PublicShell from "@/components/shared/PublicShell";
 import {
   loadServiceEntryByAmmoId,
   resolveCity,
@@ -61,7 +62,7 @@ export default async function ServiceCityPage({ params }: { params: Params }) {
     `&rec=${Math.round(entry.base.rec)}`;
 
   return (
-    <div className="mx-auto w-full max-w-3xl px-4 py-10" data-testid="service-city-page">
+    <PublicShell maxWidth="max-w-3xl" testId="service-city-page">
       <p className="text-sm font-bold text-[var(--color-duo-blue-ink)]">
         <Link href="/services" className="hover:underline">服务目录</Link>
         <span aria-hidden="true"> / </span>
@@ -126,6 +127,6 @@ export default async function ServiceCityPage({ params }: { params: Params }) {
           </div>
         ))}
       </section>
-    </div>
+    </PublicShell>
   );
 }

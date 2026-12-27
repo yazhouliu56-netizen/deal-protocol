@@ -17,7 +17,7 @@ function toProtocolCoreFields(body: Record<string, unknown>, info?: Record<strin
   const address = info?.address ?? body.address
   return {
     title: title ?? '',
-    description: [desc, address && `📍 ${address}`].filter(Boolean).join('\n'),
+    description: [desc, address && `${address}`].filter(Boolean).join('\n'),
   }
 }
 
@@ -291,11 +291,11 @@ async function autoMatchProtocol(supabase: SupabaseClient, protocolId: string, c
             ((protocol as { core_fields?: Record<string, unknown> }).core_fields?.title as string | undefined) ?? "新需求"
           await svc0.from("notifications").insert({
             user_id: targetId,
-            title: `🎯 定向邀约：${title0}`,
+            title: `定向邀约：${title0}`,
             content: `需求方定向邀约您处理「${title0}」，保护期内优先等您接单，去需求大厅查看。`,
             type: "demand_match",
             link_url: "/?view=provider",
-            metadata: { category: "order", protocolId, demandId: tRow?.id ?? null, targeted: true, matchReason: "🎯 定向邀约" },
+            metadata: { category: "order", protocolId, demandId: tRow?.id ?? null, targeted: true, matchReason: "定向邀约" },
           }).then(() => {}, () => {})
           return
         }
@@ -549,7 +549,7 @@ export const POST = withAuth(async (req, user) => {  const userResult = checkRat
   try {
     const body = await req.json()
 
-    // 12 批三级合规（落库前全量扫描）：🔴违法红线 400 拒绝落库；🟠场景偏好放行（卡上已温和提醒，审计留痕）。
+    // 12 批三级合规（落库前全量扫描）：违法红线 400 拒绝落库；场景偏好放行（卡上已温和提醒，审计留痕）。
     {
       const comp = checkTextsCompliance(collectStrings(body), {
         ...(await loadComplianceContext()),

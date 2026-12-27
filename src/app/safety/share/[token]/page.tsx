@@ -3,6 +3,7 @@ import { ShieldCheck, TriangleAlert } from "lucide-react";
 import { getServiceClient } from "@/lib/supabase-client";
 import { maskPublicArea } from "@/lib/demand/public-area";
 import { latestRows, evaluateSide } from "@/lib/guard-watch";
+import PublicShell from "@/components/shared/PublicShell";
 
 /**
  * 批15 免登录亲友行程守护页（/safety/share/[token]）：服务端按令牌校验后脱敏渲染——
@@ -35,12 +36,12 @@ export default async function SafetySharePage({ params }: { params: Promise<{ to
 
   if (expired || !sh?.contract_id) {
     return (
-      <div className="mx-auto w-full max-w-md px-4 py-16 text-center" data-testid="safety-share-expired">
-        <p className="text-lg font-bold text-[var(--color-duo-eel)]">守护链接已过期</p>
-        <p className="mt-2 text-sm leading-6 text-[var(--color-duo-wolf)]">
+      <PublicShell maxWidth="max-w-md" testId="safety-share-expired">
+        <p className="py-10 text-center text-lg font-bold text-[var(--color-duo-eel)]">守护链接已过期</p>
+        <p className="text-center text-sm leading-6 text-[var(--color-duo-wolf)]">
           该行程分享已失效（结案后 24 小时自动作废）。如需确认对方安全，请直接电话联系本人。
         </p>
-      </div>
+      </PublicShell>
     );
   }
 
@@ -126,7 +127,7 @@ export default async function SafetySharePage({ params }: { params: Promise<{ to
   const stageLabel = STAGE_LABEL[Math.max(0, Math.min(5, c?.service_stage ?? 0))];
 
   return (
-    <div className="mx-auto w-full max-w-md px-4 py-10" data-testid="safety-share-page">
+    <PublicShell maxWidth="max-w-md" testId="safety-share-page">
       <header className="rounded-2xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm">
         <p className="text-sm font-bold text-[var(--color-duo-blue-ink)]">行程守护</p>
         <h1 className="mt-1 text-xl font-black text-[var(--color-duo-eel)]">亲友安全守护中</h1>
@@ -170,6 +171,6 @@ export default async function SafetySharePage({ params }: { params: Promise<{ to
       <p className="mt-4 text-[11px] leading-4 text-[var(--color-duo-hare)]">
         本页仅展示脱敏区域与安全状态，不含姓名、电话与精确门牌；链接于结案后 24 小时自动失效，请勿转发给无关人员。
       </p>
-    </div>
+    </PublicShell>
   );
 }

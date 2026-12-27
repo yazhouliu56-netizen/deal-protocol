@@ -257,11 +257,11 @@ export default function FactoryConsole() {
           </p>
           <p className="mt-1 text-xs text-slate-600">ID {result.ammoId}</p>
           <ul className="mt-2 space-y-1 text-xs text-slate-700">
-            <li>💰 定价：{pricingText(h)}</li>
-            <li>🛡️ 风控引信：{fuze}</li>
-            <li>🔗 履约环节：{hooks.length > 0 ? hooks.join(" / ") : "无"}</li>
-            <li>📷 传感：{sensors.length > 0 ? sensors.join(" / ") : "无"}</li>
-            <li>📋 验收字段：{fields.length > 0 ? fields.join("、") : "无"}</li>
+            <li>定价：{pricingText(h)}</li>
+            <li>风控引信：{fuze}</li>
+            <li>履约环节：{hooks.length > 0 ? hooks.join(" / ") : "无"}</li>
+            <li>传感：{sensors.length > 0 ? sensors.join(" / ") : "无"}</li>
+            <li>验收字段：{fields.length > 0 ? fields.join("、") : "无"}</li>
           </ul>
           <button
             onClick={confirmPilot}

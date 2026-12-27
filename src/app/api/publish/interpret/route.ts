@@ -206,7 +206,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "text or photos required" }, { status: 400 });
   }
 
-  // 12 批三级合规（对话发单输入）：🔴违法红线当场拦截不生成草案；🟠场景偏好放行（前端温和提醒 + 审计留痕）。
+  // 12 批三级合规（对话发单输入）：违法红线当场拦截不生成草案；场景偏好放行（前端温和提醒 + 审计留痕）。
   {
     const guidedVals = Array.isArray(body.guidedFields)
       ? (body.guidedFields as Array<{ value?: unknown }>).map((g) => (typeof g?.value === "string" ? g.value : ""))

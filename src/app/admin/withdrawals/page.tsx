@@ -212,7 +212,7 @@ export default function AdminWithdrawalsWorkspace() {
                     return (
                       <p className="mt-1.5 flex flex-wrap items-center gap-1.5" data-testid="withdraw-risk-tag">
                         <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-bold ${risk.level === "low" ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}>
-                          {risk.level === "low" ? "🟢" : "🟠"} {risk.label}
+                          {risk.level === "low" ? "" : ""} {risk.label}
                         </span>
                         {risk.reasons.length > 0 && <span className="text-[11px] text-[var(--color-duo-wolf)]">{risk.reasons.join(" · ")}</span>}
                         {risk.level === "low" && (

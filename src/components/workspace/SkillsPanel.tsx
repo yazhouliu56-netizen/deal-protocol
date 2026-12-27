@@ -301,7 +301,7 @@ export default function SkillsPanel() {
                     : "border border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-blue-ink)] hover:bg-[var(--color-duo-blue-mist)]"
                 }`}
               >
-                🎙️ {voice.listening ? "正在听…点我结束" : "语音自述"}
+                {voice.listening ? "正在听…点我结束" : "语音自述"}
               </button>
             </div>
             <textarea

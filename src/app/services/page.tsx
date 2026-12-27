@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowRight, ShieldCheck } from "lucide-react";
 import { getServiceClient } from "@/lib/supabase-client";
+import PublicShell from "@/components/shared/PublicShell";
 import {
   CITY_DIRECTORY,
   loadServiceEntries,
@@ -40,7 +41,7 @@ export default async function ServicesIndexPage() {
     entries = [];
   }
   return (
-    <div className="mx-auto w-full max-w-4xl px-4 py-10" data-testid="services-index-page">
+    <PublicShell maxWidth="max-w-4xl" testId="services-index-page">
       <header>
         <p className="text-sm font-bold text-[var(--color-duo-blue-ink)]">服务目录</p>
         <h1 className="mt-1 text-2xl font-black text-[var(--color-duo-eel)]">全部服务与透明参考起价</h1>
@@ -80,7 +81,7 @@ export default async function ServicesIndexPage() {
                     key={c.slug}
                     href={`/services/${c.slug}/${e.ammoId}`}
                     data-testid={`service-city-link-${e.ammoId}-${c.slug}`}
-                    className="inline-flex min-h-[36px] items-center rounded-full border border-[var(--color-duo-swan)] px-2.5 text-xs font-medium text-[var(--color-duo-blue-ink)] transition hover:border-[var(--color-duo-blue)] hover:bg-[var(--color-duo-blue-mist)]"
+                    className="inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-swan)] px-3 text-xs font-medium text-[var(--color-duo-blue-ink)] transition hover:border-[var(--color-duo-blue)] hover:bg-[var(--color-duo-blue-mist)]"
                   >
                     {c.name}
                     <ArrowRight className="ml-1 size-3" aria-hidden="true" />
@@ -98,6 +99,6 @@ export default async function ServicesIndexPage() {
           全款进入担保托管，逐期验收后放款；平台不承保、不垫资，付款通道均为持牌第三方支付机构。精确门牌仅履约期对当事方可见，结案 24 小时后自动脱敏隐藏。
         </p>
       </footer>
-    </div>
+    </PublicShell>
   );
 }

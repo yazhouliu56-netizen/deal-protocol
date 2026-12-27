@@ -8,7 +8,7 @@ import { useGuardWatch, type GuardSideState } from "@/hooks/useGuardWatch";
 import { useRecording } from "@/hooks/useRecording";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { startGeoTracker, stopGeoTracker } from "@/adapters/device/geo-tracker";
-import { Copy, Phone, PhoneCall, Scale, Share2, ShieldCheck } from "lucide-react";
+import { BatteryLow, CircleCheck, Copy, Lock, Phone, PhoneCall, Scale, Share2, ShieldCheck, ShieldX, Siren, Square, TriangleAlert } from "lucide-react";
 
 // 批15 报警电话按地区可配（110 默认 / 112 / 911）
 const EMERGENCY_TEL = process.env.NEXT_PUBLIC_EMERGENCY_TEL || "110";
@@ -77,34 +77,34 @@ export function describeGuard(
 ): GuardDescription {
   const out: GuardDescription = {
     tone: "standby",
-    selfLine: "🛡️ 行程守护待启动 · 出发后自动上报位置",
+    selfLine: "行程守护待启动 · 出发后自动上报位置",
     peerLine: null,
     batteryLine: null,
     showCheckin: manualMode,
   };
   if (batteryLow) {
     const pct = batteryLevel != null ? `${Math.round(batteryLevel * 100)}%` : "低电量";
-    out.batteryLine = `🔋 电量低（${pct}）· 请充电保持在线`;
+    out.batteryLine = `电量低（${pct}）· 请充电保持在线`;
   }
   if (!self) {
     if (manualMode) {
-      out.selfLine = "📍 无定位权限 · 用「报平安」手动打卡";
+      out.selfLine = "无定位权限 · 用「报平安」手动打卡";
       out.showCheckin = true;
     }
   } else if (self.state === "LIVE") {
     out.tone = "live";
-    out.selfLine = "🛡️ 守护中 · 我的信号正常";
+    out.selfLine = "守护中 · 我的信号正常";
   } else if (self.state === "DEGRADED") {
     out.tone = "warn";
-    out.selfLine = `⚠️ 我的信号中断 ${ageMin(serverNow, self.lastSeenMs)} 分钟 · 对方已收到提醒`;
+    out.selfLine = `我的信号中断 ${ageMin(serverNow, self.lastSeenMs)} 分钟 · 对方已收到提醒`;
     out.showCheckin = true;
   } else if (self.state === "LOST") {
     out.tone = "lost";
-    out.selfLine = "🚨 我的信号丢失超 15 分钟 · 已升级，请报平安或联系对方";
+    out.selfLine = "我的信号丢失超 15 分钟 · 已升级，请报平安或联系对方";
     out.showCheckin = true;
   } else {
     out.tone = "tamper";
-    out.selfLine = "⛔ 定位已关闭 · 请重新开启以恢复守护";
+    out.selfLine = "定位已关闭 · 请重新开启以恢复守护";
     out.showCheckin = true;
   }
   if (peer) {
@@ -129,17 +129,29 @@ const TONE_CLASS: Record<GuardDescription["tone"], string> = {
   tamper: "border-red-400 bg-red-50 text-red-800",
 };
 
+const TONE_ICON: Record<GuardDescription["tone"], typeof ShieldCheck> = {
+  standby: ShieldCheck,
+  live: ShieldCheck,
+  warn: TriangleAlert,
+  lost: Siren,
+  tamper: ShieldX,
+};
+
 export default function GuardStrip({
   demandId,
   contractId,
   onSilentSos,
+  compact = false,
 }: {
   demandId: string | null;
   /** 批15：行程分享令牌所属合同（未传则仅定位复制可用） */
   contractId?: string | null;
   /** 批15：长按 3 秒隐蔽静默 SOS 回调（父页静默发送，不弹确认窗） */
   onSilentSos?: () => void | Promise<void>;
+  /** 22B 合同页安全 Tab 紧凑态：工具箱默认收起，一键展开（其余挂载点保持展开零回归） */
+  compact?: boolean;
 }) {
+  const [toolboxOpen, setToolboxOpen] = useState(!compact);
   const w = useGuardWatch(demandId);
   // 批15 安全工具箱状态
   const [shareUrl, setShareUrl] = useState<string | null>(null);
@@ -286,9 +298,9 @@ export default function GuardStrip({
       data-guard-tone={d.tone}
       className={`rounded-2xl border px-3 py-2 text-xs font-bold ${TONE_CLASS[d.tone]}`}
     >
-      <p>{d.selfLine}</p>
+      <p className="flex items-center gap-1.5">{(() => { const ToneIcon = TONE_ICON[d.tone]; return <ToneIcon className="size-4 shrink-0" aria-hidden="true" />; })()}{d.selfLine}</p>
       {d.peerLine && <p className="mt-1 font-semibold opacity-90">对方 · {d.peerLine}</p>}
-      {d.batteryLine && <p className="mt-1 font-semibold opacity-90">{d.batteryLine}</p>}
+      {d.batteryLine && <p className="mt-1 flex items-center gap-1.5 font-semibold opacity-90"><BatteryLow className="size-4 shrink-0" aria-hidden="true" />{d.batteryLine}</p>}
       {d.showCheckin && (
         <button
           type="button"
@@ -297,7 +309,7 @@ export default function GuardStrip({
           onClick={() => void w.checkin()}
           className="touch-target mt-2 w-full rounded-xl bg-[var(--color-duo-green)] px-3 py-2 text-xs font-extrabold text-neutral-900 disabled:opacity-50"
         >
-          {w.checkingIn ? "上报中…" : "✅ 我安全，报平安"}
+          {w.checkingIn ? "上报中…" : (<span className="inline-flex items-center gap-1"><CircleCheck className="size-4" aria-hidden="true" />我安全，报平安</span>)}
         </button>
       )}
       <button
@@ -310,16 +322,30 @@ export default function GuardStrip({
         className="touch-target mt-2 w-full rounded-xl border-2 border-[var(--color-duo-red)] px-3 py-2 text-xs font-extrabold text-[var(--color-duo-red)]"
       >
         {r.phase === "recording"
-          ? `⏹ 停止上传（${r.seconds}s）`
+          ? (<span className="inline-flex items-center gap-1"><Square className="size-3.5" aria-hidden="true" />停止上传（{r.seconds}s）</span>)
           : r.phase === "uploading"
             ? "上传中…"
             : r.phase === "sealed"
-              ? "🔒 已封存 · 再录一段"
-              : "● 一键录音"}
+              ? (<span className="inline-flex items-center gap-1"><Lock className="size-3.5" aria-hidden="true" />已封存 · 再录一段</span>)
+              : "一键录音"}
       </button>
       {r.locked && <p className="mt-1 font-semibold opacity-90">录音保护中（完工自动关）</p>}
       {r.error && <p className="mt-1 font-semibold opacity-90">{r.error}</p>}
 
+      {compact && (
+        <button
+          type="button"
+          data-testid="guard-toolbox-toggle"
+          aria-expanded={toolboxOpen}
+          onClick={() => setToolboxOpen((v) => !v)}
+          className="mt-2 inline-flex min-h-[44px] w-full items-center justify-center gap-1 rounded-xl border border-current px-3 text-xs font-extrabold"
+        >
+          <ShieldCheck className="size-4" aria-hidden="true" />
+          安全工具箱 {toolboxOpen ? "收起" : "展开"}
+        </button>
+      )}
+      {toolboxOpen && (
+      <>
       {/* 批15 安全工具箱：一键报警 / 复制定位 / 亲友行程分享 / 隐蔽静默 SOS / 模拟来电 */}
       <div className="mt-2 grid grid-cols-2 gap-1.5" data-testid="guard-toolbox">
         <a
@@ -395,6 +421,8 @@ export default function GuardStrip({
         >
           还未设置紧急联系人 · 点此设置（SOS 将通知亲友）
         </a>
+      )}
+      </>
       )}
       {/* 批19A：事后公益热线（心理援助/法律援助，温和直拨入口） */}
       <SafetyHotlines compact />

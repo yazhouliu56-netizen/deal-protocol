@@ -273,18 +273,18 @@ export default function TrustProfileModal({
               <p className="text-xs text-[var(--color-duo-wolf)]">{data.verifiedLabel} · 争议败诉 {data.disputeLosses} 次</p>
               {data.warranty && data.warranty.total > 0 && (
                 <p className="text-xs font-bold text-[var(--color-duo-eel)]" data-testid="trust-warranty-rate">
-                  🛡️ 质保履约 {data.warranty.rate}%（{data.warranty.fulfilled}/{data.warranty.total}）
+                  质保履约 {data.warranty.rate}%（{data.warranty.fulfilled}/{data.warranty.total}）
                 </p>
               )}
               {data.cityBeatPct != null && (
                 <p className="text-xs font-bold text-[var(--color-duo-eel)]" data-testid="city-beat-badge">
-                  🏆 同城超越 {data.cityBeatPct}% 的服务方（按已生效口碑批次）
+                  同城超越 {data.cityBeatPct}% 的服务方（按已生效口碑批次）
                 </p>
               )}
               {data.reviewDims && <ReviewDimsBars dims={data.reviewDims} testId="trust-review-dims" />}
               {(data.gearList ?? []).length > 0 && (
                 <div data-testid="trust-gear-list">
-                  <p className="text-xs font-bold text-[var(--color-duo-wolf)]">🧰 自带装备</p>
+                  <p className="text-xs font-bold text-[var(--color-duo-wolf)]">自带装备</p>
                   <p className="mt-1 flex flex-wrap gap-1.5">
                     {(data.gearList ?? []).map((g, gi) => (
                       <span key={`gear-${gi}-${g}`} className="rounded-full bg-[var(--color-duo-blue-mist)] px-2.5 py-0.5 text-xs font-medium text-[var(--color-duo-blue-ink)]">
@@ -296,7 +296,7 @@ export default function TrustProfileModal({
               )}
               {(data.portfolioItems ?? []).length > 0 && (
                 <div>
-                  <p className="text-xs font-bold text-[var(--color-duo-wolf)]">🖼️ 过往作品</p>
+                  <p className="text-xs font-bold text-[var(--color-duo-wolf)]">过往作品</p>
                   <div className="mt-1.5">
                     <PortfolioGallery items={data.portfolioItems ?? []} testIdPrefix="trust-portfolio" />
                   </div>

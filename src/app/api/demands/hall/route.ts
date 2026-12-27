@@ -435,7 +435,7 @@ export const GET = withAuth(async (_req, user) => {
         ? {
             distanceKm: enrouteHit.distanceKm,
             bufferMinutes: enrouteHit.bufferMinutes,
-            label: `🎯 顺路好单（距您上一单仅 ${enrouteHit.distanceKm.toFixed(1)}km · 时段可衔接）`,
+            label: `顺路好单（距您上一单仅 ${enrouteHit.distanceKm.toFixed(1)}km · 时段可衔接）`,
           }
         : null,
       demander: d.demander_id ? (demanderById.get(String(d.demander_id)) ?? null) : null,

@@ -27,7 +27,7 @@ import { buildDemandBodyFromDraft, type QuoteMode } from "@/lib/demand/draft-to-
 import { useCabinHabitMemory } from "./useCabinHabitMemory";
 import { maskPublicArea } from "@/lib/demand/public-area";
 import { downscaleImageDataUrl, downscalePhotoToDataUrl } from "@/lib/photo";
-import { Hand, HeartPulse, Truck, Wrench, type LucideIcon } from "lucide-react";
+import { Camera, CloudRain, Hand, HeartPulse, Hammer, Map as MapIcon, MapPin, Mic, Monitor, Phone, Settings, Truck, Users, Wrench, type LucideIcon } from "lucide-react";
 import { WebGeoSrc } from "@/adapters/geo/geoAdapter";
 import dynamic from "next/dynamic";
 
@@ -457,8 +457,8 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
       appendMsg(
         "assistant",
         auto
-          ? "📸 已为您保存 1 张现场照随单展示给师傅，不用可删除照片后重新发布。"
-          : "📸 定格成功，这张现场照会随单展示给接单师傅看。",
+          ? "已为您保存 1 张现场照随单展示给师傅，不用可删除照片后重新发布。"
+          : "定格成功，这张现场照会随单展示给接单师傅看。",
       );
     },
     [appendMsg],
@@ -653,7 +653,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
       const pics = withPhotos ?? photos;
       if ((!text && pics.length === 0) || busyRef.current) return;
       setHasInteracted(true);
-      // 12 批三级合规：🔴违法红线前端先拦不发请求；🟠场景偏好放行并给温和中立提醒（不扣涉黄帽子）。
+      // 12 批三级合规：违法红线前端先拦不发请求；场景偏好放行并给温和中立提醒（不扣涉黄帽子）。
       const compNow = text ? checkContentCompliance(text, { category: draftRef.current.category }) : null;
       if (compNow?.tier === "hard") {
         appendMsg("assistant", COMPLIANCE_MESSAGE);
@@ -724,7 +724,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
         if (pics.length > 0 && facts.length > 0) {
           appendMsg(
             "assistant",
-            `📷 已看清现场：${facts.join("；")}。完工时须提供现场对比照片，这条已写进验收条款。`,
+            `已看清现场：${facts.join("；")}。完工时须提供现场对比照片，这条已写进验收条款。`,
           );
         }
         const preview = merged.liveProtocolPreview;
@@ -763,7 +763,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
   const answerGuided = useCallback(
     (field: GuidedField, text: string) => {
       const value = text.includes("：") ? text.slice(text.indexOf("：") + 1) : text;
-      // 12 批三级合规：🔴违法作答直接拦截（不乐观确认）；🟠场景偏好放行并温和提醒。
+      // 12 批三级合规：违法作答直接拦截（不乐观确认）；场景偏好放行并温和提醒。
       {
         const c = checkContentCompliance(value, { category: draftRef.current.category });
         if (c.tier === "hard") {
@@ -905,7 +905,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
   const pricingCtxKey = JSON.stringify(pricingCtx);
   useEffect(() => {
     if (!pricingCtx.category) return;
-    // 🔴违法上下文不发估价请求（本地纯引擎已排除违规/偏好条目计价，且避免无谓 400 噪声）。
+    // 违法上下文不发估价请求（本地纯引擎已排除违规/偏好条目计价，且避免无谓 400 噪声）。
     if (
       checkTextsCompliance(
         [pricingCtx.note, ...Object.values(pricingCtx.guidedValues), ...(pricingCtx.extras ?? [])],
@@ -993,7 +993,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
   }, []);
 
   const handleDraftChange = useCallback((patch: Partial<TalkDraft>) => {
-    // 12 批三级合规：右侧手改 🔴违法不应用并明确提示；🟠场景偏好放行（卡上同步给温和提醒）。
+    // 12 批三级合规：右侧手改 违法不应用并明确提示；场景偏好放行（卡上同步给温和提醒）。
     const patchTexts = Object.values(patch).filter((v): v is string => typeof v === "string");
     if (checkTextsCompliance(patchTexts, { category: draftRef.current.category }).tier === "hard") {
       setPublishMsg({ ok: false, message: COMPLIANCE_MESSAGE });
@@ -1138,7 +1138,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
       onRequestLogin?.();
       return;
     }
-    // 12 批三级合规双保险：发布前再验——仅 🔴违法红线绝不发请求（🟠偏好放行，卡上有温和提醒）。
+    // 12 批三级合规双保险：发布前再验——仅 违法红线绝不发请求（偏好放行，卡上有温和提醒）。
     {
       const comp = checkTextsCompliance(
         [
@@ -1405,7 +1405,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
           </button>
         </div>
         )}
-        {/* 22A：拍现场照大白框下线，传图入口统一收进底部输入舱 📷 钮 */}
+        {/* 22A：拍现场照大白框下线，传图入口统一收进底部输入舱 钮 */}
         {/* 22A：灵感胶囊移至输入舱下方且仅欢迎态渲染（见输入舱后） */}
 
         {started && (
@@ -1637,7 +1637,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
               title="实时通话：像打电话一样跟 AI 聊需求"
               className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-full bg-[var(--color-duo-green)] px-3 text-sm font-bold text-neutral-900 shadow-sm transition hover:brightness-105"
             >
-              📞<span className="hidden sm:inline">通话</span>
+              <Phone className="size-4" aria-hidden="true" /><span className="hidden sm:inline">通话</span>
             </button>
           )}
           <button
@@ -1652,9 +1652,9 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
               }
               fileRef.current?.click();
             }}
-            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-lg hover:bg-[var(--color-duo-polar)]"
+            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-lg text-[var(--color-duo-blue-ink)] hover:bg-[var(--color-duo-polar)]"
           >
-            📷
+            <Camera className="size-6" aria-hidden="true" />
           </button>
           <input
             ref={chatInputRef}
@@ -1679,7 +1679,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
                 : "bg-[var(--color-duo-blue-mist)] text-[var(--color-duo-blue-ink)] hover:brightness-105"
             }`}
           >
-            🎙️ {voice.listening ? "正在听…点我结束" : "语音说"}
+            <Mic className="size-4" aria-hidden="true" />{voice.listening ? "正在听…点我结束" : "语音说"}
           </button>
           <button
             type="button"
@@ -1788,7 +1788,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
                   data-testid="locate-current-btn"
                   className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-blue-mist)] px-3.5 text-xs font-bold text-[var(--color-duo-blue-ink)] hover:brightness-105"
                 >
-                  📍 一键当前定位
+                  <MapPin className="mr-1 inline size-4" aria-hidden="true" />一键当前定位
                 </button>
                 <button
                   type="button"
@@ -1797,7 +1797,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
                   data-testid="map-pick-toggle"
                   className="inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-blue)] bg-white px-3.5 text-xs font-bold text-[var(--color-duo-blue-ink)] hover:bg-[var(--color-duo-blue-mist)]"
                 >
-                  🗺️ 地图选点
+                  <MapIcon className="mr-1 inline size-4" aria-hidden="true" />地图选点
                 </button>
                 <button
                   type="button"
@@ -1811,7 +1811,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
                       : "border border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-wolf)]"
                   }`}
                 >
-                  💻 纯线上远程交付{onlineOnly ? " ✓" : ""}
+                  <Monitor className="mr-1 inline size-4" aria-hidden="true" />纯线上远程交付{onlineOnly ? " ✓" : ""}
                 </button>
               </div>
               {geoPoint && (
@@ -1842,7 +1842,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
                       onChange={(e) => pickSavedAddress(e.target.value)}
                       className="min-h-[44px] rounded-full border border-[var(--color-duo-swan)] bg-white px-3 text-xs text-[var(--color-duo-eel)]"
                     >
-                      <option value="" disabled>📑 选择常用地址</option>
+                      <option value="" disabled>选择常用地址</option>
                       {addressBook.map((a) => (
                         <option key={a.id} value={a.id}>{a.label} · {a.public_area}</option>
                       ))}
@@ -1879,7 +1879,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
                 onClick={() => setAdvancedOpen((v) => !v)}
                 className="inline-flex min-h-[44px] w-full items-center gap-1.5 rounded-full border border-[var(--color-duo-swan)] bg-white px-4 text-sm font-bold text-[var(--color-duo-eel)] shadow-sm hover:bg-[var(--color-duo-polar)]"
               >
-                ⚙ 高级约定（默认标准 1 对 1 · 点击定制）
+                <Settings className="size-4" aria-hidden="true" />高级约定（默认标准 1 对 1 · 点击定制）
                 {advancedActive && <span className="rounded-full bg-[var(--color-duo-green)] px-2 py-0.5 text-[11px] font-black text-neutral-900">已定制</span>}
                 <span aria-hidden="true" className="ml-auto">{advancedEffectiveOpen ? "▴" : "▾"}</span>
               </button>
@@ -1898,7 +1898,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
                           : "border border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-wolf)]"
                       }`}
                     >
-                      🌧️ 恶劣天气出勤{severeWeather ? " ✓" : ""}
+                      <CloudRain className="mr-1 inline size-4" aria-hidden="true" />恶劣天气出勤{severeWeather ? " ✓" : ""}
                     </button>
                     {severeWeather && (
                       <p className="mt-1.5 text-[11px] leading-4 text-[var(--color-duo-wolf)]" data-testid="severe-weather-note">
@@ -1915,7 +1915,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
                       onClick={() => setTopologyOpen((v) => !v)}
                       className="inline-flex min-h-[44px] items-center gap-1.5 text-sm font-bold text-[var(--color-duo-eel)]"
                     >
-                      👥 多人协作 / 拼单 / 互助搭子模式{topologyMode !== "one_to_one" ? `（${topologyMode === "buddy_meetup" ? "🤝 0佣金搭子局" : topologyMode}）` : ""}
+                      <Users className="mr-1 inline size-4" aria-hidden="true" />多人协作 / 拼单 / 互助搭子模式{topologyMode !== "one_to_one" ? `（${topologyMode === "buddy_meetup" ? "0佣金搭子局" : topologyMode}）` : ""}
                       <span aria-hidden="true">{topologyOpen ? "▾" : "▸"}</span>
                     </button>
                     {topologyOpen && (
@@ -1925,7 +1925,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
                             [
                               ["one_to_one", "1 对 1（默认）"],
                               ["one_to_many", "1 对多招人"],
-                              ["buddy_meetup", "🤝 0佣金搭子局"],
+                              ["buddy_meetup", "0佣金搭子局"],
                             ] as const
                           ).map(([mode, label]) => (
                             <button
@@ -1954,7 +1954,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
                         )}
                         {topologyMode === "buddy_meetup" && (
                           <p className="mt-1.5 text-[11px] leading-4 text-[var(--color-duo-wolf)]" data-testid="buddy-mode-note">
-                            🤝 0% 佣金互助搭子局：仅收 ¥1~¥5 防放鸽子守约金（碰面签到全额退回）；免费额度有限、超额缴 ¥1 诚意金；禁发公众号/楼盘/引流广告。
+                            0% 佣金互助搭子局：仅收 ¥1~¥5 防放鸽子守约金（碰面签到全额退回）；免费额度有限、超额缴 ¥1 诚意金；禁发公众号/楼盘/引流广告。
                           </p>
                         )}
                       </div>
@@ -1962,7 +1962,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
                   </div>
                   {isRepairishDraft && (
                     <div className="rounded-2xl border border-[var(--color-duo-swan)] bg-[var(--color-duo-polar)] p-3" data-testid="material-mode-picker">
-                      <p className="text-xs font-bold text-[var(--color-duo-eel)]">🧰 材料模式（维修/安装类必选，写入合同）</p>
+                      <p className="flex items-center gap-1.5 text-xs font-bold text-[var(--color-duo-eel)]"><Hammer className="size-4" aria-hidden="true" />材料模式（维修/安装类必选，写入合同）</p>
                       <div className="mt-1.5 flex flex-wrap gap-1.5" role="radiogroup" aria-label="材料模式">
                         {(
                           [

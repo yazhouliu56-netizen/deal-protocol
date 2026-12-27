@@ -142,7 +142,7 @@ export default function AdminCompliancePage() {
       <header>
         <h1 className="text-2xl font-bold text-[var(--color-duo-eel)]">合规审计与地区策略</h1>
         <p className="mt-1 text-sm text-[var(--color-duo-wolf)]">
-          三级合规命中审计（近 30 天，脱敏摘录）与地区/品类策略配置。🔴 硬拦截 · 🟠 场景提示。
+          三级合规命中审计（近 30 天，脱敏摘录）与地区/品类策略配置。硬拦截 · 场景提示。
         </p>
       </header>
 
@@ -220,8 +220,8 @@ export default function AdminCompliancePage() {
             档位
             <select aria-label="按档位筛选" value={tier} onChange={(e) => setTier(e.target.value)} className={selectCls + " mt-1 block"}>
               <option value="">全部</option>
-              <option value="hard">🔴 硬拦截</option>
-              <option value="soft">🟠 场景提示</option>
+              <option value="hard">硬拦截</option>
+              <option value="soft">场景提示</option>
             </select>
           </label>
           <label className="text-xs text-[var(--color-duo-wolf)]">
@@ -243,7 +243,7 @@ export default function AdminCompliancePage() {
             {logs.map((l) => (
               <li key={l.id} className="flex flex-wrap items-baseline gap-2 border-b border-[var(--color-duo-polar)] pb-2 text-sm" data-testid="audit-row">
                 <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${l.tier === "hard" ? "bg-red-100 text-red-700" : "bg-amber-100 text-amber-800"}`}>
-                  {l.tier === "hard" ? "🔴 硬拦截" : "🟠 场景提示"}
+                  {l.tier === "hard" ? "硬拦截" : "场景提示"}
                 </span>
                 <span className="font-mono text-xs text-[var(--color-duo-wolf)]">{l.source}</span>
                 <span className="text-[var(--color-duo-wolf)]">{(l.reasons ?? []).join("、")}</span>
@@ -267,7 +267,7 @@ export default function AdminCompliancePage() {
                     onClick={() => void runAiRecheck(l)}
                     className="inline-flex min-h-[36px] items-center rounded-full bg-[var(--color-duo-blue-mist)] px-3 text-xs font-bold text-[var(--color-duo-blue-ink)] disabled:opacity-50"
                   >
-                    {busyLogId === l.id ? "AI 复核中…" : "🤖 AI 合规二审"}
+                    {busyLogId === l.id ? "AI 复核中…" : "AI 合规二审"}
                   </button>
                   {aiAdvice[l.id] && (
                     <span className="flex flex-wrap items-center gap-1.5 text-xs text-[var(--color-duo-wolf)]" data-testid="audit-ai-advice">

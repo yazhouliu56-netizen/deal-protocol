@@ -66,7 +66,7 @@ export default function ServiceArchivePanel() {
     <section className="rounded-3xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm" data-testid="service-archive-section">
       <h2 className="flex items-center gap-2 text-base font-bold text-[var(--color-duo-eel)]">
         <FolderOpen className="size-5 text-[var(--color-duo-blue-ink)]" aria-hidden="true" />
-        📁 我的服务档案
+        我的服务档案
       </h2>
       {entries.length === 0 ? (
         <p className="mt-2 text-sm leading-6 text-[var(--color-duo-wolf)]" data-testid="service-archive-empty">

@@ -48,7 +48,7 @@ export const POST = withAuth(async (req: Request, user, ...args: unknown[]) => {
     amount?: unknown; startsAt?: unknown; stages?: unknown; customNotes?: unknown; reason?: unknown;
   };
 
-  // 12 批三级合规：协商文本（备注/理由/阶段验收）🔴违法红线 400 不写入合同；🟠偏好放行（前端已提醒）。
+  // 12 批三级合规：协商文本（备注/理由/阶段验收）违法红线 400 不写入合同；偏好放行（前端已提醒）。
   {
     const comp = checkTextsCompliance(collectStrings(body), await loadComplianceContext());
     if (comp.tier !== "ok") {

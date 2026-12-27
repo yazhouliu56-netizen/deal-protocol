@@ -24,7 +24,7 @@ export default function RootError({
       data-testid="root-error"
     >
       <div className="flex w-full max-w-sm flex-col items-center gap-2 rounded-3xl border-2 border-[var(--color-duo-swan)] border-b-[6px] bg-white p-6 text-center">
-        <span className="text-4xl" aria-hidden="true">🛠️</span>
+        <span className="text-4xl" aria-hidden="true"></span>
         <p className="text-lg font-extrabold text-[var(--color-duo-eel)]">页面开小差了</p>
         <p className="text-xs text-[var(--color-duo-wolf)]">
           {error.message || "加载遇到意外问题，重试即可恢复"}

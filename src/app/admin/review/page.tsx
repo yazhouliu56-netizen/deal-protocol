@@ -231,7 +231,7 @@ export default function AdminReviewPage() {
                                 onClick={() => void runAiCheck(item.id)}
                                 className="inline-flex min-h-[36px] items-center rounded-full bg-sky-600 px-3 text-xs font-bold text-white disabled:opacity-50"
                               >
-                                {aiBusyId === item.id ? "AI 初审中…" : "🤖 AI 视觉初审"}
+                                {aiBusyId === item.id ? "AI 初审中…" : "AI 视觉初审"}
                               </button>
                               {aiAdvice[item.id] && (
                                 <p className="mt-1.5 rounded-lg bg-sky-50 px-2.5 py-1.5 text-xs leading-5 text-sky-900" data-testid="cert-ai-advice">

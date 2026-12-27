@@ -105,7 +105,7 @@ export default function CabinRetentionControls(props: CabinRetentionControlsProp
           {preAuthorized && quoteMode === "A1"
             ? "⚡ 预授权快签：发布时暂不扣款，有人接单瞬间自动完成全款托管生效；无人接单取消或过期不产生真实交易。¥1 诚意发布金（如适用）仍按既有规则独立校验，成交托管后自动退回。"
             : "预授权快签仅适用于「快接直签」模式：有人接单瞬间自动托管生效，跳过二次付款。"}
-          {recurringOn ? " 📅 按次托管付款，绝不提前一次性扣完，随时可暂停或停止后续周期。" : ""}
+          {recurringOn ? " 按次托管付款，绝不提前一次性扣完，随时可暂停或停止后续周期。" : ""}
         </p>
       </section>
       <ConfirmDialog

@@ -10,10 +10,19 @@ import {
   CardContent,
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import PublicShell from "@/components/shared/PublicShell";
+import { BarChart3, Landmark, Lightbulb, Lock, Scale, Trophy, type LucideIcon } from "lucide-react";
 
-const rightsData = [
+const rightsData: Array<{
+  icon: LucideIcon;
+  title: string;
+  subtitle: string;
+  description: string;
+  details: string[];
+  badge?: React.ReactNode;
+}> = [
   {
-    icon: "📊",
+    icon: BarChart3,
     title: "知情权",
     subtitle: "数据可查，透明公开",
     description:
@@ -26,7 +35,7 @@ const rightsData = [
     ],
   },
   {
-    icon: "⚖️",
+    icon: Scale,
     title: "申诉权",
     subtitle: "处罚前通知，给予申辩机会",
     description:
@@ -39,7 +48,7 @@ const rightsData = [
     ],
   },
   {
-    icon: "💡",
+    icon: Lightbulb,
     title: "建议权",
     subtitle: "您的意见，我们倾听",
     description:
@@ -52,7 +61,7 @@ const rightsData = [
     ],
   },
   {
-    icon: "🏆",
+    icon: Trophy,
     title: "信用等级说明",
     subtitle: "信用体系透明可预期",
     description:
@@ -62,27 +71,27 @@ const rightsData = [
       "优秀（≥200 分）：可享优先推荐、低押金",
       "良好（150-199 分）：标准服务权限",
       "一般（100-149 分）：需缴纳标准押金",
-      "待提升（&lt;100 分）：交易额度受限",
+      "待提升（<100 分）：交易额度受限",
     ],
     badge: (
       <div className="mt-2 flex flex-wrap gap-2">
-        <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700">
+        <span className="rounded-full bg-[var(--color-duo-green)]/15 px-3 py-1 text-xs font-semibold text-[var(--color-duo-green-ink)]">
           优秀 ≥200
         </span>
-        <span className="rounded-full bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-700">
+        <span className="rounded-full bg-[var(--color-duo-blue-mist)] px-3 py-1 text-xs font-semibold text-[var(--color-duo-blue-ink)]">
           良好 150-199
         </span>
-        <span className="rounded-full bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-700">
+        <span className="rounded-full bg-[var(--color-duo-polar)] px-3 py-1 text-xs font-semibold text-[var(--color-duo-wolf)]">
           一般 100-149
         </span>
-        <span className="rounded-full bg-rose-50 px-3 py-1 text-xs font-semibold text-rose-700">
+        <span className="rounded-full bg-red-50 px-3 py-1 text-xs font-semibold text-red-700">
           待提升 &lt;100
         </span>
       </div>
     ),
   },
   {
-    icon: "🏛️",
+    icon: Landmark,
     title: "争议仲裁原则",
     subtitle: "公开、公平、公正",
     description:
@@ -96,7 +105,7 @@ const rightsData = [
     ],
   },
   {
-    icon: "🔒",
+    icon: Lock,
     title: "隐私保护",
     subtitle: "数据安全，信息保密",
     description:
@@ -114,24 +123,23 @@ const rightsData = [
 export default function RightsPage() {
   const router = useRouter();
   return (
-    <div className="min-h-screen bg-slate-50 px-4 py-10">
-      <div className="mx-auto max-w-5xl">
-        {/* 返回导航（E2 合规收口：48px 触控 + 高对比度） */}
-        <button
-          onClick={() => router.push("/")}
-          data-testid="rights-back"
-          aria-label="返回主页"
-          className="min-h-12 inline-flex items-center gap-1.5 px-3.5 rounded-xl bg-white border border-slate-200 text-sm font-bold text-slate-700 hover:bg-slate-50 active:scale-[0.98] transition-all"
-        >
-          ‹ 返回主页
-        </button>
+    <PublicShell maxWidth="max-w-5xl">
+      {/* 返回导航（E2 合规收口：48px 触控 + 高对比度） */}
+      <button
+        onClick={() => router.push("/")}
+        data-testid="rights-back"
+        aria-label="返回主页"
+        className="min-h-12 inline-flex items-center gap-1.5 rounded-full border border-[var(--color-duo-swan)] bg-white px-3.5 text-sm font-bold text-[var(--color-duo-blue-ink)] shadow-sm hover:bg-[var(--color-duo-blue-mist)] active:scale-[0.98] transition-all"
+      >
+        ‹ 返回主页
+      </button>
       {/* Header */}
-      <div className="text-center mt-6">
-<h1 className="text-3xl font-bold tracking-tight text-slate-900">
-           用户权利与平台规则
+      <div className="mt-6 text-center">
+        <h1 className="text-3xl font-bold tracking-tight text-[var(--color-duo-eel)]">
+          用户权利与平台规则
         </h1>
-        <p className="mt-3 text-lg text-slate-500">
-           了解您作为平台用户的权利义务和信用体系规则
+        <p className="mt-3 text-lg text-[var(--color-duo-wolf)]">
+          了解您作为平台用户的权利义务和信用体系规则
         </p>
       </div>
 
@@ -141,9 +149,9 @@ export default function RightsPage() {
           <a
             key={right.title}
             href={`#${right.title}`}
-            className="rounded-full bg-slate-100 px-4 py-2 text-sm font-medium text-slate-600 transition-colors hover:bg-indigo-50 hover:text-indigo-600"
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[var(--color-duo-polar)] px-4 py-2 text-sm font-medium text-[var(--color-duo-wolf)] transition-colors hover:bg-[var(--color-duo-blue-mist)] hover:text-[var(--color-duo-blue-ink)]"
           >
-            {right.icon} {right.title}
+            <right.icon className="size-4" aria-hidden="true" /> {right.title}
           </a>
         ))}
       </div>
@@ -151,37 +159,35 @@ export default function RightsPage() {
       {/* Rights cards */}
       <div className="mt-10 grid gap-8">
         {rightsData.map((right) => (
-          <Card key={right.title} id={right.title} className="scroll-mt-20 rounded-2xl border-slate-200/60">
+          <Card key={right.title} id={right.title} className="scroll-mt-20 rounded-2xl border-[var(--color-duo-swan)] bg-white shadow-sm">
             <CardHeader>
               <div className="flex items-start gap-4">
-                <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-2xl">
-                  {right.icon}
+                <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-[var(--color-duo-blue-mist)] text-[var(--color-duo-blue-ink)]">
+                  <right.icon className="size-6" aria-hidden="true" />
                 </div>
                 <div className="flex-1">
-                  <CardTitle className="text-xl text-slate-900">{right.title}</CardTitle>
-                  <CardDescription className="mt-1 text-base text-slate-500">
+                  <CardTitle className="text-xl text-[var(--color-duo-eel)]">{right.title}</CardTitle>
+                  <CardDescription className="mt-1 text-base text-[var(--color-duo-wolf)]">
                     {right.subtitle}
                   </CardDescription>
                 </div>
               </div>
             </CardHeader>
             <CardContent className="space-y-4">
-              <p className="text-sm leading-6 text-slate-700">
+              <p className="text-sm leading-6 text-[var(--color-duo-eel)]">
                 {right.description}
               </p>
 
               {/* Badge section (credit level) */}
-              {(right as typeof right & { badge?: React.ReactNode }).badge && (
-                <div>{(right as typeof right & { badge?: React.ReactNode }).badge}</div>
-              )}
+              {right.badge && <div>{right.badge}</div>}
 
               <ul className="space-y-2">
                 {right.details.map((detail) => (
                   <li
                     key={detail}
-                    className="flex items-start gap-2 text-sm text-slate-500"
+                    className="flex items-start gap-2 text-sm text-[var(--color-duo-wolf)]"
                   >
-                    <span className="mt-0.5 block h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-500" />
+                    <span className="mt-0.5 block h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--color-duo-blue)]" />
                     {detail}
                   </li>
                 ))}
@@ -193,7 +199,7 @@ export default function RightsPage() {
 
       {/* Bottom CTA */}
       <div className="mt-12 text-center">
-        <p className="text-slate-500">
+        <p className="text-[var(--color-duo-wolf)]">
           如有任何疑问，请随时联系平台客服
         </p>
         <div className="mt-4 flex items-center justify-center gap-4">
@@ -205,7 +211,6 @@ export default function RightsPage() {
           </Link>
         </div>
       </div>
-      </div>
-    </div>
+    </PublicShell>
   );
 }

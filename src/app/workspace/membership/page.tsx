@@ -196,7 +196,7 @@ export default function MembershipPage() {
 
       <section className="rounded-3xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm" data-testid="vouchers-card">
         <h2 className="flex items-center gap-2 text-base font-bold text-[var(--color-duo-eel)]">
-          <Ticket className="size-5 text-[var(--color-duo-blue-ink)]" aria-hidden="true" /> 🎟️ 我的抵扣券与豁免卡（平台买单，不扣师傅工钱）
+          <Ticket className="size-5 text-[var(--color-duo-blue-ink)]" aria-hidden="true" /> 我的抵扣券与豁免卡（平台买单，不扣师傅工钱）
         </h2>
         {(data?.vouchers ?? []).length === 0 ? (
           <p className="mt-2 text-sm leading-6 text-[var(--color-duo-wolf)]" data-testid="vouchers-empty">

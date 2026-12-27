@@ -21,7 +21,7 @@ export default async function AiActionSummary() {
   }
   return (
     <section className="rounded-3xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm" data-testid="ai-action-summary">
-      <h2 className="text-base font-bold text-[var(--color-duo-eel)]">🤖 AI 动作留痕（近 7 天）</h2>
+      <h2 className="text-base font-bold text-[var(--color-duo-eel)]">AI 动作留痕（近 7 天）</h2>
       {rows.length === 0 ? (
         <p className="mt-2 text-sm leading-6 text-[var(--color-duo-wolf)]" data-testid="ai-action-empty">
           暂无留痕记录——解读/估价/初审/二审/调解动作发生后会自动汇总到这里。

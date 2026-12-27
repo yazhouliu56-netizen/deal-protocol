@@ -5,6 +5,7 @@
  * 登录亲友点击即预锁助力（后端同源计算水位阀/衰减/暴击）；余量见底自动暂停并明示恢复口径。
  */
 import { use, useEffect, useState } from "react";
+import PublicShell from "@/components/shared/PublicShell";
 
 interface BoostSummary {
   targetYuan: number;
@@ -57,7 +58,7 @@ export default function BoostPage({ params }: { params: Promise<{ token: string 
         return;
       }
       const critText =
-        j.critKind === "free" ? "🎉 全单免单礼遇已触发！" : j.critKind === "double" ? "⚡ 暴击翻倍已触发！" : "";
+        j.critKind === "free" ? "全单免单礼遇已触发！" : j.critKind === "double" ? "暴击翻倍已触发！" : "";
       setMsg(`已为本单助力立减 ¥${j.amountYuan} ${critText}`.trim());
       setSummary((prev) => (prev ? { ...prev, remainingYuan: Number(j.remainingYuan ?? prev.remainingYuan) } : prev));
     } catch {
@@ -68,7 +69,7 @@ export default function BoostPage({ params }: { params: Promise<{ token: string 
   };
 
   return (
-    <div className="mx-auto w-full max-w-xl space-y-4 px-4 py-8">
+    <PublicShell maxWidth="max-w-xl">
       <h1 className="text-xl font-black text-[var(--color-duo-eel)]">为这单服务助力立减</h1>
       {err && <p className="rounded-2xl bg-[var(--color-duo-blue-mist)] px-4 py-3 text-sm font-bold">{err}</p>}
       {summary && (
@@ -98,6 +99,6 @@ export default function BoostPage({ params }: { params: Promise<{ token: string 
           {msg && <p className="text-sm font-bold text-[var(--color-duo-blue-ink)]">{msg}</p>}
         </section>
       )}
-    </div>
+    </PublicShell>
   );
 }

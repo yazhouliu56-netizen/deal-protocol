@@ -54,12 +54,15 @@ export default function ContractChatPanel({
   myRole,
   locked = false,
   lockReason,
+  onUnreadChange,
 }: {
   contractId: string;
   myRole?: "customer" | "provider" | null;
   /** 批15 结案锁聊/拉黑锁死：只读存档模式（服务端 403 双保险） */
   locked?: boolean;
   lockReason?: string | null;
+  /** 22B 合同页吸顶条未读角标同步（纯展示回调，不改消息逻辑） */
+  onUnreadChange?: (count: number) => void;
 }) {
   const { user } = useSession();
   const voice = useVoiceConversation();
@@ -86,6 +89,10 @@ export default function ContractChatPanel({
   useEffect(() => {
     openRef.current = open;
   }, [open]);
+
+  useEffect(() => {
+    onUnreadChange?.(unreadCount);
+  }, [unreadCount, onUnreadChange]);
 
   // 深链 ?chat=open 由默认展开态承接（面板初始 open=true，直达即展开，无需 effect 同步）
 
@@ -338,7 +345,7 @@ export default function ContractChatPanel({
         }}
         className="flex min-h-[44px] w-full items-center gap-2 text-left"
       >
-        <span className="text-base font-bold text-[var(--color-duo-eel)]">💬 双方履约沟通（实时）</span>
+        <span className="text-base font-bold text-[var(--color-duo-eel)]">双方履约沟通（实时）</span>
         {unreadCount > 0 && (
           <span className="min-w-5 rounded-full bg-red-600 px-1.5 text-center text-[11px] font-bold text-white" data-testid="chat-unread-badge">
             {unreadCount}
@@ -485,7 +492,7 @@ export default function ContractChatPanel({
 
           {locked && (
             <p className="mt-2 rounded-xl bg-[var(--color-duo-polar)] px-3 py-2 text-xs font-bold text-[var(--color-duo-wolf)]" data-testid="chat-locked-banner" role="status">
-              🔒 {lockReason ?? "合同已结案，沟通室转为只读存档"}
+              {lockReason ?? "合同已结案，沟通室转为只读存档"}
             </p>
           )}
           <div className="mt-3 flex items-center gap-1.5">
@@ -497,7 +504,7 @@ export default function ContractChatPanel({
               onClick={() => fileRef.current?.click()}
               className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full bg-[var(--color-duo-blue-mist)] text-lg disabled:opacity-50"
             >
-              📷
+              
             </button>
             <button
               type="button"
@@ -506,7 +513,7 @@ export default function ContractChatPanel({
               onClick={startVoice}
               className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full bg-[var(--color-duo-blue-mist)] text-lg disabled:opacity-50"
             >
-              🎙️
+              
             </button>
             <input
               aria-label="聊天输入"

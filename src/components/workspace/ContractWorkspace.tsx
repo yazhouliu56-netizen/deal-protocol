@@ -19,7 +19,7 @@ import {
 import ConfirmDialog from "./ConfirmDialog";
 import { formatYuan } from "@/lib/format";
 import { isChatLocked, isRideOverdue } from "@/lib/safety/policy";
-import { Bot, Camera, CircleCheck, FileText, MapPin, Mic, Monitor, Phone, PhoneOff, Sparkles, TriangleAlert } from "lucide-react";
+import { Bot, Camera, CircleCheck, FileText, Handshake, MapPin, MessagesSquare, Mic, Monitor, Phone, PhoneOff, Receipt, ShieldCheck, Sparkles, TriangleAlert, Users, Wrench } from "lucide-react";
 import { LightboxShell } from "@/components/shared/ModalShell";
 import ContractReschedulePanel from "./ContractReschedulePanel";
 import Batch21ContractPanel from "./Batch21ContractPanel";
@@ -215,6 +215,10 @@ export default function ContractWorkspace() {
   const [demandProtocolId, setDemandProtocolId] = useState<string | null>(null);
   const [sosSent, setSosSent] = useState(false);
   const [rideChecked, setRideChecked] = useState(false);
+  // 22B 合同页四 Tab：履约与验收 / 协议与增项质保 / 双方沟通 / 安全与售后（纯展示分流，状态机不变）
+  // 默认页签按 fund 派生（PENDING→协议、HELD→履约、已结案→安全售后），用户点击后 override 接管
+  const [tabOverride, setTabOverride] = useState<"fulfill" | "protocol" | "chat" | "safety" | null>(null);
+  const [chatUnread, setChatUnread] = useState(0);
   // 批18 买家轻 ETA：只读服务端档位结果（永不含坐标），在途时 30s 轮询
   const [etaInfo, setEtaInfo] = useState<{
     steps: Array<{ key: string; label: string; state: string; detail?: string }>;
@@ -363,7 +367,6 @@ export default function ContractWorkspace() {
   const [proofImages, setProofImages] = useState<Record<string, string[]>>({});
   const [fulfillErrs, setFulfillErrs] = useState<Record<string, string>>({});
   const [liveNegLine, setLiveNegLine] = useState<string | null>(null);
-  const [disputeReason, setDisputeReason] = useState("");
   const [myRating, setMyRating] = useState(5);
   // 批18 三维分项（守时守约/专业技能/规范整洁）：点主星时快捷跟随，可单独微调
   const [reviewDims, setReviewDims] = useState<{ punctuality: number | null; professionalism: number | null; cleanliness: number | null }>({
@@ -411,7 +414,7 @@ export default function ContractWorkspace() {
       filled.push("理由");
     }
     if (filled.length > 0) {
-      setPolishMsg(`📞 AI 已自动填好${filled.join("、")}，请核对后提交修改（不对可直接改）。`);
+      setPolishMsg(`AI 已自动填好${filled.join("、")}，请核对后提交修改（不对可直接改）。`);
     }
   }, []);
 
@@ -709,7 +712,7 @@ export default function ContractWorkspace() {
       setNegErr(`分期权重合计是 ${sum}，须等于 100，请调整后再提交。`);
       return Promise.resolve();
     }
-    // 12 批三级合规：协商文本仅 🔴违法红线前端先拦（🟠偏好放行）；服务端落库再验一层。
+    // 12 批三级合规：协商文本仅 违法红线前端先拦（偏好放行）；服务端落库再验一层。
     if (checkTextsCompliance([negNotes, negReason, ...negStages.flatMap((s) => [s.title, s.acceptance])]).tier === "hard") {
       setNegErr(COMPLIANCE_MESSAGE);
       return Promise.resolve();
@@ -1021,18 +1024,6 @@ export default function ContractWorkspace() {
         : { ok: false, msg: `取消失败：${r.json.message || r.json.error || `状态码 ${r.status}`}` };
     });
 
-  const openDispute = () =>
-    act("dispute", async () => {
-      // 批13：争议创建走正规合同路由（原 PATCH /api/orders/[id] 已收编委托，正规端点带深链通知）
-      const r = await postJson(`/api/contracts/${contractId}/disputes`, {
-        action: "open_dispute",
-        reason: disputeReason || "履约争议（工作台发起）",
-      });
-      return r.ok
-        ? { ok: true, msg: "" }
-        : { ok: false, msg: `发起争议失败：${r.json.message || r.json.error || r.json.detail || `状态码 ${r.status}`}` };
-    });
-
   const submitReview = () =>
     act("review", async () => {
       const r = await postJson(`/api/contracts/${contractId}/review`, {
@@ -1257,14 +1248,6 @@ export default function ContractWorkspace() {
     });
   };
 
-  const askDispute = () =>
-    setConfirmState({
-      title: "发起争议",
-      danger: true,
-      body: "发起后平台将依据协议条款与双方证据进行裁决，争议处理期间相关款项将被冻结，确认发起吗？",
-      confirmLabel: "确认发起争议",
-      action: () => void openDispute(),
-    });
   // 4B 原生安全守护 SOS：真实 /api/sos/trigger（冻结订单 + 值班报警 + 证据锚点），确认后发送。
   // 批15：silent=true 为隐蔽静默 SOS（长按 3 秒触发，不弹确认窗，界面保持平静）
   const doSos = (silentMode = false) =>
@@ -1456,6 +1439,45 @@ export default function ContractWorkspace() {
   const fulfillRank =
     demandStatus === "COMPLETED" ? 4 : demandStatus === "STARTED" ? 3 : demandStatus === "ARRIVED" ? 2 : demandStatus === "DEPARTED" ? 1 : 0;
 
+  // 22B 当前情境主卡：按 fund x 角色 x stepCurrent 呈现唯一最焦点下一步（纯展示计算，不改状态机）
+  const primarySituation: { tab: "fulfill" | "protocol" | "chat" | "safety"; title: string; desc: string; cta: string } = (() => {
+    if (fund === "PENDING_HELD" && neg === "PENDING_COUNTERPARTY_CONFIRM") {
+      return contract.modified_by === user?.id
+        ? { tab: "protocol" as const, title: "等待对方决定修改约定", desc: "修改已提交，对方处理前协议保持冻结。", cta: "查看修改进度" }
+        : { tab: "protocol" as const, title: "有一项修改约定待您决定", desc: "先看红绿对比，再三选一处理；决定前请勿付款。", cta: "去处理决定" };
+    }
+    if (fund === "PENDING_HELD" && neg === "LOCKED" && isCustomer) {
+      return { tab: "protocol" as const, title: "协议已锁定，去完成全款托管", desc: "全款进入平台担保托管后，服务方即可履约。", cta: "去完成托管付款" };
+    }
+    if (fund === "PENDING_HELD") {
+      return isCustomer
+        ? { tab: "protocol" as const, title: "先确认协议，再担保付款", desc: "核对契约四块与金额，确认无误后完成全款托管。", cta: "去确认协议" }
+        : { tab: "protocol" as const, title: "核对接单要点后确认", desc: "确认要点或发起一次修改约定，等需求方付款后履约。", cta: "去确认接单要点" };
+    }
+    if (fund === "HELD") {
+      if (isProvider) return { tab: "fulfill" as const, title: demandStatus === "COMPLETED" ? "等待买家逐期验收放款" : "继续履约并完成交验", desc: nextHint, cta: "去履约与交验" };
+      const hasSubmitted = displayMilestones.some((m) => m.status === "SUBMITTED");
+      return { tab: "fulfill" as const, title: hasSubmitted ? "本期交付已提交，请验收放款" : "等待服务方履约，可查看进度", desc: nextHint, cta: hasSubmitted ? "去验收放款" : "查看履约进度" };
+    }
+    if (fund === "COMPLETED" || fund === "SATISFACTION_HELD") {
+      return { tab: "safety" as const, title: "结算处理中", desc: "款项正在分账，明细生成后在此展示。", cta: "查看结算进度" };
+    }
+    if (fund === "SETTLED") {
+      return { tab: "safety" as const, title: myReviewState === "none" ? "订单已结案，去写匿名评价" : "订单已结案，可查看质保与售后", desc: "评价匿名入池；质保窗内仍可申请返修。", cta: "去评价与售后" };
+    }
+    return { tab: "protocol" as const, title: "查看协议详情", desc: nextHint, cta: "查看协议" };
+  })();
+
+  // 22B 有效页签：用户 override 优先，否则按 fund 默认（派生无 effect，避开 Hooks 顺序与级联渲染）
+  const activeTab: "fulfill" | "protocol" | "chat" | "safety" =
+    tabOverride ??
+    (fund === "HELD"
+      ? "fulfill"
+      : fund === "SETTLED" || fund === "COMPLETED" || fund === "SATISFACTION_HELD"
+        ? "safety"
+        : "protocol");
+  const setActiveTab = (tab: "fulfill" | "protocol" | "chat" | "safety") => setTabOverride(tab);
+
   return (
     <div className="space-y-6">
       <nav aria-label="面包屑" className="flex min-h-[44px] items-center gap-1.5 text-sm text-[var(--color-duo-wolf)]">
@@ -1466,7 +1488,76 @@ export default function ContractWorkspace() {
         <span className="font-medium text-[var(--color-duo-eel)]">智能协议详情</span>
       </nav>
 
-      <section className="rounded-3xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm">
+      {/* 22B 紧凑吸顶状态条：状态徽 + 金额 + 下一步指引 + 唯一主操作 + 聊天未读快速切 Tab */}
+      <div className="sticky top-16 z-40 flex flex-wrap items-center gap-2 rounded-2xl border border-[var(--color-duo-swan)] bg-white/90 px-4 py-2.5 shadow-sm backdrop-blur-xl" data-testid="contract-sticky-bar">
+        <span className="rounded-full bg-[var(--color-duo-blue-mist)] px-3 py-1 text-xs font-bold text-[var(--color-duo-blue-ink)]">{FUND_STATUS_LABELS[fund] ?? UNKNOWN_STATUS_LABEL}</span>
+        <span className="text-sm font-black text-[var(--color-duo-eel)]">¥{terms.amountYuan ?? contract.amount ?? "—"}</span>
+        <span className="min-w-0 flex-1 truncate text-sm text-[var(--color-duo-wolf)]">{nextHint}</span>
+        <button
+          type="button"
+          data-testid="contract-primary-action"
+          onClick={() => setActiveTab(primarySituation.tab)}
+          className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-green)] px-4 text-sm font-bold text-neutral-900 shadow-sm active:scale-[0.98]"
+        >
+          {primarySituation.cta}
+        </button>
+        <button
+          type="button"
+          data-testid="contract-sticky-chat"
+          onClick={() => setActiveTab("chat")}
+          aria-label="查看双方沟通"
+          className="relative inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[var(--color-duo-swan)] bg-white px-3.5 text-sm font-bold text-[var(--color-duo-blue-ink)] shadow-sm"
+        >
+          <MessagesSquare className="size-4" aria-hidden="true" />沟通
+          {chatUnread > 0 && (
+            <span data-testid="contract-chat-unread-badge" className="absolute -right-1 -top-1 flex min-h-5 min-w-5 items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-black text-white">
+              {chatUnread > 99 ? "99+" : chatUnread}
+            </span>
+          )}
+        </button>
+      </div>
+
+      {/* 22B 当前情境主卡：唯一最焦点下一步（与吸顶条主钮同目标页签） */}
+      <section className="rounded-2xl border border-[var(--color-duo-green)]/40 bg-[var(--color-duo-polar)] p-4" data-testid="contract-primary-card">
+        <h2 className="flex items-center gap-1.5 text-base font-bold text-[var(--color-duo-green-ink)]"><ShieldCheck className="size-5" aria-hidden="true" />{primarySituation.title}</h2>
+        <p className="mt-1 text-sm leading-6 text-[var(--color-duo-wolf)]">{primarySituation.desc}</p>
+        <button
+          type="button"
+          data-testid="contract-primary-card-btn"
+          onClick={() => setActiveTab(primarySituation.tab)}
+          className="mt-3 inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-blue)] px-4 text-sm font-bold text-white shadow-sm active:scale-[0.98]"
+        >
+          {primarySituation.cta}
+        </button>
+      </section>
+
+      {/* 22B 四 Tab 分流主内容 */}
+      <div className="flex flex-wrap gap-1.5 rounded-2xl border border-[var(--color-duo-swan)] bg-white p-1.5 shadow-sm" role="tablist" aria-label="合同内容分区">
+        {([["fulfill", "履约与验收"], ["protocol", "协议与增项质保"], ["chat", "双方沟通"], ["safety", "安全与售后"]] as const).map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            aria-selected={activeTab === key}
+            data-testid={`contract-tab-${key}`}
+            onClick={() => setActiveTab(key)}
+            className={`inline-flex min-h-[44px] items-center rounded-full px-4 text-sm transition-colors ${
+              activeTab === key
+                ? "bg-[var(--color-duo-eel)] font-bold text-white shadow-sm"
+                : "text-[var(--color-duo-wolf)] hover:bg-[var(--color-duo-polar)]"
+            }`}
+          >
+            {label}
+            {key === "chat" && chatUnread > 0 && (
+              <span data-testid="contract-tab-unread-badge" className="ml-1.5 flex min-h-5 min-w-5 items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-black text-white">
+                {chatUnread > 99 ? "99+" : chatUnread}
+              </span>
+            )}
+          </button>
+        ))}
+      </div>
+
+      <section className="rounded-2xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm">
         {/* 8A 进度条：按实际状态驱动的纯展示（不可点，非导航控件） */}
         <p className="text-[11px] font-medium text-[var(--color-duo-hare)]">流程进度</p>
         <ol className="flex gap-1 overflow-x-auto pb-2" aria-label="合同进度">
@@ -1602,8 +1693,10 @@ export default function ContractWorkspace() {
         )}
       </section>
 
+      {activeTab === "protocol" && (
+      <div className="space-y-6" data-testid="contract-tab-panel-protocol">
       {diffs.length > 0 && (
-        <section className="rounded-3xl border-2 border-red-300 bg-red-50 p-5">
+        <section className="rounded-2xl border-2 border-red-300 bg-red-50 p-5">
           <h2 className="flex items-center gap-1.5 font-bold text-red-900"><TriangleAlert className="size-5" aria-hidden="true" />修改约定变更对比（限 1 次机会）</h2>
           <p className="mt-1 text-sm text-red-800">
             发起方：{contract.modified_by ? (names[contract.modified_by] ?? "对方") : "—"}
@@ -1768,7 +1861,7 @@ export default function ContractWorkspace() {
       </section>
 
       {isParty && fund === "PENDING_HELD" && neg === "DRAFT" && (
-        <section className="rounded-3xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm">
+        <section className="rounded-2xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm">
           <h2 className="font-bold text-[var(--color-duo-eel)]">修改约定（限 1 次）</h2>
           <p className="mt-1 text-sm text-[var(--color-duo-wolf)]">
             {isProvider
@@ -1805,7 +1898,7 @@ export default function ContractWorkspace() {
                     .catch(() => {});
                 }}
               >
-                👨‍👩‍👧 生成子女把关链接
+                <Users className="mr-1 inline size-4" aria-hidden="true" />生成子女把关链接
               </button>
             )}
             {familySharePath && (
@@ -1950,7 +2043,7 @@ export default function ContractWorkspace() {
       )}
 
       {isParty && fund === "PENDING_HELD" && neg === "PENDING_COUNTERPARTY_CONFIRM" && (
-        <section className="rounded-3xl border border-amber-300 bg-amber-50 p-5">
+        <section className="rounded-2xl border border-amber-300 bg-amber-50 p-5">
           <h2 className="font-bold text-amber-900">
             {sourceMode === "A2_QUOTE" ? "服务方报价待您确认" : "等待对方确认修改约定"}
           </h2>
@@ -2004,7 +2097,7 @@ export default function ContractWorkspace() {
       )}
 
       {isParty && fund === "PENDING_HELD" && neg === "LOCKED" && isCustomer && (
-        <section className="rounded-3xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm">
+        <section className="rounded-2xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm">
           <h2 className="font-bold text-[var(--color-duo-eel)]">全款托管</h2>
           <p className="mt-1 text-sm text-[var(--color-duo-wolf)]">
             协议已锁定。点击后按合同金额全款进入平台担保托管，履约验收后逐期放款。
@@ -2022,15 +2115,29 @@ export default function ContractWorkspace() {
       {/* 批20：家庭会员双倍保障徽标（建约快照 +30 天，托管后至结算全程可见） */}
       {isParty && terms.householdMemberDoubleProtection === true && (
         <p className="rounded-2xl bg-[var(--color-duo-blue-mist)] px-4 py-3 text-sm font-bold leading-6 text-[var(--color-duo-blue-ink)]" data-testid="household-double-protection-badge">
-          🛡️ 家庭会员双倍意外与财产保障升级 · 质保期免费延长 +30 天
+          <ShieldCheck className="mr-1 inline size-4" aria-hidden="true" />家庭会员双倍意外与财产保障升级 · 质保期免费延长 +30 天
         </p>
       )}
+          {/* 22B 质保返修面板归入「协议与增项质保」Tab（自结算区迁入，逻辑不变） */}
+          {/* 批17B 质保窗：已结算且快照天数>0 时呈现徽标/返修面板（当事双方可见） */}
+          {isParty && fund === "SETTLED" && warrantyDays > 0 && (
+            <ContractWarrantyPanel
+              contractId={contractId}
+              isCustomer={isCustomer}
+              isProvider={isProvider}
+              warrantyDays={warrantyDays}
+              expiresAtIso={warrantyExpiresAt}
+            />
+          )}
+      </div>
+      )}
 
-      {/* 批21 附加面板（当事方全程：HELD 安灯/自赔、SETTLED 问卷/助力/理赔包；状态自管） */}
-      {isParty && <Batch21ContractPanel contractId={contract.id} isProvider={isProvider} isCustomer={isCustomer} fundStatus={fund} />}
 
+      {activeTab === "fulfill" && (
+      <div className="space-y-6" data-testid="contract-tab-panel-fulfill">
+          {isParty && <Batch21ContractPanel contractId={contract.id} isProvider={isProvider} isCustomer={isCustomer} fundStatus={fund} slot="fulfill" />}
       {isParty && fund === "HELD" && (
-        <section className="space-y-4 rounded-3xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm">
+        <section className="space-y-4 rounded-2xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm">
           <h2 className="font-bold text-[var(--color-duo-eel)]">履约进度与分期验收</h2>
           {/* 批12 行前友好改期：已托管、开工前、改期 <2 次时可发起；待处理时对方见对比卡（批13 抽至 ContractReschedulePanel） */}
           <ContractReschedulePanel
@@ -2055,19 +2162,11 @@ export default function ContractWorkspace() {
               action: () => void respondReschedule("reject"),
             })}
           />
-          {/* 模块5 完整守护条接回现役合同页：双向信号/报平安/录音封存（线下重点，线上单同样可用） */}
-          {contract.demand_id && (
-            <GuardStrip
-              demandId={contract.demand_id}
-              contractId={contract.id}
-              onSilentSos={() => void doSos(true)}
-            />
-          )}
           {/* 批19B AI 行前工具清单与防背锅 SOP：服务方 HELD 后顶部折叠卡（生成一次缓存，勾选自检） */}
           {isProvider && fund === "HELD" && sopGuide && (
             <details className="rounded-2xl border border-[var(--color-duo-swan)] bg-white p-4" data-testid="provider-sop-card" open>
               <summary className="cursor-pointer text-sm font-bold text-[var(--color-duo-eel)]">
-                🧰 AI 行前工具清单与防背锅 SOP（出发前自检）
+                <Wrench className="mr-1 inline size-4" aria-hidden="true" />AI 行前工具清单与防背锅 SOP（出发前自检）
                 <span className="ml-2 text-[11px] font-medium text-[var(--color-duo-hare)]">{sopGuide.source === "template" ? "模板规则版" : "AI 生成 · 已缓存"}</span>
               </summary>
               <div className="mt-3 space-y-3">
@@ -2117,7 +2216,7 @@ export default function ContractWorkspace() {
           {/* 批19C 互助搭子局碰面签到：双方到齐后守约金全额退回 + 正向加分 */}
           {terms.topologyMode === "buddy_meetup" && fund === "HELD" && (
             <div className="rounded-2xl border border-[var(--color-duo-swan)] bg-white p-4" data-testid="buddy-arrive-card">
-              <p className="text-sm font-bold text-[var(--color-duo-eel)]">🤝 互助搭子碰面签到</p>
+              <p className="flex items-center gap-1.5 text-sm font-bold text-[var(--color-duo-eel)]"><Handshake className="size-4" aria-hidden="true" />互助搭子碰面签到</p>
               <p className="mt-1 text-sm leading-6 text-[var(--color-duo-wolf)]">
                 双方碰面后各点一次签到（页面核验口令）；双方确认到齐，守约金立刻全额原路退回并正向加信用分。一方未到场请联系平台处理。
               </p>
@@ -2138,7 +2237,7 @@ export default function ContractWorkspace() {
                 }}
                 className="mt-2 inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-green)] px-4 text-sm font-bold text-neutral-900 shadow-sm active:scale-[0.98]"
               >
-                {busy === "buddy-arrive" ? "签到中…" : "🤝 碰面签到 / 核验口令"}
+                {busy === "buddy-arrive" ? "签到中…" : (<span className="inline-flex items-center gap-1"><Handshake className="size-4" aria-hidden="true" />碰面签到 / 核验口令</span>)}
               </button>
             </div>
           )}
@@ -2146,7 +2245,7 @@ export default function ContractWorkspace() {
           {/* 批19B 现场勘验增项单（Change Order 2.0）：服务方发起 + 买家三路透明处置 */}
           {fund === "HELD" && (isProvider || isCustomer) && (
             <section className="rounded-2xl border border-[var(--color-duo-swan)] bg-white p-4" data-testid="addendum-section">
-              <h3 className="text-sm font-bold text-[var(--color-duo-eel)]">🔧 现场勘验增项（材料/工时变更）</h3>
+              <h3 className="flex items-center gap-1.5 text-sm font-bold text-[var(--color-duo-eel)]"><Wrench className="size-4" aria-hidden="true" />现场勘验增项（材料/工时变更）</h3>
               {terms.materialMode && (
                 <p className="mt-1 text-xs leading-5 text-[var(--color-duo-wolf)]" data-testid="addendum-material-mode-note">
                   材料模式：
@@ -2249,7 +2348,7 @@ export default function ContractWorkspace() {
               })}
               {isProvider && (
                 <div className="mt-3 space-y-2 border-t border-[var(--color-duo-swan)] pt-3" data-testid="addendum-create-form">
-                  <p className="text-sm font-bold text-[var(--color-duo-eel)]">🔧 现场勘验 · 发起增项/材料申请</p>
+                  <p className="flex items-center gap-1.5 text-sm font-bold text-[var(--color-duo-eel)]"><Wrench className="size-4" aria-hidden="true" />现场勘验 · 发起增项/材料申请</p>
                   <div className="flex flex-wrap gap-2">
                     <label className="text-xs font-medium text-[var(--color-duo-wolf)]">
                       新增工时费（元）
@@ -2270,7 +2369,7 @@ export default function ContractWorkspace() {
                   />
                   <div className="flex flex-wrap gap-2">
                     <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-full border border-[var(--color-duo-swan)] bg-white px-3.5 text-sm font-bold text-[var(--color-duo-blue-ink)]">
-                      📷 故障实况照（至少 1 张）
+                      <Camera className="size-4" aria-hidden="true" />故障实况照（至少 1 张）
                       <input
                         type="file"
                         accept="image/*"
@@ -2288,7 +2387,7 @@ export default function ContractWorkspace() {
                       />
                     </label>
                     <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-full border border-[var(--color-duo-swan)] bg-white px-3.5 text-sm font-bold text-[var(--color-duo-blue-ink)]">
-                      🧾 商店小票/发票照（选填）
+                      <Receipt className="size-4" aria-hidden="true" />商店小票/发票照（选填）
                       <input
                         type="file"
                         accept="image/*"
@@ -2575,7 +2674,7 @@ export default function ContractWorkspace() {
                             onChange={(e) => setCleanupConfirmed((prev) => ({ ...prev, [m.id]: e.target.checked }))}
                           />
                           <span>
-                            🧹 现场收尾整洁已恢复原貌：我已打扫收尾、清理垃圾并恢复整洁，请再补一张「收尾整洁对比照」随照片上传（合同默认要求；未清理干净买家可退回整改重清）。
+                            <Sparkles className="mr-1 inline size-4" aria-hidden="true" />现场收尾整洁已恢复原貌：我已打扫收尾、清理垃圾并恢复整洁，请再补一张「收尾整洁对比照」随照片上传（合同默认要求；未清理干净买家可退回整改重清）。
                           </span>
                         </label>
                       )}
@@ -2680,7 +2779,7 @@ export default function ContractWorkspace() {
           {/* 批15 RideCheck：超时未完工探询横幅（一键报平安复位，与 cron 扫描同口径） */}
           {rideOverdue && !rideChecked && (
             <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4" data-testid="ridecheck-banner" role="status">
-              <p className="text-sm font-bold text-amber-900">🛡️ 安全探询：请问目前一切平安吗？</p>
+              <p className="flex items-center gap-1.5 text-sm font-bold text-amber-900"><ShieldCheck className="size-4" aria-hidden="true" />安全探询：请问目前一切平安吗？</p>
               <p className="mt-1 text-xs leading-5 text-amber-800">
                 本次履约已超过预计结束时间且暂无新的报平安记录。若一切平安请点下方复位；若遇险情可用上方守护条一键 SOS 或拨打 110。
               </p>
@@ -2756,45 +2855,30 @@ export default function ContractWorkspace() {
           </div>
 
           <div className="rounded-2xl bg-[var(--color-duo-polar)] p-4">
-            <h3 className="text-sm font-semibold text-[var(--color-duo-eel)]">取消 / 争议</h3>
-            <p className="mt-1 text-xs text-[var(--color-duo-wolf)]">付款前可由需求方按统一规则取消；履约争议建议通过下方入口发起，平台按证据与协议裁决。</p>
-            <div className="mt-2 flex flex-wrap gap-2">
-              {isCustomer && (
-                <button onClick={askCancel} disabled={busy === "cancel-demand"} className={ghostBtn}>
-                  {busy === "cancel-demand" ? "处理中…" : "按统一规则取消需求"}
-                </button>
-              )}
-              <input
-                className="w-full max-w-xs rounded-lg border border-[var(--color-duo-swan)] px-3 py-1.5 text-base min-h-[44px]"
-                placeholder="争议原因（可选）"
-                value={disputeReason}
-                onChange={(e) => setDisputeReason(e.target.value)}
-              />
-              <button onClick={askDispute} disabled={busy === "dispute"} className="rounded-full border border-red-300 px-4 py-1.5 text-sm min-h-[44px] inline-flex items-center text-red-700 hover:bg-red-50 disabled:opacity-50">
-                {busy === "dispute" ? "发起中…" : "发起争议"}
+            <h3 className="text-sm font-semibold text-[var(--color-duo-eel)]">取消订单</h3>
+            <p className="mt-1 text-xs leading-5 text-[var(--color-duo-wolf)]">付款前可由需求方按统一规则取消；履约争议统一在「安全与售后」页签的争议中心发起，平台按证据与协议裁决。</p>
+            {isCustomer && (
+              <button onClick={askCancel} disabled={busy === "cancel-demand"} className={ghostBtn}>
+                {busy === "cancel-demand" ? "处理中…" : "按统一规则取消需求"}
               </button>
-            </div>
+            )}
           </div>
         </section>
       )}
+      </div>
+      )}
 
       {isParty && (
-        <>
-          <DisputeCenter
-            key={`${contractId}:${String(contract?.dispute_status ?? "")}`}
-            contractId={contractId}
-            amountYuan={Number(contract?.amount ?? 0)}
-            stageLabel={["尚未开始", "已接单", "已出发", "已到达现场", "服务进行中", "已完成"][Math.max(0, Math.min(5, contract?.service_stage ?? 0))]}
-            onChanged={() => void loadAll()}
-            otherUserId={otherPartyId}
-            onBlockRequest={askBlockOther}
-          />
+        <div data-testid="contract-tab-panel-chat" className={activeTab === "chat" ? "" : "hidden"}>
           <ContractChatPanel
             contractId={contractId}
             myRole={isProvider ? "provider" : "customer"}
             locked={chatLocked}
             lockReason={blockedEither ? "你们已互相拉黑，沟通室已关闭" : "合同已结案满 48 小时，沟通室转为只读存档"}
+            onUnreadChange={setChatUnread}
           />
+        </div>
+      )}
           {/* 模块5 退回整改确认（填写具体意见后提交） */}
           <ConfirmDialog
             open={revisionTarget !== null}
@@ -2828,11 +2912,29 @@ export default function ContractWorkspace() {
             )}
           </LightboxShell>
           <TrustProfileModal userId={trustUserId} onClose={() => setTrustUserId(null)} />
-        </>
-      )}
 
+      {activeTab === "safety" && (
+      <div className="space-y-6" data-testid="contract-tab-panel-safety">
+          {isParty && <Batch21ContractPanel contractId={contract.id} isProvider={isProvider} isCustomer={isCustomer} fundStatus={fund} slot="safety" />}
+          {contract.demand_id && (
+            <GuardStrip
+              demandId={contract.demand_id}
+              contractId={contract.id}
+              onSilentSos={() => void doSos(true)}
+              compact
+            />
+          )}
+          {isParty &&           <DisputeCenter
+            key={`${contractId}:${String(contract?.dispute_status ?? "")}`}
+            contractId={contractId}
+            amountYuan={Number(contract?.amount ?? 0)}
+            stageLabel={["尚未开始", "已接单", "已出发", "已到达现场", "服务进行中", "已完成"][Math.max(0, Math.min(5, contract?.service_stage ?? 0))]}
+            onChanged={() => void loadAll()}
+            otherUserId={otherPartyId}
+            onBlockRequest={askBlockOther}
+          />}
       {isParty && (fund === "COMPLETED" || fund === "SATISFACTION_HELD") && (
-        <section className="rounded-3xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm" data-testid="settling-block">
+        <section className="rounded-2xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm" data-testid="settling-block">
           <h2 className="font-bold text-[var(--color-duo-eel)]">结算处理中</h2>
           <p className="mt-1 text-sm leading-6 text-[var(--color-duo-wolf)]">
             履约已完成，款项正在结算分账中。分账明细生成后将在这里展示：服务方实得与平台抽佣会逐项列明。
@@ -2841,7 +2943,7 @@ export default function ContractWorkspace() {
       )}
 
       {isParty && fund === "SETTLED" && (
-        <section className="space-y-4 rounded-3xl border border-[var(--color-duo-green)]/40 bg-[var(--color-duo-polar)] p-5">
+        <section className="space-y-4 rounded-2xl border border-[var(--color-duo-green)]/40 bg-[var(--color-duo-polar)] p-5">
           <h2 className="font-bold text-[var(--color-duo-green-ink)]">已结算 · 分账结果</h2>
           {splits.length === 0 ? (
             <p className="text-sm text-[var(--color-duo-green-ink)]">分账记录生成中…</p>
@@ -2865,17 +2967,6 @@ export default function ContractWorkspace() {
             onBlockOther={askBlockOther}
             blockedOther={blockedEither}
           />
-
-          {/* 批17B 质保窗：已结算且快照天数>0 时呈现徽标/返修面板（当事双方可见） */}
-          {isParty && fund === "SETTLED" && warrantyDays > 0 && (
-            <ContractWarrantyPanel
-              contractId={contractId}
-              isCustomer={isCustomer}
-              isProvider={isProvider}
-              warrantyDays={warrantyDays}
-              expiresAtIso={warrantyExpiresAt}
-            />
-          )}
 
           {/* 批15 信息迷雾：单笔合同页绝不亮对方评分/评语（只回本人回执 + 对方提交状态） */}
           <div className="rounded-2xl bg-white p-4" data-testid="review-mist-zone">
@@ -2910,7 +3001,7 @@ export default function ContractWorkspace() {
             </div>
             {myReviewState === "none" && reviewCooldownActive && (
               <div className="mt-3 rounded-2xl border border-[var(--color-duo-swan)] bg-[var(--color-duo-blue-mist)] p-4" data-testid="review-cooldown-card">
-                <p className="text-sm font-bold text-[var(--color-duo-blue-ink)]">🛡️ 评价冷静期中（防当面索要好评）</p>
+                <p className="flex items-center gap-1.5 text-sm font-bold text-[var(--color-duo-blue-ink)]"><ShieldCheck className="size-4" aria-hidden="true" />评价冷静期中（防当面索要好评）</p>
                 <p className="mt-1 text-sm leading-6 text-[var(--color-duo-eel)]">
                   为防当面索要好评、保障真实评价，系统将于 <span className="font-bold" data-testid="review-unlock-clock">{reviewUnlockClock}</span> 自动解锁评价按钮。
                   现在就可以把手机收起来，回去路上再安心评价——推迟评价不会影响服务方到账与任何权益。
@@ -2994,6 +3085,8 @@ export default function ContractWorkspace() {
             )}
           </div>
         </section>
+      )}
+      </div>
       )}
 
       <ConfirmDialog

@@ -339,22 +339,33 @@ export default function WalletView() {
         </div>
       </section>
 
-      {/* 批21 服务质量绩效激励（supply_perf 周结池实时预期）+ 本周守信回馈余量条 */}
+      {/* 批21 服务质量绩效激励（supply_perf 周结池实时预期）+ 本周守信回馈余量条；22B 收为紧凑可展开细条 */}
       <section className={cardCls} data-testid="wallet-perf-card">
-        <h3 className="text-base font-bold text-[var(--color-duo-eel)]">服务质量绩效激励（每周一结算）</h3>
-        {feedbackSummary ? (
-          <div className="mt-2 space-y-1.5 text-sm leading-6 text-[var(--color-duo-eel)]">
-            <p data-testid="wallet-perf-expected-rate">
+        <div className="flex flex-wrap items-center gap-2">
+          <h3 className="text-base font-bold text-[var(--color-duo-eel)]">服务质量绩效激励（每周一结算）</h3>
+          {feedbackSummary && (
+            <p data-testid="wallet-perf-expected-rate" className="text-sm text-[var(--color-duo-eel)]">
               当前预期绩效加奖率 <b>{feedbackSummary.perf.expectedRatePct}%</b>
-              <span className="text-[var(--color-duo-wolf)]">（本单全优完单即按成交额占比参与，无单人封顶）</span>
             </p>
-            <p>本周我的完美单 <b>{feedbackSummary.perf.myPerfectCount}</b> 单</p>
-            {feedbackSummary.perf.anonymousTop.length > 0 && (
-              <p data-testid="wallet-perf-anon-top" className="text-[var(--color-duo-wolf)]">
-                本周全优金额榜（匿名）：{feedbackSummary.perf.anonymousTop.map((t) => `${t.alias} ¥${t.amountYuan}`).join(" · ")}
+          )}
+        </div>
+        {feedbackSummary ? (
+          <details className="mt-1.5" data-testid="wallet-perf-details">
+            <summary className="inline-flex min-h-[44px] cursor-pointer items-center rounded-full border border-[var(--color-duo-swan)] bg-white px-3.5 text-xs font-bold text-[var(--color-duo-blue-ink)] shadow-sm">
+              展开本周绩效明细
+            </summary>
+            <div className="mt-2 space-y-1.5 text-sm leading-6 text-[var(--color-duo-eel)]">
+              <p>
+                本周我的完美单 <b>{feedbackSummary.perf.myPerfectCount}</b> 单
+                <span className="text-[var(--color-duo-wolf)]">（全优完单即按成交额占比参与本周周结池，无单人封顶）</span>
               </p>
-            )}
-          </div>
+              {feedbackSummary.perf.anonymousTop.length > 0 && (
+                <p data-testid="wallet-perf-anon-top" className="text-[var(--color-duo-wolf)]">
+                  本周全优金额榜（匿名）：{feedbackSummary.perf.anonymousTop.map((t) => `${t.alias} ¥${t.amountYuan}`).join(" · ")}
+                </p>
+              )}
+            </div>
+          </details>
         ) : (
           <p className="mt-2 text-sm text-[var(--color-duo-wolf)]">绩效汇总加载中…</p>
         )}

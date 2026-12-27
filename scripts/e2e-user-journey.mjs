@@ -594,6 +594,8 @@ try {
     await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w27", { timeout: 5000 }).catch(() => {});
 
     // ── 13B 双窗口实时 IM：A 发文字/防逃单话术/图片，B 不刷新页面实时收到；切后台补拉；铃铛红点 ──
+    await A.page.getByTestId("contract-tab-chat").click().catch(() => {});
+    await B.page.getByTestId("contract-tab-chat").click().catch(() => {});
     await A.page.getByTestId("chat-input").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     await A.page.getByTestId("chat-input").fill("您好，我在停车场等您").catch(() => {});
     await A.page.getByTestId("chat-send").click().catch(() => {});
@@ -631,6 +633,7 @@ try {
     }).catch(() => "");
     step("13B 顶栏铃铛红点实时同步", /\d/.test(bellText), bellText.trim().slice(0, 30));
 
+    await A.page.getByTestId("contract-tab-fulfill").click().catch(() => {});
     const hasRelease = await waitText(A.page, "确认验收并放款本期", 15000);
     if (!hasRelease) {
       const aTextDbg = await text(A.page).catch(() => "");
@@ -640,12 +643,14 @@ try {
     step("整单合成行出现放款按钮", hasRelease);
 
     // ── 13A 争议和解路径替代直放：A 发起争议（迟到）→ B 反证 → A 提议退 30% → B 接受结算 ──
+    await A.page.getByTestId("contract-tab-safety").click().catch(() => {});
     await A.page.getByPlaceholder("争议原因（可选）").fill("迟到二十分钟影响使用").catch(() => {});
     await A.page.getByRole("button", { name: "发起争议" }).first().click().catch(() => {});
     await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w30", { timeout: 5000 }).catch(() => {});
     await A.page.locator("button", { hasText: "确认发起争议" }).last().click().catch(() => {});
     await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w31", { timeout: 5000 }).catch(() => {});
     await A.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+    await A.page.getByTestId("contract-tab-safety").click().catch(() => {});
     const centerShown = await waitText(A.page, "争议协商与举证中心", 30000);
     step("13A 争议发起后合同页显现争议中心", centerShown);
     // 批13 P0 回归：争议创建（正规端点）后对方（B）铃铛必须真实收到带深链的争议通知（content 列，曾静默丢失）
@@ -672,6 +677,7 @@ try {
     }
     // B 合同页提交反证
     await B.page.goto(BASE + "/workspace/contracts/" + contract2Id, { waitUntil: "domcontentloaded", timeout: 90000 });
+    await B.page.getByTestId("contract-tab-safety").click().catch(() => {});
     await B.page.getByTestId("dispute-center").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w32", { timeout: 5000 }).catch(() => {});
     await B.page.getByLabel("反证文字").fill("已按时到达现场，迟到原因是客户地址变更，附行程记录说明。").catch(() => {});
@@ -680,6 +686,7 @@ try {
     step("13A 服务方反证提交成功", counterOk);
     // A 提议退 30%
     await A.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+    await A.page.getByTestId("contract-tab-safety").click().catch(() => {});
     await A.page.getByTestId("dispute-center").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w33", { timeout: 5000 }).catch(() => {});
     await A.page.getByLabel("和解退款比例").fill("30").catch(() => {});
@@ -688,6 +695,7 @@ try {
     step("13A 和解提议发出（退30%）", proposedOk);
     // B 接受并结算
     await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+    await B.page.getByTestId("contract-tab-safety").click().catch(() => {});
     await B.page.getByTestId("dispute-center").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     await B.page.getByTestId("proposal-accept").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     await B.page.getByTestId("proposal-accept").click().catch(() => {});
@@ -1352,6 +1360,7 @@ if (runModule("m4")) {
       const { data } = await svc.from("contracts").select("fund_status").eq("id", m4ContractId).maybeSingle();
       return data?.fund_status === "HELD" ? data : null;
     }, 45000);
+    await A.page.getByTestId("contract-tab-protocol").click().catch(() => {});
     const m4VoucherShown = await waitText(A.page, "平台资金担保电子凭证", 30000).catch(() => false);
     step("模块4 收银台明示无附加费且付款进托管", cashierOk && (!!m4HeldDb || m4VoucherShown || (await text(A.page)).includes("平台资金担保电子凭证")), `cashier=${cashierOk}`);
     const receiptText = await A.page.getByTestId("escrow-receipt").textContent().catch(() => "");
@@ -1471,9 +1480,11 @@ if (runModule("m5")) {
     await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w76", { timeout: 5000 }).catch(() => {});
 
     await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+    await B.page.getByTestId("contract-tab-safety").click().catch(() => {});
     await B.page.getByTestId("guard-strip").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     const guardVisible = await B.page.getByTestId("guard-strip").isVisible().catch(() => false);
     step("模块5 合同页履约区接回 GuardStrip 守护条", guardVisible);
+    await B.page.getByTestId("contract-tab-fulfill").click().catch(() => {});
     await B.page.getByRole("button", { name: "我已出发" }).click().catch(() => {});
     await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w77", { timeout: 5000 }).catch(() => {});
     await B.page.getByRole("button", { name: "我已到达现场" }).click().catch(() => {});
@@ -1574,7 +1585,9 @@ if (runModule("m6")) {
     const m6Url = BASE + "/workspace/contracts/" + contract1Id;
     await A.page.goto(m6Url, { waitUntil: "domcontentloaded", timeout: 90000 });
     await B.page.goto(m6Url, { waitUntil: "domcontentloaded", timeout: 90000 });
+    await A.page.getByTestId("contract-tab-chat").click().catch(() => {});
     await A.page.getByTestId("chat-scroll").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    await B.page.getByTestId("contract-tab-chat").click().catch(() => {});
     await B.page.getByTestId("chat-scroll").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w95", { timeout: 5000 }).catch(() => {});
     await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w96", { timeout: 5000 }).catch(() => {});
@@ -1797,6 +1810,7 @@ if (runModule("m7")) {
     await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w118", { timeout: 5000 }).catch(() => {});
     // 留一条唯一聊天（管理员 IM 证据断言用）+ 交验留图
     const chatUniq = "证据聊天M7" + Date.now();
+    await A.page.getByTestId("contract-tab-chat").click().catch(() => {});
     await A.page.getByTestId("chat-input").fill(chatUniq).catch(() => {});
     await A.page.getByTestId("chat-send").click().catch(() => {});
     await B.page.locator('input[placeholder*="交付说明"]').first().fill("模块7交付完成").catch(() => {});
@@ -1807,12 +1821,14 @@ if (runModule("m7")) {
     // A 发起争议 → B 反证(文字+图) → A 提议退 30%（写 AI 建议）
     await A.page.goto(BASE + "/workspace/contracts/" + m7ContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
     await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w121", { timeout: 5000 }).catch(() => {});
+    await A.page.getByTestId("contract-tab-safety").click().catch(() => {});
     await A.page.getByPlaceholder("争议原因（可选）").fill("迟到二十分钟影响使用").catch(() => {});
     await A.page.getByRole("button", { name: "发起争议" }).first().click().catch(() => {});
     await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w122", { timeout: 5000 }).catch(() => {});
     await A.page.locator("button", { hasText: "确认发起争议" }).last().click().catch(() => {});
     await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w123", { timeout: 5000 }).catch(() => {});
     await B.page.goto(BASE + "/workspace/contracts/" + m7ContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
+    await B.page.getByTestId("contract-tab-safety").click().catch(() => {});
     await B.page.getByTestId("dispute-center").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     await B.page.getByLabel("反证文字").fill("已按时交付，迟到是地址变更，附图为证").catch(() => {});
     await B.page.locator('[data-testid="dispute-center"] input[type="file"]').first().setInputFiles({ name: "counter7.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
@@ -1820,6 +1836,7 @@ if (runModule("m7")) {
     await B.page.getByTestId("counter-submit").click().catch(() => {});
     await waitText(B.page, "反证已提交", 25000).catch(() => false);
     await A.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+    await A.page.getByTestId("contract-tab-safety").click().catch(() => {});
     await A.page.getByTestId("dispute-center").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     await A.page.getByLabel("和解退款比例").fill("30").catch(() => {});
     await A.page.getByTestId("proposal-submit").click().catch(() => {});
@@ -1941,7 +1958,7 @@ if (runModule("m7")) {
     // 公开信任名片均分联动（order_reviews 唯一源）
     const trust = await A.page
       .evaluate(async (bid) => {
-        const r = await fetch(`/api/users/${bid}/trust-profile`);
+        const r = await fetch(`/api/users/${bid}/trust-profile`, { cache: "no-store" });
         return r.ok ? r.json().catch(() => null) : null;
       }, userBId)
       .catch(() => null);
@@ -3031,8 +3048,8 @@ if (runModule("m12")) {
       !!plan1 && cycle2?.fund_status === "PENDING_HELD",
       `plan=${JSON.stringify(plan1 ?? null)} cycle2=${cycle2?.fund_status ?? "none"}`,
     );
-    // 工作台区块可见 + 暂停/恢复/终止（UI）
-    await C.page.goto(BASE + "/?view=demander", { waitUntil: "domcontentloaded", timeout: 90000 });
+    // 工作台区块可见 + 暂停/恢复/终止（UI；22A 周期计划随订单列表迁移至 /workspace/orders）
+    await C.page.goto(BASE + "/workspace/orders?view=demander", { waitUntil: "domcontentloaded", timeout: 90000 });
     await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w182", { timeout: 5000 }).catch(() => {});
     const sectionVisible = await C.page.getByTestId("recurring-plans-section").isVisible().catch(() => false);
     await C.page.getByTestId("recurring-pause").first().click().catch(() => {});
@@ -3201,7 +3218,7 @@ if (runModule("m14")) {
       bizParams: { area: "模块14远程交付", onlineOnly: true },
       stages: [{ title: "整单一次交付", weightPct: 100, acceptance: "整体完工确认" }],
     });
-    await C.page.goto(BASE + "/?view=demander", { waitUntil: "domcontentloaded", timeout: 90000 });
+    await C.page.goto(BASE + "/workspace/orders?view=demander", { waitUntil: "domcontentloaded", timeout: 90000 });
     await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w188", { timeout: 5000 }).catch(() => {});
     // 定向到本步刚发布的分享单卡（列表 first() 可能飘到他单；按标题定位卡容器）
     const shareBtn = C.page
@@ -3275,7 +3292,8 @@ if (runModule("m15")) {
       await sidePage.getByTestId("contract-address-hidden").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
       const addrHiddenOk = await sidePage.getByTestId("contract-address-hidden").isVisible().catch(() => false);
       const sideText = await sidePage.evaluate(() => document.body.innerText || "").catch(() => "");
-      await sidePage.getByTestId("chat-locked-banner").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+      await sidePage.getByTestId("contract-tab-chat").click().catch(() => {});
+    await sidePage.getByTestId("chat-locked-banner").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
       const chatLockedOk = await sidePage.getByTestId("chat-locked-banner").isVisible().catch(() => false);
       step(
         "批15 结案过窗门牌自动隐藏（精确门牌不再出现）且聊天锁死只读",
@@ -3330,6 +3348,8 @@ if (runModule("m15")) {
     await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w194", { timeout: 5000 }).catch(() => {});
     await B.page.goto(BASE + "/workspace/contracts/" + tbContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
     await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w195", { timeout: 5000 }).catch(() => {});
+    await B.page.getByTestId("contract-tab-safety").click().catch(() => {});
+    await B.page.getByTestId("guard-toolbox-toggle").click().catch(() => {});
     await B.page.getByTestId("guard-call-110").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     const call110Ok = await B.page.getByTestId("guard-call-110").isVisible().catch(() => false);
     const telHref = await B.page.getByTestId("guard-call-110").getAttribute("href").catch(() => null);
@@ -3361,6 +3381,7 @@ if (runModule("m15")) {
     await B.page.getByTestId("fake-call-hangup").click().catch(() => {});
     step("批15 模拟家人紧急来电面板可呼入/接听/挂断", fakeOpen && fakeMsg, `open=${fakeOpen} msg=${fakeMsg}`);
     // RideCheck 横幅：先开工（stage≥2）再时间旅行 stage_entered_at → 横幅出现 → 报平安复位消失
+    await B.page.getByTestId("contract-tab-fulfill").click().catch(() => {});
     await B.page.getByRole("button", { name: /开始办理|开始服务/ }).first().click().catch(() => {});
     await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w200", { timeout: 5000 }).catch(() => {});
     await svc.from("contracts").update({ stage_entered_at: new Date(Date.now() - 6 * 3600_000).toISOString() }).eq("id", tbContractId);
@@ -3373,6 +3394,8 @@ if (runModule("m15")) {
     const rideGone = !(await B.page.getByTestId("ridecheck-banner").isVisible().catch(() => false));
     step("批15 RideCheck 超时探询横幅出现且报平安可复位", rideVisible && rideGone, `shown=${rideVisible} gone=${rideGone}`);
     // 静默 SOS 长按 3 秒（最后执行：冻结该测试合同协议行）
+    await B.page.getByTestId("contract-tab-safety").click().catch(() => {});
+    await B.page.getByTestId("guard-toolbox-toggle").click().catch(() => {});
     const silentBtn = B.page.getByTestId("guard-silent-sos");
     const silentVisible = await silentBtn.isVisible().catch(() => false);
     if (silentVisible) {
@@ -3608,6 +3631,7 @@ if (runModule("m17b")) {
     // 3) 改模板为 99 天 → 旧合同徽章仍按快照 30 天（不可追溯）
     await svc.from("ammo_templates").update({ pricing_config: { ...origPricing, warrantyDays: 99 } }).eq("ammo_id", "errand-v1");
     await C.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+    await C.page.getByTestId("contract-tab-protocol").click().catch(() => {});
     await C.page.getByTestId("warranty-badge").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     const badgeText = await C.page.getByTestId("warranty-badge").textContent().catch(() => "");
     step(
@@ -3643,6 +3667,7 @@ if (runModule("m17b")) {
     );
     const claim1Id = claim1?.id ?? "";
     await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+    await B.page.getByTestId("contract-tab-protocol").click().catch(() => {});
     await B.page.getByTestId(`warranty-accept-btn-${claim1Id}`).waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     await B.page.getByTestId(`warranty-accept-btn-${claim1Id}`).click().catch(() => {});
     await confirmDialogClick(B.page);
@@ -3653,6 +3678,7 @@ if (runModule("m17b")) {
     await confirmDialogClick(B.page);
     await waitText(B.page, "已交验返工，待确认", 30000).catch(() => false);
     await C.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+    await C.page.getByTestId("contract-tab-protocol").click().catch(() => {});
     await C.page.getByTestId(`warranty-confirm-btn-${claim1Id}`).waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     await C.page.getByTestId(`warranty-confirm-btn-${claim1Id}`).click().catch(() => {});
     await confirmDialogClick(C.page);
@@ -3667,6 +3693,7 @@ if (runModule("m17b")) {
       ? await svc.from("profiles").select("credit_score").eq("id", userBId).maybeSingle()
       : { data: null };
     await C.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+    await C.page.getByTestId("contract-tab-protocol").click().catch(() => {});
     await C.page.getByTestId("warranty-reason-input").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     await C.page.getByTestId("warranty-reason-input").fill("顺便把我电脑屏幕碎了也修一下").catch(() => {});
     await C.page.getByTestId("warranty-photo-input").setInputFiles({ name: "screen17b.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
@@ -3680,6 +3707,7 @@ if (runModule("m17b")) {
     }, 30000);
     const claim2Id = claim2?.id ?? "";
     await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+    await B.page.getByTestId("contract-tab-protocol").click().catch(() => {});
     await B.page.getByTestId(`warranty-dispute-reason-${claim2Id}`).waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     await B.page.getByTestId(`warranty-dispute-reason-${claim2Id}`).fill("屏幕新损坏，不属于原合同跑腿范围，与本次配送无关").catch(() => {});
     await B.page.getByTestId(`warranty-dispute-photo-${claim2Id}`).setInputFiles({ name: "scope17b.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
@@ -3729,7 +3757,7 @@ if (runModule("m17b")) {
     // 7) 名片质保履约率：1单完成/1单判超范围排除 → 100%（1/1）
     const warrantyDto = await C.page
       .evaluate(async (bid) => {
-        const r = await fetch(`/api/users/${bid}/trust-profile`);
+        const r = await fetch(`/api/users/${bid}/trust-profile`, { cache: "no-store" });
         const j = await r.json().catch(() => null);
         return j?.trustProfile?.warranty ?? null;
       }, userBId)
@@ -4635,6 +4663,7 @@ if (runModule("m19a")) {
     await C.page.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     await C.page.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().click().catch(() => {});
     // SOS 公益热线入口（GuardStrip 工具箱）
+    await C.page.getByTestId("contract-tab-safety").click().catch(() => {});
     await C.page.getByTestId("hotline-psych").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     const psychHref = await C.page.getByTestId("hotline-psych").getAttribute("href").catch(() => null);
     const legalHref = await C.page.getByTestId("hotline-legal").getAttribute("href").catch(() => null);
@@ -5303,6 +5332,7 @@ if (runModule("m20")) {
     let badgeVisibleC = false;
     if (grabHh.contractId) {
       await C.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+      await C.page.getByTestId("contract-tab-protocol").click().catch(() => {});
       await C.page.getByTestId("household-double-protection-badge").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
       badgeVisibleC = await C.page.getByTestId("household-double-protection-badge").isVisible().catch(() => false);
     }

@@ -13,10 +13,12 @@ export interface DuoPathNodeProps {
   offsetX?: number;
 }
 
-const ICON: Record<DuoPathStatus, string> = {
-  completed: "✓",
-  current: "⚡",
-  locked: "🔒",
+import { Check, Lock, Zap, type LucideIcon } from "lucide-react";
+
+const ICON: Record<DuoPathStatus, LucideIcon> = {
+  completed: Check,
+  current: Zap,
+  locked: Lock,
 };
 
 const COLOR: Record<DuoPathStatus, string> = {
@@ -44,7 +46,7 @@ export function DuoPathNode({ status, step, title, offsetX = 0 }: DuoPathNodePro
           .filter(Boolean)
           .join(" ")}
       >
-        {step != null ? step : ICON[status]}
+        {step != null ? step : (() => { const StatusIcon = ICON[status]; return <StatusIcon className="size-5" aria-hidden="true" />; })()}
       </span>
       {title && (
         <span className="max-w-[92px] text-center text-xs font-bold leading-tight text-slate-700">{title}</span>

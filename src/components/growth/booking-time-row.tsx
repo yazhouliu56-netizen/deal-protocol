@@ -100,7 +100,7 @@ export default function BookingTimeRow({
               : "bg-white border-slate-200 text-slate-500"
           }`}
         >
-          📅 预约时间
+          预约时间
         </button>
       </div>
       {booked && (

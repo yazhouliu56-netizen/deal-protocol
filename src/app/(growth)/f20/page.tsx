@@ -108,8 +108,8 @@ export default function F20Page() {
         onChange={(e) => setTuning(e.target.value)}
       />
       <div className="rounded-xl bg-slate-50 p-3 text-xs text-slate-600">
-        <p>🛡️ 入户强背调（公安核验）· 女性收纳师可选</p>
-        <p>📸 完工双拍前后对比验收 · 72h 质保 · 资金官方托管</p>
+        <p>入户强背调（公安核验）· 女性收纳师可选</p>
+        <p>完工双拍前后对比验收 · 72h 质保 · 资金官方托管</p>
       </div>
       {/* R-0928-12 预约时间行（即时单零变化） */}
       <BookingTimeRow value={slot} onChange={setSlot} />

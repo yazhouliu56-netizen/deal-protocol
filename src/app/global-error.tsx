@@ -42,7 +42,7 @@ export default function GlobalError({
             textAlign: "center",
           }}
         >
-          <div style={{ fontSize: 36 }}>🛠️</div>
+          <div style={{ fontSize: 36 }}></div>
           <p style={{ fontSize: 18, fontWeight: 800, color: "#4b4b4b", margin: "8px 0" }}>
             页面开小差了
           </p>

@@ -16,11 +16,11 @@ import BookingTimeRow, { type BookingSlot } from "@/components/growth/booking-ti
 import { trackMetric } from "@/lib/track-metric"
 
 const CATEGORIES = [
-  { id: "c1", icon: "🛠", label: "管道疏通", desc: "下水道/马桶/地漏" },
+  { id: "c1", icon: "", label: "管道疏通", desc: "下水道/马桶/地漏" },
   { id: "c2", icon: "⚡", label: "电路维修", desc: "跳闸/短路/更换开关" },
-  { id: "c3", icon: "🔑", label: "门窗解锁", desc: "换锁/门禁/窗户" },
-  { id: "c4", icon: "🧹", label: "清洁服务", desc: "深度保洁/开荒" },
-  { id: "c5", icon: "📦", label: "搬运输送", desc: "搬家/大件配送" },
+  { id: "c3", icon: "", label: "门窗解锁", desc: "换锁/门禁/窗户" },
+  { id: "c4", icon: "", label: "清洁服务", desc: "深度保洁/开荒" },
+  { id: "c5", icon: "", label: "搬运输送", desc: "搬家/大件配送" },
   { id: "c6", icon: "❄", label: "家电维修", desc: "空调/冰箱/热水器" },
 ]
 
@@ -315,7 +315,7 @@ export default function LandingPage() {
                 </>
               ) : (
                 <>
-                  <span className="text-xl">📷</span>
+                  <span className="text-xl"></span>
                   <span className="mt-1 text-xs text-slate-400">已上传</span>
                 </>
               )}

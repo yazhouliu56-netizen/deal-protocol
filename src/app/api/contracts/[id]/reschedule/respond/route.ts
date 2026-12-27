@@ -57,7 +57,7 @@ export const POST = withAuth(async (req, user, ...args) => {
     await notifyRequester(svc, c, contractId, pending, "已拒绝改期，保持原约定时间不变。");
     try {
       const { writeSystemEvent } = await import("@/lib/chat/system-event");
-      await writeSystemEvent(contractId, "📅 改期申请已被拒绝，保持原约定时间不变。", svc);
+      await writeSystemEvent(contractId, "改期申请已被拒绝，保持原约定时间不变。", svc);
     } catch { /* 气泡失败不阻断结论 */ }
     return NextResponse.json({ ok: true, status: "rejected" });
   }
@@ -100,7 +100,7 @@ export const POST = withAuth(async (req, user, ...args) => {
     const { writeSystemEvent } = await import("@/lib/chat/system-event");
     await writeSystemEvent(
       contractId,
-      `📅 改期已确认：${oldStartsAt ? new Date(oldStartsAt).toLocaleString("zh-CN", { hour12: false }) : "原时间"} → ${new Date(pending.newStartsAt).toLocaleString("zh-CN", { hour12: false })}，免违约金。`,
+      `改期已确认：${oldStartsAt ? new Date(oldStartsAt).toLocaleString("zh-CN", { hour12: false }) : "原时间"} → ${new Date(pending.newStartsAt).toLocaleString("zh-CN", { hour12: false })}，免违约金。`,
       svc,
     );
   } catch { /* 气泡失败不阻断结论 */ }
@@ -116,7 +116,7 @@ async function notifyRequester(
 ): Promise<void> {
   await svc.from("notifications").insert({
     user_id: pending.requestedBy,
-    title: "📅 改期申请已响应",
+    title: "改期申请已响应",
     content,
     type: "order",
     link_url: `/workspace/contracts/${contractId}`,

@@ -10,6 +10,7 @@ import { validateIdCardNumber } from "@/base/safe/verification"
 import { sanitizeAuthNext } from "@/lib/auth-next"
 import { Shield, ShieldCheck, ShieldX, Clock, Upload, X, ChevronRight, Loader2, ArrowRight } from "lucide-react"
 import StagedVerification from "./_components/StagedVerification"
+import { PublicShellHeader } from "@/components/shared/PublicShell"
 import { fireDuoConfetti } from "@/lib/duo-confetti"
 
 function VerificationForm({
@@ -324,15 +325,16 @@ export default function VerificationPage() {
 
   if (loading) {
     return (
-      <div className="flex min-h-[calc(100vh-3.5rem)] items-center justify-center bg-[var(--color-duo-polar)]">
+      <div className="flex min-h-screen items-center justify-center bg-[var(--color-duo-polar)]">
         <Loader2 className="size-8 animate-spin text-[var(--color-duo-hare)]" />
       </div>
     )
   }
 
   return (
-    <div className="flex min-h-[calc(100vh-3.5rem)] items-start justify-center bg-[var(--color-duo-polar)] px-4 py-12">
+    <div className="flex min-h-screen items-start justify-center bg-[var(--color-duo-polar)] px-4 py-12">
       <div className="w-full max-w-lg">
+        <PublicShellHeader className="mb-6" />
         {status === "approved" ? (
           <div className="text-center">
             <div className="mx-auto mb-4 flex size-20 items-center justify-center rounded-full bg-[var(--color-duo-polar)]">

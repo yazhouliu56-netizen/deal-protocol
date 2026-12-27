@@ -72,7 +72,7 @@ export const POST = withAuth(async (req: Request, user) => {
       { status: 400 },
     );
   }
-  // 🟠 soft 场景偏好照常返回估价（偏好类条目在引擎内不加价），仅审计留痕。
+  // soft 场景偏好照常返回估价（偏好类条目在引擎内不加价），仅审计留痕。
 
   // 模块9 真实锚点注入：数据库模板基准 + 历史真实成交分位 + 模板风险档（失败一律回落静态词表）
   const svc = getServiceClient();

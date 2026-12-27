@@ -24,7 +24,7 @@ export const POST = withAuth(async (req: Request, user) => {
   }
   const categoryHint =
     typeof body.categoryHint === "string" ? body.categoryHint : undefined;
-  // 12 批三级合规（模板生成全链覆盖）：🔴红线拦截不生成弹药；🟠偏好放行 + 审计留痕。
+  // 12 批三级合规（模板生成全链覆盖）：红线拦截不生成弹药；偏好放行 + 审计留痕。
   {
     const comp = checkTextsCompliance([body.sentence, categoryHint ?? ""], { ...(await loadComplianceContext()), category: categoryHint });
     if (comp.tier !== "ok") {

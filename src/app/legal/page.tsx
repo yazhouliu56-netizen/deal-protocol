@@ -1,4 +1,5 @@
 import Link from "next/link";
+import PublicShell from "@/components/shared/PublicShell";
 
 /**
  * 模块1 服务协议与隐私政策（登录/注册同意勾选的落地页）：
@@ -6,7 +7,7 @@ import Link from "next/link";
  */
 export default function LegalPage() {
   return (
-    <main className="mx-auto w-full max-w-3xl px-4 py-10">
+    <PublicShell maxWidth="max-w-3xl">
       <Link href="/" className="inline-flex min-h-[44px] items-center text-sm font-bold text-[var(--color-duo-blue-ink)] hover:underline">
         ← 返回首页
       </Link>
@@ -59,6 +60,6 @@ export default function LegalPage() {
           </p>
         </section>
       </div>
-    </main>
+    </PublicShell>
   );
 }

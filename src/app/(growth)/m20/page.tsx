@@ -108,8 +108,8 @@ export default function M20Page() {
         onChange={(e) => setTuning(e.target.value)}
       />
       <div className="rounded-xl bg-slate-50 p-3 text-xs text-slate-600">
-        <p>🛡️ 自备防静电工具 · 现场增项先确认后加价（≤50% 熔断）</p>
-        <p>🔒 资金全额官方托管 · 硬件场景险 · 弄坏包赔</p>
+        <p>自备防静电工具 · 现场增项先确认后加价（≤50% 熔断）</p>
+        <p>资金全额官方托管 · 硬件场景险 · 弄坏包赔</p>
       </div>
       {/* R-0928-12 预约时间行（即时单零变化） */}
       <BookingTimeRow value={slot} onChange={setSlot} />

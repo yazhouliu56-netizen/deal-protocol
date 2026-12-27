@@ -1,10 +1,14 @@
 "use client";
 
 /**
- * 批21 合同页附加面板（纯加法挂载）：纯线上证据态/修改余量、温和安灯暂停、服务方主动自赔、
- * 私密再约问卷、72h 助力开启与守信确认、保险理赔证据包导出。父页零改动经回调外状态隔离。
+ * 批21 合同页附加面板（22B 按业务归属拆双槽位，经 slot 分发）：
+ * - slot="fulfill"（履约 Tab）：纯线上证据态/修改余量、温和安灯暂停、服务方主动自赔（含买家待确认双钮自隐）、理赔包；
+ * - slot="safety"（安全售后 Tab）：私密再约问卷、72h 助力开启与守信确认、理赔包；
+ * - slot 缺省（历史全量）：两槽位合一渲染（零回归）；
+ * 无对应业务时整面板自隐（PENDING 态不留空框）。
  */
 import { useEffect, useState } from "react";
+import { HeartHandshake, Lock, Pause, ShieldCheck } from "lucide-react";
 
 interface EvidenceAccess {
   isRemote: boolean;
@@ -16,14 +20,24 @@ interface EvidenceAccess {
   paused: boolean;
 }
 
+interface PendingGoodwill {
+  id: string;
+  amount_yuan: number;
+  apology: string;
+  status: string;
+  created_at: string;
+}
+
 export default function Batch21ContractPanel(props: {
   contractId: string;
   isProvider: boolean;
   isCustomer: boolean;
   fundStatus: string | null | undefined;
+  slot?: "fulfill" | "safety";
 }) {
-  const { contractId, isProvider, isCustomer, fundStatus } = props;
+  const { contractId, isProvider, isCustomer, fundStatus, slot } = props;
   const [access, setAccess] = useState<EvidenceAccess | null>(null);
+  const [pendingGoodwill, setPendingGoodwill] = useState<PendingGoodwill | null>(null);
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
   const [pauseReason, setPauseReason] = useState("");
@@ -37,6 +51,12 @@ export default function Batch21ContractPanel(props: {
       .then(async (r) => (r.ok ? ((await r.json()) as EvidenceAccess) : null))
       .then((j) => {
         if (alive && j) setAccess(j);
+      })
+      .catch(() => {});
+    void fetch(`/api/contracts/${contractId}/goodwill`)
+      .then(async (r) => (r.ok ? ((await r.json()) as { pending?: PendingGoodwill | null }) : null))
+      .then((j) => {
+        if (alive && j) setPendingGoodwill(j.pending ?? null);
       })
       .catch(() => {});
     return () => {
@@ -77,19 +97,31 @@ export default function Batch21ContractPanel(props: {
 
   const settled = fundStatus === "SETTLED" || fundStatus === "COMPLETED";
   const held = fundStatus === "HELD";
+  const showFulfill = slot === undefined || slot === "fulfill";
+  const showSafety = slot === undefined || slot === "safety";
+
+  const hasFulfillContent =
+    showFulfill &&
+    (Boolean(access?.isRemote) || held || (held && (settled || held)) );
+  const hasSafetyContent =
+    showSafety &&
+    ((isCustomer && settled) || (isProvider && settled) || held || settled);
+  if (!hasFulfillContent && !hasSafetyContent) return null;
+
+  const showInsurance = held || settled;
 
   return (
-    <section className="space-y-3 rounded-3xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm" data-testid="batch21-contract-panel">
-      {access?.isRemote && (
+    <section className="space-y-3 rounded-2xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm" data-testid="batch21-contract-panel">
+      {showFulfill && access?.isRemote && (
         <p className="text-sm font-bold leading-6 text-[var(--color-duo-blue-ink)]" data-testid="remote-revisions-remaining">
           纯线上远程单 · 剩余免费修改 {access.revisionsRemaining ?? 0} 次（共 {access.maxFreeRevisions ?? 3} 次，退回整改逐次递减）
           {access.watermarkLocked ? " · 交付凭证为防盗水印预览态，放款后解锁原文件" : " · 交付原文件已解锁"}
         </p>
       )}
 
-      {held && (
+      {showFulfill && held && (
         <div className="space-y-2">
-          <p className="text-sm font-bold text-[var(--color-duo-eel)]">⏸️ 温和安灯暂停</p>
+          <p className="flex items-center gap-1.5 text-sm font-bold text-[var(--color-duo-eel)]"><Pause className="size-4" aria-hidden="true" />温和安灯暂停</p>
           {access?.paused ? (
             <button
               type="button"
@@ -135,9 +167,14 @@ export default function Batch21ContractPanel(props: {
         </div>
       )}
 
-      {isProvider && held && (
+      {showFulfill && isProvider && held && (
         <div className="space-y-2">
-          <p className="text-sm font-bold text-[var(--color-duo-eel)]">🤝 主动诚意补偿（¥10~¥50，接受即免违约扣分）</p>
+          <p className="flex items-center gap-1.5 text-sm font-bold text-[var(--color-duo-eel)]"><HeartHandshake className="size-4" aria-hidden="true" />主动诚意补偿（¥10~¥50，接受即免违约扣分）</p>
+          {pendingGoodwill ? (
+            <p className="text-sm font-medium text-[var(--color-duo-wolf)]" data-testid="goodwill-pending-note">
+              已发出 ¥{pendingGoodwill.amount_yuan} 主动补偿，等待买家确认收下谅解或婉拒。
+            </p>
+          ) : (
           <div className="flex flex-wrap items-center gap-2">
             <input
               className="w-24 rounded-xl border border-[var(--color-duo-swan)] px-3 py-2 text-sm"
@@ -166,18 +203,26 @@ export default function Batch21ContractPanel(props: {
                   amountYuan: Number(goodwillAmount),
                   apology: goodwillApology,
                 });
-                if (j) setMsg("主动补偿已发出，等待买家确认收下谅解");
+                if (j) {
+                  setMsg("主动补偿已发出，等待买家确认收下谅解");
+                  const g = (j.goodwill ?? null) as PendingGoodwill | null;
+                  if (g) setPendingGoodwill(g);
+                }
               }}
             >
               主动诚意补偿
             </button>
           </div>
+          )}
         </div>
       )}
 
-      {isCustomer && held && (
+      {/* 22B：无待确认自赔时买家双钮彻底自隐（仅 pending 存在时渲染） */}
+      {showFulfill && isCustomer && held && pendingGoodwill && (
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-sm font-bold text-[var(--color-duo-eel)]">服务方主动补偿：</span>
+          <span className="text-sm font-bold text-[var(--color-duo-eel)]">
+            服务方主动补偿 ¥{pendingGoodwill.amount_yuan}：{pendingGoodwill.apology ? `「${pendingGoodwill.apology}」` : ""}
+          </span>
           <button
             type="button"
             className="rounded-full bg-emerald-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-60"
@@ -185,7 +230,10 @@ export default function Batch21ContractPanel(props: {
             disabled={busy}
             onClick={async () => {
               const j = await post(`/api/contracts/${contractId}/goodwill`, { action: "accept" });
-              if (j) setMsg("已收下谅解，补偿到账，服务方免本次违约扣分");
+              if (j) {
+                setMsg("已收下谅解，补偿到账，服务方免本次违约扣分");
+                setPendingGoodwill(null);
+              }
             }}
           >
             收下谅解
@@ -197,7 +245,10 @@ export default function Batch21ContractPanel(props: {
             disabled={busy}
             onClick={async () => {
               const j = await post(`/api/contracts/${contractId}/goodwill`, { action: "reject" });
-              if (j) setMsg("已婉拒本次主动补偿");
+              if (j) {
+                setMsg("已婉拒本次主动补偿");
+                setPendingGoodwill(null);
+              }
             }}
           >
             婉拒
@@ -205,10 +256,10 @@ export default function Batch21ContractPanel(props: {
         </div>
       )}
 
-      {isCustomer && settled && (
+      {showSafety && isCustomer && settled && (
         <div className="space-y-2">
-          <p className="text-sm font-bold text-[var(--color-duo-eel)]">
-            🔒 <span className="font-semibold">仅平台风控可见私密问卷</span>：抛开星级，下次还愿优先约 TA 吗？
+          <p className="flex items-center gap-1.5 text-sm font-bold text-[var(--color-duo-eel)]">
+            <Lock className="size-4" aria-hidden="true" /> <span className="font-semibold">仅平台风控可见私密问卷</span>：抛开星级，下次还愿优先约 TA 吗？
           </p>
           <div className="flex flex-wrap gap-2">
             <button
@@ -262,7 +313,7 @@ export default function Batch21ContractPanel(props: {
         </div>
       )}
 
-      {isProvider && settled && (
+      {showSafety && isProvider && settled && (
         <button
           type="button"
           className="rounded-full border border-[var(--color-duo-swan)] px-4 py-2 text-sm font-bold disabled:opacity-60"
@@ -277,10 +328,10 @@ export default function Batch21ContractPanel(props: {
         </button>
       )}
 
-      {(held || settled) && (
+      {showInsurance && (
         <button
           type="button"
-          className="rounded-full border border-[var(--color-duo-swan)] px-4 py-2 text-sm font-bold disabled:opacity-60"
+          className="inline-flex items-center gap-1.5 rounded-full border border-[var(--color-duo-swan)] px-4 py-2 text-sm font-bold disabled:opacity-60"
           data-testid="insurance-export-btn"
           disabled={busy}
           onClick={async () => {
@@ -307,7 +358,7 @@ export default function Batch21ContractPanel(props: {
             }
           }}
         >
-          🛡️ 一键导出保险理赔证据包
+          <ShieldCheck className="size-4" aria-hidden="true" />一键导出保险理赔证据包
         </button>
       )}
 

@@ -164,7 +164,7 @@ export default function HousekeepingSlot({
               testId={forgeryTestId}
               className="absolute bottom-1.5 left-1.5 right-1.5 justify-center text-xs"
             >
-              🔬 {Math.round(result.forgeryReport.overallConfidence * 100)}% · {result.forgeryReport.riskLevel}
+              {Math.round(result.forgeryReport.overallConfidence * 100)}% · {result.forgeryReport.riskLevel}
             </DuoPill>
           )}
         </>
@@ -211,7 +211,7 @@ export default function HousekeepingSlot({
         >
           {overCap
             ? `⚠️ 增项 +¥${quote.amountYuan} 超过上限 ¥${capYuan}（基础金额 ${maxSurchargeRatio * 100}%）——超出部分需双方重新确认，防坐地起价`
-            : `🛡️ 现场加价上限为订单基础金额的 ${maxSurchargeRatio * 100}%（¥${capYuan}），超限增项将拦截（防坐地起价）`}
+            : `现场加价上限为订单基础金额的 ${maxSurchargeRatio * 100}%（¥${capYuan}），超限增项将拦截（防坐地起价）`}
         </section>
       )}
       {quote && (
@@ -241,15 +241,15 @@ export default function HousekeepingSlot({
         </section>
       )}
       <section className="grid grid-cols-2 gap-2" data-testid="hk-photos">
-        {photoCell("before", beforeDisplay, beforeResult, "📷 Before 待拍摄", "hk-before-forgery")}
-        {photoCell("after", afterDisplay, afterResult, "📷 After 待拍摄", "hk-after-forgery")}
+        {photoCell("before", beforeDisplay, beforeResult, "Before 待拍摄", "hk-before-forgery")}
+        {photoCell("after", afterDisplay, afterResult, "After 待拍摄", "hk-after-forgery")}
       </section>
       <div className="text-xs text-[var(--color-duo-wolf)]" data-testid="hk-proof-status">
         {twinVerified ? (
           twinCritical ? (
             <span className="font-bold text-[var(--color-duo-red-dark)]">⚠️ 伪造拦截：CRITICAL 照片已被系统标记，请重拍真实照片</span>
           ) : (
-            <span className="font-bold text-[var(--color-duo-green-ink)]">✅ 双拍验真已通过（水印相机存证 + 🔬 鉴真）</span>
+            <span className="font-bold text-[var(--color-duo-green-ink)]">✅ 双拍验真已通过（水印相机存证 + 鉴真）</span>
           )
         ) : (
           <span>⚠️ 完成双拍后方可验收（红线 4 零信任物理感知）</span>
@@ -267,7 +267,7 @@ export default function HousekeepingSlot({
       )}
       {onClaimDamage && (
         <DuoButton variant="danger" fullWidth onClick={onClaimDamage}>
-          🛡️ 损坏包赔 · 财产险理赔直连
+          损坏包赔 · 财产险理赔直连
         </DuoButton>
       )}
 
@@ -275,7 +275,7 @@ export default function HousekeepingSlot({
         {capturing && (
           <>
             <div className="mb-2 flex items-center justify-between">
-              <strong className="text-[13px] text-[var(--color-duo-eel)]">📷 {capturing === "before" ? "服务前" : "服务后"} 拍照存证 · 水印相机</strong>
+              <strong className="text-[13px] text-[var(--color-duo-eel)]">{capturing === "before" ? "服务前" : "服务后"} 拍照存证 · 水印相机</strong>
               <button type="button" aria-label="关闭" onClick={() => setCapturing(null)} className="cursor-pointer border-none bg-none text-sm text-[var(--color-duo-hare)]">✕</button>
             </div>
             <ProofCamera

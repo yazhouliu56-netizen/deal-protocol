@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { BadgePercent, HeartHandshake, Landmark, ShieldCheck, Siren, Wallet } from "lucide-react";
+import PublicShell from "@/components/shared/PublicShell";
 
 /**
  * 批14 帮助中心（平台规则与使用指南）：白底清爽、免登录可读。
@@ -47,7 +48,7 @@ const SECTIONS = [
 
 export default function HelpPage() {
   return (
-    <div className="mx-auto w-full max-w-3xl px-4 py-10" data-testid="help-page">
+    <PublicShell maxWidth="max-w-3xl" testId="help-page">
       <header>
         <p className="text-sm font-bold text-[var(--color-duo-blue-ink)]">帮助中心</p>
         <h1 className="mt-1 text-2xl font-black text-[var(--color-duo-eel)]">平台规则与使用指南</h1>
@@ -82,6 +83,6 @@ export default function HelpPage() {
           查看平台服务协议
         </Link>
       </div>
-    </div>
+    </PublicShell>
   );
 }

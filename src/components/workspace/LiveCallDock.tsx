@@ -203,7 +203,7 @@ export default function LiveCallDock({
             aria-pressed={muted}
             className={`${btnBase} border border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-eel)] hover:bg-[var(--color-duo-polar)]`}
           >
-            {muted ? "🎙️ 开麦" : "🔇 静音"}
+            {muted ? "开麦" : "静音"}
           </button>
           <button
             type="button"
@@ -217,7 +217,7 @@ export default function LiveCallDock({
             onClick={onHangup}
             className={`${btnBase} bg-red-600 text-white hover:bg-red-700`}
           >
-            📴 挂断通话
+            挂断通话
           </button>
         </span>
       </div>
@@ -242,7 +242,7 @@ export default function LiveCallDock({
               disabled={!liveConnected}
               className={`${btnBase} border border-[var(--color-duo-blue)] bg-white text-[var(--color-duo-blue-ink)] hover:bg-[var(--color-duo-blue-mist)]`}
             >
-              📷 给 AI 看一眼现场
+              给 AI 看一眼现场
             </button>
           ) : (
             <div data-testid="camera-preview">
@@ -258,7 +258,7 @@ export default function LiveCallDock({
                   disabled={frozenThisSession}
                   className={`${btnBase} bg-[var(--color-duo-green)] text-neutral-900 hover:brightness-110 disabled:opacity-50`}
                 >
-                  📸 定格这一帧给师傅看
+                  定格这一帧给师傅看
                 </button>
                 <button
                   type="button"

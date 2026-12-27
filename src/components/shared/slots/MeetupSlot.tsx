@@ -63,7 +63,7 @@ export default function MeetupSlot({
       dataAttrs={{ "data-slot": "meetup" }}
     >
       <h4 className="text-sm font-extrabold text-[var(--color-duo-eel)]">
-        🪑 实时座次表 · {arrived}/{seats.length} 已到场
+        实时座次表 · {arrived}/{seats.length} 已到场
       </h4>
       <div className="grid gap-2" style={{ gridTemplateColumns: "repeat(auto-fill,minmax(64px,1fr))" }}>
         {seats.map((seat) => (
@@ -83,18 +83,18 @@ export default function MeetupSlot({
       </div>
       <div className="flex items-center justify-between gap-2 rounded-2xl bg-[var(--color-duo-polar)] border-2 border-[var(--color-duo-swan)] px-3 py-2">
         <span className="text-sm font-bold text-[var(--color-duo-eel)]">
-          📍 签到围栏 {fenceMeters}m · 扫码验真解锁定金
+          签到围栏 {fenceMeters}m · 扫码验真解锁定金
         </span>
         {onScanArrival && (
           <DuoButton variant="warning" size="sm" onClick={onScanArrival} className="shrink-0">
-            📷 扫码到场
+            扫码到场
           </DuoButton>
         )}
       </div>
       {split && (
         <section className="flex flex-col gap-1.5 rounded-2xl bg-[var(--color-duo-polar)] border-2 border-[var(--color-duo-swan)] px-3 py-2">
           <strong className="text-sm font-extrabold text-[var(--color-duo-eel)]">
-            💰 AA 分摊对账 · 合计 ¥{split.totalYuan}
+            AA 分摊对账 · 合计 ¥{split.totalYuan}
           </strong>
           {split.entries.map((entry) => (
             <div key={entry.party} className="flex justify-between text-[13px] font-bold">
@@ -124,7 +124,7 @@ export default function MeetupSlot({
       )}
       {onDisputeNoShow && (
         <DuoButton variant="outline" fullWidth onClick={onDisputeNoShow}>
-          🐦 放鸽子申诉（爽约押金判归守约方）
+          放鸽子申诉（爽约押金判归守约方）
         </DuoButton>
       )}
     </DuoCardShell>

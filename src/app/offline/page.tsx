@@ -3,7 +3,7 @@ import Link from "next/link";
 export default function OfflinePage() {
   return (
     <div className="flex flex-col items-center justify-center min-h-[80dvh] px-6 text-center">
-      <div className="text-7xl mb-6 text-slate-400">📡</div>
+      <div className="text-7xl mb-6 text-slate-400"></div>
       <h1 className="text-2xl font-bold mb-3 text-slate-800">
         网络已断开
       </h1>

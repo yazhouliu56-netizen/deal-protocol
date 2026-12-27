@@ -6,6 +6,7 @@ import { lockEdgeGesture } from "@/components/shared/edgeGestureLock";
 import { toast } from "@/base/platform/toast";
 import { getBrowserSupabase } from "@/lib/supabase-browser";
 import { resolveAuthNext } from "@/lib/auth-next";
+import { Briefcase, ShieldCheck, Sparkles, Target, Zap, type LucideIcon } from "lucide-react";
 
 /** 4A 登录回跳消费：URL ?next= 优先，其次 oto:workspace-next 存储标记；成功跳转返回 true。 */
 function consumeAuthNextAndNavigate(): boolean {
@@ -59,10 +60,10 @@ const ROLE_LABEL: Record<AuthRole, string> = {
   host: "组局主理人",
 };
 
-const ROLE_EMOJI: Record<AuthRole, string> = {
-  employer: "🧑‍💼",
-  provider: "🧹",
-  host: "🎯",
+const ROLE_ICON: Record<AuthRole, LucideIcon> = {
+  employer: Briefcase,
+  provider: Sparkles,
+  host: Target,
 };
 
 /**
@@ -138,7 +139,8 @@ export async function refreshAuthAccount(): Promise<AuthAccount | null> {
     const otoRole = mapServerRoleToOto(role);
     const account: AuthAccount = {
       nickname: name || (phone ? maskPhoneDisplay(phone) : (session.user.email?.split("@")[0] ?? "用户")),
-      emoji: ROLE_EMOJI[otoRole],
+      // 22B：emoji 字段仅存量兼容（不再写象形字符，渲染走 ROLE_ICON 矢量图标）
+      emoji: "",
       role: otoRole,
       method: "session",
       at: Date.now(),
@@ -344,7 +346,7 @@ export default function AuthSheet() {
       }
       setSmsSent(true);
       setCountdown(60);
-      toast("📨 验证码已发送", "success");
+      toast("验证码已发送", "success");
     } catch (err) {
       setFormError(err instanceof Error ? err.message : "发送失败，请稍后重试");
     } finally {
@@ -374,7 +376,7 @@ export default function AuthSheet() {
       if (fresh) setAccount(fresh);
       // 模块1 新人一步指引：短信建号首次登录给温柔欢迎（isNewUser 只在建号那次为 true）
       if (data.isNewUser) {
-        toast("🎉 欢迎加入 OTO！可以先去体验发需求，或完善实名认证与技能档案。", "success");
+        toast("欢迎加入 OTO！可以先去体验发需求，或完善实名认证与技能档案。", "success");
       } else {
         toast(`✅ 已登录 · ${fresh?.nickname ?? phone}（真实身份）`, "success");
       }
@@ -498,7 +500,7 @@ export default function AuthSheet() {
       }
       const fresh = await refreshAuthAccount();
       if (fresh) setAccount(fresh);
-      toast(`🎉 欢迎加入 OTO，${regName.trim()}！可以先去发一条需求，或完善实名认证。`, "success");
+      toast(`欢迎加入 OTO，${regName.trim()}！可以先去发一条需求，或完善实名认证。`, "success");
       if (!consumeAuthNextAndNavigate()) beginDismiss();
     } catch (err) {
       setFormError(err instanceof Error ? err.message : "注册失败，请稍后重试");
@@ -549,7 +551,7 @@ export default function AuthSheet() {
         {account ? (
           <>
             <div className="auth-signed-in" data-testid="signed-in">
-              <span className="text-[20px]">{account.emoji}</span>
+              <span className="text-[var(--color-duo-blue-ink)]">{(() => { const RoleIcon = ROLE_ICON[account.role] ?? Briefcase; return <RoleIcon className="size-6" aria-hidden="true" />; })()}</span>
               <div className="min-w-0">
                 <div className="auth-signed-in-name">{account.nickname}</div>
                 <div className="text-[11px] text-[var(--color-duo-wolf)] mt-px">
@@ -672,7 +674,7 @@ export default function AuthSheet() {
                       disabled={emailBusy}
                       onClick={() => void handleEmailLogin("demander.local@oto.test", "LocalTest123!")}
                     >
-                      <span className="auth-demo-emoji">⚡</span>
+                      <span className="auth-demo-emoji"><Zap className="size-5" aria-hidden="true" /></span>
                       <span>
                         <span className="auth-demo-label">一键登录：测试用户 A（13000000001）</span>
                         <span className="auth-demo-role block">本地开发快捷登录 · 需求方账号</span>
@@ -685,7 +687,7 @@ export default function AuthSheet() {
                       disabled={emailBusy}
                       onClick={() => void handleEmailLogin("provider.local@oto.test", "LocalTest456!")}
                     >
-                      <span className="auth-demo-emoji">⚡</span>
+                      <span className="auth-demo-emoji"><Zap className="size-5" aria-hidden="true" /></span>
                       <span>
                         <span className="auth-demo-label">一键登录：测试用户 B（13000000002）</span>
                         <span className="auth-demo-role block">本地开发快捷登录 · 服务方账号</span>
@@ -698,7 +700,7 @@ export default function AuthSheet() {
                       disabled={emailBusy}
                       onClick={() => void handleEmailLogin("admin.local@oto.test", "LocalAdmin123!")}
                     >
-                      <span className="auth-demo-emoji">🛡️</span>
+                      <span className="auth-demo-emoji"><ShieldCheck className="size-5" aria-hidden="true" /></span>
                       <span>
                         <span className="auth-demo-label">一键登录：测试管理员（13000000003）</span>
                         <span className="auth-demo-role block">本地开发快捷登录 · 管理员账号</span>

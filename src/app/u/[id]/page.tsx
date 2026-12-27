@@ -5,6 +5,7 @@ import { notFound } from "next/navigation";
 import { BadgeCheck, ShieldCheck, Star } from "lucide-react";
 import { getServiceClient } from "@/lib/supabase-client";
 import { loadPublicTrustProfile } from "@/lib/trust/public-profile";
+import PublicShell from "@/components/shared/PublicShell";
 import AvatarPreset from "@/components/shared/AvatarPreset";
 import ShareQrPoster from "@/components/shared/ShareQrPoster";
 import { ColdStartStrip, PortfolioGallery, ReviewDimsBars } from "@/components/shared/TrustSignals";
@@ -57,7 +58,7 @@ export default async function PublicTrustPage({ params }: { params: Promise<{ id
   ];
 
   return (
-    <div className="mx-auto w-full max-w-xl px-4 py-8" data-testid="public-trust-page">
+    <PublicShell maxWidth="max-w-xl" testId="public-trust-page">
       <header className="rounded-2xl border border-[var(--color-duo-swan)] bg-white p-6 shadow-sm">
         <div className="flex items-start gap-4">
           <AvatarPreset preset={dto.avatarPreset} label={dto.displayName} size={64} />
@@ -106,13 +107,13 @@ export default async function PublicTrustPage({ params }: { params: Promise<{ id
           <p className="text-xs text-[var(--color-duo-wolf)]">{dto.verifiedLabel} · 争议败诉 {dto.disputeLosses} 次</p>
           {dto.warranty && dto.warranty.total > 0 && (
             <p className="text-xs font-bold text-[var(--color-duo-eel)]" data-testid="public-warranty-rate">
-              🛡️ 质保履约 {dto.warranty.rate}%（{dto.warranty.fulfilled}/{dto.warranty.total}）
+              质保履约 {dto.warranty.rate}%（{dto.warranty.fulfilled}/{dto.warranty.total}）
             </p>
           )}
           <ReviewDimsBars dims={dto.reviewDims} testId="public-review-dims" />
           {(dto.gearList ?? []).length > 0 && (
             <div data-testid="public-gear-list">
-              <p className="text-xs font-bold text-[var(--color-duo-wolf)]">🧰 自带装备</p>
+              <p className="text-xs font-bold text-[var(--color-duo-wolf)]">自带装备</p>
               <p className="mt-1 flex flex-wrap gap-1.5">
                 {(dto.gearList ?? []).map((g, gi) => (
                   <span key={`gear-${gi}-${g}`} className="rounded-full bg-[var(--color-duo-blue-mist)] px-2.5 py-0.5 text-xs font-medium text-[var(--color-duo-blue-ink)]">
@@ -124,7 +125,7 @@ export default async function PublicTrustPage({ params }: { params: Promise<{ id
           )}
           {(dto.portfolioItems ?? []).length > 0 && (
             <div>
-              <p className="text-xs font-bold text-[var(--color-duo-wolf)]">🖼️ 过往作品</p>
+              <p className="text-xs font-bold text-[var(--color-duo-wolf)]">过往作品</p>
               <div className="mt-1.5">
                 <PortfolioGallery items={dto.portfolioItems ?? []} testIdPrefix="public-portfolio" />
               </div>
@@ -197,6 +198,6 @@ export default async function PublicTrustPage({ params }: { params: Promise<{ id
       <p className="mt-3 text-[11px] leading-4 text-[var(--color-duo-hare)]">
         本页只展示平台公开履约信息（昵称、信用、单数、匿名评价），不含任何联系方式与证件信息。
       </p>
-    </div>
+    </PublicShell>
   );
 }

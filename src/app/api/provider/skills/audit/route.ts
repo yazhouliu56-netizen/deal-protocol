@@ -63,7 +63,7 @@ export const POST = withAuth(async (req: Request, user) => {
     return NextResponse.json({ error: "text too long (<=2000 chars)" }, { status: 400 });
   }
 
-  // 12 批三级合规（技能自述全链覆盖）：🔴违法红线拦截不走预审落库；🟠偏好放行 + 审计留痕。
+  // 12 批三级合规（技能自述全链覆盖）：违法红线拦截不走预审落库；偏好放行 + 审计留痕。
   {
     const comp = checkContentCompliance(text, await loadComplianceContext());
     if (comp.tier !== "ok") {

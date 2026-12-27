@@ -805,8 +805,12 @@ try {
   // ── 模块10 合规申诉入口（硬拦后一键提交复核）──
   const m10ErrMark = bag.length;
   try {
+    // 22A：上一段发布成功直达已离开首页（/workspace/orders），本段先回首页再操作输入舱
+    await page.goto(BASE + "/", { waitUntil: "domcontentloaded", timeout: 90000 }).catch(() => {});
     let appealOk = false;
     for (let attempt = 0; attempt < 2 && !appealOk; attempt++) {
+      // 全量序下先回干净欢迎态（上一段发布成功卡会盖住输入舱导致 fill/click 反复等待触发看门狗）
+      await page.getByRole("button", { name: /新建需求/ }).first().click().catch(() => {});
       const appealInput = page.getByTestId("chat-input").first();
       await appealInput.waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
       await appealInput.scrollIntoViewIfNeeded().catch(() => {});
@@ -841,6 +845,7 @@ try {
   // ── 模块9 情绪价值三档 + 夜间因子（按摩单草案）──
   const m9ErrMark = bag.length;
   try {
+    await page.goto(BASE + "/", { waitUntil: "domcontentloaded", timeout: 90000 }).catch(() => {});
     await page.getByRole("button", { name: /新建需求/ }).first().click().catch(() => {});
   await page.getByText("90分钟上门按摩").first().click().catch(() => {});
     let tiersOk = false;

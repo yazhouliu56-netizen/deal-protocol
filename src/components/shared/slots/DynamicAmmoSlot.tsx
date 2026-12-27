@@ -28,7 +28,7 @@ import DuoPill, { type DuoPillTone } from "@/components/ui/DuoPill";
  * - 动态参数快照：订单固化 bizParams（亩数 / 农药类型 / 作物种类等）结构化展示；
  * - 存证打卡区：声明 WATERMARK_CAMERA 的弹药展示 Before/After 双拍位拍照打卡，
  *   集成 ProofCamera 全链（原生相机 ➔ 水印压制 ➔ SHA-256 ➔ 五信号快筛）；
- * - 安全引信徽标：fuzePolicy 投影（🛡️财产险 / ⏳预付冻结 / 📞虚拟号 / 📍围栏 / 🆘SOS）；
+ * - 安全引信徽标：fuzePolicy 投影（财产险 / ⏳预付冻结 / 虚拟号 / 围栏 / SOS）；
  * - 争议售后：标准【申请调解/申诉】入口。
  *
  * 视界理论（白皮书 §五 5.7 维度 5 + §十 D8）：弹药 8 维全息配置驱动，零品类

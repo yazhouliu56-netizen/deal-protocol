@@ -71,6 +71,11 @@ export default function DisputeCenter({
   const [err, setErr] = useState("");
   const [note, setNote] = useState("");
 
+  // 22B 发起争议统一入口（原合同页「取消 / 争议」小卡迁入本中心，端点与确认流不变）
+  const [reasonText, setReasonText] = useState("");
+  const [initiateOpen, setInitiateOpen] = useState(false);
+  const [initiateBusy, setInitiateBusy] = useState(false);
+
   const [counterText, setCounterText] = useState("");
   const [counterPhotos, setCounterPhotos] = useState<string[]>([]);
   const photoInputRef = useRef<HTMLInputElement>(null);
@@ -104,7 +109,74 @@ export default function DisputeCenter({
     });
   }, [load]);
 
-  if (!loaded || !dispute) return null;
+  const submitInitiate = async () => {
+    setInitiateBusy(true);
+    try {
+      const res = await fetch(`/api/contracts/${contractId}/disputes`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          action: "open_dispute",
+          reason: reasonText.trim() || "履约争议（工作台发起）",
+        }),
+      });
+      const j = (await res.json().catch(() => null)) as { error?: string; message?: string } | null;
+      if (res.ok) {
+        setInitiateOpen(false);
+        setReasonText("");
+        setNote("争议已发起，款项冻结，平台将依据协议与双方证据裁决。");
+        await load();
+        onChanged?.();
+      } else {
+        setErr(j?.error ?? j?.message ?? `发起争议失败（状态码 ${res.status}）`);
+      }
+    } catch {
+      setErr("发起争议失败，请稍后重试");
+    } finally {
+      setInitiateBusy(false);
+    }
+  };
+
+  if (!loaded) return null;
+  if (!dispute) {
+    return (
+      <section className="space-y-3 rounded-2xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm" data-testid="dispute-initiate">
+        <h2 className="flex items-center gap-1.5 text-base font-bold text-[var(--color-duo-eel)]"><Scale className="size-5" aria-hidden="true" />争议中心</h2>
+        <p className="text-sm leading-6 text-[var(--color-duo-wolf)]">
+          协商不拢时可在此发起争议：款项即时冻结，双方举证、互提和解方案，平台按证据与协议裁决。小瑕疵建议先走「退回补充 / 要求整改」，不用冻结整单。
+        </p>
+        {err && <p className="rounded-2xl bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">{err}</p>}
+        {note && <p className="rounded-2xl bg-[var(--color-duo-blue-mist)] px-3 py-2 text-sm text-[var(--color-duo-blue-ink)]" role="status">{note}</p>}
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            className="min-h-[44px] w-full max-w-xs rounded-2xl border border-[var(--color-duo-swan)] bg-white px-3 text-base outline-none focus:border-[var(--color-duo-blue)]"
+            placeholder="争议原因（可选）"
+            aria-label="争议原因"
+            value={reasonText}
+            onChange={(e) => setReasonText(e.target.value)}
+          />
+          <button
+            type="button"
+            disabled={initiateBusy}
+            onClick={() => setInitiateOpen(true)}
+            className="inline-flex min-h-[44px] items-center rounded-full border border-red-300 bg-white px-4 text-sm font-bold text-red-700 hover:bg-red-50 disabled:opacity-50"
+          >
+            发起争议
+          </button>
+        </div>
+        <ConfirmDialog
+          open={initiateOpen}
+          title="发起争议"
+          danger
+          body="发起后平台将依据协议条款与双方证据进行裁决，争议处理期间相关款项将被冻结，确认发起吗？"
+          confirmLabel="确认发起争议"
+          busy={initiateBusy}
+          onCancel={() => setInitiateOpen(false)}
+          onConfirm={() => void submitInitiate()}
+        />
+      </section>
+    );
+  }
 
   const myId = user?.id ?? "";
   const isInitiator = dispute.initiatorId === myId;

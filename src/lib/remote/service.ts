@@ -229,6 +229,21 @@ export async function offerGoodwill(
   return row as Record<string, unknown>;
 }
 
+/** 22B：读本单待确认主动补偿（合同页买家双钮自隐判据；仅当事方可见，纯加法读口）。 */
+export async function loadPendingGoodwill(svc: Svc, contractId: string, userId: string) {
+  const c = await loadContract(svc, contractId);
+  if (c.customer_id !== userId && c.provider_id !== userId) throw new RemoteError("FORBIDDEN", 403, "仅本单当事方可见主动补偿状态");
+  const { data } = await svc
+    .from("provider_goodwill_compensations")
+    .select("id, amount_yuan, apology, status, created_at")
+    .eq("contract_id", contractId)
+    .eq("status", "pending")
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  return (data ?? null) as { id: string; amount_yuan: number; apology: string; status: string; created_at: string } | null;
+}
+
 export async function respondGoodwill(svc: Svc, contractId: string, customerId: string, accept: boolean) {
   const c = await loadContract(svc, contractId);
   if (c.customer_id !== customerId) throw new RemoteError("FORBIDDEN", 403, "仅本单买家可回应主动补偿");

@@ -105,7 +105,7 @@ export const POST = withAuth(async (req, user, ...args) => {
   if (otherId) {
     await svc.from("notifications").insert({
       user_id: otherId,
-      title: "📅 对方申请改期",
+      title: "对方申请改期",
       content: `对方申请将约定时间改到 ${new Date(newMs).toLocaleString("zh-CN", { hour12: false })}（原因：${reason.slice(0, 80)}），请在合同页确认。`,
       type: "order",
       link_url: `/workspace/contracts/${contractId}`,
@@ -114,7 +114,7 @@ export const POST = withAuth(async (req, user, ...args) => {
   }
   try {
     const { writeSystemEvent } = await import("@/lib/chat/system-event");
-    await writeSystemEvent(contractId, `📅 已发起改期申请：改为 ${new Date(newMs).toLocaleString("zh-CN", { hour12: false })}（${reason.slice(0, 60)}），等待对方确认。`, svc);
+    await writeSystemEvent(contractId, `已发起改期申请：改为 ${new Date(newMs).toLocaleString("zh-CN", { hour12: false })}（${reason.slice(0, 60)}），等待对方确认。`, svc);
   } catch { /* 气泡失败不阻断申请结论 */ }
   return NextResponse.json({ ok: true, request });
 });

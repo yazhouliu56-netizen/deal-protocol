@@ -109,7 +109,7 @@ export default function ResilienceControlPanel() {
   if (loading && !state) {
     return (
       <section className="bg-white p-6 rounded-2xl shadow-sm border border-zinc-100">
-        <h2 className="text-xl font-black mb-4">🛡️ 容灾控制台</h2>
+        <h2 className="text-xl font-black mb-4">容灾控制台</h2>
         <p className="text-sm text-zinc-400 animate-pulse">加载容灾状态…</p>
       </section>
     )
@@ -120,7 +120,7 @@ export default function ResilienceControlPanel() {
   return (
     <section className="bg-white p-6 rounded-2xl shadow-sm border border-zinc-100">
       <div className="flex items-center justify-between mb-4 flex-wrap gap-2">
-        <h2 className="text-xl font-black">🛡️ 容灾控制台</h2>
+        <h2 className="text-xl font-black">容灾控制台</h2>
         <span className="text-xs font-mono text-zinc-400">L6-M3 · 多云多活四步降级</span>
       </div>
 
@@ -208,7 +208,7 @@ export default function ResilienceControlPanel() {
           onClick={() => void switchLevel("READ_ONLY")}
           className="px-4 py-2.5 rounded-xl bg-red-600 text-white text-sm font-bold disabled:opacity-40 disabled:cursor-not-allowed hover:bg-red-700 transition-colors"
         >
-          🚨 一键应急熔断（READ_ONLY）
+          一键应急熔断（READ_ONLY）
         </button>
         <button
           type="button"
