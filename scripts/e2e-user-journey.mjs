@@ -2657,16 +2657,21 @@ if (runModule("m11")) {
         `ui=${prefSavedUi} db=${pPrefRow2?.min_budget_yuan ?? "null"}`,
       );
 
-      // ── 三维抽佣：功能型 ¥3000 试算 + 结算实得相等；情绪型试算封顶口径 ──
+      // ── 四维低佣（批20）：功能型 ¥3000 试算 + 结算实得相等；情绪型试算口径（镜像 base/pricing/commission 边际阶梯）──
       const expectedCommissionYuan = (amount, item, policy) => {
-        const p = policy ?? { functionalRate: 0.11, experientialRate: 0.16, hybridRate: 0.14, highRiskUplift: 0.015, highTicketThresholdYuan: 1000, highTicketExcessRateFactor: 0.5, capYuanPerOrder: 300 };
+        const p = policy ?? { onlineRate: 0.08, functionalRate: 0.09, experientialRate: 0.1, hybridRate: 0.09, midTierRate: 0.065, midTierRateR3: 0.07, largeTierRate: 0.035, largeTierRateR3: 0.04, tier1ThresholdYuan: 500, tier2ThresholdYuan: 2000, capYuanPerOrder: 450, largeProjectThresholdYuan: 20000, largeProjectCapYuan: 3000 };
         const vt = item?.valueType ?? "functional";
-        const base = item?.commissionOverrideRate != null ? Number(item.commissionOverrideRate) : vt === "experiential" ? p.experientialRate : vt === "hybrid" ? p.hybridRate : p.functionalRate;
-        const applied = Math.min(0.5, base + (item?.riskHigh ? p.highRiskUplift : 0));
-        const below = Math.min(amount, p.highTicketThresholdYuan);
-        const over = Math.max(0, amount - p.highTicketThresholdYuan);
-        let c = below * applied + over * applied * p.highTicketExcessRateFactor;
-        if (p.capYuanPerOrder > 0) c = Math.min(c, p.capYuanPerOrder);
+        const sceneBase = item?.scene === "online" ? p.onlineRate : item?.scene === "complex" || vt === "experiential" ? p.experientialRate : vt === "hybrid" ? p.hybridRate : p.functionalRate;
+        const base = item?.commissionOverrideRate != null ? Number(item.commissionOverrideRate) : sceneBase;
+        const first = item?.commissionOverrideRate != null ? base : item?.riskHigh ? Math.max(base, p.experientialRate) : base;
+        const t1 = p.tier1ThresholdYuan ?? 500;
+        const t2 = p.tier2ThresholdYuan ?? 2000;
+        const s1 = Math.min(amount, t1);
+        const s2 = Math.max(0, Math.min(amount, t2) - t1);
+        const s3 = Math.max(0, amount - t2);
+        let c = s1 * first + s2 * (item?.riskHigh ? p.midTierRateR3 : p.midTierRate) + s3 * (item?.riskHigh ? p.largeTierRateR3 : p.largeTierRate);
+        const cap = amount >= (p.largeProjectThresholdYuan ?? 20000) ? (p.largeProjectCapYuan ?? 3000) : (p.capYuanPerOrder ?? 450);
+        if (cap > 0) c = Math.min(c, cap);
         return Math.round(c * 100) / 100;
       };
       const hallItemFor = async (demandId) => {

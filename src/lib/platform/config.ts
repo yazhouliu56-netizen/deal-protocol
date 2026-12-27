@@ -1,11 +1,12 @@
 import { getServiceClient } from "@/lib/supabase-client"
+import type { CommissionPolicy } from "@/base/pricing/commission"
 
 // ── Types ──
 
 /**
  * P2 退役：阶梯佣金引擎（getCommissionRate）已删除。
  * commissionTiers 字段仅作历史行兼容保留（值恒全 0，不再被任何代码读取）；
- * 扁平 commissionRate 为唯一佣金口径。
+ * 佣金口径：存在 commissionPolicy 时走批20 四维引擎，缺失回落扁平 commissionRate。
  */
 export type CommissionTier = { maxAmount: number; rate: number }
 
@@ -48,16 +49,8 @@ export interface PlatformConfig {
     commissionTiers: CommissionTier[]
     /** 扁平佣金率（订单总额百分比），当前 0；sunset 到期改此值即生效。 */
     commissionRate: number
-    /** 批11 三维动态抽佣策略（存在时优先于扁平率；缺失回落扁平率零漂移）。 */
-    commissionPolicy?: {
-      functionalRate: number
-      experientialRate: number
-      hybridRate: number
-      highRiskUplift: number
-      highTicketThresholdYuan: number
-      highTicketExcessRateFactor: number
-      capYuanPerOrder: number
-    }
+    /** 批20 极简低佣四维策略（存在时优先于扁平率；缺失回落扁平率零漂移）。类型单一真源见 base/pricing/commission。 */
+    commissionPolicy?: CommissionPolicy
     /** 与 Type1 对齐 0.15（协议层 funding.fees 为准，此处仅管理面一致口径）。 */
     satisfactionHold: number
     /** 批19A 全优品质返佣率：批次三维全优时从平台抽佣中让利的比例（缺省 0.02）。 */
@@ -112,15 +105,29 @@ export function getDefaultConfig(): PlatformConfig {
         { maxAmount: Number.MAX_SAFE_INTEGER, rate: 0 },
       ],
       commissionRate: 0,
-      // 批11 默认三维策略（新库首行自带；存量库由 20261214 迁移补键）
+      // 批20 极简低佣四维默认（与 base/pricing/commission DEFAULT_COMMISSION_POLICY 同步）
       commissionPolicy: {
-        functionalRate: 0.11,
-        experientialRate: 0.16,
-        hybridRate: 0.14,
-        highRiskUplift: 0.015,
-        highTicketThresholdYuan: 1000,
-        highTicketExcessRateFactor: 0.5,
-        capYuanPerOrder: 300,
+        onlineRate: 0.08,
+        functionalRate: 0.09,
+        experientialRate: 0.1,
+        hybridRate: 0.09,
+        midTierRate: 0.065,
+        midTierRateR3: 0.07,
+        largeTierRate: 0.035,
+        largeTierRateR3: 0.04,
+        tier1ThresholdYuan: 500,
+        tier2ThresholdYuan: 2000,
+        capYuanPerOrder: 450,
+        largeProjectThresholdYuan: 20000,
+        largeProjectCapYuan: 3000,
+        repeatMidCapRate: 0.075,
+        repeatFloorRate: 0.05,
+        repeatFloorRateR3: 0.07,
+        directRate: 0.04,
+        directCapYuan: 200,
+        ledgerBaseShare: 0.5,
+        ledgerSupplyShare: 0.25,
+        ledgerDemandShare: 0.25,
       },
       satisfactionHold: 0.15,
       qualityBonusRate: 0.02,

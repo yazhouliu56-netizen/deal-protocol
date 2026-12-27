@@ -9,8 +9,9 @@ import {
 import { findTemplateConfigByText } from "@/lib/ammo/template-config";
 
 /**
- * 批11 服务端抽佣解析器（试算/结算同源）：
- * - 平台配置存在 commissionPolicy → 三维动态抽佣（模板价值类型 + 模板覆盖率先行）；
+ * 批20 服务端抽佣解析器（试算/结算同源）：
+ * - 平台配置存在 commissionPolicy → 四维低佣引擎（模板价值类型/场景 + 模板覆盖率先行；
+ *   直签/搭子/材料实票/复约次数由调用方显式透传）；
  * - 无策略键（未迁移环境/单测桩）→ 历史扁平 commissionRate（零漂移回落）。
  * 合同创建时快照入 terms.commission，结算优先快照按比例分摊（单笔封顶只在整单口径成立）。
  */
@@ -45,6 +46,12 @@ export async function resolveCommissionForAmount(input: {
   amountYuan: number;
   category?: string | null;
   riskTier?: string | null;
+  scene?: CommissionBreakdown["scene"] | null;
+  isZeroCommissionBuddy?: boolean | null;
+  isDirectContract?: boolean | null;
+  extraMaterialYuan?: number | null;
+  repeatCount?: number | null;
+  highDisputeRisk?: boolean | null;
   svc?: ReturnType<typeof getServiceClient>;
 }): Promise<ResolvedCommission> {
   const amountYuan = Number.isFinite(input.amountYuan) && input.amountYuan > 0 ? input.amountYuan : 0;
@@ -54,6 +61,8 @@ export async function resolveCommissionForAmount(input: {
     const commissionCents = Math.round(Math.round(amountYuan * 100) * legacyRate);
     return {
       amountYuan,
+      commissionableYuan: amountYuan,
+      materialExcludedYuan: 0,
       commissionYuan: commissionCents / 100,
       commissionCents,
       effectiveRate: legacyRate,
@@ -61,6 +70,9 @@ export async function resolveCommissionForAmount(input: {
       riskUplift: 0,
       appliedRate: legacyRate,
       valueType: "functional",
+      scene: "functional",
+      directContract: false,
+      repeatCapped: false,
       capped: false,
       overThresholdYuan: 0,
       policy: null,
@@ -87,6 +99,12 @@ export async function resolveCommissionForAmount(input: {
     riskTier: input.riskTier,
     policy,
     overrideRate,
+    scene: input.scene,
+    isZeroCommissionBuddy: input.isZeroCommissionBuddy,
+    isDirectContract: input.isDirectContract,
+    extraMaterialYuan: input.extraMaterialYuan,
+    repeatCount: input.repeatCount,
+    highDisputeRisk: input.highDisputeRisk,
   });
   return { ...bd, policy };
 }
@@ -118,6 +136,12 @@ export async function commissionCentsForContractBase(input: {
   contractTerms?: unknown;
   category?: string | null;
   riskTier?: string | null;
+  scene?: CommissionBreakdown["scene"] | null;
+  isZeroCommissionBuddy?: boolean | null;
+  isDirectContract?: boolean | null;
+  extraMaterialYuan?: number | null;
+  repeatCount?: number | null;
+  highDisputeRisk?: boolean | null;
   svc?: ReturnType<typeof getServiceClient>;
 }): Promise<{ commissionCents: number; effectiveRate: number }> {
   const total = Math.max(0, Math.round(input.contractAmountCents));
@@ -132,6 +156,12 @@ export async function commissionCentsForContractBase(input: {
     amountYuan: total / 100,
     category: input.category,
     riskTier: input.riskTier,
+    scene: input.scene,
+    isZeroCommissionBuddy: input.isZeroCommissionBuddy,
+    isDirectContract: input.isDirectContract,
+    extraMaterialYuan: input.extraMaterialYuan,
+    repeatCount: input.repeatCount,
+    highDisputeRisk: input.highDisputeRisk,
     svc: input.svc,
   });
   const commissionCents = Math.round((bd.commissionCents * base) / total);

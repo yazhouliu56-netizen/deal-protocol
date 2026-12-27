@@ -48,23 +48,30 @@ export const PUT = withAuth(async (req, user) => {
   if (f.commissionRate !== undefined && (!num(f.commissionRate) || (f.commissionRate as number) < 0 || (f.commissionRate as number) > 1)) {
     return NextResponse.json({ error: "commissionRate 须在 0-1 之间" }, { status: 400 })
   }
-  // 批11 三维抽佣策略校验：rates ∈ [0,0.5]，阈值/封顶 ≥0，梯级因子 ∈ [0,1]
+  // 批20 四维低佣策略校验：rates ∈ [0,0.5]，阈值/封顶 ≥0，账本份额 ∈ [0,1] 且和≡1（缺失键跳过兼容渐进升级）
   const cp = f.commissionPolicy as Record<string, unknown> | undefined
   if (cp !== undefined) {
-    const rateKeys = ['functionalRate', 'experientialRate', 'hybridRate', 'highRiskUplift'] as const
+    const rateKeys = ['onlineRate', 'functionalRate', 'experientialRate', 'hybridRate', 'midTierRate', 'midTierRateR3', 'largeTierRate', 'largeTierRateR3', 'repeatMidCapRate', 'repeatFloorRate', 'repeatFloorRateR3', 'directRate', 'highRiskUplift'] as const
     for (const k of rateKeys) {
-      if (!num(cp[k]) || (cp[k] as number) < 0 || (cp[k] as number) > 0.5) {
+      if (cp[k] !== undefined && (!num(cp[k]) || (cp[k] as number) < 0 || (cp[k] as number) > 0.5)) {
         return NextResponse.json({ error: `commissionPolicy.${k} 须在 0-0.5 之间` }, { status: 400 })
       }
     }
-    if (!num(cp.highTicketThresholdYuan) || (cp.highTicketThresholdYuan as number) < 0) {
-      return NextResponse.json({ error: "commissionPolicy.highTicketThresholdYuan 须 ≥0" }, { status: 400 })
+    const amountKeys = ['tier1ThresholdYuan', 'tier2ThresholdYuan', 'capYuanPerOrder', 'largeProjectThresholdYuan', 'largeProjectCapYuan', 'directCapYuan', 'highTicketThresholdYuan'] as const
+    for (const k of amountKeys) {
+      if (cp[k] !== undefined && (!num(cp[k]) || (cp[k] as number) < 0)) {
+        return NextResponse.json({ error: `commissionPolicy.${k} 须 ≥0` }, { status: 400 })
+      }
     }
-    if (!num(cp.highTicketExcessRateFactor) || (cp.highTicketExcessRateFactor as number) < 0 || (cp.highTicketExcessRateFactor as number) > 1) {
+    if (cp.highTicketExcessRateFactor !== undefined && (!num(cp.highTicketExcessRateFactor) || (cp.highTicketExcessRateFactor as number) < 0 || (cp.highTicketExcessRateFactor as number) > 1)) {
       return NextResponse.json({ error: "commissionPolicy.highTicketExcessRateFactor 须在 0-1 之间" }, { status: 400 })
     }
-    if (!num(cp.capYuanPerOrder) || (cp.capYuanPerOrder as number) < 0) {
-      return NextResponse.json({ error: "commissionPolicy.capYuanPerOrder 须 ≥0" }, { status: 400 })
+    const shareKeys = ['ledgerBaseShare', 'ledgerSupplyShare', 'ledgerDemandShare'] as const
+    if (shareKeys.every((k) => cp[k] !== undefined)) {
+      const shareSum = shareKeys.reduce((s, k) => s + (num(cp[k]) ? (cp[k] as number) : Number.NaN), 0)
+      if (!Number.isFinite(shareSum) || shareKeys.some((k) => (cp[k] as number) < 0 || (cp[k] as number) > 1) || Math.abs(shareSum - 1) > 1e-9) {
+        return NextResponse.json({ error: "commissionPolicy 账本份额须在 0-1 且和≡1" }, { status: 400 })
+      }
     }
   }
   const shares = f.settlementShares as { key: string; pct: number }[] | undefined
