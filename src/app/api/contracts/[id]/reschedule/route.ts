@@ -33,18 +33,52 @@ export const POST = withAuth(async (req, user, ...args) => {
   const svc = getServiceClient();
   const { data: contract } = await svc
     .from("contracts")
-    .select("id, customer_id, provider_id, fund_status, service_stage, reschedule_count, reschedule_request")
+    .select("id, customer_id, provider_id, fund_status, service_stage, reschedule_count, reschedule_request, terms, account_group_id")
     .eq("id", contractId)
     .maybeSingle();
   const c = contract as {
     customer_id?: string; provider_id?: string; fund_status?: string | null;
     service_stage?: number | null; reschedule_count?: number | null; reschedule_request?: unknown;
+    terms?: unknown; account_group_id?: string | null;
   } | null;
   if (!c) return NextResponse.json({ error: "合同不存在" }, { status: 404 });
   if (c.customer_id !== user.id && c.provider_id !== user.id) {
     return NextResponse.json({ error: "仅合同当事双方可发起改期" }, { status: 403 });
   }
-  const gate = canRequestReschedule(c);
+  // 批20 豁免卡路径一（行前改期）：超常规 2 次上限或临近约定开始（24h 内）时，
+  // 本人/同家庭持卡人有可用豁免卡则消费放行；卡只在门禁确会放行时消费（防浪费）。
+  let waiverVoucherId: string | null = null;
+  let waiverReason: "over_limit" | "near_time" | null = null;
+  {
+    const { parseRescheduleRequest } = await import("@/lib/contract/reschedule");
+    const gate0 = canRequestReschedule(c);
+    const overLimit = !gate0.ok && gate0.code === "RESCHEDULE_LIMIT";
+    let nearStart = false;
+    try {
+      const parsedTerms = typeof c.terms === "string" ? JSON.parse(c.terms) : c.terms;
+      const startsAtRaw = (parsedTerms as { startsAt?: string | null } | null)?.startsAt;
+      const startsAtMs = startsAtRaw ? Date.parse(startsAtRaw) : Number.NaN;
+      if (Number.isFinite(startsAtMs)) {
+        const { isNearStartForWaiver } = await import("@/lib/membership/core");
+        nearStart = isNearStartForWaiver(startsAtMs);
+      }
+    } catch { /* terms 缺席按非临近 */ }
+    const pendingBusy = parseRescheduleRequest(c.reschedule_request)?.status === "pending";
+    const consumable = (overLimit || nearStart) && (gate0.ok || overLimit) && !pendingBusy;
+    if (consumable) {
+      try {
+        const { consumeRescheduleWaiverCard } = await import("@/lib/membership/service");
+        const { resolveHouseholdMemberIds } = await import("@/lib/settlement/batch20");
+        const groupMembers = await resolveHouseholdMemberIds(svc, c.account_group_id);
+        const consumed = await consumeRescheduleWaiverCard(svc, [user.id, ...groupMembers], contractId);
+        if (consumed) {
+          waiverVoucherId = consumed.voucherId;
+          waiverReason = overLimit ? "over_limit" : "near_time";
+        }
+      } catch { /* 券服务缺席按无卡 */ }
+    }
+  }
+  const gate = canRequestReschedule(c, { waiverCardAvailable: waiverVoucherId != null });
   if (!gate.ok) return NextResponse.json({ error: gate.reason, code: gate.code }, { status: 409 });
 
   const request: RescheduleRequest = {
@@ -53,6 +87,7 @@ export const POST = withAuth(async (req, user, ...args) => {
     reason,
     requestedAt: new Date().toISOString(),
     status: "pending",
+    ...(waiverVoucherId ? { waiverCardUsed: true, waiverVoucherId, waiverReason: waiverReason ?? undefined } : {}),
   };
   const { data: updated } = await svc
     .from("contracts")

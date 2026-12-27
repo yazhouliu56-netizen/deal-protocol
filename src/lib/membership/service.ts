@@ -1,10 +1,16 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
+  feeWaiverSourceRef,
   isAbuseCircuitTripped,
   MEMBER_DURATION_MS,
   MEMBERSHIP_PLAN_CODE,
+  monthEndIso,
+  monthlyFeeWaiverPct,
   monthWindowStartIso,
   NORMAL_PERKS,
+  RESCHEDULE_WAIVER_CARDS_ON_ACTIVATION,
+  RESCHEDULE_WAIVER_VALIDITY_MS,
+  rescheduleCardSourceRef,
   subsidyAllowed,
   MEMBER_PERKS,
   voucherExpiresAtIso,
@@ -71,15 +77,114 @@ export async function activateMembership(
   svc: Svc,
   userId: string,
   nowMs: number = Date.now(),
+  opts?: { accountGroupId?: string | null },
 ): Promise<{ active: boolean; expiresAt: string }> {
   const expiresAt = new Date(nowMs + MEMBER_DURATION_MS).toISOString();
   const { data: existing } = await svc.from("user_memberships").select("id, expires_at").eq("user_id", userId).maybeSingle();
+  const groupPatch = opts?.accountGroupId ? { account_group_id: opts.accountGroupId } : {};
   if (existing) {
-    await svc.from("user_memberships").update({ status: "active", plan_code: MEMBERSHIP_PLAN_CODE, expires_at: expiresAt }).eq("user_id", userId);
+    await svc.from("user_memberships").update({ status: "active", plan_code: MEMBERSHIP_PLAN_CODE, expires_at: expiresAt, ...groupPatch }).eq("user_id", userId);
   } else {
-    await svc.from("user_memberships").insert({ user_id: userId, plan_code: MEMBERSHIP_PLAN_CODE, status: "active", started_at: new Date(nowMs).toISOString(), expires_at: expiresAt });
+    await svc.from("user_memberships").insert({ user_id: userId, plan_code: MEMBERSHIP_PLAN_CODE, status: "active", started_at: new Date(nowMs).toISOString(), expires_at: expiresAt, ...groupPatch });
   }
   return { active: true, expiresAt };
+}
+
+/** 行字典 → MembershipView（继承解析与本人行共用同一口径）。 */
+function membershipViewFromRow(
+  row: {
+    plan_code?: string; status?: string; expires_at?: string;
+    monthly_commission_saved_yuan?: number; monthly_free_posts_used?: number; monthly_buddy_free_used?: number; started_at?: string;
+  } | null,
+  nowMs: number,
+): MembershipView {
+  const monthStart = monthWindowStartIso(nowMs);
+  const monthActive = !!row?.started_at && Date.parse(row.started_at) >= Date.parse(monthStart);
+  const isActive = !!row && row.status === "active" && row.expires_at != null && Date.parse(row.expires_at) > nowMs;
+  return {
+    active: isActive,
+    planCode: isActive ? (row?.plan_code ?? MEMBERSHIP_PLAN_CODE) : null,
+    expiresAt: isActive ? (row?.expires_at ?? null) : null,
+    monthlyCommissionSavedYuan: isActive && monthActive ? Number(row?.monthly_commission_saved_yuan ?? 0) : 0,
+    monthlyFreePostsUsed: isActive && monthActive ? Number(row?.monthly_free_posts_used ?? 0) : 0,
+    monthlyBuddyFreeUsed: isActive && monthActive ? Number(row?.monthly_buddy_free_used ?? 0) : 0,
+    monthWindowStart: monthStart,
+    perks: isActive ? MEMBER_PERKS : NORMAL_PERKS,
+    tripped: false,
+  };
+}
+
+export interface EffectiveMembership {
+  view: MembershipView;
+  /** 实际持卡人（本人行 = 自己；继承时 = 同组持卡成员）。 */
+  holderUserId: string;
+  inherited: boolean;
+  holderStartedAtMs: number | null;
+}
+
+/**
+ * 批20 全家继承解析：本人无有效会员时，按家庭组找同组持卡成员的有效行
+ * （优先 account_group_id 命中本单家庭者）。无家庭/无持卡人 → 本人普通视图（零漂移）。
+ * 表缺席（未迁移）全程 try/catch 回落本人行。
+ */
+export async function loadEffectiveMembership(
+  svc: Svc,
+  userId: string,
+  opts?: { accountGroupId?: string | null; nowMs?: number },
+): Promise<EffectiveMembership> {
+  const nowMs = opts?.nowMs ?? Date.now();
+  const own = await loadMembership(svc, userId, nowMs);
+  if (own.active) {
+    const { data } = await svc.from("user_memberships").select("started_at").eq("user_id", userId).maybeSingle().then((r) => r, () => ({ data: null }));
+    const started = (data as { started_at?: string } | null)?.started_at;
+    return { view: own, holderUserId: userId, inherited: false, holderStartedAtMs: started ? Date.parse(started) : null };
+  }
+  try {
+    let groupIds: string[] = opts?.accountGroupId ? [opts.accountGroupId] : [];
+    if (groupIds.length === 0) {
+      const { data: gm } = await svc.from("group_members").select("group_id").eq("user_id", userId).limit(5);
+      groupIds = ((gm ?? []) as Array<{ group_id?: string }>).map((r) => r.group_id).filter((v): v is string => typeof v === "string");
+    }
+    for (const groupId of groupIds) {
+      const { data: members } = await svc.from("group_members").select("user_id").eq("group_id", groupId);
+      const memberIds = ((members ?? []) as Array<{ user_id?: string }>).map((r) => r.user_id).filter((v): v is string => typeof v === "string" && v !== userId);
+      if (memberIds.length === 0) continue;
+      const { data: rows } = await svc
+        .from("user_memberships")
+        .select("user_id, plan_code, status, expires_at, monthly_commission_saved_yuan, monthly_free_posts_used, monthly_buddy_free_used, started_at, account_group_id")
+        .in("user_id", memberIds)
+        .eq("status", "active");
+      const actives = ((rows ?? []) as Array<Record<string, unknown>>).filter((r) => typeof r.expires_at === "string" && Date.parse(r.expires_at as string) > nowMs);
+      actives.sort((a, b) => ((b.account_group_id === groupId ? 1 : 0) - (a.account_group_id === groupId ? 1 : 0)));
+      const holder = actives[0];
+      if (holder) {
+        return {
+          view: membershipViewFromRow(holder as never, nowMs),
+          holderUserId: String(holder.user_id),
+          inherited: true,
+          holderStartedAtMs: typeof holder.started_at === "string" ? Date.parse(holder.started_at) : null,
+        };
+      }
+    }
+  } catch {
+    /* 家庭表缺席按本人普通视图 */
+  }
+  return { view: own, holderUserId: userId, inherited: false, holderStartedAtMs: null };
+}
+
+/** 建约质保 +30 判定：本人或同家庭成员持有有效护航会员（FINAL §4）。 */
+export async function hasHouseholdMembership(
+  svc: Svc,
+  userId: string,
+  accountGroupId?: string | null,
+  nowMs: number = Date.now(),
+): Promise<boolean> {
+  try {
+    const eff = await loadEffectiveMembership(svc, userId, { accountGroupId, nowMs });
+    return eff.view.active;
+  } catch {
+    return false;
+  }
 }
 
 /** 累计本月会员减免（封顶锁在结算服务调用前判定；此处提交后落账）。 */
@@ -108,7 +213,8 @@ export async function grantVoucher(
   const nowMs = opts?.nowMs ?? Date.now();
   const signals = await detectAbuseSignals(svc, opts?.peerId ?? null ? userId : userId, opts?.peerId ?? null, nowMs).catch(() => ({}));
   if (isAbuseCircuitTripped(signals)) return { granted: false, reason: "tripped" };
-  const amount = opts?.amountYuan ?? VOUCHER_AMOUNTS[type];
+  const amount = opts?.amountYuan ?? (VOUCHER_AMOUNTS as Partial<Record<VoucherType, number>>)[type];
+  if (amount == null) return { granted: false, reason: "amount_required" };
   const { data: dup } = await svc
     .from("user_vouchers")
     .select("id")
@@ -144,6 +250,180 @@ export async function listUsableVouchers(svc: Svc, userId: string, nowMs: number
     .order("expires_at", { ascending: true })
     .limit(20);
   return (data ?? []) as Array<Record<string, unknown>>;
+}
+
+/** 预查去重后插入一张券行（source_ref 唯一索引兜底并发）。 */
+async function insertVoucherOnce(
+  svc: Svc,
+  row: {
+    user_id: string; voucher_type: VoucherType; amount_yuan: number | null; discount_pct: number | null;
+    source_ref: string; expires_at: string;
+  },
+): Promise<{ granted: boolean; voucherId?: string }> {
+  const { data: dup } = await svc
+    .from("user_vouchers")
+    .select("id")
+    .eq("user_id", row.user_id)
+    .eq("voucher_type", row.voucher_type)
+    .eq("source_ref", row.source_ref)
+    .maybeSingle();
+  if (dup) return { granted: false };
+  const { data: inserted, error } = await svc
+    .from("user_vouchers")
+    .insert({ ...row, min_order_yuan: 0, status: "available" })
+    .select("id")
+    .single();
+  if (error || !inserted) return { granted: false };
+  return { granted: true, voucherId: (inserted as { id: string }).id };
+}
+
+async function loadMembershipStartedAtMs(svc: Svc, userId: string): Promise<number | null> {
+  try {
+    const { data } = await svc.from("user_memberships").select("started_at").eq("user_id", userId).maybeSingle();
+    const started = (data as { started_at?: string } | null)?.started_at;
+    return started ? Date.parse(started) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 确保本月比例免服务费券存在（开通月 100% / 其后每月 50%，月底过期不累加；同月幂等一张）。
+ * 由开通入口与家庭会员状态入口惰性调用（无 cron 依赖）。
+ */
+export async function ensureMonthlyFeeWaiverVoucher(
+  svc: Svc,
+  holderUserId: string,
+  nowMs: number = Date.now(),
+): Promise<{ granted: boolean; discountPct: number; voucherId?: string }> {
+  const startedAt = (await loadMembershipStartedAtMs(svc, holderUserId)) ?? nowMs;
+  const discountPct = monthlyFeeWaiverPct(startedAt, nowMs);
+  const res = await insertVoucherOnce(svc, {
+    user_id: holderUserId,
+    voucher_type: "service_fee_waiver",
+    amount_yuan: null,
+    discount_pct: discountPct,
+    source_ref: feeWaiverSourceRef(holderUserId, nowMs),
+    expires_at: monthEndIso(nowMs),
+  });
+  return { granted: res.granted, discountPct, voucherId: res.voucherId };
+}
+
+/** 开通礼包：4 张豁免卡（12 个月有效）+ 当月比例免服务费券；重复调用幂等不重发。 */
+export async function grantActivationPerks(
+  svc: Svc,
+  holderUserId: string,
+  nowMs: number = Date.now(),
+): Promise<{ cardsGranted: number; feeWaiver: { granted: boolean; discountPct: number; voucherId?: string } }> {
+  let cardsGranted = 0;
+  for (let i = 0; i < RESCHEDULE_WAIVER_CARDS_ON_ACTIVATION; i++) {
+    const res = await insertVoucherOnce(svc, {
+      user_id: holderUserId,
+      voucher_type: "reschedule_waiver",
+      amount_yuan: null,
+      discount_pct: null,
+      source_ref: rescheduleCardSourceRef(holderUserId, nowMs, i),
+      expires_at: new Date(nowMs + RESCHEDULE_WAIVER_VALIDITY_MS).toISOString(),
+    });
+    if (res.granted) cardsGranted++;
+  }
+  const feeWaiver = await ensureMonthlyFeeWaiverVoucher(svc, holderUserId, nowMs);
+  return { cardsGranted, feeWaiver };
+}
+
+/** 找一张可用比例免服务费券（最早过期优先）。 */
+export async function findUsableFeeWaiverVoucher(
+  svc: Svc,
+  holderUserId: string,
+  nowMs: number = Date.now(),
+): Promise<{ id: string; discountPct: number } | null> {
+  try {
+    const { data } = await svc
+      .from("user_vouchers")
+      .select("id, discount_pct")
+      .eq("user_id", holderUserId)
+      .eq("voucher_type", "service_fee_waiver")
+      .eq("status", "available")
+      .gt("expires_at", new Date(nowMs).toISOString())
+      .order("expires_at", { ascending: true })
+      .limit(1);
+    const row = ((data ?? []) as Array<{ id?: string; discount_pct?: number | null }>)[0];
+    if (!row?.id || row.discount_pct == null) return null;
+    return { id: row.id, discountPct: Number(row.discount_pct) };
+  } catch {
+    return null;
+  }
+}
+
+/** 消费一张券（status CAS 防双花；返回是否翻转成功）。 */
+export async function consumeVoucher(svc: Svc, voucherId: string, contractId: string): Promise<boolean> {
+  try {
+    const { data } = await svc
+      .from("user_vouchers")
+      .update({ status: "used", used_contract_id: contractId })
+      .eq("id", voucherId)
+      .eq("status", "available")
+      .select("id");
+    return !!data && (data as unknown[]).length > 0;
+  } catch {
+    return false;
+  }
+}
+
+/** 结算消费比例免服务费券（找到并原子消费；无券/已用 → null 零漂移）。 */
+export async function consumeFeeWaiverVoucher(
+  svc: Svc,
+  holderUserId: string,
+  contractId: string,
+  nowMs: number = Date.now(),
+): Promise<{ voucherId: string; discountPct: number } | null> {
+  const found = await findUsableFeeWaiverVoucher(svc, holderUserId, nowMs);
+  if (!found) return null;
+  const flipped = await consumeVoucher(svc, found.id, contractId);
+  return flipped ? { voucherId: found.id, discountPct: found.discountPct } : null;
+}
+
+/** 找一张可用改期/违约豁免卡（候选持卡人：本人优先，其后同组持卡人）。 */
+export async function findUsableRescheduleCard(
+  svc: Svc,
+  candidateUserIds: string[],
+  nowMs: number = Date.now(),
+): Promise<{ id: string; userId: string } | null> {
+  const uniq = [...new Set(candidateUserIds.filter(Boolean))];
+  if (uniq.length === 0) return null;
+  try {
+    const { data } = await svc
+      .from("user_vouchers")
+      .select("id, user_id")
+      .in("user_id", uniq)
+      .eq("voucher_type", "reschedule_waiver")
+      .eq("status", "available")
+      .gt("expires_at", new Date(nowMs).toISOString())
+      .order("expires_at", { ascending: true })
+      .limit(5);
+    const rows = (data ?? []) as Array<{ id?: string; user_id?: string }>;
+    // 本人卡优先（候选数组序即优先序）。
+    for (const uid of uniq) {
+      const hit = rows.find((r) => r.user_id === uid && r.id);
+      if (hit) return { id: hit.id as string, userId: uid };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/** 双路径共用消费：改期超限 / 主取消违约金豁免时消费一张卡并返回卡面。 */
+export async function consumeRescheduleWaiverCard(
+  svc: Svc,
+  candidateUserIds: string[],
+  contractId: string,
+  nowMs: number = Date.now(),
+): Promise<{ voucherId: string; holderUserId: string } | null> {
+  const found = await findUsableRescheduleCard(svc, candidateUserIds, nowMs);
+  if (!found) return null;
+  const flipped = await consumeVoucher(svc, found.id, contractId);
+  return flipped ? { voucherId: found.id, holderUserId: found.userId } : null;
 }
 
 export { subsidyAllowed, isAbuseCircuitTripped };

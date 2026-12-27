@@ -268,11 +268,30 @@ export async function handleOrderPatch(
   }
 
   let refundSettled = false;
+  let cancelWaiverUsed = false;
   if (action === "cancel_before_pay" || action === "cancel_during_service") {
     // 引擎缺席时与旧门面语义一致：无规则默认全退
-    const refund = protocolDef
+    let refund = protocolDef
       ? calcContractRefund(protocolDef, contract.service_stage, contract.amount, hoursBeforeStart)
       : { provider: 0, customer: contract.amount };
+    // 批20 豁免卡路径二（主取消违约金）：家庭护航卡命中 → 服务方份额清零、全额退需求方。
+    if (refund.provider > 0) {
+      try {
+        const { consumeRescheduleWaiverCard } = await import("@/lib/membership/service");
+        const { resolveHouseholdMemberIds } = await import("@/lib/settlement/batch20");
+        const groupId = (contract as { account_group_id?: string | null }).account_group_id ?? null;
+        const groupMembers = await resolveHouseholdMemberIds(supabase, groupId);
+        const consumed = await consumeRescheduleWaiverCard(
+          supabase,
+          [contract.customer_id, ...groupMembers].filter((v): v is string => typeof v === "string" && !!v),
+          id,
+        );
+        if (consumed) {
+          refund = { provider: 0, customer: refund.customer + refund.provider };
+          cancelWaiverUsed = true;
+        }
+      } catch { /* 券服务缺席按原退款规则 */ }
+    }
     updates.fund_status = "CANCELLED";
     if (action === "cancel_during_service") {
       try {
@@ -372,10 +391,13 @@ export async function handleOrderPatch(
   if (metadata) {
     eventMetadata = JSON.stringify(metadata);
   } else if (action === "cancel_before_pay" || action === "cancel_during_service") {
-    const refund = protocolDef
+    let refund = protocolDef
       ? calcContractRefund(protocolDef, contract.service_stage, contract.amount, hoursBeforeStart)
       : { provider: 0, customer: contract.amount };
-    eventMetadata = JSON.stringify({ refund });
+    if (cancelWaiverUsed && refund.provider > 0) {
+      refund = { provider: 0, customer: refund.customer + refund.provider };
+    }
+    eventMetadata = JSON.stringify({ refund, waiverCardUsed: cancelWaiverUsed });
   }
 
   await addContractEvent({

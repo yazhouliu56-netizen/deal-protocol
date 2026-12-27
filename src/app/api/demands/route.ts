@@ -137,6 +137,24 @@ async function createProtocolWithDemand(
   const { normalizeUuid } = await import("@/lib/demand/targeted")
   const targetProviderId = normalizeUuid(targetProviderIdRaw)
   const rebookFromContractId = normalizeUuid(rebookFromRaw)
+  // 批20：直签标志 / 家庭归因 / 推广码归因（顶层 body 或 bizParams 任一携带）
+  const b20IsDirect = body.isDirectContract === true || bizForFlags.isDirectContract === true
+  const b20AccountGroupId = normalizeUuid(
+    typeof body.accountGroupId === "string" ? body.accountGroupId : typeof bizForFlags.accountGroupId === "string" ? (bizForFlags.accountGroupId as string) : null,
+  )
+  const b20PromoCodeRaw =
+    typeof body.promoCode === "string" ? body.promoCode
+    : typeof bizForFlags.promoCode === "string" ? (bizForFlags.promoCode as string)
+    : typeof body.demandPromoCode === "string" ? body.demandPromoCode
+    : null
+  let b20DemandOrgId: string | null = null
+  if (b20PromoCodeRaw) {
+    try {
+      const { findOrgByPromoCode } = await import("@/lib/partner/service")
+      const org = await findOrgByPromoCode(svc, b20PromoCodeRaw)
+      if (org?.status === "active") b20DemandOrgId = org.id
+    } catch { /* 推广码解析缺席按无归因不阻断发单 */ }
+  }
   const demandRow: Record<string, unknown> = {
     protocol_id: protocol.id,
     demander_id: userId,
@@ -164,6 +182,10 @@ async function createProtocolWithDemand(
       : {}),
     ...(targetProviderId ? { target_provider_id: targetProviderId } : {}),
     ...(rebookFromContractId ? { rebook_from_contract_id: rebookFromContractId } : {}),
+    // 批20 归因列（家庭/直签/推广组织；老库缺列走下方 fallback 剥离）
+    ...(b20AccountGroupId ? { account_group_id: b20AccountGroupId } : {}),
+    ...(b20IsDirect ? { is_direct_contract: true } : {}),
+    ...(b20DemandOrgId ? { demand_partner_org_id: b20DemandOrgId } : {}),
     // 批19C 多席位拓扑列（默认 1:1；bizParams 携带才写，老库缺列走下方 fallback 剥离）
     // 收敛口径：仅 one_to_many 与 buddy_meetup 已接线；many_to_one/many_to_many（AA 凑齐）未实现，
     // 枚举保留为未来扩展但发单入口不写列、不向用户提供，避免假履约承诺。
@@ -192,7 +214,7 @@ async function createProtocolWithDemand(
       throw new Error("预约建单需先应用 timeslot 迁移（20260928_demand_timeslots）")
     }
     // 列缺席兼容：老库无迁移时退化为无应收建单（费收在 P8 通道落地后统一对账）。
-    const missingColumn = /publish_fee_due|custom_platform_due|fee_status|latitude|longitude|pre_authorized|target_provider_id|rebook_from_contract_id|topology_mode|demander_slots|provider_slots|is_zero_commission_buddy/.test(demandError.message)
+    const missingColumn = /publish_fee_due|custom_platform_due|fee_status|latitude|longitude|pre_authorized|target_provider_id|rebook_from_contract_id|topology_mode|demander_slots|provider_slots|is_zero_commission_buddy|account_group_id|is_direct_contract|demand_partner_org_id|supply_partner_org_id/.test(demandError.message)
     if (missingColumn) {
       if (withSlot) {
         await svc.from('protocols').delete().eq('id', protocol.id)
@@ -215,6 +237,18 @@ async function createProtocolWithDemand(
     }
     await svc.from('protocols').delete().eq('id', protocol.id)
     throw new Error(`Demand bridge insert failed, protocol compensated: ${demandError.message}`)
+  }
+  // 批20：家庭单建单后通知代付管理员户主（长辈发单→子女代付；best-effort 不阻断建单结论）
+  if (b20AccountGroupId) {
+    try {
+      const { notifyHouseholdOrderCreated } = await import("@/lib/household/service")
+      await notifyHouseholdOrderCreated(svc, {
+        accountGroupId: b20AccountGroupId,
+        actorId: userId,
+        demandId: (demandInserted as { id: string } | null)?.id ?? null,
+        title: typeof demandRow.title === "string" ? demandRow.title : null,
+      })
+    } catch { /* 通知失败不阻断发单 */ }
   }
   return { protocol, demandId: (demandInserted as { id: string } | null)?.id ?? null }
 }
@@ -689,6 +723,31 @@ export const POST = withAuth(async (req, user) => {  const userResult = checkRat
             timeslotEnd: bookingParsed.timeslotEnd,
           }
         : null
+
+    // 批20 发单归因预检（建单前 400 拦截，零孤儿单）：直签须指定受邀服务方；家庭归因须为家庭成员。
+    {
+      const b20Biz = ((body.bizParams ?? {}) as Record<string, unknown>) ?? {}
+      const b20DirectWanted = body.isDirectContract === true || b20Biz.isDirectContract === true
+      const b20TargetRaw =
+        typeof body.targetProviderId === "string" ? body.targetProviderId
+        : typeof b20Biz.targetProviderId === "string" ? (b20Biz.targetProviderId as string)
+        : null
+      if (b20DirectWanted && !b20TargetRaw) {
+        return NextResponse.json({ error: "自带直签通道须指定受邀服务方（targetProviderId）", code: "DIRECT_PROVIDER_REQUIRED" }, { status: 400 })
+      }
+      const b20GroupRaw =
+        typeof body.accountGroupId === "string" ? body.accountGroupId
+        : typeof b20Biz.accountGroupId === "string" ? (b20Biz.accountGroupId as string)
+        : null
+      if (b20GroupRaw) {
+        try {
+          const { data: gm } = await svc.from("group_members").select("id").eq("group_id", b20GroupRaw).eq("user_id", user.id).maybeSingle()
+          if (!gm) {
+            return NextResponse.json({ error: "你不是该家庭成员，无法以家庭名义发单", code: "HOUSEHOLD_NOT_MEMBER" }, { status: 400 })
+          }
+        } catch { /* 家庭表缺席不阻断普通发单 */ }
+      }
+    }
 
     const buddyFlagForCreate =
       (body.bizParams as Record<string, unknown> | undefined)?.topologyMode === "buddy_meetup" ||

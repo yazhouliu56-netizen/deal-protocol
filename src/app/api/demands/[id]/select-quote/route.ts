@@ -16,12 +16,14 @@ export const POST = withAuth(async (req, user, ...args: unknown[]) => {
   const svc = getServiceClient();
   const { data: demandRow } = await svc
     .from("demands")
-    .select("id, demander_id, title, description, price, protocol_id, status")
+    .select("id, demander_id, title, description, price, protocol_id, status, account_group_id, is_direct_contract, demand_partner_org_id, supply_partner_org_id")
     .eq("id", demandId)
     .maybeSingle();
   const demand = demandRow as {
     id: string; demander_id: string; title?: string | null; description?: string | null;
     price?: number | null; protocol_id?: string | null; status: string;
+    account_group_id?: string | null; is_direct_contract?: boolean | null;
+    demand_partner_org_id?: string | null; supply_partner_org_id?: string | null;
   } | null;
   if (!demand) return NextResponse.json({ error: "需求不存在" }, { status: 404 });
   if (demand.demander_id !== user.id) {

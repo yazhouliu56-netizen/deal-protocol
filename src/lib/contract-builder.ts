@@ -61,6 +61,13 @@ export interface SmartTerms {
     effectiveRate?: number;
     capped?: boolean;
     valueType?: string;
+    /** 批20 四维快照扩展：场景/直签/计佣基数/材料剔除/复约次数（结算分摊与保底锚同源）。 */
+    scene?: string;
+    isDirectContract?: boolean;
+    commissionableYuan?: number;
+    materialExcludedYuan?: number;
+    repeatCount?: number;
+    highDisputeRisk?: boolean;
   };
   deliveryStandards: string[];
   customNotes: string | null;
@@ -80,6 +87,9 @@ export interface SmartTerms {
   topologyMode?: "one_to_many" | "many_to_one" | "many_to_many" | "buddy_meetup";
   demanderSlots?: number;
   providerSlots?: number;
+  /** 批20 家庭护航快照：质保 +30 天加成与双倍保障标识（建约锁，老单缺席为无加成）。 */
+  householdWarrantyBonusDays?: number;
+  householdMemberDoubleProtection?: boolean;
 }
 
 export interface SmartAgreementResult {

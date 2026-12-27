@@ -14,6 +14,10 @@ export interface RescheduleRequest {
   status: "pending" | "agreed" | "rejected";
   respondedBy?: string;
   respondedAt?: string;
+  /** 批20：本次改期消耗家庭护航豁免卡（超限/临近时段路径），卡面留痕。 */
+  waiverCardUsed?: boolean;
+  waiverVoucherId?: string;
+  waiverReason?: "over_limit" | "near_time";
 }
 
 export function parseRescheduleRequest(raw: unknown): RescheduleRequest | null {
@@ -36,7 +40,7 @@ export function canRequestReschedule(contract: {
   service_stage?: number | null;
   reschedule_count?: number | null;
   reschedule_request?: unknown;
-}): { ok: true } | { ok: false; code: string; reason: string } {
+}, opts?: { waiverCardAvailable?: boolean }): { ok: true } | { ok: false; code: string; reason: string } {
   if (contract.fund_status !== "HELD") {
     return { ok: false, code: "RESCHEDULE_NOT_HELD", reason: "仅已托管（HELD）的合同可协商改期" };
   }
@@ -44,7 +48,8 @@ export function canRequestReschedule(contract: {
   if (stage > 1) {
     return { ok: false, code: "RESCHEDULE_ALREADY_STARTED", reason: "已出发/开工，无法行前改期；如需调整请走争议协商" };
   }
-  if ((contract.reschedule_count ?? 0) >= MAX_RESCHEDULES) {
+  // 批20：已改满 2 次时，持有家庭护航豁免卡（调用方已消费确认）可放行；其余门禁不变。
+  if ((contract.reschedule_count ?? 0) >= MAX_RESCHEDULES && opts?.waiverCardAvailable !== true) {
     return { ok: false, code: "RESCHEDULE_LIMIT", reason: "本单已改期 2 次，达到友好改期上限" };
   }
   const pending = parseRescheduleRequest(contract.reschedule_request);

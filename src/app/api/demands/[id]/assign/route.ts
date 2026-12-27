@@ -85,7 +85,7 @@ export const POST = withAuth(async (req, user, ...args) => {
 
   const { data: demandRow } = await supabase
     .from("demands")
-    .select("id, demander_id, title, description, price, protocol_id, timeslot_start, timeslot_end, pre_authorized_channel, target_provider_id, created_at, topology_mode, demander_slots, provider_slots, is_zero_commission_buddy, matched_provider_id")
+    .select("id, demander_id, title, description, price, protocol_id, timeslot_start, timeslot_end, pre_authorized_channel, target_provider_id, created_at, topology_mode, demander_slots, provider_slots, is_zero_commission_buddy, matched_provider_id, account_group_id, is_direct_contract, demand_partner_org_id, supply_partner_org_id")
     .eq("id", demandId)
     .single()
   const demand = demandRow as {
@@ -95,6 +95,8 @@ export const POST = withAuth(async (req, user, ...args) => {
     pre_authorized_channel?: string | null; target_provider_id?: string | null; created_at?: string | null;
     topology_mode?: string | null; demander_slots?: number | null; provider_slots?: number | null;
     is_zero_commission_buddy?: boolean | null; matched_provider_id?: string | null;
+    account_group_id?: string | null; is_direct_contract?: boolean | null;
+    demand_partner_org_id?: string | null; supply_partner_org_id?: string | null;
   } | null
   const topoMode = demand?.topology_mode ?? "one_to_one"
   const providerSlots = Math.max(1, Number(demand?.provider_slots ?? 1) || 1)

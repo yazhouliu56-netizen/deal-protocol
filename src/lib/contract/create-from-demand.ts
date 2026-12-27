@@ -17,6 +17,11 @@ export interface CreateContractDemandInput {
   demander_slots?: number | null;
   provider_slots?: number | null;
   is_zero_commission_buddy?: boolean | null;
+  /** 批20：家庭归因 / 自带直签通道 / 双侧合作组织归因（demands 列透传，缺席按普通单） */
+  account_group_id?: string | null;
+  is_direct_contract?: boolean | null;
+  demand_partner_org_id?: string | null;
+  supply_partner_org_id?: string | null;
 }
 
 export interface CreateContractOptions {
@@ -126,14 +131,30 @@ export async function createContractForDemand(
 
   // 批17B 质保天数快照：建约时按当时模板 warrantyDays 锁进 terms（后续模板改值不追溯本单，护栏2）；
   // 快照后确定性重生成全文使质保条款与数字同源。失败不阻断建约（回落无质保）。
+  // 批20：家庭护航会员单（本人或同组持卡人有效）质保 +30 天并落双倍保障快照标识。
+  let householdWarrantyBonusDays = 0;
   try {
     const { loadTemplateConfigByAmmoId, findTemplateConfigByText } = await import("@/lib/ammo/template-config");
     const tpl =
       (agreement.terms.ammoId ? await loadTemplateConfigByAmmoId(svc, agreement.terms.ammoId) : null) ??
       (await findTemplateConfigByText(svc, proto?.category ?? agreement.terms.category));
     const warrantyDays = tpl?.warrantyDays ?? 0;
-    if (warrantyDays > 0) {
-      agreement.terms.warrantyDays = warrantyDays;
+    try {
+      if (demand.account_group_id && demand.demander_id) {
+        const { hasHouseholdMembership } = await import("@/lib/membership/service");
+        const { HOUSEHOLD_WARRANTY_BONUS_DAYS } = await import("@/lib/membership/core");
+        if (await hasHouseholdMembership(svc, demand.demander_id, demand.account_group_id)) {
+          householdWarrantyBonusDays = HOUSEHOLD_WARRANTY_BONUS_DAYS;
+        }
+      }
+    } catch { /* 家庭会员判定缺席按无加成 */ }
+    const effectiveWarrantyDays = warrantyDays + householdWarrantyBonusDays;
+    if (effectiveWarrantyDays > 0) {
+      agreement.terms.warrantyDays = effectiveWarrantyDays;
+      if (householdWarrantyBonusDays > 0) {
+        agreement.terms.householdWarrantyBonusDays = householdWarrantyBonusDays;
+        agreement.terms.householdMemberDoubleProtection = true;
+      }
       const { buildContractMarkdownFromTerms } = await import("@/lib/contract-builder");
       agreement.markdown = buildContractMarkdownFromTerms(
         agreement.terms,
@@ -146,6 +167,8 @@ export async function createContractForDemand(
 
   // 批11 三维抽佣快照：按整单金额+类目+风险等级现算佣金写入条款（结算分摊/预计到账读快照同源）。
   // 计算失败不阻断建约；markdown 随快照确定性重生成（抽佣数字与结算一致）。
+  // 批20 四维扩展：直签/搭子/材料实票/复约次数/高纠纷风险一并算入快照，结算侧凭快照分摊不复算口径漂移。
+  let resolvedSupplyOrgId: string | null = demand.supply_partner_org_id ?? null;
   try {
     const { resolveCommissionForAmount } = await import("@/lib/pricing/commission-resolve");
     const { buildContractMarkdownFromTerms } = await import("@/lib/contract-builder");
@@ -154,10 +177,49 @@ export async function createContractForDemand(
       const { data: riskRow } = await svc.from("protocols").select("risk_tier").eq("id", demand.protocol_id ?? "").maybeSingle();
       riskTier = (riskRow as { risk_tier?: string | null } | null)?.risk_tier ?? null;
     } catch { /* 风险列缺席按类目判定 */ }
+    let repeatCount = 0;
+    let highDisputeRisk = false;
+    try {
+      if (demand.demander_id) {
+        const settledQuery = await svc
+          .from("contracts")
+          .select("id", { count: "exact", head: true })
+          .eq("customer_id", demand.demander_id)
+          .eq("provider_id", providerId)
+          .eq("fund_status", "SETTLED");
+        repeatCount = settledQuery.count ?? 0;
+        const { data: pairRows } = await svc
+          .from("contracts")
+          .select("id")
+          .eq("customer_id", demand.demander_id)
+          .eq("provider_id", providerId)
+          .limit(50);
+        const pairIds = ((pairRows ?? []) as Array<{ id?: string }>).map((r) => r.id).filter((v): v is string => typeof v === "string");
+        if (pairIds.length > 0) {
+          const disputeQuery = await svc.from("disputes").select("id", { count: "exact", head: true }).in("contract_id", pairIds);
+          highDisputeRisk = (disputeQuery.count ?? 0) >= 2;
+        }
+      }
+    } catch { /* 复约口径缺席按首单 */ }
+    try {
+      if (!resolvedSupplyOrgId) {
+        const { resolveOrgIdForProvider } = await import("@/lib/partner/service");
+        resolvedSupplyOrgId = await resolveOrgIdForProvider(svc, providerId);
+      }
+    } catch { /* 供给组织解析缺席按无归因 */ }
+    const bpForMaterial = (catFields.bizParams ?? {}) as Record<string, unknown>;
+    const extraMaterialRaw = Number(bpForMaterial.extraMaterialYuan ?? 0);
+    const extraMaterialYuan = Number.isFinite(extraMaterialRaw) && extraMaterialRaw > 0 ? extraMaterialRaw : null;
+    const topoModeForBuddy = (agreement.terms as { topologyMode?: string }).topologyMode;
     const resolved = await resolveCommissionForAmount({
       amountYuan: agreement.terms.amountYuan,
       category: proto?.category ?? agreement.terms.category,
       riskTier,
+      isDirectContract: demand.is_direct_contract === true || undefined,
+      isZeroCommissionBuddy: demand.is_zero_commission_buddy === true || topoModeForBuddy === "buddy_meetup" || undefined,
+      extraMaterialYuan,
+      repeatCount: repeatCount || undefined,
+      highDisputeRisk: highDisputeRisk || undefined,
       svc,
     });
     agreement.terms.commission = {
@@ -167,6 +229,12 @@ export async function createContractForDemand(
       effectiveRate: resolved.effectiveRate,
       capped: resolved.capped,
       valueType: resolved.valueType,
+      scene: resolved.scene,
+      isDirectContract: resolved.directContract,
+      commissionableYuan: resolved.commissionableYuan,
+      materialExcludedYuan: resolved.materialExcludedYuan,
+      repeatCount,
+      highDisputeRisk,
     };
     agreement.markdown = buildContractMarkdownFromTerms(
       agreement.terms,
@@ -205,6 +273,12 @@ export async function createContractForDemand(
           is_zero_commission_buddy: mode === "buddy_meetup" || d.is_zero_commission_buddy === true,
         };
       })(),
+      // 批20 归因列落合同行（家庭/直签/双侧组织；缺席不写键，老库零漂移）
+      ...(demand.account_group_id ? { account_group_id: demand.account_group_id } : {}),
+      ...(demand.is_direct_contract === true ? { is_direct_contract: true } : {}),
+      ...(demand.demand_partner_org_id ? { demand_partner_org_id: demand.demand_partner_org_id } : {}),
+      ...(resolvedSupplyOrgId ? { supply_partner_org_id: resolvedSupplyOrgId } : {}),
+      ...(householdWarrantyBonusDays > 0 ? { household_warranty_bonus_days: householdWarrantyBonusDays } : {}),
       terms: JSON.stringify(agreement.terms),
       contract_doc_markdown: agreement.markdown,
       // 模块3 自适应付款截止：结合约定开始时间收紧急单窗口（见 payment-deadline）

@@ -289,6 +289,21 @@ export async function releaseStageRow(
 
   // M3 费用分摊（批11 三维抽佣：优先建约快照按比例分摊，缺席对合同总额现算再分摊；
   // 无 commissionPolicy 的环境回落历史扁平率——commissionCentsForContractBase 内同口径）。
+  // 批20：合同批20列（直签/家庭/双侧组织归因）独立.load，缺列回落 terms 快照标志。
+  let b20AccountGroupId: string | null = null;
+  let b20IsDirect = false;
+  let b20DemandOrgId: string | null = null;
+  let b20SupplyOrgId: string | null = null;
+  let b20Buddy = false;
+  try {
+    const { loadContractBatch20Fields } = await import("@/lib/settlement/batch20");
+    const f = await loadContractBatch20Fields(svc, row.contract_id, contract.terms);
+    b20AccountGroupId = f.accountGroupId;
+    b20IsDirect = f.isDirectContract;
+    b20DemandOrgId = f.demandPartnerOrgId;
+    b20SupplyOrgId = f.supplyPartnerOrgId;
+    b20Buddy = f.isZeroCommissionBuddy;
+  } catch { /* 批20列缺席按普通单 */ }
   let commissionRate = 0;
   let channelRates = { wechat: 0, alipay: 0, stripe: 0 };
   try {
@@ -312,28 +327,37 @@ export async function releaseStageRow(
       baseAmountCents: amountCents,
       contractTerms: contract.terms,
       category: termsCategory,
+      isDirectContract: b20IsDirect || undefined,
+      isZeroCommissionBuddy: b20Buddy || undefined,
       svc,
     });
     commissionCents = resolved.commissionCents;
   } catch {
     /* 解析器异常回落上方扁平率口径 */
   }
-  // 批19C 会员抽佣减免（逐期比例分摊成员）：按本期佣金×2.5% 冲减，月封顶与熔断同整单口径；
-  // 本路只冲减不累计（累计记账由整单 satisfaction 路统一落账，避免逐期多重计数）
+  // 批20 会员减免（保底钳制 5%/R3 7% + 月封顶 + 熔断 + 全家继承）→ 比例免服务费券再抵；
+  // 直签禁一切补贴、自撮合屏蔽礼遇；搭子零佣金天然跳过。本路只冲减不累计（累计由 satisfaction 路统一落账）。
   try {
-    const { error: mErr } = await svc.from("user_memberships").select("id").limit(1);
-    if (!mErr) {
-      const { loadMembership, detectAbuseSignals } = await import("@/lib/membership/service");
-      const { computeCommissionDiscount, isAbuseCircuitTripped } = await import("@/lib/membership/core");
-      const mv = await loadMembership(svc, contract.provider_id as string);
-      if (mv.active) {
-        const signals = await detectAbuseSignals(svc, contract.provider_id as string, contract.customer_id);
-        if (!isAbuseCircuitTripped(signals)) {
-          const disc = computeCommissionDiscount(commissionCents / 100, mv.monthlyCommissionSavedYuan);
-          commissionCents = Math.max(0, commissionCents - Math.round(disc * 100));
-        }
-      }
-    }
+    const { applyCommissionBenefits } = await import("@/lib/settlement/batch20");
+    let b20Category: string | null = null;
+    try {
+      const parsed = typeof contract.terms === "string" ? JSON.parse(contract.terms) : contract.terms;
+      b20Category = (parsed as { category?: string | null } | null)?.category ?? null;
+    } catch { /* 类目缺席按非高敏 */ }
+    const benefits = await applyCommissionBenefits(svc, {
+      providerId: contract.provider_id as string,
+      demanderId: contract.customer_id as string,
+      accountGroupId: b20AccountGroupId,
+      isDirectContract: b20IsDirect,
+      isZeroCommissionBuddy: b20Buddy,
+      category: b20Category,
+      commissionableYuan: amountYuan,
+      grossCommissionCents: commissionCents,
+      demandPartnerOrgId: b20DemandOrgId,
+      supplyPartnerOrgId: b20SupplyOrgId,
+      contractId: row.contract_id,
+    });
+    commissionCents = benefits.payableCommissionCents;
   } catch {
     /* 会员服务缺席零漂移 */
   }
@@ -425,6 +449,23 @@ export async function releaseStageRow(
     });
     if (commissionError) throw new MilestoneRowError("LEDGER_FAILED", 500, commissionError.message);
   }
+  // 批20 后置记账：三本账落行 + 供给团队拆账 + 培育期推广费（best-effort，失败不回滚主结算）。
+  try {
+    const { writeBatch20PostSettlement } = await import("@/lib/settlement/batch20");
+    await writeBatch20PostSettlement(svc, {
+      contractId: row.contract_id,
+      demanderId: contract.customer_id as string,
+      providerId: contract.provider_id as string,
+      sourceType: "milestone",
+      sourceId: rowId,
+      payableCommissionCents: commissionCents,
+      creditedNetCents: providerNetCents,
+      isDirectContract: b20IsDirect,
+      isZeroCommissionBuddy: b20Buddy,
+      demandPartnerOrgId: b20DemandOrgId,
+      supplyPartnerOrgId: b20SupplyOrgId,
+    });
+  } catch { /* 后置记账失败不阻断放款结论 */ }
 
   const { data: flipped, error } = await svc
     .from("milestone_schedules")

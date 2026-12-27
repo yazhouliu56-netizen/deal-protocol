@@ -90,6 +90,21 @@ export async function settleDisputeByRatio(
   } catch {
     /* 通道缺席回落 0 */
   }
+  // 批20：合同批20列（直签/家庭/双侧组织归因）独立.load，缺列回落 terms 快照标志。
+  let b20AccountGroupId: string | null = null;
+  let b20IsDirect = false;
+  let b20DemandOrgId: string | null = null;
+  let b20SupplyOrgId: string | null = null;
+  let b20Buddy = false;
+  try {
+    const { loadContractBatch20Fields } = await import("@/lib/settlement/batch20");
+    const f = await loadContractBatch20Fields(svc, c.id, c.terms);
+    b20AccountGroupId = f.accountGroupId;
+    b20IsDirect = f.isDirectContract;
+    b20DemandOrgId = f.demandPartnerOrgId;
+    b20SupplyOrgId = f.supplyPartnerOrgId;
+    b20Buddy = f.isZeroCommissionBuddy;
+  } catch { /* 批20列缺席按普通单 */ }
   // 批11 三维抽佣：建约快照按可分配额比例分摊（无快照对合同总额现算），与逐期/整单同源。
   let commissionOnGross = Math.round(providerGrossCents * commissionRate);
   try {
@@ -104,26 +119,35 @@ export async function settleDisputeByRatio(
       baseAmountCents: providerGrossCents,
       contractTerms: c.terms,
       category: termsCategory,
+      isDirectContract: b20IsDirect || undefined,
+      isZeroCommissionBuddy: b20Buddy || undefined,
       svc,
     })).commissionCents;
   } catch {
     /* 解析异常回落扁平率口径 */
   }
-  // 批19C 会员抽佣减免（争议结算同口径，比例冲减）
+  // 批20 会员减免（争议结算同口径：保底钳制 + 免服务费券，直签禁补贴/自撮合屏蔽；本路不累计封顶计数）
   try {
-    const { error: mErr } = await svc.from("user_memberships").select("id").limit(1);
-    if (!mErr) {
-      const { loadMembership, detectAbuseSignals } = await import("@/lib/membership/service");
-      const { computeCommissionDiscount, isAbuseCircuitTripped } = await import("@/lib/membership/core");
-      const mv = await loadMembership(svc, c.provider_id);
-      if (mv.active) {
-        const signals = await detectAbuseSignals(svc, c.provider_id, c.customer_id);
-        if (!isAbuseCircuitTripped(signals)) {
-          const disc = computeCommissionDiscount(commissionOnGross / 100, mv.monthlyCommissionSavedYuan);
-          commissionOnGross = Math.max(0, commissionOnGross - Math.round(disc * 100));
-        }
-      }
-    }
+    const { applyCommissionBenefits } = await import("@/lib/settlement/batch20");
+    let b20Category: string | null = null;
+    try {
+      const parsed = typeof c.terms === "string" ? JSON.parse(c.terms) : c.terms;
+      b20Category = (parsed as { category?: string | null } | null)?.category ?? null;
+    } catch { /* 类目缺席按非高敏 */ }
+    const benefits = await applyCommissionBenefits(svc, {
+      providerId: c.provider_id,
+      demanderId: c.customer_id,
+      accountGroupId: b20AccountGroupId,
+      isDirectContract: b20IsDirect,
+      isZeroCommissionBuddy: b20Buddy,
+      category: b20Category,
+      commissionableYuan: providerGrossCents / 100,
+      grossCommissionCents: commissionOnGross,
+      demandPartnerOrgId: b20DemandOrgId,
+      supplyPartnerOrgId: b20SupplyOrgId,
+      contractId: c.id,
+    });
+    commissionOnGross = benefits.payableCommissionCents;
   } catch {
     /* 会员服务缺席零漂移 */
   }
@@ -163,6 +187,23 @@ export async function settleDisputeByRatio(
       description: `争议结算佣金: 合同 ${c.id}`,
     });
   }
+  // 批20 后置记账：三本账落行 + 供给团队拆账 + 培育期推广费（best-effort，失败不回滚主结算）。
+  try {
+    const { writeBatch20PostSettlement } = await import("@/lib/settlement/batch20");
+    await writeBatch20PostSettlement(svc, {
+      contractId: c.id,
+      demanderId: c.customer_id,
+      providerId: c.provider_id,
+      sourceType: "dispute",
+      sourceId: disputeId,
+      payableCommissionCents: commissionOnGross,
+      creditedNetCents: providerNetCents,
+      isDirectContract: b20IsDirect,
+      isZeroCommissionBuddy: b20Buddy,
+      demandPartnerOrgId: b20DemandOrgId,
+      supplyPartnerOrgId: b20SupplyOrgId,
+    });
+  } catch { /* 后置记账失败不阻断结算结论 */ }
 
   const outBase = c.id.slice(0, 24);
   const splitRows = [

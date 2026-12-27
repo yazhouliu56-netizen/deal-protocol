@@ -16,14 +16,14 @@ export const POST = withAuth(async (req, user, ...args) => {
 
   const { data: demand } = await svc
     .from("demands")
-    .select("id, status, demander_id, client_id, customer_id, matched_provider_id, fee_status, city_tier, estimated_arrival_min, assigned_at, timeslot_start")
+    .select("id, status, demander_id, client_id, customer_id, matched_provider_id, fee_status, city_tier, estimated_arrival_min, assigned_at, timeslot_start, account_group_id")
     .eq("id", id)
     .single();
   const d = demand as {
     id: string; status: string; demander_id: string; client_id: string;
     customer_id: string; matched_provider_id: string | null; fee_status?: string;
     city_tier?: number; estimated_arrival_min?: number | null; assigned_at?: string | null;
-    timeslot_start?: string | null;
+    timeslot_start?: string | null; account_group_id?: string | null;
   } | null;
   if (!d) return NextResponse.json({ error: "需求不存在" }, { status: 404 });
   const isOwner = d.demander_id === user.id || d.client_id === user.id || d.customer_id === user.id;
@@ -109,6 +109,29 @@ export const POST = withAuth(async (req, user, ...args) => {
     }
   }
 
+  // 批20 豁免卡路径二（主取消违约金）：本人/同家庭持卡人有可用豁免卡 → 违约金全免（comp_due=0、全额退托管款）。
+  let waiverCardUsed = false;
+  if (finalCompensation > 0 && !comp.free) {
+    try {
+      const { consumeRescheduleWaiverCard } = await import("@/lib/membership/service");
+      const { resolveHouseholdMemberIds } = await import("@/lib/settlement/batch20");
+      const groupMembers = await resolveHouseholdMemberIds(svc, d.account_group_id);
+      const { data: linkedContract } = await svc
+        .from("contracts")
+        .select("id")
+        .eq("demand_id", id)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      const voucherContractId = (linkedContract as { id?: string } | null)?.id ?? id;
+      const consumed = await consumeRescheduleWaiverCard(svc, [user.id, ...groupMembers], voucherContractId);
+      if (consumed) {
+        finalCompensation = 0;
+        waiverCardUsed = true;
+      }
+    } catch { /* 券服务缺席按原违约金 */ }
+  }
+
   const { error: cancelError } = await svc
     .from("demands")
     .update({
@@ -164,5 +187,6 @@ export const POST = withAuth(async (req, user, ...args) => {
     free: comp.free,
     arrived: d.status === "ARRIVED",
     refundSource,
+    waiverCardUsed,
   });
 });

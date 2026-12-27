@@ -162,6 +162,21 @@ export async function releaseSatisfactionBase(
   } catch {
     /* 配置缺席回落 0（免费政策方向 fail-safe） */
   }
+  // 批20：合同批20列（直签/家庭/双侧组织归因）独立.load，缺列回落 terms 快照标志。
+  let b20AccountGroupId: string | null = null;
+  let b20IsDirect = false;
+  let b20DemandOrgId: string | null = null;
+  let b20SupplyOrgId: string | null = null;
+  let b20Buddy = false;
+  try {
+    const { loadContractBatch20Fields } = await import("@/lib/settlement/batch20");
+    const f = await loadContractBatch20Fields(supabase, contractId, (contract as { terms?: unknown }).terms);
+    b20AccountGroupId = f.accountGroupId;
+    b20IsDirect = f.isDirectContract;
+    b20DemandOrgId = f.demandPartnerOrgId;
+    b20SupplyOrgId = f.supplyPartnerOrgId;
+    b20Buddy = f.isZeroCommissionBuddy;
+  } catch { /* 批20列缺席按普通单 */ }
   // 批11 三维抽佣：整单快照佣金优先（无快照对总额现算），与逐期放款/试算同源。
   let snapshotCommissionCents: number | undefined;
   try {
@@ -177,34 +192,41 @@ export async function releaseSatisfactionBase(
       baseAmountCents: totalCents,
       contractTerms: (contract as { terms?: unknown }).terms,
       category: termsCategory,
+      isDirectContract: b20IsDirect || undefined,
+      isZeroCommissionBuddy: b20Buddy || undefined,
       svc: supabase,
     })).commissionCents;
   } catch {
     snapshotCommissionCents = undefined;
   }
-  // 批19C 会员抽佣减免（封顶锁 + 互刷熔断）：有效会员按 -2.5% 减免、月封顶 ¥150；
-  // 熔断命中（同对高频互刷）全跳过。减免直接冲减佣金分（师傅实得增加），快照佣金同步下调。
+  // 批20 会员减免（唯一累计落账路）：2.5% 经保底钳制（5%/R3 7%）+ 月封顶 ¥150 + 熔断 + 全家继承，
+  // 其后再抵比例免服务费券（不计入月封顶计数）；直签禁补贴、自撮合屏蔽礼遇。减免冲减佣金（师傅实得增加）。
   try {
-    const { error: commErr } = await supabase.from("user_memberships").select("id").limit(1);
-    if (!commErr) {
-      const { loadMembership, detectAbuseSignals } = await import("@/lib/membership/service");
-      const { computeCommissionDiscount, isAbuseCircuitTripped } = await import("@/lib/membership/core");
-      const mv = await loadMembership(supabase, contract.provider_id);
-      if (mv.active) {
-        const signals = await detectAbuseSignals(supabase, contract.provider_id, contract.customer_id);
-        if (!isAbuseCircuitTripped(signals)) {
-          const baseCommCents = snapshotCommissionCents ?? Math.round(totalCents * commissionRate);
-          const discountYuan = computeCommissionDiscount(baseCommCents / 100, mv.monthlyCommissionSavedYuan);
-          const discountCents = Math.min(Math.round(discountYuan * 100), baseCommCents);
-          if (discountCents > 0) {
-            snapshotCommissionCents = baseCommCents - discountCents;
-            const { addCommissionSaved } = await import("@/lib/membership/service");
-            await addCommissionSaved(supabase, contract.provider_id, discountCents / 100);
-          }
-        } else {
-          console.warn("[membership] abuse circuit tripped, commission discount skipped for", contract.provider_id);
-        }
-      }
+    const { applyCommissionBenefits } = await import("@/lib/settlement/batch20");
+    let b20Category: string | null = null;
+    try {
+      const rawTerms = (contract as { terms?: unknown }).terms;
+      const parsed = typeof rawTerms === "string" ? JSON.parse(rawTerms) : rawTerms;
+      b20Category = (parsed as { category?: string | null } | null)?.category ?? null;
+    } catch { /* 类目缺席按非高敏 */ }
+    const baseCommCents = snapshotCommissionCents ?? Math.round(totalCents * commissionRate);
+    const benefits = await applyCommissionBenefits(supabase, {
+      providerId: contract.provider_id,
+      demanderId: contract.customer_id,
+      accountGroupId: b20AccountGroupId,
+      isDirectContract: b20IsDirect,
+      isZeroCommissionBuddy: b20Buddy,
+      category: b20Category,
+      commissionableYuan: totalCents / 100,
+      grossCommissionCents: baseCommCents,
+      demandPartnerOrgId: b20DemandOrgId,
+      supplyPartnerOrgId: b20SupplyOrgId,
+      contractId,
+    });
+    snapshotCommissionCents = benefits.payableCommissionCents;
+    if (benefits.membershipDiscountCents > 0) {
+      const { addCommissionSaved } = await import("@/lib/membership/service");
+      await addCommissionSaved(supabase, benefits.holderUserId, benefits.membershipDiscountCents / 100);
     }
   } catch {
     /* 会员服务缺席按无减免原佣金（零漂移） */
@@ -249,6 +271,24 @@ export async function releaseSatisfactionBase(
       })
       if (commissionError) throw commissionError
     }
+    // 批20 后置记账：三本账落行 + 供给团队拆账 + 培育期推广费（best-effort，失败不回滚主结算）。
+    try {
+      const { writeBatch20PostSettlement } = await import("@/lib/settlement/batch20")
+      await writeBatch20PostSettlement(supabase, {
+        contractId,
+        demandId,
+        demanderId: contract.customer_id,
+        providerId: contract.provider_id,
+        sourceType: "satisfaction",
+        sourceId: contractId,
+        payableCommissionCents: settled.commissionCents,
+        creditedNetCents: settled.baseCents,
+        isDirectContract: b20IsDirect,
+        isZeroCommissionBuddy: b20Buddy,
+        demandPartnerOrgId: b20DemandOrgId,
+        supplyPartnerOrgId: b20SupplyOrgId,
+      })
+    } catch { /* 后置记账失败不阻断放款结论 */ }
   }
 
   // 勾池建行（唯一约束防重放；已存在即复用）。
