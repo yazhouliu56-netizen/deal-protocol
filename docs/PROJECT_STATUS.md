@@ -1,7 +1,7 @@
 # 项目状态档案 — deal-protocol（单一真相源 · 快照卡）
 
 <!-- STATUS-AUTO:BEGIN -->
-> 自动刷新头（sync-status-header.mjs 生成，勿手改）：日期 2026-12-17 ｜ HEAD `9e37fa1`（test(e2e): batch19c module assertions plus settlement/cashier condition-wait hardening）｜ 分支 feat/core-realignment ｜ 声明用例 vitest 1060 条（202 文件）+ node:test 1488 条（160 文件）
+> 自动刷新头（sync-status-header.mjs 生成，勿手改）：日期 2026-12-27 ｜ HEAD `2b346ad`（feat(batch20de): family/partner surfaces, cashier fee-waiver wiring, hall fixed priority, m20 slice e2e and SOP terms CAS race fix）｜ 分支 feat/core-realignment ｜ 声明用例 vitest 1098 条（209 文件）+ node:test 1495 条（160 文件）
 <!-- STATUS-AUTO:END -->
 
 > 管辖范围：`deal-protocol/` 单体仓库。技术债唯一事实源 → [`docs/DEBT_CLEANUP_REGISTER.md`](DEBT_CLEANUP_REGISTER.md)。
@@ -29,6 +29,8 @@ Next.js 16 App Router · React 19 · TS strict。AI 四层运行时（会话理�
 
 > **纪律（Step1 ③a）**：日常 commit 零触碰本文件；`LAST_SYNC` 仅发版 / Tag / 阶段收官时刷新。独立 `docs: sync` 提交已被 `scripts/hooks/commit-msg` 门禁拦截。
 
+> 日期：2026-12-27 ｜ HEAD：见文首自动头（2b346ad）｜ 摘要：Batch20 核心架构升级收官（老板签署《FINAL_CONSENSUS》全案落地）——四维低佣+直签4%通道正式替代旧高佣口径（保底钳制5%/R3 7%、三本账50/25/25、直签禁补贴仅底座落账、素材款与搭子0佣）；家庭空间插件（≤5人、共享白名单、严选固定师傅大厅置顶、户主待代付队列、质保+30快照）；家庭护航会员一人开通全家继承（4张豁免卡双路径、比例免服务费券当月100%/后续50%、2.5%减免保底钳制）；热插拔合作组织（推广码归因、培育期推广费、≤15%电子签约拆账、随时退团、自撮合屏蔽）；收银台免服务费券勾选真实落 terms.feeWaiverOptOut 三落点同源执行；顺带治本 SOP 懒回写覆盖 terms.startsAt 并发竞态（重读合并+terms原文CAS，新增回归考卷）。门禁实测：build PASS、check 全绿（node:test 1493/0）、convergence --full PASS、first-principle PASS、cabin 全量 83/0、journey 全量 272/0（含新 m20 切片全链）、双套 CLEANUP residue=0、db:seed:local 已恢复初始态。云端待办（SQL Editor手工按序执行，严禁裸 db push）：20261227_batch20_household_partner.sql、20261228_batch20_org_type_other.sql。
+>
 > 日期：2026-12-13 ｜ HEAD：见文首自动头 ｜ 摘要：Batch 12 元审视整改收官——旧宇宙（/demo、waves、/dp、oto-ui 残部、orderSlice/useWaveStore 系）彻底退休删除，现役零件抽离 src/components/shared/；16 套旧 E2E 删除、cabin/journey 扶正 CI 主线、feat/** 纳入 CI 触发、第一性原理入本地 check；内容合规重塑三级体系（违法硬拦/场景偏好分级/地区可配置 compliance_profiles + compliance_audit_logs 双表建表启用 RLS 并本地执行）；wild-tables 新增 RLS 检查且存量 6 表补锁零存量债；verifier 插件/.cursorrules/open-mem 块清除；根目录与 docs/ 过期报告归档 docs/archive/；README、宪法 §7/§8、债务台账、STATUS 自动头脚本同步刷新。门禁以收官汇报实测为准（check/build/e2e/双门禁全绿、left=0、种子已恢复）。
 >
 > 日期：2026-09-26 ｜ HEAD：C 全功能收官 ｜ 摘要：B 梯子诚实降级（本地翻转＋虚假文案下线）＋M1 行级提交/放款 API（幂等＋崩溃重放不双付）＋M2 座舱接线（读行＋乐观＋真二次确认）＋Type1 双入口互斥（skippedMilestone）＋M3 逐期费用分摊（佣金/通道＋P3 守恒硬锁）＋M4 兜底扫描（auto_confirm/终局收敛）＋争议冻结（OPEN/PENDING_REVIEW 409）＋e2e-milestone 真链路（seed→交验→放款→对账→幂等→越权）＋M5 主观三勾（未释勾 QUALITY_FORFEIT，非退客户已裁决）＋M6 版本化双边改期（自批禁止＋重切）＋云端缺列收编（contracts 5 列＋status 五态 CHECK＋amendments 表，SQL Editor 手工应用）；基线 **2369/2369**（vitest 984＋node:test 1385，0 fail）｜ 门禁 tsc 0 + 全量 lint 0 + build exit 0 + verify-prod 16/16（含 milestone）+ convergence 0。
