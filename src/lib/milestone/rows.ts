@@ -180,13 +180,26 @@ export async function submitStageRow(
  * 行回 PENDING 待重交、清自动放款倒计时、revision_count+1 留痕、通知服务方 + IM 气泡。
  * 仅 SUBMITTED 可退；争议冻结/未托管同交验口径拦截。
  */
+function parseTermsObj(raw: unknown): Record<string, unknown> {
+  if (!raw) return {};
+  if (typeof raw === "string") {
+    try {
+      const v = JSON.parse(raw) as unknown;
+      return v && typeof v === "object" ? (v as Record<string, unknown>) : {};
+    } catch {
+      return {};
+    }
+  }
+  return typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+}
+
 export async function requestRevisionRow(
   svc: Svc,
   rowId: string,
   callerId: string,
   comment: string,
   nowIso: string = new Date().toISOString(),
-): Promise<{ revisionCount: number; stepNumber: number }> {
+): Promise<{ revisionCount: number; stepNumber: number; revisionsUsed?: number; revisionsRemaining?: number | null }> {
   const trimmed = String(comment ?? "").trim().slice(0, 500);
   if (!trimmed) {
     throw new MilestoneRowError("REVISION_COMMENT_REQUIRED", 400, "请填写具体修改意见");
@@ -199,6 +212,24 @@ export async function requestRevisionRow(
   }
   if (row.status !== "SUBMITTED") {
     throw new MilestoneRowError("INVALID_STATE", 409, `行状态 ${row.status} 不可退回整改（须已提交待验收）`);
+  }
+  // 批21 纯线上免费修改轮次门：terms 快照计数，超限引导轻量增项协商（不阻断协商本身）
+  const termsAtGate = parseTermsObj(contract.terms);
+  const isRemoteTerms =
+    termsAtGate.isRemote === true ||
+    (termsAtGate.bizParams as { onlineOnly?: unknown } | null | undefined)?.onlineOnly === true;
+  let revisionsUsed: number | undefined;
+  let revisionsRemaining: number | null | undefined;
+  if (isRemoteTerms) {
+    const maxRaw = Number(termsAtGate.maxFreeRevisions);
+    const maxFree = Number.isFinite(maxRaw) && maxRaw > 0 ? Math.floor(maxRaw) : 3;
+    const usedRaw = Number(termsAtGate.revisionsUsed);
+    const used = Number.isFinite(usedRaw) && usedRaw > 0 ? Math.floor(usedRaw) : 0;
+    if (used >= maxFree) {
+      throw new MilestoneRowError("REVISION_LIMIT", 409, `免费修改次数已用完（共 ${maxFree} 次），请通过轻量增项协商继续调整`);
+    }
+    revisionsUsed = used + 1;
+    revisionsRemaining = Math.max(0, maxFree - revisionsUsed);
   }
   const nextCount = (row.revision_count ?? 0) + 1;
   const { data: flipped, error } = await svc
@@ -230,7 +261,20 @@ export async function requestRevisionRow(
   } catch {
     /* 通知失败不阻断退回结论 */
   }
-  return { revisionCount: nextCount, stepNumber: row.step_number };
+  // 批21 纯线上：退回成功后递减剩余免费修改次数（重读合并写回，防并发条款覆盖）
+  if (revisionsUsed !== undefined) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const { data: fresh } = await svc.from("contracts").select("terms").eq("id", row.contract_id).maybeSingle();
+      const freshRaw = (fresh as { terms?: unknown } | null)?.terms;
+      const freshTerms = parseTermsObj(freshRaw);
+      const merged = { ...freshTerms, revisionsUsed };
+      let q = svc.from("contracts").update({ terms: JSON.stringify(merged) }).eq("id", row.contract_id);
+      if (typeof freshRaw === "string") q = q.eq("terms", freshRaw);
+      const { data: updated } = await q.select("id");
+      if (updated && (updated as unknown[]).length > 0) break;
+    }
+  }
+  return { revisionCount: nextCount, stepNumber: row.step_number, revisionsUsed, revisionsRemaining: revisionsRemaining ?? null };
 }
 
 /**

@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { buildMarketHint, synthesizeMarket } from "@/lib/feedback/core";
 
 type Svc = SupabaseClient;
 
@@ -17,8 +18,8 @@ export interface MarketCalibration {
   marketYuan?: number;
   /** 批19A 流拍率校正系数（高流拍时 1.1=上调 10%，否则 1）。 */
   flowUplift?: number;
-  /** 批19A 市场锚来源：真实成交样本 / 服务者期望时薪聚合（冷启动）。 */
-  source?: "contracts" | "hourly_expectations";
+  /** 批19A 市场锚来源：真实成交样本 / 服务者期望时薪聚合（冷启动）；批21 增城市行情合成兜底。 */
+  source?: "contracts" | "hourly_expectations" | "synthesized";
   /** 批19A 期望时薪聚合中位数（同城同类目去极值口径；仅 hourly 来源时有值）。 */
   hourlyMedian?: number | null;
 }
@@ -226,3 +227,31 @@ export async function fetchMarketReference(
   }
   return null;
 }
+
+/**
+ * 批21 全自动城市行情：真实样本/期望时薪锚都不足时，按城市能级 + 类目时薪常识自动合成参考行情
+ * （零人工录表）。既有 fetchMarketReference 契约不变（样本不足仍回 null），发单估价走本入口。
+ */
+export async function fetchMarketReferenceAuto(
+  svc: Svc,
+  categoryText: string | null | undefined,
+  opts: { cityTier?: string | null; cityName?: string | null; now?: Date } = {},
+): Promise<MarketCalibration | null> {
+  const real = await fetchMarketReference(svc, categoryText, opts.now ?? new Date());
+  if (real) return real;
+  const keyword = String(categoryText ?? "").trim();
+  if (!keyword) return null;
+  const syn = synthesizeMarket({ categoryText: keyword, cityTier: opts.cityTier, cityName: opts.cityName });
+  return {
+    p25: syn.p25,
+    p50: syn.p50,
+    p75: syn.p75,
+    n: 0,
+    marketYuan: syn.marketYuan,
+    flowUplift: 1,
+    source: "synthesized",
+    hourlyMedian: syn.hourlyMedian,
+  };
+}
+
+export { buildMarketHint };

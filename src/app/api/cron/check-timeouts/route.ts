@@ -22,9 +22,12 @@ export async function GET(request: NextRequest) {
   // 批13 节拍拆分：?scope=hourly 只跑小时级任务（里程碑自动放款/未匹配作废/周期下期），
   // ?scope=daily 只跑每日任务（自动完成/满足度/盲评揭晓/SLA）；缺省 all 全跑（手动与测试兼容）。
   const scopeParam = request.nextUrl.searchParams.get("scope") ?? "all";
-  const scope = scopeParam === "hourly" || scopeParam === "daily" ? scopeParam : "all";
-  const runHourly = scope !== "daily";
-  const runDaily = scope !== "hourly";
+  const scope =
+    scopeParam === "hourly" || scopeParam === "daily" || scopeParam === "weekly" ? scopeParam : "all";
+  const runHourly = scope === "all" || scope === "hourly";
+  const runDaily = scope === "all" || scope === "daily";
+  // 批21 周结节拍：每周一固定统一结算（供给绩效上周池 + 需求助力满 72h 者）
+  const runWeekly = scope === "all" || scope === "weekly";
   results.push(`scope: ${scope}`);
 
   try {
@@ -298,6 +301,23 @@ export async function GET(request: NextRequest) {
       results.push(`warranty_sweep SKIP: ${msg}`);
     }
 
+    }
+
+    // 9. 批21 双边活水周结（weekly 段）：供给侧上周全优绩效池分配入钱包 + 需求侧满 72h 助力统一发放
+    if (runWeekly) {
+      try {
+        const { settleSupplyPerfWeek, settleDemandFeedbackWeek } = await import("@/lib/feedback/service");
+        const { weekOfMs } = await import("@/lib/feedback/core");
+        const prevWeekOf = weekOfMs(now.getTime() - 7 * 86400_000);
+        const perf = await settleSupplyPerfWeek(supabase, prevWeekOf);
+        const demand = await settleDemandFeedbackWeek(supabase, now.getTime());
+        results.push(
+          `feedback_weekly: perfWeek=${prevWeekOf} pool=${perf.poolYuan} payouts=${perf.payouts.length} already=${perf.alreadySettled} demandSessions=${demand.settledSessions} demandPaid=${demand.totalPaidYuan}`,
+        );
+      } catch (e: unknown) {
+        const msg = e instanceof Error ? e.message : String(e);
+        results.push(`feedback_weekly SKIP: ${msg}`);
+      }
     }
     return NextResponse.json({ checked: now.toISOString(), scope, results });
   } catch (e: unknown) {

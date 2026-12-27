@@ -13,6 +13,7 @@ import {
 } from "@/lib/review/display-batch";
 import { cleanGearList, cleanPortfolioItems } from "@/lib/profile/portfolio";
 import { evaluateBadgeTier, isColdStart } from "@/lib/trust/badge";
+import { cityBeatPercentile } from "@/lib/feedback/core";
 
 /**
  * 批14 公开信任名片派生（自 trust-profile 路由原位抽出，接口与公开页共用同一白名单 DTO）：
@@ -68,6 +69,8 @@ export interface PublicTrustProfileDto {
   coldStart: boolean;
   /** 批18 三维口碑（只认已生效批次快照均值，无数据显示 null）。 */
   reviewDims: { punctuality: number | null; professionalism: number | null; cleanliness: number | null };
+  /** 批21 同城超越百分比：本人与同行只比已生效批次快照均值（无快照/样本不足为 null 不展示；绝不读实时内部评分）。 */
+  cityBeatPct: number | null;
 }
 
 const PUBLIC_PROFILE_COLUMNS =
@@ -295,6 +298,31 @@ export async function loadPublicTrustProfile(svc: Svc, id: string): Promise<Publ
     cleanliness: displaySnap?.avgCleanliness ?? null,
   };
 
+  // 批21 同城超越百分比：严格仅读已生效批次快照（本人须有快照，同行取各自最新已生效快照均值）
+  let cityBeatPct: number | null = null;
+  if (displaySnap && displaySnap.avgRating > 0) {
+    try {
+      const { data: peerRows } = await svc
+        .from("review_display_batches")
+        .select("user_id, avg_rating, visible_at")
+        .lte("visible_at", new Date().toISOString())
+        .order("visible_at", { ascending: false })
+        .limit(400);
+      const seen = new Set<string>([id]);
+      const peers: number[] = [];
+      for (const r of (peerRows ?? []) as Array<{ user_id?: string; avg_rating?: number | null }>) {
+        const uid = String(r.user_id ?? "");
+        if (!uid || seen.has(uid)) continue;
+        seen.add(uid);
+        const avg = Number(r.avg_rating ?? 0);
+        if (avg > 0) peers.push(avg);
+      }
+      cityBeatPct = cityBeatPercentile(displaySnap.avgRating, peers);
+    } catch {
+      cityBeatPct = null;
+    }
+  }
+
   const createdMs = p.created_at ? Date.parse(p.created_at) : NaN;
   const memberDays = Number.isFinite(createdMs) ? Math.max(0, Math.floor((Date.now() - createdMs) / 86_400_000)) : 0;
 
@@ -328,5 +356,6 @@ export async function loadPublicTrustProfile(svc: Svc, id: string): Promise<Publ
     badge,
     coldStart,
     reviewDims,
+    cityBeatPct,
   };
 }

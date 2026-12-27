@@ -41,6 +41,10 @@
     {
       "path": "/api/cron/contract-expiry",
       "schedule": "0 * * * *"
+    },
+    {
+      "path": "/api/cron/check-timeouts?scope=weekly",
+      "schedule": "0 1 * * 1"
     }
   ]
 }

@@ -3,6 +3,7 @@ import { withAuth } from "@/lib/api-auth";
 import { getServiceClient } from "@/lib/supabase-client";
 import { isAdminProfile } from "@/lib/role";
 import { REVIEW_CREDIT_DELTA } from "@/lib/review/reveal";
+import { markPerfectOrder } from "@/lib/feedback/service";
 
 /**
  * 批15 报复差评申诉裁决（管理员）：hide=屏蔽该评价并恢复内部信用；keep=维持原评。
@@ -37,11 +38,11 @@ export const POST = withAuth(async (req, user, ...rest: unknown[]) => {
   if (action === "hide") {
     const { data: review } = await svc
       .from("order_reviews")
-      .select("id, reviewee_id, rating, credit_applied, hidden_at")
+      .select("id, reviewee_id, rating, credit_applied, hidden_at, contract_id")
       .eq("id", reviewId)
       .maybeSingle();
     const r = review as {
-      reviewee_id?: string; rating?: number | null; credit_applied?: boolean | null; hidden_at?: string | null;
+      reviewee_id?: string; rating?: number | null; credit_applied?: boolean | null; hidden_at?: string | null; contract_id?: string | null;
     } | null;
     if (!r) return NextResponse.json({ error: "评价不存在" }, { status: 404 });
 
@@ -67,6 +68,10 @@ export const POST = withAuth(async (req, user, ...rest: unknown[]) => {
         }
         await svc.from("order_reviews").update({ credit_applied: false }).eq("id", reviewId);
       }
+    }
+    // 批21：申诉核实服务方无责并屏蔽该评后，将该单保护为完美单，正常参与绩效分配
+    if (r.contract_id) {
+      await markPerfectOrder(svc, r.contract_id, { appealProtected: true, source: "appeal_protected" }).catch(() => null);
     }
     await svc.from("notifications").insert({
       user_id: ap.appellant_id,

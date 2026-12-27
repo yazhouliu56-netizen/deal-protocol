@@ -90,6 +90,10 @@ export interface SmartTerms {
   /** 批20 家庭护航快照：质保 +30 天加成与双倍保障标识（建约锁，老单缺席为无加成）。 */
   householdWarrantyBonusDays?: number;
   householdMemberDoubleProtection?: boolean;
+  /** 批21 纯线上保护快照：建约写 isRemote 与免费修改轮次（默认 3 次，退回整改递减）。 */
+  isRemote?: boolean;
+  maxFreeRevisions?: number;
+  revisionsUsed?: number;
 }
 
 export interface SmartAgreementResult {
@@ -195,7 +199,17 @@ function buildTerms(
     generatedBy,
     ammoId: input.ammoId ?? null,
     protocolDefId: defId,
+    // 批21 纯线上单建约快照：onlineOnly 即远程单，写入免费修改轮次（默认 3 次）
+    ...(input.bizParams?.onlineOnly === true
+      ? { isRemote: true, maxFreeRevisions: 3, revisionsUsed: 0 }
+      : {}),
   };
+}
+
+/** 批21 纯线上专属条款（法律全文必含；结构化合成与 LLM 正文尾部追加同源）。 */
+export function remoteProtectionClause(maxFreeRevisions: number): string {
+  const max = Number.isFinite(maxFreeRevisions) && maxFreeRevisions > 0 ? Math.floor(maxFreeRevisions) : 3;
+  return `\n## 纯线上远程交付专属保护（远程单）\n1. 交付防盗与预览锁：纯线上交付的图片/文件凭证在验收前仅作平台受控预览（带平台防盗水印、不可下载原文件）；需求方点击【确认验收并放款】后自动解锁完整原文件下载权限。\n2. 免费修改轮次：本合同含 ${max} 次免费修改（退回整改逐次递减并同步展示剩余次数）；超出次数后，双方通过轻量增项协商约定追加工时与费用，协商一致并补足托管后继续。\n3. 保密与知识产权：双方对履约中知悉的对方保密信息（个人信息、商业资料、未公开内容）负保密义务，保密期至交付完成后二年；交付成果的知识产权按本合同交付范围归需求方所有，服务方既往工具、模板与通用经验的权利不因本合同转移。\n4. 远程协同时长计费边界：远程实时协同（语音/视频/在线协作）的计时以双方确认的协同时段为界，约定窗口内费用已含在合同额内；超出约定窗口的续时须经双方另行协商确认后计费，未确认不计费、不得先行续时后结算。\n`;
 }
 
 function renderRefundLines(rules: unknown[], amountYuan?: number): string {
@@ -260,6 +274,11 @@ function buildFallbackMarkdown(input: SmartAgreementInput, terms: SmartTerms): s
   const cleanupClause = isOnlineOnly
     ? ""
     : `\n## 现场收尾整洁（线下入户默认要求）\n服务结束前，服务方须打扫收尾、清理垃圾并恢复现场整洁原貌，交验时留存收尾对比照并勾选收尾整洁自检；未清理干净或未恢复原貌的，买家可直接退回整改、要求重清后再交验。\n`;
+  // 批21 纯线上保护条款：terms 快照（含重生成路径的旧单回落 bizParams）触发
+  const remoteClause =
+    terms.isRemote === true || isOnlineOnly
+      ? remoteProtectionClause(Number(terms.maxFreeRevisions ?? 3))
+      : "";
   return `# 智能协议 · ${terms.title}
 
 订单金额：¥${terms.amountYuan}${terms.startsAt ? `\n约定开始：${terms.startsAt}` : ""}${input.description ? `\n需求描述：${input.description}` : ""}
@@ -275,7 +294,7 @@ ${renderRefundLines(terms.refundRules, terms.amountYuan)}
 
 ## 履约证据
 ${evidenceLines}
-${materialClause}${cleanupClause}
+${materialClause}${cleanupClause}${remoteClause}
 ${Number(terms.warrantyDays ?? 0) > 0 ? `\n## 质保期（售后保障）\n自合同结算之日起 ${Math.floor(Number(terms.warrantyDays))} 天为质保期。质保期内，原交付范围内出现不符合约定情形的，需求方可凭问题照片发起免费返修（每合同最多 2 次、同一时间仅 1 张在途），服务方应在 48 小时内响应；服务方认为超出原合同范围的，可传图申辩并经平台复核认定。\n` : ""}
 ## 争议处理
 发生争议时，平台依据本协议、履约证据与双方约定进行裁决；双方确认本协议即视为同意平台仲裁条款。
@@ -352,7 +371,11 @@ export async function generateSmartAgreement(
       } else {
         terms = { ...terms, generatedBy: "llm" };
       }
-      return { markdown: llm.markdown, terms, source: "llm", latencyMs: Date.now() - startedAt };
+      // 批21：LLM 正文不改数，纯线上保护条款由模板确定性尾部追加（四项保护必含）
+      const markdown = terms.isRemote === true
+        ? `${llm.markdown}${remoteProtectionClause(Number(terms.maxFreeRevisions ?? 3))}`
+        : llm.markdown;
+      return { markdown, terms, source: "llm", latencyMs: Date.now() - startedAt };
     }
   } catch {
     /* 保险 2 无缝切换 */

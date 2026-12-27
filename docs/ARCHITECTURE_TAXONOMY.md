@@ -653,7 +653,7 @@ S4 资金合规 ──── COMPLIANCE_SPLIT 合规分账指令路由（generat
 | V1 | **过度抽象** | 抽象层空转、弹药同构异构混乱 | 声明式装填即落地：每颗弹药自带钩子/引信/准入/折抵/上限，底座只按清单执行；D-7 双轨并行（协议原位保留） | `housekeeping.ammo.ts` / `meetup.ammo.ts` |
 | V2 | **信用错位** | 信用分跨维度通兑套利 | 定向信用折抵闸门：`creditWaiverRule.allowedCreditDimension` 单维度定向 + `maxWaiverPercentage` 上限（安全分→押金 / 守时分→定金，禁通兑） | `ammo-schema.ts` ICreditWaiverRule |
 | V3 | **供给割裂** | 服务者良莠不齐、进家无门槛 | R_AUTH 供给端准入网关：`workerRequirement`（实名等级 / 安全背调分 / 资格证书）三闸并检，未达标拦截接单 | `ammo-schema.ts` IWorkerRequirement + `WorkerWorkbench.tsx` |
-| V4 | **资金二清** | 平台直接收付资金流涉非法支付 | 合规分账指令路由：清结算不落平台资金池，分账指令直发持牌机构（服务商商户号 + 幂等指令号 + 金额守恒） | `escrow.ts` generateComplianceSplitInstruction |
+| V4 | **资金二清** | 平台直接收付资金流涉非法支付 | 合规分账指令路由：清结算不落平台自有账户，分账指令直发持牌机构（服务商商户号 + 幂等指令号 + 金额守恒） | `escrow.ts` generateComplianceSplitInstruction |
 | V5 | **AI 幻觉** | 概率性判断侵入资金/安全关键路径 | 红线 1 隔离墙：全部资金/准入/熔断/安全聚合为**确定性纯函数**（Haversine + 正则 + 布尔），LLM 仅限辅助建议且写入须用户确认 | `runner.ts` 熔断 / `runtime-monitor.ts` / `escrow.ts` |
 
 **防脆弱性总论**：防御机制全部以「弹药声明 → 底座执行 → 前端可视」三段式落盘——声明处可读（业务填表）、执行处可测（单测断言 BLOCK/放行）、视口处可见（用户感知），商业战略因此获得与软件工程物理（状态机守恒、纯函数确定性、单向依赖）同构的可靠性。

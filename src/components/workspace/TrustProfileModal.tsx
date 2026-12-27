@@ -34,6 +34,7 @@ interface TrustProfileData {
   badge?: { key: string; label: string } | null;
   coldStart?: boolean;
   reviewDims?: { punctuality: number | null; professionalism: number | null; cleanliness: number | null } | null;
+  cityBeatPct?: number | null;
 }
 
 /** 模块1 对方公开信任名片抽屉：只渲染公开白名单 DTO（无联系方式/证件/余额等 PII）。 */
@@ -273,6 +274,11 @@ export default function TrustProfileModal({
               {data.warranty && data.warranty.total > 0 && (
                 <p className="text-xs font-bold text-[var(--color-duo-eel)]" data-testid="trust-warranty-rate">
                   🛡️ 质保履约 {data.warranty.rate}%（{data.warranty.fulfilled}/{data.warranty.total}）
+                </p>
+              )}
+              {data.cityBeatPct != null && (
+                <p className="text-xs font-bold text-[var(--color-duo-eel)]" data-testid="city-beat-badge">
+                  🏆 同城超越 {data.cityBeatPct}% 的服务方（按已生效口碑批次）
                 </p>
               )}
               {data.reviewDims && <ReviewDimsBars dims={data.reviewDims} testId="trust-review-dims" />}

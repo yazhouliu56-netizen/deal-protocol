@@ -128,6 +128,24 @@ export default function WalletView() {
     });
   }, [loadAll]);
 
+  // 批21 双边活水实时汇总（绩效预期加奖率/匿名金额榜 + 需求守信回馈水位；独立拉取不侵入 loadAll）
+  const [feedbackSummary, setFeedbackSummary] = useState<{
+    perf: { expectedRatePct: number; myPerfectCount: number; anonymousTop: Array<{ alias: string; amountYuan: number }> };
+    demand: { balanceYuan: number; valve: { paused: boolean; level: string }; message: string };
+  } | null>(null);
+  useEffect(() => {
+    let alive = true;
+    void fetch("/api/feedback/week-summary")
+      .then(async (r) => (r.ok ? await r.json() : null))
+      .then((j) => {
+        if (alive && j) setFeedbackSummary(j as typeof feedbackSummary);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+
   // 13B 钱包实时：放款入账/提现状态变化自动刷新余额卡（管理员终审后秒级可见）。
   useRealtimeSync({
     channelName: `wallet:${user?.id ?? "anon"}`,
@@ -319,6 +337,47 @@ export default function WalletView() {
           </p>
           <p className="mt-0.5 text-[11px] text-[var(--color-duo-hare)]">已提交、等待审核打款的金额</p>
         </div>
+      </section>
+
+      {/* 批21 服务质量绩效激励（supply_perf 周结池实时预期）+ 本周守信回馈余量条 */}
+      <section className={cardCls} data-testid="wallet-perf-card">
+        <h3 className="text-base font-bold text-[var(--color-duo-eel)]">服务质量绩效激励（每周一结算）</h3>
+        {feedbackSummary ? (
+          <div className="mt-2 space-y-1.5 text-sm leading-6 text-[var(--color-duo-eel)]">
+            <p data-testid="wallet-perf-expected-rate">
+              当前预期绩效加奖率 <b>{feedbackSummary.perf.expectedRatePct}%</b>
+              <span className="text-[var(--color-duo-wolf)]">（本单全优完单即按成交额占比参与，无单人封顶）</span>
+            </p>
+            <p>本周我的完美单 <b>{feedbackSummary.perf.myPerfectCount}</b> 单</p>
+            {feedbackSummary.perf.anonymousTop.length > 0 && (
+              <p data-testid="wallet-perf-anon-top" className="text-[var(--color-duo-wolf)]">
+                本周全优金额榜（匿名）：{feedbackSummary.perf.anonymousTop.map((t) => `${t.alias} ¥${t.amountYuan}`).join(" · ")}
+              </p>
+            )}
+          </div>
+        ) : (
+          <p className="mt-2 text-sm text-[var(--color-duo-wolf)]">绩效汇总加载中…</p>
+        )}
+      </section>
+
+      <section className={cardCls} data-testid="wallet-feedback-bar">
+        <h3 className="text-base font-bold text-[var(--color-duo-eel)]">本周守信回馈余量</h3>
+        {feedbackSummary ? (
+          <div className="mt-2" data-testid="wallet-feedback-balance">
+            <div className="h-3 w-full overflow-hidden rounded-full bg-[var(--color-duo-polar)]">
+              <div
+                className={`h-full rounded-full ${feedbackSummary.demand.valve.paused ? "bg-red-400" : "bg-emerald-500"}`}
+                style={{ width: `${Math.min(100, Math.max(0, (feedbackSummary.demand.balanceYuan / 500) * 100))}%` }}
+              />
+            </div>
+            <p className="mt-1.5 text-sm text-[var(--color-duo-eel)]">
+              实时余量 <b>¥{feedbackSummary.demand.balanceYuan}</b>
+              {feedbackSummary.demand.valve.paused ? ` · ${feedbackSummary.demand.message}` : " · 助力立减进行时（余量实时注入恢复）"}
+            </p>
+          </div>
+        ) : (
+          <p className="mt-2 text-sm text-[var(--color-duo-wolf)]">回馈余量加载中…</p>
+        )}
       </section>
 
       <section className={cardCls} data-testid="withdraw-card">

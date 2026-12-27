@@ -22,6 +22,7 @@ import { isChatLocked, isRideOverdue } from "@/lib/safety/policy";
 import { Bot, Camera, CircleCheck, FileText, MapPin, Mic, Monitor, Phone, PhoneOff, Sparkles, TriangleAlert } from "lucide-react";
 import { LightboxShell } from "@/components/shared/ModalShell";
 import ContractReschedulePanel from "./ContractReschedulePanel";
+import Batch21ContractPanel from "./Batch21ContractPanel";
 import { ContractEscrowReceipt, ContractSettledActions, ContractWarrantyPanel } from "./ContractSettledPanels";
 import { useVoiceConversation } from "@/adapters/ai/voice/useVoiceConversation";
 import { useGeminiLiveSession } from "@/lib/live/useGeminiLiveSession";
@@ -110,6 +111,11 @@ interface TermsShape {
   /** 批20：家庭护航质保快照（+30 天加成与双倍保障标识）。 */
   householdWarrantyBonusDays?: number;
   householdMemberDoubleProtection?: boolean;
+  /** 批21 纯线上快照：水印预览锁与免费修改轮次（建约写入）。 */
+  isRemote?: boolean;
+  maxFreeRevisions?: number;
+  revisionsUsed?: number;
+  bizParams?: { onlineOnly?: boolean } | null;
   generatedBy?: string;
   arbitrationAgreement?: boolean;
   customNotes?: string | null;
@@ -2012,6 +2018,9 @@ export default function ContractWorkspace() {
         </p>
       )}
 
+      {/* 批21 附加面板（当事方全程：HELD 安灯/自赔、SETTLED 问卷/助力/理赔包；状态自管） */}
+      {isParty && <Batch21ContractPanel contractId={contract.id} isProvider={isProvider} isCustomer={isCustomer} fundStatus={fund} />}
+
       {isParty && fund === "HELD" && (
         <section className="space-y-4 rounded-3xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm">
           <h2 className="font-bold text-[var(--color-duo-eel)]">履约进度与分期验收</h2>
@@ -2454,18 +2463,31 @@ export default function ContractWorkspace() {
                 {proofGallery[m.id] && proofGallery[m.id].images.length > 0 && (
                   <div className="mt-2" data-testid="proof-gallery">
                     <div className="flex flex-wrap gap-2">
-                      {proofGallery[m.id].images.map((u, i) => (
+                      {proofGallery[m.id].images.map((u, i) => {
+                        // 批21 纯线上防盗：验收放款前仅水印预览（禁原图灯箱），放款后解锁
+                        const wmLocked =
+                          (terms.isRemote === true || terms.bizParams?.onlineOnly === true) &&
+                          (fund as string) !== "SETTLED" &&
+                          (fund as string) !== "COMPLETED";
+                        return (
                         <button
                           key={i}
                           type="button"
                           aria-label={`查看完工照片 ${i + 1}`}
-                          onClick={() => setLightboxUrl(u)}
-                          className="overflow-hidden rounded-2xl shadow-sm"
+                          onClick={() => { if (!wmLocked) setLightboxUrl(u); }}
+                          className="relative overflow-hidden rounded-2xl shadow-sm"
+                          data-testid={wmLocked ? "evidence-watermark-lock" : undefined}
                         >
                           {/* eslint-disable-next-line @next/next/no-img-element -- 存证真图 dataURL */}
-                          <img src={u} alt={`完工照片 ${i + 1}`} className="h-24 w-24 object-cover" />
+                          <img src={u} alt={`完工照片 ${i + 1}`} className={`h-24 w-24 object-cover ${wmLocked ? "opacity-70" : ""}`} />
+                          {wmLocked && (
+                            <span className="absolute inset-0 flex items-center justify-center px-1 text-center text-[10px] font-black leading-3 text-white drop-shadow">
+                              平台防盗水印预览<br />放款后解锁原文件
+                            </span>
+                          )}
                         </button>
-                      ))}
+                        );
+                      })}
                     </div>
                     {proofGallery[m.id].description && (
                       <p className="mt-1.5 text-xs leading-5 text-[var(--color-duo-wolf)]">交付说明：{proofGallery[m.id].description}</p>

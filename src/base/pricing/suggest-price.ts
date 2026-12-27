@@ -46,7 +46,7 @@ export interface PricingContext {
     /** 批19A 实时市场参考价（已含流拍校正；缺省回落 p50）。 */
     marketYuan?: number;
     flowUplift?: number;
-    source?: "contracts" | "hourly_expectations";
+    source?: "contracts" | "hourly_expectations" | "synthesized";
     hourlyMedian?: number | null;
   } | null;
   /** 批19A 恶劣天气信号：暴雨/暴雪/台风/极寒高温标识或布尔（预留天气适配口，命中追加 +20% 出勤补贴）。 */
@@ -274,20 +274,27 @@ export function suggestPrice(ctx: PricingContext): PriceSuggestion {
   let marketReferenceYuan: number | undefined;
   let qualityPremiumYuan: number | undefined;
   const calib = ctx.marketCalibration;
-  if (calib && calib.p50 > 0 && (calib.n >= 5 || calib.source === "hourly_expectations")) {
+  if (
+    calib &&
+    calib.p50 > 0 &&
+    (calib.n >= 5 || calib.source === "hourly_expectations" || calib.source === "synthesized")
+  ) {
     const marketYuan = calib.marketYuan && calib.marketYuan > 0 ? calib.marketYuan : calib.p50;
     marketReferenceYuan = Math.round(marketYuan * 100) / 100;
     const flowUp = typeof calib.flowUplift === "number" && calib.flowUplift > 1;
     marketNote =
       calib.source === "hourly_expectations"
         ? `同城同类目服务者期望基准聚合参考 ¥${calib.hourlyMedian ?? calib.p50}（样本 ${calib.n} 位，仅聚合数字）`
-        : `近期同类成交参考 ¥${calib.p25}~¥${calib.p75}（样本 ${calib.n} 单）`;
+        : calib.source === "synthesized"
+          ? `同城行情自动参考 ¥${calib.p25}~¥${calib.p75}（本地成交样本尚少，按城市能级与服务者期望时薪自动生成）`
+          : `近期同类成交参考 ¥${calib.p25}~¥${calib.p75}（样本 ${calib.n} 单）`;
     basis.push(marketNote);
     basis.push(
       `实时市场参考 ¥${marketYuan}${flowUp ? "（近 14 天同类流拍率偏高，参考基准已温和上调 +10%）" : ""}`,
     );
     qualityPremiumYuan = round5(marketYuan * 0.1);
-    if (!ctx.templateBase) {
+    // 批21：合成行情（启发式自动生成）只作透明参考、绝不移动推荐价（防样本缺席时规则因子如夜间加成被抹平）
+    if (!ctx.templateBase && calib.source !== "synthesized") {
       recommendedYuan = round5(marketYuan * 1.1);
       basis.push(
         `平台品质保障标准 +10%（+¥${qualityPremiumYuan}，含实名持证核验、自带装备与完工整洁、质保服务）`,

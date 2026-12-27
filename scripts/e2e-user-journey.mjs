@@ -39,15 +39,17 @@ const ONLY_ALIASES = {
   m19c: ["m19c"],
   m20: ["m20"],
   batch20: ["m20"],
+  m21: ["m21"],
+  batch21: ["m21"],
   retention: ["m18", "m19a", "m19b", "m19c"],
 };
-const MODULE_KEYS = ["m1", "m2", "m3", "m4", "m5", "m6", "m7", "m8", "m9", "m10", "m11", "m12", "m13", "m14", "m15", "m17", "m17b", "m18", "m19a", "m19b", "m19c", "m20"];
+const MODULE_KEYS = ["m1", "m2", "m3", "m4", "m5", "m6", "m7", "m8", "m9", "m10", "m11", "m12", "m13", "m14", "m15", "m17", "m17b", "m18", "m19a", "m19b", "m19c", "m20", "m21"];
 const MODULE_DEPS = {
   m1: ["contract1"], m2: [], m3: [], m4: [], m5: [], m6: ["contract1"],
   m7: ["contract2Wallet", "adminC"], m8: ["orders"], m9: ["adminC"],
   m10: ["contract1", "adminC"], m11: ["adminC"], m12: ["contract1", "adminC"],
   m13: [], m14: ["adminC"], m15: ["adminC", "contract1", "appealSeed"],
-  m17: [], m17b: ["adminC"], m18: ["adminC"], m19a: ["adminC"], m19b: ["adminC"], m19c: ["adminC"], m20: ["adminC"],
+  m17: [], m17b: ["adminC"], m18: ["adminC"], m19a: ["adminC"], m19b: ["adminC"], m19c: ["adminC"], m20: ["adminC"], m21: ["adminC"],
 };
 const MODULE_PREREQS = { m3: ["m2"] }; // m3 的 A2 段复用 m2 的隐私单待确认合同（原全量顺序依赖）
 const FIXTURE_ORDER = ["auth", "orders", "contract1", "contract2Wallet", "adminC", "appealSeed"];
@@ -5446,6 +5448,321 @@ if (runModule("m20")) {
   errorsA.length = m20ErrA;
   errorsB.length = m20ErrB;
   errorsC.length = m20ErrC;
+}
+
+if (runModule("m21")) {
+  // ── 模块21 双边活水回馈/纯线上防盗/经典微机制（批21）──
+  const m21ErrA = errorsA.length;
+  const m21ErrB = errorsB.length;
+  const m21ErrC = errorsC.length;
+  try {
+    const api21 = async (page, path, method, body) =>
+      page.evaluate(async ({ path: p, method: m, body: b }) => {
+        const r = await fetch(p, {
+          method: m,
+          headers: { "content-type": "application/json" },
+          body: b === undefined ? undefined : JSON.stringify(b),
+        });
+        return { status: r.status, json: await r.json().catch(() => null) };
+      }, { path, method, body }).catch(() => null);
+    const balOf21 = async (uid) => {
+      const { data } = await svc.from("provider_wallets").select("balance").eq("provider_id", uid).maybeSingle();
+      return Number(data?.balance ?? 0);
+    };
+    const weekOf21 = (ms) => {
+      const d = new Date(ms);
+      const day = (d.getUTCDay() + 6) % 7;
+      return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - day)).toISOString().slice(0, 10);
+    };
+    const grab21 = async (demandId) => {
+      await B.page.goto(BASE + "/?view=provider", { waitUntil: "domcontentloaded", timeout: 90000 });
+      await B.page.locator(`#hall-card-${demandId}`).waitFor({ state: "visible", timeout: 45000 }).catch(async () => {
+        await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+        await B.page.locator(`#hall-card-${demandId}`).waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+      });
+      await B.page.locator(`#hall-card-${demandId}`).getByTestId("hall-grab-btn").click().catch(() => {});
+      await B.page.getByRole("button", { name: /确认接单并生成协议/ }).first().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+      await B.page.getByRole("button", { name: /确认接单并生成协议/ }).first().click().catch(() => {});
+      await B.page.waitForFunction(() => location.pathname.includes("/workspace/contracts/"), null, { timeout: 45000 }).catch(() => {});
+      let cid = B.page.url().split("/workspace/contracts/")[1]?.split(/[?#/]/)[0] ?? "";
+      if (!cid) {
+        const { data: ctr } = await svc.from("contracts").select("id").eq("demand_id", demandId).order("created_at", { ascending: false }).limit(1);
+        cid = (ctr ?? [])[0]?.id ?? "";
+      }
+      return cid;
+    };
+    const payEscrow21 = async (customerPage, contractId) => {
+      await customerPage.goto(BASE + "/workspace/contracts/" + contractId, { waitUntil: "domcontentloaded", timeout: 90000 });
+      await customerPage.getByRole("button", { name: /同意协议并/ }).first().waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+      await customerPage.getByRole("button", { name: /同意协议并/ }).first().click().catch(() => {});
+      await customerPage.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+      await customerPage.locator("button", { hasText: /确认模拟托管付款|确认全款担保付款|确认全款担保托管/ }).last().click().catch(() => {});
+      return waitDb(async () => {
+        const { data } = await svc.from("contracts").select("fund_status").eq("id", contractId).maybeSingle();
+        return data?.fund_status === "HELD" ? data : null;
+      }, 45000);
+    };
+    const deliver21 = async (contractId, tag) => {
+      await B.page.goto(BASE + "/workspace/contracts/" + contractId, { waitUntil: "domcontentloaded", timeout: 90000 });
+      const startBtn = B.page.getByRole("button", { name: /开始办理|开始服务/ }).first();
+      await startBtn.waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+      if (await startBtn.count().catch(() => 0)) await startBtn.click().catch(() => {});
+      await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w21" + tag, { timeout: 5000 }).catch(() => {});
+      await B.page.locator('input[placeholder*="交付说明"]').first().fill("模块21完工交付").catch(() => {});
+      await B.page.locator('input[type="file"][aria-label*="完工照片"]').first().setInputFiles({ name: "proof21.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
+      await B.page.getByRole("button", { name: "提交交付验收" }).first().click().catch(() => {});
+      return waitText(B.page, "已交验（待放款）", 30000).catch(() => false);
+    };
+    const accept21 = async (customerPage, contractId) => {
+      await customerPage.goto(BASE + "/workspace/contracts/" + contractId, { waitUntil: "domcontentloaded", timeout: 90000 });
+      await customerPage.getByText("确认验收并放款本期").first().waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+      await customerPage.getByText("确认验收并放款本期").first().click().catch(() => {});
+      await customerPage.locator("button", { hasText: "确认验收并放款" }).last().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+      await customerPage.locator("button", { hasText: "确认验收并放款" }).last().click().catch(() => {});
+      return waitDb(async () => {
+        const { data } = await svc.from("contracts").select("fund_status").eq("id", contractId).maybeSingle();
+        return data?.fund_status === "SETTLED" ? data : null;
+      }, 90000);
+    };
+
+    // ── 夹具：B 在线+技能+定位；B 历史结算回拨 31 天避闭环误判；清黑名单与 B 会员态 ──
+    const userCId21 = C.prof?.id ?? null;
+    if (userCId21 && userBId) {
+      await svc.from("user_blocks").delete().eq("blocker_id", userCId21).eq("blocked_id", userBId);
+      await svc.from("user_blocks").delete().eq("blocker_id", userBId).eq("blocked_id", userCId21);
+    }
+    if (userAId && userBId) {
+      await svc.from("user_blocks").delete().eq("blocker_id", userAId).eq("blocked_id", userBId);
+      await svc.from("user_blocks").delete().eq("blocker_id", userBId).eq("blocked_id", userAId);
+    }
+    const aged21 = new Date(Date.now() - 31 * 86400000).toISOString();
+    if (userBId) {
+      await svc.from("contracts").update({ settled_at: aged21, updated_at: aged21 }).eq("provider_id", userBId).eq("fund_status", "SETTLED");
+      await svc.from("user_memberships").update({ status: "expired" }).eq("user_id", userBId);
+    }
+    await B.page.evaluate(async () => {
+      await fetch("/api/profile", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ is_online: true, skills: ["日常保洁", "家电维修"] }) }).catch(() => null);
+      await fetch("/api/provider/location", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ latitude: 39.99, longitude: 116.4712 }) }).catch(() => null);
+    }).catch(() => {});
+    const supply21 = await waitDb(async () => {
+      const { data } = await svc.from("provider_categories").select("id").eq("user_id", userBId).eq("category", "家政保洁");
+      return (data ?? []).length >= 1 ? data : null;
+    }, 15000);
+    if (!supply21 && userBId) {
+      await svc.from("provider_categories").upsert({ user_id: userBId, category: "家政保洁", is_online: true, current_location: "POINT(116.4712 39.99)" }, { onConflict: "user_id,category" });
+    }
+
+    // ── 纯线上发单 → 接单建约：terms 快照与法律全文四项保护 ──
+    const pub21 = await publishViaApi(C.page, {
+      title: "8B验收单-模块21远程单",
+      budget: 200,
+      category: "日常保洁",
+      ammoId: "housekeeping-v1",
+      bizParams: { area: "模块21远程交付", onlineOnly: true },
+      stages: [{ title: "整单一次交付", weightPct: 100, acceptance: "整体完工确认" }],
+    });
+    const demand21 = await demandIdByTitle("8B验收单-模块21远程单");
+    const contract21 = demand21 ? await grab21(demand21) : "";
+    const { data: ctr21 } = contract21
+      ? await svc.from("contracts").select("terms, contract_doc_markdown").eq("id", contract21).maybeSingle()
+      : { data: null };
+    const terms21 = (() => { try { return JSON.parse(ctr21?.terms ?? "{}"); } catch { return {}; } })();
+    const md21 = ctr21?.contract_doc_markdown ?? "";
+    step(
+      "模块21 纯线上建约写 isRemote/maxFreeRevisions=3 且全文含四项保护",
+      pub21.status === 201 && !!contract21 && terms21.isRemote === true && Number(terms21.maxFreeRevisions) === 3
+        && md21.includes("防盗水印") && md21.includes("免费修改") && md21.includes("保密") && md21.includes("远程协同时长"),
+      `pub=${pub21.status} remote=${terms21.isRemote} maxRev=${terms21.maxFreeRevisions} contract=${contract21}`,
+    );
+
+    // ── 托管 → 安灯暂停/恢复 ──
+    const held21 = contract21 ? await payEscrow21(C.page, contract21) : null;
+    step("模块21 远程单托管进 HELD", !!held21 && !!contract21, `contract=${contract21}`);
+    const pauseRes21 = contract21 ? await api21(B.page, `/api/contracts/${contract21}/pause`, "POST", { action: "pause", reason: "模块21现场异常：网络中断待恢复" }) : null;
+    const { data: pausedRow21 } = contract21
+      ? await svc.from("contracts").select("paused_at").eq("id", contract21).maybeSingle()
+      : { data: null };
+    step("模块21 安灯暂停发起后 paused_at 落戳", pauseRes21?.status === 200 && !!pausedRow21?.paused_at, `status=${pauseRes21?.status}`);
+    const resumeRes21 = contract21 ? await api21(B.page, `/api/contracts/${contract21}/pause`, "POST", { action: "resume" }) : null;
+    const { data: resumedRow21 } = contract21
+      ? await svc.from("contracts").select("paused_at").eq("id", contract21).maybeSingle()
+      : { data: null };
+    step("模块21 恢复作业清暂停戳并顺延计时", resumeRes21?.status === 200 && !resumedRow21?.paused_at, `status=${resumeRes21?.status} minutes=${resumeRes21?.json?.pauseMinutes}`);
+
+    // ── 交验 → 水印锁 → 退回整改递减免费次数 → 主动自赔免扣分 ──
+    const delivered21 = contract21 ? await deliver21(contract21, "a") : false;
+    step("模块21 服务方交验完成待放款", !!delivered21, `contract=${contract21}`);
+    const accessBefore21 = contract21 ? await api21(C.page, `/api/contracts/${contract21}/evidence-access`, "GET") : null;
+    step(
+      "模块21 放款前纯线上水印预览锁（禁原文件）",
+      accessBefore21?.json?.isRemote === true && accessBefore21?.json?.watermarkLocked === true && accessBefore21?.json?.canDownloadOriginal === false,
+      JSON.stringify(accessBefore21?.json ?? {}).slice(0, 160),
+    );
+    const { data: msRows21 } = contract21
+      ? await svc.from("milestone_schedules").select("id").eq("contract_id", contract21).order("step_number", { ascending: true }).limit(1)
+      : { data: [] };
+    const mid21 = (msRows21 ?? [])[0]?.id ?? "";
+    const revRes21 = mid21 ? await api21(C.page, `/api/contracts/${contract21}/milestones/${mid21}/revision`, "POST", { comment: "模块21请补充交付细节" }) : null;
+    step(
+      "模块21 退回整改消耗 1 次免费修改（剩余 2）",
+      revRes21?.status === 200 && Number(revRes21?.json?.revisionsUsed) === 1 && Number(revRes21?.json?.revisionsRemaining) === 2,
+      `status=${revRes21?.status} used=${revRes21?.json?.revisionsUsed} left=${revRes21?.json?.revisionsRemaining}`,
+    );
+    const balCBeforeGoodwill21 = userCId21 ? await balOf21(userCId21) : 0;
+    const { count: creditBefore21 } = userBId
+      ? await svc.from("credit_events").select("id", { count: "exact", head: true }).eq("user_id", userBId)
+      : { count: 0 };
+    const offer21 = contract21 ? await api21(B.page, `/api/contracts/${contract21}/goodwill`, "POST", { action: "offer", amountYuan: 20, apology: "模块21交付延误深表歉意" }) : null;
+    const acceptGoodwill21 = contract21 ? await api21(C.page, `/api/contracts/${contract21}/goodwill`, "POST", { action: "accept" }) : null;
+    const { count: creditAfter21 } = userBId
+      ? await svc.from("credit_events").select("id", { count: "exact", head: true }).eq("user_id", userBId)
+      : { count: 0 };
+    step(
+      "模块21 主动自赔 ¥20 接受后免违约信用扣分",
+      offer21?.status === 200 && acceptGoodwill21?.status === 200 && acceptGoodwill21?.json?.creditWaived === true
+        && Number(creditAfter21 ?? 0) === Number(creditBefore21 ?? 0),
+      `offer=${offer21?.status} accept=${acceptGoodwill21?.status} credit=${creditBefore21}->${creditAfter21}`,
+    );
+
+    // ── 重交 → 放款结算 → 水印解锁 → 自赔到账（即时或结算扣退）──
+    const redelivered21 = contract21 ? await deliver21(contract21, "b") : false;
+    const settled21 = contract21 && redelivered21 ? await accept21(C.page, contract21) : null;
+    step("模块21 重交后确认验收并放款结算", !!settled21, `redelivered=${redelivered21}`);
+    const accessAfter21 = contract21 ? await api21(C.page, `/api/contracts/${contract21}/evidence-access`, "GET") : null;
+    const { data: goodwillLogs21 } = userCId21
+      ? await svc.from("wallet_logs").select("amount").eq("provider_id", userCId21).eq("type", "goodwill_compensation").eq("order_id", contract21)
+      : { data: [] };
+    const goodwillSum21 = (goodwillLogs21 ?? []).reduce((s, r) => s + Number(r.amount ?? 0), 0);
+    step(
+      "模块21 放款后原文件解锁且自赔 ¥20 到账买家",
+      accessAfter21?.json?.watermarkLocked === false && accessAfter21?.json?.canDownloadOriginal === true
+        && Math.abs(goodwillSum21 - 20) < 0.01,
+      `locked=${accessAfter21?.json?.watermarkLocked} goodwillSum=${goodwillSum21} balC=${balCBeforeGoodwill21}->${userCId21 ? await balOf21(userCId21) : 0}`,
+    );
+
+    // ── 五星评价 + MIT 私密问卷 + 公开名片零外泄 ──
+    // 生产构建下 dev-unlock-review 恒 404；直接回拨解锁时刻（与 m18 同口径的 svc 手段）
+    if (contract21) await svc.from("contracts").update({ review_unlock_at: new Date(Date.now() - 3600_000).toISOString() }).eq("id", contract21);
+    const reviewRes21 = contract21
+      ? await api21(C.page, `/api/contracts/${contract21}/review`, "POST", { rating: 5, comment: "模块21完美履约", ratingPunctuality: 5, ratingProfessionalism: 5, ratingCleanliness: 5 })
+      : null;
+    const surveyRes21 = contract21 ? await api21(C.page, `/api/contracts/${contract21}/reuse-survey`, "POST", { wouldReuse: true }) : null;
+    const { data: surveyRow21 } = contract21
+      ? await svc.from("private_reuse_surveys").select("id, would_reuse").eq("contract_id", contract21).maybeSingle()
+      : { data: null };
+    const trustRes21 = userBId ? await api21(A.page, `/api/users/${userBId}/trust-profile`, "GET") : null;
+    const trustDto21 = trustRes21?.json?.trustProfile ?? null;
+    const trustText21 = JSON.stringify(trustDto21 ?? {});
+    step(
+      "模块21 MIT 私密再约落库且公开名片零外泄、超越字段在册",
+      reviewRes21?.status === 200 && surveyRes21?.status === 200 && surveyRow21?.would_reuse === true
+        && !trustText21.includes("wouldReuse") && !trustText21.includes("reuse")
+        && !!trustDto21 && "cityBeatPct" in trustDto21,
+      `review=${reviewRes21?.status}/${reviewRes21?.json?.error ?? reviewRes21?.json?.code ?? ""} survey=${surveyRes21?.status} beat=${trustDto21?.cityBeatPct}`,
+    );
+
+    // ── 供给绩效周结：回拨结算到 3 小时前过冷静窗 → 管理员触发当周周结 ──
+    const cold21 = new Date(Date.now() - 3 * 3600_000).toISOString();
+    if (contract21) await svc.from("contracts").update({ settled_at: cold21, updated_at: cold21 }).eq("id", contract21);
+    const balBBeforePerf21 = userBId ? await balOf21(userBId) : 0;
+    const perfSettle21 = await api21(C.page, "/api/admin/feedback-settle-week", "POST", { weekOf: weekOf21(Date.now()) });
+    const { data: perfRows21 } = userBId
+      ? await svc.from("perf_payouts").select("amount_yuan, order_count").eq("provider_id", userBId).eq("week_of", weekOf21(Date.now()))
+      : { data: [] };
+    const perfAmt21 = Number((perfRows21 ?? [])[0]?.amount_yuan ?? 0);
+    const balBAfterPerf21 = userBId ? await balOf21(userBId) : 0;
+    step(
+      "模块21 供给绩效周结入钱包（完美单参与、无封顶公式）",
+      perfSettle21?.status === 200 && perfAmt21 > 0 && Math.abs(balBAfterPerf21 - balBBeforePerf21 - perfAmt21) < 0.01,
+      `settle=${perfSettle21?.status} amt=${perfAmt21} delta=${Math.round((balBAfterPerf21 - balBBeforePerf21) * 100) / 100} pool=${perfSettle21?.json?.perf?.poolYuan}`,
+    );
+    const summaryB21 = await api21(B.page, "/api/feedback/week-summary", "GET");
+    step(
+      "模块21 钱包汇总预期绩效加奖率与完美单计数在册",
+      Number(summaryB21?.json?.perf?.myPerfectCount ?? 0) >= 1 && Number(summaryB21?.json?.perf?.expectedRatePct ?? 0) > 0,
+      JSON.stringify(summaryB21?.json?.perf ?? {}).slice(0, 160),
+    );
+    await B.page.goto(BASE + "/workspace/wallet", { waitUntil: "domcontentloaded", timeout: 90000 });
+    await B.page.getByTestId("wallet-perf-card").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    await B.page.getByTestId("wallet-perf-expected-rate").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    const perfCardVisible21 = await B.page.getByTestId("wallet-perf-card").isVisible().catch(() => false);
+    const feedbackBarVisible21 = await B.page.getByTestId("wallet-feedback-bar").isVisible().catch(() => false);
+    step("模块21 钱包页绩效卡与守信回馈余量条可见", perfCardVisible21 && feedbackBarVisible21, `perf=${perfCardVisible21} bar=${feedbackBarVisible21}`);
+
+    // ── 需求 72h 助力：守信确认 → 开窗 → 亲友助力页助力 → 满窗周结发放 ──
+    const confirmTrust21 = contract21 ? await api21(B.page, `/api/contracts/${contract21}/boost-session`, "POST", { action: "confirm_trust" }) : null;
+    const boostCreate21 = contract21 ? await api21(C.page, `/api/contracts/${contract21}/boost-session`, "POST", { action: "create" }) : null;
+    const boostToken21 = boostCreate21?.json?.session?.token ?? "";
+    step(
+      "模块21 服务方守信确认后 72h 助力开窗",
+      confirmTrust21?.status === 200 && boostCreate21?.status === 200 && !!boostToken21,
+      `confirm=${confirmTrust21?.status} create=${boostCreate21?.status} ${boostCreate21?.json?.error ?? ""}`,
+    );
+    let assistOk21 = false;
+    let assistDetail21 = "";
+    if (boostToken21) {
+      await A.page.goto(BASE + "/boost/" + boostToken21, { waitUntil: "domcontentloaded", timeout: 90000 });
+      await A.page.getByTestId("boost-assist-btn").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+      await A.page.getByTestId("boost-assist-btn").click().catch(() => {});
+      const hit = await waitDb(async () => {
+        const { data: sess } = await svc.from("demand_boost_sessions").select("id, consumed_yuan").eq("token", boostToken21).maybeSingle();
+        if (!sess?.id) return null;
+        const { data: assists } = await svc.from("demand_boost_assists").select("amount_yuan").eq("session_id", sess.id);
+        return (assists ?? []).length > 0 && Number(sess.consumed_yuan ?? 0) > 0 ? { sess, assists } : null;
+      }, 45000).catch(() => null);
+      assistOk21 = !!hit;
+      assistDetail21 = hit ? `amount=${hit.assists[0]?.amount_yuan} consumed=${hit.sess.consumed_yuan}` : "no assist row";
+    }
+    step("模块21 亲友经助力页预锁助力一刀", assistOk21, assistDetail21);
+    if (boostToken21) {
+      const past21 = new Date(Date.now() - 3600_000).toISOString();
+      await svc.from("demand_boost_sessions").update({ expires_at: past21 }).eq("token", boostToken21);
+    }
+    const balCBeforeDemand21 = userCId21 ? await balOf21(userCId21) : 0;
+    const demandSettle21 = await api21(C.page, "/api/admin/feedback-settle-week", "POST", { weekOf: weekOf21(Date.now()) });
+    const { data: demandPayouts21 } = boostToken21
+      ? await svc.from("demand_feedback_payouts").select("amount_yuan").eq("session_id", ((await svc.from("demand_boost_sessions").select("id").eq("token", boostToken21).maybeSingle()).data?.id ?? ""))
+      : { data: [] };
+    const demandAmt21 = Number((demandPayouts21 ?? [])[0]?.amount_yuan ?? 0);
+    const balCAfterDemand21 = userCId21 ? await balOf21(userCId21) : 0;
+    step(
+      "模块21 满 72h 助力周结发放买家回馈钱包",
+      demandSettle21?.status === 200 && demandAmt21 > 0 && Math.abs(balCAfterDemand21 - balCBeforeDemand21 - demandAmt21) < 0.01,
+      `settle=${demandSettle21?.status} amt=${demandAmt21} delta=${Math.round((balCAfterDemand21 - balCBeforeDemand21) * 100) / 100}`,
+    );
+
+    // ── 理赔包 / AI 行情 / 敏感词 / 375 ──
+    const insRes21 = contract21 ? await api21(C.page, `/api/contracts/${contract21}/insurance-pack`, "GET") : null;
+    step(
+      "模块21 保险理赔证据包含保单号与哈希存证",
+      insRes21?.status === 200 && String(insRes21?.json?.policyNo ?? "").startsWith("OTO-INS-")
+        && Array.isArray(insRes21?.json?.evidenceHashes),
+      `status=${insRes21?.status} policy=${insRes21?.json?.policyNo} hashes=${(insRes21?.json?.evidenceHashes ?? []).length}`,
+    );
+    const estRes21 = await api21(A.page, "/api/pricing/estimate", "POST", { category: "日常保洁", cityTier: "一线" });
+    step(
+      "模块21 AI 行情提示一句话在册（合成/样本双路）",
+      estRes21?.status === 200 && String(estRes21?.json?.marketHint ?? "").includes("同城行情参考"),
+      `status=${estRes21?.status} hint=${String(estRes21?.json?.marketHint ?? "").slice(0, 80)}`,
+    );
+    await A.page.goto(BASE + "/", { waitUntil: "domcontentloaded", timeout: 90000 }).catch(() => {});
+    const homeText21 = await A.page.evaluate(() => document.body?.innerText || "").catch(() => "");
+    const banned21 = ["资金" + "池", "奖" + "池", "基" + "金", "抽" + "奖", "返" + "现", "瓜分" + "现金"];
+    const bannedHit21 = banned21.filter((w) => homeText21.includes(w));
+    step("模块21 首页敏感词零命中", bannedHit21.length === 0, bannedHit21.join("|"));
+    if (contract21) {
+      await B.page.setViewportSize({ width: 375, height: 812 });
+      await B.page.goto(BASE + "/workspace/contracts/" + contract21, { waitUntil: "domcontentloaded", timeout: 90000 }).catch(() => {});
+      const v375_21 = await scanPage375(B.page, "contract21-375");
+      step("模块21 375px 合同页无横向溢出", v375_21.length === 0, v375_21.join("|").slice(0, 200));
+      await B.page.setViewportSize({ width: 1280, height: 900 });
+    }
+  } catch (e) {
+    step("模块21 段执行异常", false, String(e?.stack ?? e).slice(0, 240));
+  }
+  errorsA.length = m21ErrA;
+  errorsB.length = m21ErrB;
+  errorsC.length = m21ErrC;
 }
 
   if (contract1Id) {

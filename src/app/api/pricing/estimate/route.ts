@@ -9,7 +9,7 @@ import {
 } from "@/base/safe/content-compliance";
 import { getServiceClient } from "@/lib/supabase-client";
 import { findTemplateConfigByText, pricingConfigToBase } from "@/lib/ammo/template-config";
-import { fetchMarketCalibration } from "@/lib/pricing/market-calibration";
+import { buildMarketHint, fetchMarketReferenceAuto } from "@/lib/pricing/market-calibration";
 import { completeText } from "@/adapters/ai/gateway/engine";
 import { loadComplianceContext } from "@/lib/compliance/context";
 
@@ -79,7 +79,9 @@ export const POST = withAuth(async (req: Request, user) => {
   const tpl = await findTemplateConfigByText(svc, category).catch(() => null);
   const templateBase = tpl ? pricingConfigToBase(tpl.pricingConfig, tpl.category) : null;
   const tplRiskTier = (tpl?.definition as { transferPolicy?: { riskTier?: string } } | null)?.transferPolicy?.riskTier;
-  const calibration = await fetchMarketCalibration(svc, tpl?.category ?? category).catch(() => null);
+  // 批21：样本不足时全自动合成城市行情（城市能级+常识时薪锚），零人工录表
+  const cityTierText = typeof body.cityTier === "string" ? body.cityTier : undefined;
+  const calibration = await fetchMarketReferenceAuto(svc, tpl?.category ?? category, { cityTier: cityTierText }).catch(() => null);
 
   const ctx: PricingContext = {
     category,
@@ -178,5 +180,10 @@ export const POST = withAuth(async (req: Request, user) => {
   } catch {
     /* 留痕失败不阻断估价 */
   }
-  return NextResponse.json({ suggestion });
+  // 批21 草案卡透明避坑比价提示（一句话；样本/合成行情双路同口径）
+  const marketHint = buildMarketHint(calibration, suggestion.recommendedYuan);
+  if (marketHint && !suggestion.basis.some((b) => b.startsWith("同城行情"))) {
+    suggestion = { ...suggestion, basis: [...suggestion.basis, marketHint] };
+  }
+  return NextResponse.json({ suggestion, marketHint });
 });

@@ -39,7 +39,7 @@ export const KNOWN = new Set([...SUITE_ORDER, ...MANUAL_ONLY]);
 export const RULES = [
   { e2e: "e2e-milestone.mjs", keys: ["milestone", "Milestone", "milestones", "MilestoneLadder", "milestone_schedules", "release-single", "stages/planner", "pricing/estimate"] },
   { e2e: "e2e-user-cabin.mjs", keys: ["AiDemandCabin", "GuidedWidget", "ProtocolPreviewCard", "e2e-user-cabin", "apply-patch", "useGeminiLiveSession", "content-compliance", "suggest-price", "live/token", "publish-interpret", "publish-draft"] },
-  { e2e: "e2e-user-journey.mjs", keys: ["ProviderView", "ContractWorkspace", "e2e-user-journey", "status-labels", "SkillsPanel", "StagedVerification", "LiveCallDock", "dom-guard", "refund-display", "demands/hall", "negotiate", "contracts/[id]/review", "workspace/family", "workspace/partners", "Batch20PublishPanel", "fee-waiver-preview", "household", "partner"] },
+  { e2e: "e2e-user-journey.mjs", keys: ["ProviderView", "ContractWorkspace", "e2e-user-journey", "status-labels", "SkillsPanel", "StagedVerification", "LiveCallDock", "dom-guard", "refund-display", "demands/hall", "negotiate", "contracts/[id]/review", "workspace/family", "workspace/partners", "Batch20PublishPanel", "fee-waiver-preview", "household", "partner", "Batch21ContractPanel", "feedback", "boost", "evidence-access", "insurance-pack", "reuse-survey", "market-calibration"] },
 ];
 
 export function matchE2E(files) {

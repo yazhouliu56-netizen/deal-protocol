@@ -400,6 +400,11 @@ export async function writeBatch20PostSettlement(svc: Svc, input: {
         }
       }
     }
+    // 批21：已接受但未即时转账的主动自赔，在结算时从服务方钱包扣退买家（免违约扣分口径不变）
+    try {
+      const { applyAcceptedGoodwillAtSettlement } = await import("@/lib/remote/service");
+      await applyAcceptedGoodwillAtSettlement(svc, input.contractId);
+    } catch { /* 自赔扣退缺席不阻断主结算 */ }
     return result;
   } catch (e) {
     console.warn("[batch20] post-settlement hooks skipped:", e instanceof Error ? e.message : String(e));
