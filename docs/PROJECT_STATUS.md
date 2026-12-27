@@ -1,7 +1,7 @@
 # 项目状态档案 — deal-protocol（单一真相源 · 快照卡）
 
 <!-- STATUS-AUTO:BEGIN -->
-> 自动刷新头（sync-status-header.mjs 生成，勿手改）：日期 2026-12-27 ｜ HEAD `1d87662`（feat(batch21): bilateral feedback engine, remote delivery protections and classic micro-mechanisms）｜ 分支 feat/core-realignment ｜ 声明用例 vitest 1119 条（211 文件）+ node:test 1495 条（160 文件）
+> 自动刷新头（sync-status-header.mjs 生成，勿手改）：日期 2026-12-27 ｜ HEAD `c925e86`（feat(batch22b): contract 4-tab slimming, PublicShell unification, emoji zeroing - full closeout）｜ 分支 feat/core-realignment ｜ 声明用例 vitest 1120 条（212 文件）+ node:test 1495 条（160 文件）
 <!-- STATUS-AUTO:END -->
 
 > 管辖范围：`deal-protocol/` 单体仓库。技术债唯一事实源 → [`docs/DEBT_CLEANUP_REGISTER.md`](DEBT_CLEANUP_REGISTER.md)。
@@ -29,6 +29,8 @@ Next.js 16 App Router · React 19 · TS strict。AI 四层运行时（会话理�
 
 > **纪律（Step1 ③a）**：日常 commit 零触碰本文件；`LAST_SYNC` 仅发版 / Tag / 阶段收官时刷新。独立 `docs: sync` 提交已被 `scripts/hooks/commit-msg` 门禁拦截。
 
+> 日期：2026-12-27 ｜ HEAD：见文首自动头（c925e86）｜ 摘要：Batch22 全站 UI/UX 终极重构收官（22A P0–P3 + 22B P4–P6）——22A：单层 60px 顶栏（角色分段+三主 Tab+头像菜单，testid 全保留）、订单剥离独立 /workspace/orders（发布 highlight 直达）、欢迎态对话舱→双栏唯一合体卡（地点同源、高级约定抽屉、成功三合一）、大厅吸顶筛选栏+三级需求卡、生产支付未配置文案门禁与调试路由门禁；22B：合同页四页签（履约与验收/协议与增项质保/双方沟通/安全与售后）+吸顶状态条（状态徽/金额/下一步/唯一主操作/聊天未读角标）+当前情境主卡、重复争议小卡删除且发起统一进 DisputeCenter、Batch21 面板按履约/售后双槽自隐（买家自赔双钮仅 pending 时渲染，纯加法 GET）、GuardStrip 紧凑工具箱折叠；PublicShell 统一公开页外壳并收编 profile/verification 页眉、/rights 改 Duo+Lucide、admin 侧栏 lg:fixed 修复与品牌图标统一、verification 高度误扣修复、城市链接 44px、钱包绩效紧凑细条、孤儿 HomeTrustBar 删除；165 处象形 Emoji 清零（关键钮回装 Lucide）并新增 emoji-scan 守护考卷锁定零回潮。门禁实测：check PASS（node:test 1493/0）、build PASS、check:quick PASS、convergence --full PASS、first-principle PASS、cabin 全量 83/0、journey 全量 293/0、双套 residue=0、种子已恢复。云端待办不变（SQL Editor 按序手工，严禁裸 db push）：20261227、20261228、20261229_batch21_feedback_remote.sql。
+>
 > 日期：2026-12-27 ｜ HEAD：见文首自动头（1d87662）｜ 摘要：Batch21 双边活水回馈引擎+纯线上防盗+经典微机制收官——供给侧绩效周结（完美单=五星/无责申诉保护、闭环互刷剔除留痕、动态 GMV 占比分配无封顶、钱包预期加奖率+全优匿名榜、perf_incentive 入账、cron weekly+管理员触发）；需求侧 72h 助力（冷静窗+评价+守信确认开窗、水位阀见底暂停、衰减同家庭减半、新手前3单、双倍/极稀有全单封顶¥4,999、预锁周结入买家钱包、/boost/[token]）；纯线上四项（水印预览锁放款解锁、免费修改3次递减超限引导增项、NDA/IP 与协同时长边界进全文）；MIT 私密问卷仅风控可见+批次快照超越徽章、安灯暂停顺延时钟、主动自赔¥10~50免扣分、合成城市行情仅透明参考、理赔证据包脱敏+SHA-256；敏感词 src 零命中考卷锁定（TAXONOMY 一处措辞已替换，禁词清单行与历史日志原文保留不改）。门禁实测：check PASS（vitest 1133 + node:test 1493/0）、build PASS、convergence --full PASS、cabin 83/0、journey 293/0（含 m21 切片）、双套 residue=0、种子已恢复。云端待办（SQL Editor 按序手工，严禁裸 db push）：20261227、20261228、20261229_batch21_feedback_remote.sql。
 >
 > 日期：2026-12-27 ｜ HEAD：见文首自动头（2b346ad）｜ 摘要：Batch20 核心架构升级收官（老板签署《FINAL_CONSENSUS》全案落地）——四维低佣+直签4%通道正式替代旧高佣口径（保底钳制5%/R3 7%、三本账50/25/25、直签禁补贴仅底座落账、素材款与搭子0佣）；家庭空间插件（≤5人、共享白名单、严选固定师傅大厅置顶、户主待代付队列、质保+30快照）；家庭护航会员一人开通全家继承（4张豁免卡双路径、比例免服务费券当月100%/后续50%、2.5%减免保底钳制）；热插拔合作组织（推广码归因、培育期推广费、≤15%电子签约拆账、随时退团、自撮合屏蔽）；收银台免服务费券勾选真实落 terms.feeWaiverOptOut 三落点同源执行；顺带治本 SOP 懒回写覆盖 terms.startsAt 并发竞态（重读合并+terms原文CAS，新增回归考卷）。门禁实测：build PASS、check 全绿（node:test 1493/0）、convergence --full PASS、first-principle PASS、cabin 全量 83/0、journey 全量 272/0（含新 m20 切片全链）、双套 CLEANUP residue=0、db:seed:local 已恢复初始态。云端待办（SQL Editor手工按序执行，严禁裸 db push）：20261227_batch20_household_partner.sql、20261228_batch20_org_type_other.sql。
