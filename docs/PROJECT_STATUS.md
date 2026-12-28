@@ -1,7 +1,7 @@
 # 项目状态档案 — deal-protocol（单一真相源 · 快照卡）
 
 <!-- STATUS-AUTO:BEGIN -->
-> 自动刷新头（sync-status-header.mjs 生成，勿手改）：日期 2026-12-28 ｜ HEAD `7b24335`（docs(archive): register batch22b convergence and refresh status header/LAST_SYNC at batch22 closeout）｜ 分支 feat/core-realignment ｜ 声明用例 vitest 1120 条（212 文件）+ node:test 1495 条（160 文件）
+> 自动刷新头（sync-status-header.mjs 生成，勿手改）：日期 2026-12-28 ｜ HEAD `5d97f08`（feat(governance): five physical defenses - migration ledger, copy guards, master guard, size ratchet, three-layer isolation）｜ 分支 feat/core-realignment ｜ 声明用例 vitest 1120 条（212 文件）+ node:test 1495 条（160 文件）
 <!-- STATUS-AUTO:END -->
 
 > 管辖范围：`deal-protocol/` 单体仓库。技术债唯一事实源 → [`docs/DEBT_CLEANUP_REGISTER.md`](DEBT_CLEANUP_REGISTER.md)。
@@ -29,6 +29,8 @@ Next.js 16 App Router · React 19 · TS strict。AI 四层运行时（会话理�
 
 > **纪律（Step1 ③a）**：日常 commit 零触碰本文件；`LAST_SYNC` 仅发版 / Tag / 阶段收官时刷新。独立 `docs: sync` 提交已被 `scripts/hooks/commit-msg` 门禁拦截。
 
+> 日期：2026-12-28 ｜ HEAD：见文首自动头（5d97f08）｜ 摘要：工程治理与全自动免疫系统固化收官（老板 A–F 裁决 P0–P7，feat `5d97f08`）——三层隔离：eslint base 块补禁 react/next 与 lib/components/hooks/app import（@/ammo+@/types 合法保留，src/base 全量 lint 零破、探针反证 exit 1）；迁移台账门禁 check-migrations-registered（日期前缀 ≥20261214 必须在册，check:quick+pre-commit）+ DEBT 台账补登 12 份并裁定云端事实：20261210–20261229 共 44 份全部未上云待执行（云端自会话初期冻结，解冻后 SQL Editor 按序或 db-migration.yml，禁裸 db push，db:migrate 脚枪已移除）；拷贝守卫 check-copy-guards 与 emoji/敏感词双考卷同口径接入 quick+pre-commit；master 禁直提交（MERGE_HEAD 豁免，worktree 实测拦截+放行）；体积守卫新文件 800 行硬顶 + 10 存量巨文件棘轮（Node 分行口径锁定只许缩减）；sync-status-header --check warn 接入 pre-push，PROJECT_STATUS 过期正文已刷新至 Batch22B 实况；opencode.json 增 instructions 双指针与 read/edit 对 .env* 的 deny 规则（官方 V2 文档核实），新增 /xray（agent: plan 只读盘点）//gate-quick//finish 斜杠命令。四项反证探针（801 行/未登记迁移/Emoji+禁用词/base 引 react）均 exit 1 验证后删除。门禁实测：check:quick PASS 28.2s（新增三静态门禁合计 0.9s）、check PASS（node:test 1493/0）、build PASS、convergence --full PASS、first-principle PASS、pre-commit 全链实跑通过。云端待办更新：44 份 202612* 未上云（清单见 DEBT 台账云端待办节）。
+>
 > 日期：2026-12-27 ｜ HEAD：见文首自动头（c925e86）｜ 摘要：Batch22 全站 UI/UX 终极重构收官（22A P0–P3 + 22B P4–P6）——22A：单层 60px 顶栏（角色分段+三主 Tab+头像菜单，testid 全保留）、订单剥离独立 /workspace/orders（发布 highlight 直达）、欢迎态对话舱→双栏唯一合体卡（地点同源、高级约定抽屉、成功三合一）、大厅吸顶筛选栏+三级需求卡、生产支付未配置文案门禁与调试路由门禁；22B：合同页四页签（履约与验收/协议与增项质保/双方沟通/安全与售后）+吸顶状态条（状态徽/金额/下一步/唯一主操作/聊天未读角标）+当前情境主卡、重复争议小卡删除且发起统一进 DisputeCenter、Batch21 面板按履约/售后双槽自隐（买家自赔双钮仅 pending 时渲染，纯加法 GET）、GuardStrip 紧凑工具箱折叠；PublicShell 统一公开页外壳并收编 profile/verification 页眉、/rights 改 Duo+Lucide、admin 侧栏 lg:fixed 修复与品牌图标统一、verification 高度误扣修复、城市链接 44px、钱包绩效紧凑细条、孤儿 HomeTrustBar 删除；165 处象形 Emoji 清零（关键钮回装 Lucide）并新增 emoji-scan 守护考卷锁定零回潮。门禁实测：check PASS（node:test 1493/0）、build PASS、check:quick PASS、convergence --full PASS、first-principle PASS、cabin 全量 83/0、journey 全量 293/0、双套 residue=0、种子已恢复。云端待办不变（SQL Editor 按序手工，严禁裸 db push）：20261227、20261228、20261229_batch21_feedback_remote.sql。
 >
 > 日期：2026-12-27 ｜ HEAD：见文首自动头（1d87662）｜ 摘要：Batch21 双边活水回馈引擎+纯线上防盗+经典微机制收官——供给侧绩效周结（完美单=五星/无责申诉保护、闭环互刷剔除留痕、动态 GMV 占比分配无封顶、钱包预期加奖率+全优匿名榜、perf_incentive 入账、cron weekly+管理员触发）；需求侧 72h 助力（冷静窗+评价+守信确认开窗、水位阀见底暂停、衰减同家庭减半、新手前3单、双倍/极稀有全单封顶¥4,999、预锁周结入买家钱包、/boost/[token]）；纯线上四项（水印预览锁放款解锁、免费修改3次递减超限引导增项、NDA/IP 与协同时长边界进全文）；MIT 私密问卷仅风控可见+批次快照超越徽章、安灯暂停顺延时钟、主动自赔¥10~50免扣分、合成城市行情仅透明参考、理赔证据包脱敏+SHA-256；敏感词 src 零命中考卷锁定（TAXONOMY 一处措辞已替换，禁词清单行与历史日志原文保留不改）。门禁实测：check PASS（vitest 1133 + node:test 1493/0）、build PASS、convergence --full PASS、cabin 83/0、journey 293/0（含 m21 切片）、双套 residue=0、种子已恢复。云端待办（SQL Editor 按序手工，严禁裸 db push）：20261227、20261228、20261229_batch21_feedback_remote.sql。
