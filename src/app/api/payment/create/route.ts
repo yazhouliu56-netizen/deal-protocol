@@ -7,6 +7,7 @@ import { checkRateLimit, rateLimitResponse, RULE_DEFAULT } from "@/lib/rate-limi
 import { expireContractIfOverdue } from "@/lib/contract/expire";
 import { addContractEvent } from "@/lib/contract/events";
 import { appendEvidence } from "@/modules/m11-evidence-log/evidence-chain";
+import { resolveProxyPayEligibility, proxyPayDoneContent, PROXY_PAY_DONE_TITLE, type ProxyPayEvaluation } from "@/lib/household/proxy-pay";
 import Stripe from "stripe";
 
 function getStripeClient(): Stripe {
@@ -19,6 +20,7 @@ interface ContractRow {
   id: string;
   customer_id?: string | null;
   provider_id?: string | null;
+  account_group_id?: string | null;
   demand_id?: string | null;
   fund_status?: string | null;
   negotiation_status?: string | null;
@@ -68,9 +70,40 @@ export const POST = withAuth(async (req, user) => {
   if (!contract) {
     return NextResponse.json({ error: "合同不存在（请先接单生成智能协议）" }, { status: 404 });
   }
-  if (contract.customer_id !== user.id) {
-    return NextResponse.json({ error: "无权操作" }, { status: 403 });
+  // 第 2 刀家庭代付：本人付款不变；非本人须同家庭 payer_admin/户主资格（resolveProxyPayEligibility 严格判定）。
+  const isSelfPay = contract.customer_id === user.id;
+  let proxyEval: ProxyPayEvaluation | null = null;
+  if (!isSelfPay) {
+    proxyEval = await resolveProxyPayEligibility(svc, {
+      actorId: user.id,
+      customerId: contract.customer_id ?? null,
+      accountGroupId: contract.account_group_id ?? null,
+      fundStatus: contract.fund_status ?? null,
+      negotiationStatus: contract.negotiation_status ?? null,
+    });
+    if (!proxyEval.eligible) {
+      if (proxyEval.reason === "NOT_PAYABLE") return NextResponse.json({ error: "合同已托管或当前状态不可代付", code: "HOUSEHOLD_PROXY_PAY_NOT_PAYABLE" }, { status: 409 });
+      if (proxyEval.reason === "NEGOTIATION_PENDING") return NextResponse.json({ error: "NEGOTIATION_PENDING", code: "NEGOTIATION_PENDING", message: "协议微调待对方确认，确认锁定后才可付款" }, { status: 409 });
+      return NextResponse.json({ error: "无权代付", code: "HOUSEHOLD_PROXY_PAY_DENIED", reason: proxyEval.reason }, { status: 403 });
+    }
   }
+  const isProxyPay = !!proxyEval?.eligible;
+  // 非 mock 通道（PENDING 台账）先落代付审计事件，供支付回调反查真实付款人并通知长辈。
+  const recordProxyAuthorized = async (ch: string): Promise<void> => {
+    if (!isProxyPay) return;
+    try {
+      await addContractEvent({
+        contractId: contract.id,
+        actorId: user.id,
+        fromStatus: contract.fund_status ?? "PENDING_HELD",
+        toStatus: contract.fund_status ?? "PENDING_HELD",
+        action: "PAYMENT_PROXY_AUTHORIZED",
+        metadata: JSON.stringify({ paidBy: user.id, customerId: contract.customer_id ?? null, groupId: proxyEval?.groupId ?? null, channel: ch, amount: Number(contract.amount ?? 0) }),
+      });
+    } catch (e) {
+      console.error("[payment/create] proxy audit event failed:", e);
+    }
+  };
 
   if (await expireContractIfOverdue(svc, contract)) {
     return NextResponse.json({ error: "CONTRACT_EXPIRED", message: "合同已超时作废" }, { status: 409 });
@@ -139,7 +172,7 @@ export const POST = withAuth(async (req, user) => {
   // 结算基数仍按完整 contractAmount（绝不扣师傅工钱），贴补金额单独记账至 contracts.platform_subsidy_yuan。
   let voucherSubsidyYuan = 0;
   let voucherRowId: string | null = null;
-  if (typeof rawVoucherId === "string" && rawVoucherId) {
+  if (isSelfPay && typeof rawVoucherId === "string" && rawVoucherId) {
     try {
       const { data: vRow } = await svc
         .from("user_vouchers")
@@ -198,16 +231,20 @@ export const POST = withAuth(async (req, user) => {
       currency: "cny",
       metadata: {
         contract_id: contractId,
-        customer_id: user.id,
+        customer_id: contract.customer_id ?? user.id,
+        payer_user_id: user.id,
+        proxy_pay: isProxyPay ? "1" : "0",
         demand_id: demandId || "",
       },
     });
     await recordPayment("stripe", "stripe", "PENDING", paymentIntent.id ?? null);
+    await recordProxyAuthorized("stripe");
     return NextResponse.json({
       success: true,
       channel: "stripe",
       clientSecret: paymentIntent.client_secret,
       contractId,
+      proxyPaid: isProxyPay,
     });
   }
 
@@ -228,11 +265,13 @@ export const POST = withAuth(async (req, user) => {
       return NextResponse.json({ error: result.error || "支付通道暂不可用", code: "CHANNEL_UNAVAILABLE" }, { status: 400 });
     }
     await recordPayment("alipay", "alipay", "PENDING", result.providerPaymentId ?? null);
+    await recordProxyAuthorized("alipay");
     return NextResponse.json({
       success: true,
       channel: "alipay",
       payUrl: result.payUrl,
       contractId: contract.id,
+      proxyPaid: isProxyPay,
     });
   }
 
@@ -255,11 +294,13 @@ export const POST = withAuth(async (req, user) => {
       return NextResponse.json({ error: created.error || "支付通道暂不可用", code: "CHANNEL_UNAVAILABLE" }, { status: 400 });
     }
     await recordPayment("wechat", "wechat", "PENDING", created.providerPaymentId ?? prepayId);
+    await recordProxyAuthorized("wechat");
     return NextResponse.json({
       success: true,
       channel: "wechat",
       jsapiParams: created.extra?.jsapiParams,
       contractId: contract.id,
+      proxyPaid: isProxyPay,
     });
   }
 
@@ -318,7 +359,7 @@ export const POST = withAuth(async (req, user) => {
         fromStatus: "PENDING_HELD",
         toStatus: "HELD",
         action: "PAYMENT_ESCROW_HELD",
-        metadata: JSON.stringify({ channel: "mock", amount: contractAmount }),
+        metadata: JSON.stringify({ channel: "mock", amount: contractAmount, paidBy: user.id, ...(isProxyPay ? { proxyPaid: true, customerId: contract.customer_id ?? null, groupId: proxyEval?.groupId ?? null } : {}) }),
       });
     } catch (e) {
       console.error("[payment/create] contract event log failed:", e);
@@ -333,7 +374,7 @@ export const POST = withAuth(async (req, user) => {
       await appendEvidence({
         orderId: contract.id,
         eventType: "PAYMENT_ESCROW_HELD",
-        payload: { channel: "mock", amount: contractAmount },
+        payload: { channel: "mock", amount: contractAmount, paidBy: user.id, ...(isProxyPay ? { proxyPaid: true, customerId: contract.customer_id ?? null, groupId: proxyEval?.groupId ?? null } : {}) },
         capturedBy: user.id,
       });
     } catch (e) {
@@ -345,8 +386,21 @@ export const POST = withAuth(async (req, user) => {
         .insert({
           user_id: contract.provider_id,
           title: "合同已托管付款",
-          content: "需求方已完成全款托管，请按协议开始履约。",
+          content: isProxyPay ? "家人已代付并完成全款托管，请按协议开始履约。" : "需求方已完成全款托管，请按协议开始履约。",
           type: "payment",
+        })
+        .then(() => {}, () => {});
+    }
+    if (isProxyPay && contract.customer_id) {
+      await svc
+        .from("notifications")
+        .insert({
+          user_id: contract.customer_id,
+          title: PROXY_PAY_DONE_TITLE,
+          content: proxyPayDoneContent(contractAmount),
+          type: "pay",
+          link_url: `/workspace/contracts/${contract.id}`,
+          metadata: { paidBy: user.id, proxyPaid: true, groupId: proxyEval?.groupId ?? null },
         })
         .then(() => {}, () => {});
     }
@@ -355,7 +409,7 @@ export const POST = withAuth(async (req, user) => {
     if (demandId) {
       try {
         const { refundPublishDepositOnHeld } = await import("@/lib/demand/publish-deposit");
-        await refundPublishDepositOnHeld(svc, demandId, user.id);
+        await refundPublishDepositOnHeld(svc, demandId, contract.customer_id ?? user.id);
       } catch {
         /* 诚意金退还失败不影响托管成立，台账可事后补处理 */
       }
@@ -365,6 +419,7 @@ export const POST = withAuth(async (req, user) => {
       success: true,
       channel: "mock",
       contractId: contract.id,
+      proxyPaid: isProxyPay,
     });
   }
 

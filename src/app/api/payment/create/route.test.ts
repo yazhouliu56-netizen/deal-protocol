@@ -26,6 +26,37 @@ interface Row { [k: string]: unknown }
 let contractRow: Row | null;
 let contractUpdates: Row[] = [];
 let paymentInserts: Row[] = [];
+let notificationInserts: Row[] = [];
+let contractEventInserts: Row[] = [];
+let groupMembers: Row[] = [];
+let groupRow: Row | null = { id: "g1", owner_user_id: "child-1" };
+
+/** 过滤感知小表打桩（eq 真过滤，支撑同家庭/跨家庭判定）。 */
+function filteredBuilder(rows: Row[], capture?: Row[]) {
+  const filters: Array<{ col: string; val: unknown }> = [];
+  let payload: Row | Row[] | null = null;
+  let mode = "select";
+  const filtered = () => rows.filter((r) => filters.every((f) => r[f.col] === f.val));
+  const b: Record<string, unknown> = {
+    select: () => b,
+    eq: (c: string, v: unknown) => { filters.push({ col: c, val: v }); return b; },
+    in: () => b,
+    order: () => b,
+    limit: () => b,
+    insert: (row: Row | Row[]) => { mode = "insert"; payload = row; return b; },
+    update: () => b,
+    delete: () => b,
+    maybeSingle: async () => ({ data: filtered()[0] ?? null, error: null }),
+    single: async () => ({ data: filtered()[0] ?? null, error: null }),
+    then: (res: (v: unknown) => unknown, rej?: (e: unknown) => unknown) => {
+      if (mode === "insert" && capture) {
+        for (const r of Array.isArray(payload) ? payload : [payload ?? {}]) capture.push(r as Row);
+      }
+      return Promise.resolve({ data: filtered(), error: null }).then(res, rej);
+    },
+  };
+  return b;
+}
 
 function chainBuilder(final: { data: unknown; error?: unknown }) {
   const b: Record<string, unknown> = {};
@@ -58,7 +89,11 @@ const svcFrom = vi.fn((table: string) => {
       },
     };
   }
-  if (table === "notifications" || table === "contract_events" || table === "evidence_log") {
+  if (table === "group_members") return filteredBuilder(groupMembers);
+  if (table === "account_groups") return filteredBuilder(groupRow ? [groupRow] : []);
+  if (table === "notifications") return filteredBuilder([], notificationInserts);
+  if (table === "contract_events") return filteredBuilder([], contractEventInserts);
+  if (table === "evidence_log") {
     return chainBuilder({ data: [{ id: "e-1", hash: "h" }], error: null });
   }
   if (table === "demands") {
@@ -102,8 +137,19 @@ function makeReq(body: unknown, user: string | null = "cust-1"): Request {
 beforeEach(() => {
   contractUpdates = [];
   paymentInserts = [];
+  notificationInserts = [];
+  contractEventInserts = [];
+  groupMembers = [];
+  groupRow = { id: "g1", owner_user_id: "child-1" };
   contractRow = baseContract();
 });
+
+const FAMILY_MEMBERS: Row[] = [
+  { group_id: "g1", user_id: "elder-1", member_role: "elder_member" },
+  { group_id: "g1", user_id: "child-1", member_role: "payer_admin" },
+  { group_id: "g1", user_id: "sib-1", member_role: "co_manager" },
+  { group_id: "g2", user_id: "outsider-1", member_role: "payer_admin" },
+];
 
 describe("POST /api/payment/create · 3B 全款托管", () => {
   it("正向：DRAFT 自动锁定 + 伪造 amount 被忽略（按合同 200 落台账）+ HELD", async () => {
@@ -151,5 +197,48 @@ describe("POST /api/payment/create · 3B 全款托管", () => {
     contractRow = null;
     const res = await POST(makeReq({ contractId: "ghost", channel: "mock" }));
     expect(res.status).toBe(404);
+  });
+
+  it("第2刀代付正向：同家庭 payer_admin 代理托管（金额仍合同额）+ 审计 paidBy + 长辈代付通知", async () => {
+    groupMembers = FAMILY_MEMBERS;
+    contractRow = baseContract({ customer_id: "elder-1", account_group_id: "g1", amount: 320 });
+    const res = await POST(makeReq({ contractId: "c-1", channel: "mock", amount: 1 }, "child-1"));
+    const json = (await res.json()) as { success: boolean; proxyPaid?: boolean };
+    expect(res.status).toBe(200);
+    expect(json.success).toBe(true);
+    expect(json.proxyPaid).toBe(true);
+    expect(paymentInserts).toHaveLength(1);
+    expect(paymentInserts[0].amount).toBe(320);
+    const heldEvent = contractEventInserts.find((e) => e.action === "PAYMENT_ESCROW_HELD");
+    expect(String(heldEvent?.metadata ?? "")).toContain('"paidBy":"child-1"');
+    expect(String(heldEvent?.metadata ?? "")).toContain('"proxyPaid":true');
+    const elderNote = notificationInserts.find((n) => n.user_id === "elder-1");
+    expect(String(elderNote?.title ?? "")).toContain("家人已代付完成");
+    expect(String(elderNote?.metadata ?? "")).not.toBe("");
+  });
+
+  it("第2刀代付负向：陌生人/跨家庭/协同人/已离组 → 403 且零台账", async () => {
+    groupMembers = FAMILY_MEMBERS;
+    contractRow = baseContract({ customer_id: "elder-1", account_group_id: "g1" });
+    for (const actor of ["stranger-1", "outsider-1", "sib-1", "left-1"]) {
+      const res = await POST(makeReq({ contractId: "c-1", channel: "mock" }, actor));
+      const json = (await res.json()) as { code?: string };
+      expect(res.status).toBe(403);
+      expect(json.code).toBe("HOUSEHOLD_PROXY_PAY_DENIED");
+    }
+    expect(paymentInserts).toHaveLength(0);
+  });
+
+  it("第2刀代付负向：已托管（HELD）不可重复代付 → 409 零台账；无家庭归因 → 403", async () => {
+    groupMembers = FAMILY_MEMBERS;
+    contractRow = baseContract({ customer_id: "elder-1", account_group_id: "g1", fund_status: "HELD", negotiation_status: "LOCKED" });
+    const r1 = await POST(makeReq({ contractId: "c-1", channel: "mock" }, "child-1"));
+    const j1 = (await r1.json()) as { code?: string };
+    expect(r1.status).toBe(409);
+    expect(j1.code).toBe("HOUSEHOLD_PROXY_PAY_NOT_PAYABLE");
+    contractRow = baseContract({ customer_id: "elder-1", account_group_id: null });
+    const r2 = await POST(makeReq({ contractId: "c-1", channel: "mock" }, "child-1"));
+    expect(r2.status).toBe(403);
+    expect(paymentInserts).toHaveLength(0);
   });
 });

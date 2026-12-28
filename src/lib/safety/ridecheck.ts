@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { isRideOverdue, rideExpectedEndMs } from "./policy";
+import { dispatchRideCheckWakeup, sendRideCheckSmsOnce } from "../notifications/dispatch-wakeup";
 
 type Svc = SupabaseClient;
 
@@ -85,6 +86,11 @@ export async function sweepRideChecks(svc: Svc, now: Date = new Date()): Promise
         if (notes.length > 0) {
           await svc.from("notifications").insert(notes).then(() => {}, () => {});
           probed += 1;
+          // 第2刀探询强唤醒：Push+短信当事人（冷却防轰炸，失败不阻断扫描）
+          await dispatchRideCheckWakeup(svc, {
+            contractId: c.id, level: "probe",
+            userIds: [c.customer_id, c.provider_id].filter((v): v is string => !!v),
+          }).catch(() => {});
         }
       }
 
@@ -93,17 +99,18 @@ export async function sweepRideChecks(svc: Svc, now: Date = new Date()): Promise
       if (nowMs > expectedEnd + 2 * 3600_000 && stillSilent) {
         escalated += 1;
         try {
-          const { sendSmsBestEffort } = await import("@/modules/m10-sos/sos-service");
           const partyIds = [c.customer_id, c.provider_id].filter(Boolean) as string[];
           const { data: contacts } = partyIds.length > 0
             ? await svc.from("emergency_contacts").select("phone").in("user_id", partyIds).limit(10)
             : { data: [] };
           for (const ct of (contacts ?? []) as Array<{ phone: string }>) {
-            await sendSmsBestEffort(
-              ct.phone,
+            // 第2刀：同合同同号码 2h 冷却，防逐小时扫描重复轰炸紧急联系人
+            await sendRideCheckSmsOnce(
+              ct.phone, c.id,
               "【OTO安全探询升级】您的亲友在平台的一次履约已超时未报平安，请立即电话联系确认安全；如无法联系请报警。",
             ).catch(() => false);
           }
+          await dispatchRideCheckWakeup(svc, { contractId: c.id, level: "escalated", userIds: partyIds }).catch(() => {});
         } catch {
           /* 短信链异常不阻断告警落库 */
         }

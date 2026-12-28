@@ -3,6 +3,7 @@ import { getServiceClient } from "@/lib/supabase-client";
 import { getPaymentRegistry } from "@/adapters/payment/registry";
 import { addContractEvent } from "@/lib/contract/events";
 import { emitEvent } from "@/lib/event-bus";
+import { findProxyPayerForContract, proxyPayDoneContent, PROXY_PAY_DONE_TITLE } from "@/lib/household/proxy-pay";
 
 export async function POST(request: Request) {
   const rawBody = await request.text();
@@ -178,9 +179,11 @@ export async function POST(request: Request) {
     }
   }
   if (contractData) {
+    // 第 2 刀：反查代付授权审计，真实付款人优先于合同 customer 落审计与长辈通知口径。
+    const proxyAudit = await findProxyPayerForContract(svc, notifyOrderId).catch(() => null);
     await addContractEvent({
       contractId: notifyOrderId,
-      actorId: contractData.customer_id,
+      actorId: proxyAudit?.paidBy ?? contractData.customer_id,
       fromStatus: contract.fund_status,
       toStatus: "HELD",
       action: "pay",
@@ -188,20 +191,30 @@ export async function POST(request: Request) {
       metadata: JSON.stringify({
         paymentChannel: channel,
         tradeNo: notifyTradeNo,
+        ...(proxyAudit ? { paidBy: proxyAudit.paidBy, proxyPaid: true, customerId: proxyAudit.customerId || contractData.customer_id, groupId: proxyAudit.groupId } : {}),
       }),
     });
 
     await svc.from("notifications").insert([
-      {
-        user_id: contractData.customer_id,
-        title: "支付成功",
-        content: `订单 ${notifyOrderId.slice(0, 8)}... 支付已完成，资金已托管`,
-        type: "pay",
-      },
+      proxyAudit
+        ? {
+            user_id: contractData.customer_id,
+            title: PROXY_PAY_DONE_TITLE,
+            content: proxyPayDoneContent(Number((contractData as { amount?: number }).amount) || null),
+            type: "pay",
+          }
+        : {
+            user_id: contractData.customer_id,
+            title: "支付成功",
+            content: `订单 ${notifyOrderId.slice(0, 8)}... 支付已完成，资金已托管`,
+            type: "pay",
+          },
       {
         user_id: contractData.provider_id,
         title: "支付成功",
-        content: `订单 ${notifyOrderId.slice(0, 8)}... 客户已付款，请开始服务`,
+        content: proxyAudit
+          ? `订单 ${notifyOrderId.slice(0, 8)}... 家人已代付并完成托管，请开始服务`
+          : `订单 ${notifyOrderId.slice(0, 8)}... 客户已付款，请开始服务`,
         type: "pay",
       },
     ]);

@@ -7,6 +7,7 @@ import { checkRateLimit, rateLimitResponse, RULE_DEFAULT } from "@/lib/rate-limi
 import { checkTextsCompliance, collectStrings, COMPLIANCE_MESSAGE } from "@/base/safe/content-compliance"
 import { loadComplianceContext } from "@/lib/compliance/context"
 import type { SupabaseClient } from "@supabase/supabase-js"
+import { triggerDemandWakeup } from "@/lib/notifications/dispatch-wakeup"
 
 // P0-01: 统一代码路径 — demands 路由转写至 protocols/contracts 核心数据源
 // 保持旧 API 接口不变，但主力读写走 protocols 表
@@ -297,6 +298,7 @@ async function autoMatchProtocol(supabase: SupabaseClient, protocolId: string, c
             link_url: "/?view=provider",
             metadata: { category: "order", protocolId, demandId: tRow?.id ?? null, targeted: true, matchReason: "定向邀约" },
           }).then(() => {}, () => {})
+          triggerDemandWakeup(svc0, { demandId: tRow?.id ?? null, protocolId, title: title0, wave: 1, candidates: [{ providerId: targetId }] })
           return
         }
       }
@@ -348,13 +350,10 @@ async function autoMatchProtocol(supabase: SupabaseClient, protocolId: string, c
       )
       if (notifyError) {
         console.error("[demands] match notifications insert failed:", notifyError.message)
-        try {
-          await svc.from("metric_events").insert({
-            name: "demand.match_notify_failed",
-            value: 1,
-            tags: { protocolId, error: notifyError.message.slice(0, 80) },
-          })
-        } catch { /* 指标失败不阻断 */ }
+        try { await svc.from("metric_events").insert({ name: "demand.match_notify_failed", value: 1, tags: { protocolId, error: notifyError.message.slice(0, 80) } }) } catch { /* 指标失败不阻断 */ }
+      } else {
+        // 第2刀：命中写库后异步强唤醒（Push/离线短信，失败不阻断发单主链）
+        triggerDemandWakeup(svc, { demandId, protocolId, title, wave, candidates: infos })
       }
     }
 

@@ -8,6 +8,7 @@ import { useGuardWatch, type GuardSideState } from "@/hooks/useGuardWatch";
 import { useRecording } from "@/hooks/useRecording";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { startGeoTracker, stopGeoTracker } from "@/adapters/device/geo-tracker";
+import { useLongPressSos } from "./useLongPressSos";
 import { BatteryLow, CircleCheck, Copy, Lock, Phone, PhoneCall, Scale, Share2, ShieldCheck, ShieldX, Siren, Square, TriangleAlert } from "lucide-react";
 
 // 批15 报警电话按地区可配（110 默认 / 112 / 911）
@@ -121,6 +122,10 @@ export function describeGuard(
   return out;
 }
 
+/** 第2刀静默 SOS 防劫持类：iOS 长按弹窗/选中/滚动全关（touch-none + 私有属性显式声明）。 */
+export const SILENT_SOS_BUTTON_CLASS =
+  "mt-1.5 inline-flex min-h-[36px] w-full items-center justify-center gap-1 rounded-xl border border-zinc-300 bg-transparent px-2 text-[11px] font-bold opacity-70 active:scale-[0.99] select-none touch-none [-webkit-touch-callout:none] [-webkit-user-select:none]";
+
 const TONE_CLASS: Record<GuardDescription["tone"], string> = {
   standby: "border-zinc-200 bg-zinc-50 text-zinc-500",
   live: "border-[var(--color-duo-green)]/40 bg-[var(--color-duo-green)]/10 text-[var(--color-duo-green-ink)]",
@@ -161,7 +166,6 @@ export default function GuardStrip({
   const [fakeCallOpen, setFakeCallOpen] = useState(false);
   const [fakeAnswered, setFakeAnswered] = useState(false);
   const [silentFired, setSilentFired] = useState(false);
-  const longPressRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const ringRef = useRef<{ ctx: AudioContext | null; timer: ReturnType<typeof setInterval> | null }>({ ctx: null, timer: null });
 
   useEffect(() => {
@@ -256,24 +260,18 @@ export default function GuardStrip({
     }
   }, [contractId, shareBusy, copyText]);
 
-  const beginLongPress = useCallback(() => {
-    if (longPressRef.current) clearTimeout(longPressRef.current);
-    longPressRef.current = setTimeout(() => {
-      try {
-        navigator.vibrate?.(180);
-      } catch {
-        /* 无震动能力静默继续 */
-      }
-      void onSilentSos?.();
-      setSilentFired(true);
-      setTimeout(() => setSilentFired(false), 2500);
-    }, 3000);
+  const fireSilentSos = useCallback(() => {
+    try {
+      navigator.vibrate?.(180);
+    } catch {
+      /* 无震动能力静默继续 */
+    }
+    void onSilentSos?.();
+    setSilentFired(true);
+    setTimeout(() => setSilentFired(false), 2500);
   }, [onSilentSos]);
-
-  const cancelLongPress = useCallback(() => {
-    if (longPressRef.current) clearTimeout(longPressRef.current);
-    longPressRef.current = null;
-  }, []);
+  // 第2刀：指针捕获长按（抖动不中断、真松手才取消），替代旧 leave 即清计时
+  const silentSosHandlers = useLongPressSos({ onTrigger: fireSilentSos });
   // 模块5：守护条挂载即开启前台轨迹采样（SOS 快照取尾点），卸载停止（不常驻耗电）
   useEffect(() => {
     if (!demandId) return;
@@ -402,12 +400,8 @@ export default function GuardStrip({
           type="button"
           data-testid="guard-silent-sos"
           aria-label="长按3秒隐蔽静默求助"
-          onPointerDown={beginLongPress}
-          onPointerUp={cancelLongPress}
-          onPointerLeave={cancelLongPress}
-          onPointerCancel={cancelLongPress}
-          onContextMenu={(e) => e.preventDefault()}
-          className="mt-1.5 inline-flex min-h-[36px] w-full items-center justify-center gap-1 rounded-xl border border-zinc-300 bg-transparent px-2 text-[11px] font-bold opacity-70 active:scale-[0.99]"
+          {...silentSosHandlers}
+          className={SILENT_SOS_BUTTON_CLASS}
         >
           <ShieldCheck className="size-3.5" aria-hidden="true" />
           {silentFired ? "隐蔽求助已发出" : "隐蔽安全盾（长按 3 秒静默求助）"}

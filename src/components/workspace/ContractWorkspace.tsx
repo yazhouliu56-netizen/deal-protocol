@@ -23,7 +23,7 @@ import { Bot, Camera, CircleCheck, FileText, Handshake, MapPin, MessagesSquare, 
 import { LightboxShell } from "@/components/shared/ModalShell";
 import ContractReschedulePanel from "./ContractReschedulePanel";
 import Batch21ContractPanel from "./Batch21ContractPanel";
-import { ContractEscrowReceipt, ContractSettledActions, ContractWarrantyPanel } from "./ContractSettledPanels";
+import { ContractEscrowReceipt, ContractSettledActions, ContractWarrantyPanel } from "./ContractSettledPanels"; import FamilyProxyPayBanner from "./FamilyProxyPayBanner";
 import { useVoiceConversation } from "@/adapters/ai/voice/useVoiceConversation";
 import { useGeminiLiveSession } from "@/lib/live/useGeminiLiveSession";
 import { downscalePhotoToDataUrl } from "@/lib/photo";
@@ -1688,9 +1688,7 @@ export default function ContractWorkspace() {
         )}
 
         {err && <p className="mt-3 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-800">{err}</p>}
-        {!isParty && user && (
-          <p className="mt-3 rounded-lg bg-[var(--color-duo-polar)] px-4 py-3 text-sm text-[var(--color-duo-wolf)]">您是旁观者，仅可查看协议内容，操作按钮不对您开放。</p>
-        )}
+        {!isParty && user && (<p className="mt-3 rounded-lg bg-[var(--color-duo-polar)] px-4 py-3 text-sm text-[var(--color-duo-wolf)]">您是旁观者，仅可查看协议内容，操作按钮不对您开放。</p>)}<FamilyProxyPayBanner contractId={contractId} amountLabel={amountLabel} isMockPay={isMockPay} payConfigMissing={payConfigMissing} onPaid={() => void loadAll()} />
       </section>
 
       {activeTab === "protocol" && (
