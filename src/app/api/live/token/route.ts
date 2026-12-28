@@ -10,6 +10,7 @@ import {
   resolveLiveModelName,
 } from "@/base/live/tools";
 import { getServiceClient } from "@/lib/supabase-client";
+import { scrubPiiForModel } from "@/base/risk/pii-scrub";
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
@@ -115,7 +116,7 @@ export const POST = withAuth(async (req: Request, user) => {
 
   const body = bodyEarly;
   const model = resolveLiveModelName(process.env.GEMINI_LIVE_MODEL);
-  const contextSummary = composeLiveSessionContext({ mode: body.mode, draftSnapshot: body.draftSnapshot });
+  const contextSummary = scrubPiiForModel(composeLiveSessionContext({ mode: body.mode, draftSnapshot: body.draftSnapshot }));
   const systemInstruction = contextSummary
     ? `${LIVE_SYSTEM_INSTRUCTION}\n\n当前会话上下文（客户端已确认的草案状态）：\n${contextSummary}`
     : LIVE_SYSTEM_INSTRUCTION;

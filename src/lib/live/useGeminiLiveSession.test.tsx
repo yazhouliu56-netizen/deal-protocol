@@ -78,6 +78,14 @@ class FakeAudioContext {
   createMediaStreamSource() {
     return { connect: () => {} };
   }
+  createAnalyser() {
+    return {
+      fftSize: 512,
+      connect: () => {},
+      disconnect: () => {},
+      getFloatTimeDomainData: (arr: Float32Array) => arr.fill(0),
+    };
+  }
   createGain() {
     return { gain: { value: 1 }, connect: () => {} };
   }

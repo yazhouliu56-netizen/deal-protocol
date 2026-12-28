@@ -12,6 +12,7 @@ import {
   type SuggestedStage,
 } from "../order/publish-draft.ts";
 import { checkContentCompliance } from "../safe/content-compliance";
+import { maskAddressToDistrict, scrubPiiForModel } from "../risk/pii-scrub";
 
 /* ============ 模型候选链（2026-12 本机 FlClash 实测排序） ============ */
 
@@ -451,19 +452,19 @@ export function composeLiveSessionContext(input: {
     ? input.draftSnapshot
     : {}) as Record<string, unknown>;
   const scene = cleanStr(snap.scene, 40) || cleanStr(snap.category, 40);
-  if (scene) lines.push(`已识别场景：${scene}`);
+  if (scene) lines.push(`已识别场景：${scrubPiiForModel(scene)}`);
   const tags = cleanStrList(snap.focusTags, 6, 24);
   if (tags.length > 0) lines.push(`行业侧重点：${tags.join("、")}`);
   const time = cleanStr(snap.time, 60);
   if (time) lines.push(`期望时间：${time}`);
   const area = cleanStr(snap.area, 60);
-  if (area) lines.push(`服务地点：${area}`);
+  if (area) lines.push(`服务地点：${maskAddressToDistrict(area)}`);
   const budget = Number(snap.budgetYuan);
   if (Number.isFinite(budget) && budget > 0) lines.push(`预算：${Math.round(budget)} 元`);
   const delivery = cleanStr(snap.deliveryNotes, 120);
-  if (delivery) lines.push(`交付要求：${delivery}`);
+  if (delivery) lines.push(`交付要求：${scrubPiiForModel(delivery)}`);
   const special = cleanStr(snap.specialNotes, 120);
-  if (special) lines.push(`禁忌/特别约定：${special}`);
+  if (special) lines.push(`禁忌/特别约定：${scrubPiiForModel(special)}`);
   // 模块8：新字段与结构化状态进摘要（重连/首连同路，模型不再从头追问已确认项）
   if (snap.onlineOnly === true) lines.push("交付方式：纯线上远程交付（不用上门）");
   else if (snap.onlineOnly === false) lines.push("交付方式：线下上门");
@@ -474,7 +475,8 @@ export function composeLiveSessionContext(input: {
   const pubArea = cleanStr(snap.publicArea, 60);
   if (pubArea) lines.push(`公开商圈：${pubArea}`);
   const exact = cleanStr(snap.exactAddress, 60);
-  if (exact) lines.push(`精确地址（仅履约可见）：${exact}`);
+  const district = exact ? maskAddressToDistrict(exact) : "";
+  if (district) lines.push(`服务区位：${district}`);
   const dur = Number(snap.durationMinutes);
   if (Number.isFinite(dur) && dur > 0) lines.push(`服务时长：${Math.round(dur)} 分钟`);
   const guidedParts: string[] = [];
@@ -482,12 +484,12 @@ export function composeLiveSessionContext(input: {
     for (const it of snap.guidedValues.slice(0, 8) as Array<Record<string, unknown>>) {
       const k = cleanStr(it?.key, 32);
       const v = cleanStr(it?.value, 40);
-      if (k && v) guidedParts.push(`${k}=${v}`);
+      if (k && v) guidedParts.push(`${k}=${scrubPiiForModel(v)}`);
     }
   } else if (snap.guidedValues && typeof snap.guidedValues === "object") {
     for (const [k, v] of Object.entries(snap.guidedValues as Record<string, unknown>).slice(0, 8)) {
       const val = cleanStr(v, 40);
-      if (val) guidedParts.push(`${k}=${val}`);
+      if (val) guidedParts.push(`${k}=${scrubPiiForModel(val)}`);
     }
   }
   if (guidedParts.length > 0) lines.push(`已确认要素：${guidedParts.join("；")}`);
@@ -497,7 +499,7 @@ export function composeLiveSessionContext(input: {
     ).filter(Boolean);
     if (titles.length > 0) lines.push(`分期方案：${titles.join(" → ")}`);
   }
-  const facts = cleanStrList(snap.photoFacts, 3, 60);
+  const facts = cleanStrList(snap.photoFacts, 3, 60).map((f) => scrubPiiForModel(f));
   if (facts.length > 0) lines.push(`现场识图事实：${facts.join("；")}`);
   const locked = cleanStrList(snap.manualLocked, 8, 32);
   if (locked.length > 0) lines.push(`以下字段用户已手改锁定、不要覆盖：${locked.join("、")}`);

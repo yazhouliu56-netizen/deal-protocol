@@ -10,6 +10,7 @@
  * 接单主链走 generateSmartAgreement 并把 terms 落 contracts.terms。
  */
 import { completeText } from "@/adapters/ai/gateway/engine";
+import { scrubPiiForModel } from "@/base/risk/pii-scrub";
 import { renderRefundMarkdown } from "@/lib/contract/refund-display";
 import { appendEvidence } from "@/modules/m11-evidence-log/evidence-chain";
 import type { ProtocolJSON } from "@/lib/contracts";
@@ -308,11 +309,11 @@ async function tryLlmMarkdown(
 ): Promise<{ markdown: string; deliveryStandards: string[] } | null> {
   const systemPrompt = `你是 OTO 本地服务平台的智能协议起草师。根据给定的结构化条款数据生成人话版协议 Markdown 正文。
 铁律：金额、阶段、退款数字必须与给定数据逐字一致，严禁改动任何数字或新增收费项；只输出 JSON {"markdown":"...","deliveryStandards":["交付标准一句话",...]}，不要 markdown 围栏包裹整个 JSON。`;
-  const userPrompt = [
+  const rawUserPrompt = [
     `订单标题：${input.demandTitle}`,
     input.description ? `需求描述：${input.description}` : "",
-    input.customerName ? `需求方：${input.customerName}` : "",
-    input.providerName ? `服务方：${input.providerName}` : "",
+    input.customerName ? "需求方：甲方（真实姓名不入模）" : "",
+    input.providerName ? "服务方：乙方（真实姓名不入模）" : "",
     `协议金额（元）：${terms.amountYuan}`,
     terms.startsAt ? `约定开始：${terms.startsAt}` : "",
     `阶段计划：${terms.stages.map((s) => `${s.title}=¥${s.amountYuan}(${s.acceptance})`).join("；")}`,
@@ -324,6 +325,10 @@ async function tryLlmMarkdown(
   ]
     .filter(Boolean)
     .join("\n");
+  const userPrompt = scrubPiiForModel(rawUserPrompt, [
+    ...(input.customerName ? [{ value: input.customerName, placeholder: "甲方" }] : []),
+    ...(input.providerName ? [{ value: input.providerName, placeholder: "乙方" }] : []),
+  ]);
 
   const outcome = await completeText({
     task: "judge",

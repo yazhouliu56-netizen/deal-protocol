@@ -7,9 +7,13 @@ const holder = vi.hoisted(() => ({
   current: { ok: false, content: "", detail: "mock-no-provider" } as {
     ok: boolean; content: string; detail?: string; provider?: string;
   },
+  lastMessages: undefined as unknown,
 }));
 vi.mock("@/adapters/ai/gateway/engine", () => ({
-  completeText: async () => holder.current,
+  completeText: async (opts: { messages?: unknown }) => {
+    holder.lastMessages = opts?.messages;
+    return holder.current;
+  },
 }));
 vi.mock("@/modules/m11-evidence-log/evidence-chain", () => ({
   appendEvidence: async () => null,
@@ -52,6 +56,11 @@ describe("generateSmartAgreement 双保险", () => {
       }),
     };
     const r = await generateSmartAgreement(BASE_INPUT);
+    const promptText = JSON.stringify(holder.lastMessages ?? "");
+    expect(promptText).not.toContain("李女士");
+    expect(promptText).not.toContain("阿强师傅");
+    expect(promptText).toContain("甲方");
+    expect(promptText).toContain("乙方");
     expect(r.source).toBe("llm");
     expect(r.markdown).toContain("厨房深度保洁全流程");
     expect(r.terms.generatedBy).toBe("llm");

@@ -548,7 +548,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
       if (t) appendMsg("assistant", t);
       outputBufferRef.current = "";
     },
-    onError: (m) => setLiveError(m),
+    onError: (m) => { setLiveError(m); if (/麦克风|语音/.test(m)) chatInputRef.current?.focus(); }, onSessionLimitReached: () => appendMsg("assistant", "本次实时通话满 10 分钟已自动挂断，草案已保留，直接在下方文字框继续告诉我即可。"),
     onIdleTimeout: () => {
       appendMsg("assistant", "实时通话已自动挂断（长时间无语音往来），右侧草案已保留，继续打字告诉我即可。");
     },

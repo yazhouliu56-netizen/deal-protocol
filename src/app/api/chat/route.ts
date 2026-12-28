@@ -8,6 +8,7 @@ import { buildConciergeContext } from "@/lib/concierge-agent"
 import { checkContentCompliance, COMPLIANCE_MESSAGE, SOFT_COMPLIANCE_MESSAGE } from "@/base/safe/content-compliance"
 import { loadComplianceContext } from "@/lib/compliance/context"
 import { logComplianceHit } from "@/lib/compliance/audit-log"
+import { scrubPiiForModel } from "@/base/risk/pii-scrub"
 
 interface ChatMessage {
   role: 'user' | 'assistant' | 'system'
@@ -58,12 +59,13 @@ const lastUserMsg = (messages as ChatMessage[]).filter((m) => m.role === 'user')
       const { sanitizedText, hasRisk } = interceptChatRisk(content)
       if (hasRisk && sanitizedText) content = sanitizedText
     }
+    content = scrubPiiForModel(content)
     return { role: msg.role, content }
   })
 
   // 用户卡只取登录会话可信字段；信用/地址无可信来源时如实记「暂无」，不再采信请求体。
   const userInfo = `当前用户信息：
-- 名称：${session.user.name ?? "用户"}
+- 称谓：${session.user.role === "PROVIDER" ? "服务者" : "客户"}（真实姓名不入模）
 - 信用分：暂无 / 1000
 - 信用等级：暂无
 - 默认地址：未设置
@@ -102,7 +104,8 @@ ${riskWarning}
 
 如果用户后续要求调整协议，请重新生成完整的 [PROTOCOL_JSON] 块。`
 
-  const conciergeMessages = userId ? await buildConciergeContext(userId, lastUserMsg?.content ?? '') : []
+  const conciergeRaw = userId ? await buildConciergeContext(userId, lastUserMsg?.content ?? '') : []
+  const conciergeMessages = conciergeRaw.map((m) => ({ ...m, content: scrubPiiForModel(m.content) }))
 const finalMessages = [...conciergeMessages, ...modelMessages]
 
 // 调度可观测：Gateway 活跃链（chat）供日志与排障，模型选择由 getAIModel 统一按 Gateway 表分发

@@ -10,6 +10,7 @@
  */
 
 import { cacheKey, guardedFetchFor, isCooling, llmCache, markFail } from "@/adapters/ai/chat/llmGuard";
+import { scrubPiiForModel } from "@/base/risk/pii-scrub";
 import {
   activeProviders,
   CHAT_TEMPERATURE,
@@ -104,6 +105,31 @@ interface UpstreamOverrides {
   maxTokens?: number;
 }
 
+/** 入模前统一脱敏（宪法 #8）：字符串与文本部件过 scrubPiiForModel，图片等非文本部件原样（仅文本入参）。 */
+function scrubMessages(messages: unknown[]): unknown[] {
+  return messages.map((m) => {
+    if (typeof m === "string") return scrubPiiForModel(m);
+    if (!m || typeof m !== "object") return m;
+    const msg = m as Record<string, unknown>;
+    if (typeof msg.content === "string") return { ...msg, content: scrubPiiForModel(msg.content) };
+    if (Array.isArray(msg.content)) {
+      return {
+        ...msg,
+        content: msg.content.map((part) => {
+          if (typeof part === "string") return scrubPiiForModel(part);
+          if (!part || typeof part !== "object") return part;
+          const p = part as Record<string, unknown>;
+          const next = { ...p };
+          if (typeof p.text === "string") next.text = scrubPiiForModel(p.text);
+          if (typeof p.content === "string") next.content = scrubPiiForModel(p.content);
+          return next;
+        }),
+      };
+    }
+    return m;
+  });
+}
+
 function jsonBody(
   p: ProviderEntry,
   task: GatewayTask,
@@ -156,7 +182,8 @@ async function upstream(
 
 /** 流式对话：缓存命中回放 SSE；否则管道上游流并侧录缓存。 */
 export async function streamChat(messages: unknown[]): Promise<ChatOutcome> {
-  const key = taskKey("chat", messages);
+  const safeMessages = scrubMessages(messages);
+  const key = taskKey("chat", safeMessages);
   const cached = key ? llmCache.get(key) : null;
   if (cached) {
     return { status: 200, sse: cached, provider: "cache" };
@@ -165,7 +192,7 @@ export async function streamChat(messages: unknown[]): Promise<ChatOutcome> {
   const chain = orderByHealth(activeProviders("chat").filter((p) => !isCooling(p.name)));
   let lastDetail = "no providers";
   for (const provider of chain) {
-    const upstreamRes = await upstream(provider, "chat", messages);
+    const upstreamRes = await upstream(provider, "chat", safeMessages);
     if (!upstreamRes) {
       lastDetail = `${provider.name}: network error`;
       continue;
@@ -212,7 +239,8 @@ export interface JsonOutcome {
 
 /** 非流式结构化 JSON：顺序降级 + 缓存命中直返。 */
 export async function jsonChat(messages: unknown[]): Promise<JsonOutcome> {
-  const key = taskKey("voice-intent", messages);
+  const safeMessages = scrubMessages(messages);
+  const key = taskKey("voice-intent", safeMessages);
   const cached = key ? llmCache.get(key) : null;
   if (cached) {
     try {
@@ -225,7 +253,7 @@ export async function jsonChat(messages: unknown[]): Promise<JsonOutcome> {
   const chain = orderByHealth(activeProviders("voice-intent").filter((p) => !isCooling(p.name)));
   let lastDetail = "no providers";
   for (const provider of chain) {
-    const upstreamRes = await upstream(provider, "voice-intent", messages);
+    const upstreamRes = await upstream(provider, "voice-intent", safeMessages);
     if (!upstreamRes) {
       lastDetail = `${provider.name}: network error`;
       continue;
@@ -333,6 +361,7 @@ export async function completeText(
   );
   let lastDetail = "no providers";
   let lastProvider: string | undefined;
+  const safeMessages = scrubMessages(opts.messages);
   for (const provider of chain) {
     lastProvider = provider.name;
     const remain = deadline - Date.now();
@@ -344,7 +373,7 @@ export async function completeText(
     const res = await upstream(
       provider,
       opts.task,
-      opts.messages,
+      safeMessages,
       Math.min(remain, (opts.timeoutMs ?? 8000) >= 20_000 ? 10_000 : PER_ATTEMPT_MS),
       { temperature: opts.temperature, maxTokens: opts.maxTokens }
     );

@@ -71,7 +71,8 @@ describe("POST /api/chat · Phase0 F-02 后门拆除", () => {
     expect(res.status).toBe(200);
     expect(streamTextMock).toHaveBeenCalledTimes(1);
     const system = streamTextMock.mock.calls[0][0].system ?? "";
-    expect(system).toContain("真实用户");
+    expect(system).not.toContain("真实用户");
+    expect(system).toContain("真实姓名不入模");
     expect(system).not.toContain("9999");
     expect(system).not.toContain("伪造地址-XYZ");
     expect(system).not.toContain("victim-id");

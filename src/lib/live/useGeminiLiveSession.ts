@@ -9,7 +9,8 @@
  * - 工具桥：toolCall 经纯核白名单校验后分发回调（STATE_DELTA 体感），并以 SILENT 调度回响应——
  *   后台改契约不打断说话流；未知/非法调用静默回错误响应；
  * - 韧性：GoAway 预告后于关闭时自动重连（新令牌 + 当前草案快照上下文注入）；
- *   长时间无交互自动挂断防烧额度（idleTimeoutMs，≤0 关闭）。
+ *   真静音自动挂断防烧额度（AnalyserNode 振幅判定，仅真人声刷新 idleTimeoutMs）；
+ *   单次通话累计 600s 硬上限（重连不归零，提前 30s 提示后平滑收口转文字）。
  * 水合铁律：AudioContext/MediaDevices 只在 connect()（用户手势后）内部创建，绝不进首帧渲染。
  */
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -28,6 +29,15 @@ import {
 } from "@/base/live/tools";
 import { LiveAudioQueue, createWebAudioPlaybackBackend } from "./audio-queue";
 import { pcm16Base64ToFloat32 } from "./pcm";
+import { scrubPiiForModel } from "@/base/risk/pii-scrub";
+import {
+  LIVE_SESSION_HARD_CAP_MS,
+  LIVE_SESSION_WARN_BEFORE_MS,
+  classifyMicAccessError,
+  isAudibleSamples,
+  isHardCapReached,
+  shouldWarnHardCap,
+} from "@/base/live/session-guards";
 
 export type LiveSessionState =
   | "idle"
@@ -50,6 +60,8 @@ export interface GeminiLiveSessionHandlers {
   onOutputTranscript?: (text: string) => void;
   onError?: (message: string) => void;
   onIdleTimeout?: () => void;
+  /** 单次通话满 10 分钟硬上限自动收口（界面据此落气泡提示转文字）。 */
+  onSessionLimitReached?: () => void;
 }
 
 export interface GeminiLiveSessionOptions extends GeminiLiveSessionHandlers {
@@ -120,6 +132,12 @@ export function useGeminiLiveSession(options: GeminiLiveSessionOptions): GeminiL
   const openedRef = useRef(false);
   const connectingRef = useRef(false);
   const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const sessionStartedAtRef = useRef<number | null>(null);
+  const hardCapWarnedRef = useRef(false);
+  const hardCapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hardCapWarnTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+  const voicePollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const stateRef = useRef<LiveSessionState>("idle");
 
   const setStatus = useCallback((s: LiveSessionState) => {
@@ -157,6 +175,16 @@ export function useGeminiLiveSession(options: GeminiLiveSessionOptions): GeminiL
   }, []);
 
   const cleanupCapture = useCallback(() => {
+    if (voicePollTimerRef.current) {
+      clearInterval(voicePollTimerRef.current);
+      voicePollTimerRef.current = null;
+    }
+    try {
+      analyserRef.current?.disconnect();
+    } catch {
+      /* ignore */
+    }
+    analyserRef.current = null;
     try {
       workletRef.current?.disconnect();
     } catch {
@@ -174,9 +202,75 @@ export function useGeminiLiveSession(options: GeminiLiveSessionOptions): GeminiL
     if (inCtx) void inCtx.close().catch(() => {});
   }, []);
 
+  const clearHardCapTimers = useCallback(() => {
+    if (hardCapTimerRef.current) clearTimeout(hardCapTimerRef.current);
+    if (hardCapWarnTimerRef.current) clearTimeout(hardCapWarnTimerRef.current);
+    hardCapTimerRef.current = null;
+    hardCapWarnTimerRef.current = null;
+  }, []);
+
+  const resetSessionClock = useCallback(() => {
+    clearHardCapTimers();
+    sessionStartedAtRef.current = null;
+    hardCapWarnedRef.current = false;
+  }, [clearHardCapTimers]);
+
+  const triggerHardCap = useCallback(() => {
+    resetSessionClock();
+    manualCloseRef.current = true;
+    optionsRef.current.onSessionLimitReached?.();
+    optionsRef.current.onError?.("本次实时通话已满10分钟，已自动挂断保护额度；你的草案都保留着，直接在下方文字框继续告诉我就行。");
+    try {
+      sessionRef.current?.close();
+    } catch {
+      /* ignore */
+    }
+    sessionRef.current = null;
+    openedRef.current = false;
+    cleanupCapture();
+    queueRef.current?.interrupt();
+    setStatus("closed");
+  }, [cleanupCapture, resetSessionClock, setStatus]);
+
+  const armHardCapTimers = useCallback(() => {
+    clearHardCapTimers();
+    const started = sessionStartedAtRef.current;
+    if (started == null) return;
+    const now = Date.now();
+    if (isHardCapReached(started, now)) {
+      triggerHardCap();
+      return;
+    }
+    if (shouldWarnHardCap(started, now) && !hardCapWarnedRef.current) {
+      hardCapWarnedRef.current = true;
+      optionsRef.current.onError?.("温馨提示：本次实时通话还剩约半分钟，到时间后会自动挂断，你的草案已保留，可继续用文字输入。");
+    }
+    const elapsed = now - started;
+    const warnIn = LIVE_SESSION_HARD_CAP_MS - LIVE_SESSION_WARN_BEFORE_MS - elapsed;
+    if (warnIn > 0 && !hardCapWarnedRef.current) {
+      hardCapWarnTimerRef.current = setTimeout(() => {
+        hardCapWarnedRef.current = true;
+        optionsRef.current.onError?.("温馨提示：本次实时通话还剩约半分钟，到时间后会自动挂断，你的草案已保留，可继续用文字输入。");
+      }, warnIn);
+    }
+    const capIn = LIVE_SESSION_HARD_CAP_MS - elapsed;
+    if (capIn > 0) hardCapTimerRef.current = setTimeout(triggerHardCap, capIn);
+  }, [clearHardCapTimers, triggerHardCap]);
+
+  /** 累计通话钟：首连启动、GoAway 重连不归零（重连只重 arm 同一个起点）。 */
+  const startSessionClock = useCallback(() => {
+    if (sessionStartedAtRef.current == null) {
+      sessionStartedAtRef.current = Date.now();
+      hardCapWarnedRef.current = false;
+    }
+    armHardCapTimers();
+  }, [armHardCapTimers]);
+
   const startCapture = useCallback(async () => {
     if (typeof window === "undefined" || !navigator.mediaDevices?.getUserMedia) {
-      optionsRef.current.onError?.("当前浏览器不支持麦克风输入");
+      optionsRef.current.onError?.(
+        classifyMicAccessError({ name: "NotSupportedError", message: "getUserMedia unsupported" }),
+      );
       return;
     }
     const stream = await navigator.mediaDevices.getUserMedia({
@@ -191,6 +285,27 @@ export function useGeminiLiveSession(options: GeminiLiveSessionOptions): GeminiL
     inCtxRef.current = ctx;
     await ctx.audioWorklet.addModule("/worklets/pcm-processor.js");
     const src = ctx.createMediaStreamSource(stream);
+    // 真静音检测：AnalyserNode 轮询振幅 RMS，仅真人声才刷新 idle（空帧不再续命）。
+    // 辅助感知不可用（无 createAnalyser 的老 WebView/打桩环境）时降级继续采集，绝不阻断通话。
+    try {
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 512;
+      analyserRef.current = analyser;
+      src.connect(analyser);
+      const voiceBuf = new Float32Array(analyser.fftSize);
+      if (voicePollTimerRef.current) clearInterval(voicePollTimerRef.current);
+      voicePollTimerRef.current = setInterval(() => {
+        if (mutedRef.current) return;
+        try {
+          analyser.getFloatTimeDomainData(voiceBuf);
+        } catch {
+          return;
+        }
+        if (isAudibleSamples(voiceBuf)) touchActivity();
+      }, 250);
+    } catch {
+      analyserRef.current = null;
+    }
     const node = new AudioWorkletNode(ctx, "pcm-16k");
     node.port.onmessage = (e: MessageEvent) => {
       const data = (e.data as { data?: string } | null)?.data;
@@ -198,7 +313,6 @@ export function useGeminiLiveSession(options: GeminiLiveSessionOptions): GeminiL
       const sess = sessionRef.current;
       if (!sess) return;
       sess.sendRealtimeInput({ audio: { data, mimeType: "audio/pcm;rate=16000" } });
-      touchActivity();
     };
     const silence = ctx.createGain();
     silence.gain.value = 0;
@@ -222,13 +336,16 @@ export function useGeminiLiveSession(options: GeminiLiveSessionOptions): GeminiL
 
   const handleMessage = useCallback(
     (msg: LiveServerMessage) => {
-      touchActivity();
       const handlers = optionsRef.current;
       if (msg.setupComplete) {
         openedRef.current = true;
         setStatus("connected");
         void startCapture().catch((err) =>
-          handlers.onError?.(err instanceof Error ? err.message : "麦克风启动失败"),
+          handlers.onError?.(
+            classifyMicAccessError(err, {
+              isWeChat: typeof navigator !== "undefined" && /MicroMessenger/i.test(navigator.userAgent ?? ""),
+            }),
+          ),
         );
         if (isReconnectRef.current) flushReconnectContext();
         return;
@@ -245,6 +362,9 @@ export function useGeminiLiveSession(options: GeminiLiveSessionOptions): GeminiL
       if (inText) handlers.onInputTranscript?.(inText, true);
       const outText = sc?.outputTranscription?.text;
       if (outText) handlers.onOutputTranscript?.(outText);
+
+      // 仅实质往来（AI 出声/出字）刷新 idle；空消息/纯设置消息不再续命。
+      if (outText || (sc?.modelTurn?.parts ?? []).some((part) => part.inlineData?.data)) touchActivity();
 
       for (const part of sc?.modelTurn?.parts ?? []) {
         const data = part.inlineData?.data;
@@ -289,6 +409,14 @@ export function useGeminiLiveSession(options: GeminiLiveSessionOptions): GeminiL
   const connectCore = useCallback(async (reconnect: boolean) => {
     if (connectingRef.current) return;
     if (sessionRef.current && openedRef.current) return;
+    if (
+      reconnect &&
+      sessionStartedAtRef.current != null &&
+      isHardCapReached(sessionStartedAtRef.current, Date.now())
+    ) {
+      triggerHardCap();
+      return;
+    }
     connectingRef.current = true;
     manualCloseRef.current = false;
     isReconnectRef.current = reconnect;
@@ -341,6 +469,7 @@ export function useGeminiLiveSession(options: GeminiLiveSessionOptions): GeminiL
             sessionRef.current = null;
             cleanupCapture();
             if (manualCloseRef.current) {
+              resetSessionClock();
               setStatus("idle");
               return;
             }
@@ -352,12 +481,14 @@ export function useGeminiLiveSession(options: GeminiLiveSessionOptions): GeminiL
               });
               return;
             }
+            resetSessionClock();
             setStatus("closed");
           },
         },
       });
       sessionRef.current = session as unknown as LiveSessionLike;
       touchActivity();
+      startSessionClock();
     } catch (err) {
       setStatus("error");
       optionsRef.current.onError?.(err instanceof Error ? err.message : "实时会话连接失败");
@@ -365,7 +496,7 @@ export function useGeminiLiveSession(options: GeminiLiveSessionOptions): GeminiL
     } finally {
       connectingRef.current = false;
     }
-  }, [cleanupCapture, handleMessage, setStatus, touchActivity]);
+  }, [cleanupCapture, handleMessage, resetSessionClock, setStatus, startSessionClock, touchActivity, triggerHardCap]);
 
   useEffect(() => {
     connectRef.current = connectCore;
@@ -376,6 +507,7 @@ export function useGeminiLiveSession(options: GeminiLiveSessionOptions): GeminiL
   const disconnect = useCallback(() => {
     manualCloseRef.current = true;
     reconnectOnCloseRef.current = false;
+    resetSessionClock();
     if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
     try {
       sessionRef.current?.close();
@@ -387,7 +519,7 @@ export function useGeminiLiveSession(options: GeminiLiveSessionOptions): GeminiL
     cleanupCapture();
     queueRef.current?.interrupt();
     setStatus("idle");
-  }, [cleanupCapture, setStatus]);
+  }, [cleanupCapture, resetSessionClock, setStatus]);
 
   const interrupt = useCallback(() => {
     queueRef.current?.interrupt();
@@ -413,7 +545,7 @@ export function useGeminiLiveSession(options: GeminiLiveSessionOptions): GeminiL
       const t = text.trim();
       if (!t) return;
       sessionRef.current?.sendClientContent({
-        turns: [{ role: "user", parts: [{ text: t }] }],
+        turns: [{ role: "user", parts: [{ text: scrubPiiForModel(t) }] }],
         turnComplete: true,
       });
       touchActivity();
@@ -424,6 +556,7 @@ export function useGeminiLiveSession(options: GeminiLiveSessionOptions): GeminiL
   useEffect(() => {
     return () => {
       manualCloseRef.current = true;
+      resetSessionClock();
       if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
       try {
         sessionRef.current?.close();
@@ -434,7 +567,7 @@ export function useGeminiLiveSession(options: GeminiLiveSessionOptions): GeminiL
       cleanupCapture();
       queueRef.current?.interrupt();
     };
-  }, [cleanupCapture]);
+  }, [cleanupCapture, resetSessionClock]);
 
   return {
     state,

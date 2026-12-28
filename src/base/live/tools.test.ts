@@ -209,7 +209,8 @@ test("模块8 重连快照：新字段与结构化状态全量进摘要", () => 
   assert.ok(ctx.includes("纯线上远程交付"));
   assert.ok(ctx.includes("多人报价比选"));
   assert.ok(ctx.includes("望京商圈"));
-  assert.ok(ctx.includes("1508"));
+  assert.equal(ctx.includes("1508"), false);
+  assert.ok(ctx.includes("服务区位：望京SOHO"));
   assert.ok(ctx.includes("360 分钟"));
   assert.ok(ctx.includes("duration=360分钟"));
   assert.ok(ctx.includes("漏水"));
