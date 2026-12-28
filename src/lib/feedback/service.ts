@@ -6,10 +6,12 @@ import {
   computeBoostAssist,
   computePerfPayouts,
   detectClosedCircle,
+  detectSmallRapidPairs,
   isPerfectEligible,
   waterValveForBalance,
   weekOfMs,
   weekRangeIso,
+  type SmallRapidPairWarning,
   type WaterValve,
 } from "./core";
 
@@ -58,7 +60,23 @@ async function walletLogExists(svc: Svc, providerId: string, type: string, marke
   return !!data && (data as unknown[]).length > 0;
 }
 
-/** 入钱包 + 双边日志（标记幂等；已存在则跳过）。返回本笔入账分。 */
+function isUniqueViolation(error: unknown): boolean {
+  const e = error as { code?: string; message?: string } | null;
+  if (!e) return false;
+  return e.code === "23505" || /duplicate key|unique/i.test(String(e.message ?? ""));
+}
+
+/** RPC 函数尚未迁移上库时的缺失信号（仅此情形回落旧路径，其余错误照常抛出不吞）。 */
+function isMissingRpc(error: unknown, fnName: string): boolean {
+  const e = error as { code?: string; message?: string } | null;
+  if (!e) return false;
+  if (e.code === "PGRST202" || e.code === "42883") return true;
+  const m = String(e.message ?? "");
+  return m.includes(fnName) && /not find|does not exist|schema cache|Could not find/i.test(m);
+}
+
+/** 入钱包+流水（marker 幂等）：优先 20261230 原子 RPC；仅 RPC 未上库时回落旧路径保活。
+ * 返回本笔新入账分（已入账返回 0）；RPC 真实失败抛出，调用方按未入账续跑补结。 */
 export async function creditWalletOnce(
   svc: Svc,
   userId: string,
@@ -66,6 +84,19 @@ export async function creditWalletOnce(
   log: { type: string; orderId?: string | null; description: string; marker: string },
 ): Promise<number> {
   if (cents <= 0) return 0;
+  const { data, error } = await svc.rpc("credit_provider_wallet_once", {
+    p_provider_id: userId,
+    p_cents: cents,
+    p_type: log.type,
+    p_order_id: log.orderId ?? null,
+    p_description: log.description,
+    p_marker: log.marker,
+  });
+  if (!error) return Math.round(Number(data ?? 0));
+  if (!isMissingRpc(error, "credit_provider_wallet_once")) {
+    const e = error as { message?: string; code?: string };
+    throw new Error(`credit_provider_wallet_once failed (${e.code ?? "?"}): ${e.message ?? "unknown"}`);
+  }
   if (await walletLogExists(svc, userId, log.type, log.marker)) return 0;
   await ensureWalletRow(svc, userId);
   const before = await getBalanceCents(svc, userId);
@@ -207,39 +238,45 @@ export interface PerfSettleResult {
   markedPerfect: number;
   payouts: Array<{ providerId: string; amountYuan: number; orderCount: number }>;
   paidCents: number;
+  /** 本轮跳过的已发放人（断点续跑不重发） */
+  skippedAlreadyPaid: number;
+  /** 小额高频同对手刷单留痕警告（<5 单基础防线，不拦截发放） */
+  brushWarnings: SmallRapidPairWarning[];
 }
 
+/** 供给周结（断点续跑）：按 (provider_id, week_of) 过滤已发人逐人幂等发放，先入账后落行，
+ * 半途失败下一轮只补未发人（入账 marker 幂等保证已发不重发、落行失败可补落）。 */
 export async function settleSupplyPerfWeek(svc: Svc, weekOf: string): Promise<PerfSettleResult> {
-  const { data: existing } = await svc.from("perf_payouts").select("provider_id").eq("week_of", weekOf).limit(1);
-  if (existing && (existing as unknown[]).length > 0) {
-    const { data: rows } = await svc
-      .from("perf_payouts")
-      .select("provider_id, amount_yuan, order_count")
-      .eq("week_of", weekOf)
-      .limit(500);
-    return {
-      weekOf,
-      alreadySettled: true,
-      poolYuan: 0,
-      markedPerfect: 0,
-      payouts: ((rows ?? []) as Array<{ provider_id: string; amount_yuan: number; order_count: number }>).map((r) => ({
-        providerId: r.provider_id,
-        amountYuan: Number(r.amount_yuan),
-        orderCount: Number(r.order_count ?? 0),
-      })),
-      paidCents: 0,
-    };
+  const { data: existingRows } = await svc
+    .from("perf_payouts")
+    .select("provider_id, amount_yuan, order_count")
+    .eq("week_of", weekOf)
+    .limit(500);
+  const alreadyPaid = new Map<string, { amountYuan: number; orderCount: number }>();
+  for (const r of (existingRows ?? []) as Array<{ provider_id: string; amount_yuan: number; order_count: number }>) {
+    alreadyPaid.set(r.provider_id, { amountYuan: Number(r.amount_yuan), orderCount: Number(r.order_count ?? 0) });
   }
   const markedPerfect = await scanPerfectOrdersWeek(svc, weekOf);
   const poolYuan = await sumLedgerKindInWeek(svc, "supply_perf", weekOf);
   const { data: orders } = await svc
     .from("perfect_orders")
-    .select("provider_id, gmv_yuan, excluded_reason")
+    .select("provider_id, customer_id, gmv_yuan, excluded_reason")
     .eq("week_of", weekOf)
     .limit(1000);
+  const orderRows = (orders ?? []) as Array<{
+    provider_id: string; customer_id?: string | null; gmv_yuan: number; excluded_reason?: string | null;
+  }>;
+  const brushWarnings = detectSmallRapidPairs(
+    orderRows.map((o) => ({
+      providerId: o.provider_id,
+      customerId: o.customer_id ?? "",
+      gmvYuan: Number(o.gmv_yuan ?? 0),
+      excluded: !!o.excluded_reason,
+    })),
+  );
   const lines = computePerfPayouts(
     poolYuan,
-    ((orders ?? []) as Array<{ provider_id: string; gmv_yuan: number; excluded_reason?: string | null }>).map((o) => ({
+    orderRows.map((o) => ({
       providerId: o.provider_id,
       gmvYuan: Number(o.gmv_yuan ?? 0),
       excluded: !!o.excluded_reason,
@@ -247,7 +284,28 @@ export async function settleSupplyPerfWeek(svc: Svc, weekOf: string): Promise<Pe
   );
   const payouts: PerfSettleResult["payouts"] = [];
   let paidCents = 0;
+  let skippedAlreadyPaid = 0;
+  let newlySettled = 0;
   for (const line of lines) {
+    const done = alreadyPaid.get(line.providerId);
+    if (done) {
+      skippedAlreadyPaid += 1;
+      payouts.push({ providerId: line.providerId, amountYuan: done.amountYuan, orderCount: done.orderCount });
+      continue;
+    }
+    const cents = Math.round(line.amountYuan * 100);
+    const marker = `batch21-perf:${weekOf}:${line.providerId}`;
+    let paid: number;
+    try {
+      paid = await creditWalletOnce(svc, line.providerId, cents, {
+        type: "perf_incentive",
+        description: `服务质量绩效激励周结入账（${marker}）：¥${line.amountYuan}（完美单 ${line.orderCount} 单）`,
+        marker,
+      });
+    } catch {
+      continue; // 入账失败：本轮不落行、不计发放，下一轮补结（断点续跑）
+    }
+    paidCents += paid;
     const { error } = await svc.from("perf_payouts").insert({
       provider_id: line.providerId,
       week_of: weekOf,
@@ -256,18 +314,20 @@ export async function settleSupplyPerfWeek(svc: Svc, weekOf: string): Promise<Pe
       total_gmv_yuan: line.totalGmvYuan,
       status: "paid",
     });
-    if (error) continue;
-    const cents = Math.round(line.amountYuan * 100);
-    const marker = `batch21-perf:${weekOf}:${line.providerId}`;
-    const paid = await creditWalletOnce(svc, line.providerId, cents, {
-      type: "perf_incentive",
-      description: `服务质量绩效激励周结入账（${marker}）：¥${line.amountYuan}（完美单 ${line.orderCount} 单）`,
-      marker,
-    }).catch(() => 0);
-    paidCents += paid;
+    if (error && !isUniqueViolation(error)) continue; // 已入账未落行：下一轮入账返回 0 后补落行
+    newlySettled += 1;
     payouts.push({ providerId: line.providerId, amountYuan: line.amountYuan, orderCount: line.orderCount });
   }
-  return { weekOf, alreadySettled: false, poolYuan, markedPerfect, payouts, paidCents };
+  return {
+    weekOf,
+    alreadySettled: skippedAlreadyPaid > 0 && newlySettled === 0,
+    poolYuan,
+    markedPerfect,
+    payouts,
+    paidCents,
+    skippedAlreadyPaid,
+    brushWarnings,
+  };
 }
 
 // ── 需求侧账本余额与周结 ──
@@ -289,45 +349,78 @@ export interface DemandSettleResult {
   totalPaidYuan: number;
 }
 
-/** 周结需求侧：已满 72 小时窗口的会话按预锁助力总额统一发放至受益人钱包；未满自然顺延。 */
+/** 需求侧周结：满窗三态会话按已核销 consumed 发放，未核销 remaining 全额释放留痕后终态 settled。
+ * 先入账（marker 幂等）→落 payout 行→CAS 翻终态；任一步失败本轮放弃、下一轮续跑，不丢钱不重发。 */
 export async function settleDemandFeedbackWeek(svc: Svc, nowMs: number = Date.now()): Promise<DemandSettleResult> {
   const nowIso = new Date(nowMs).toISOString();
   const { data: sessions } = await svc
     .from("demand_boost_sessions")
-    .select("id, beneficiary_id, consumed_yuan")
-    .eq("status", "active")
+    .select("id, beneficiary_id, consumed_yuan, remaining_yuan, released_yuan, status")
+    .in("status", ["active", "expired", "settled"])
     .lte("expires_at", nowIso)
     .limit(500);
   let settledSessions = 0;
   let totalPaidYuan = 0;
   const weekOf = weekOfMs(nowMs);
-  for (const s of (sessions ?? []) as Array<{ id: string; beneficiary_id: string; consumed_yuan?: number }>) {
+  for (const s of (sessions ?? []) as Array<{
+    id: string; beneficiary_id: string; consumed_yuan?: number; remaining_yuan?: number; released_yuan?: number; status?: string;
+  }>) {
     const amountYuan = r2(Number(s.consumed_yuan ?? 0));
     const marker = `batch21-demand:${s.id}`;
-    if (amountYuan > 0) {
-      const { data: existing } = await svc
+    // 已终态收口过的会话跳过（payout 已落行 + settled + remaining 已释放归零；零核销会话同理）：
+    // 兼容旧路径「payout 已落行但入账曾失败」的行——remaining 未归零时不跳过，继续向下补入账
+    if (s.status === "settled" && Number(s.remaining_yuan ?? 0) === 0) {
+      if (amountYuan <= 0) continue;
+      const { data: paidRow } = await svc
         .from("demand_feedback_payouts")
         .select("id")
         .eq("session_id", s.id)
         .limit(1);
-      if (!existing || (existing as unknown[]).length === 0) {
-        await svc.from("demand_feedback_payouts").insert({
-          beneficiary_id: s.beneficiary_id,
-          session_id: s.id,
-          amount_yuan: amountYuan,
-          week_of: weekOf,
-          status: "paid",
-        });
-      }
-      const paid = await creditWalletOnce(svc, s.beneficiary_id, Math.round(amountYuan * 100), {
-        type: "demand_feedback",
-        description: `守信助力回馈周结入账（${marker}）：¥${amountYuan}`,
-        marker,
-      }).catch(() => 0);
-      totalPaidYuan = r2(totalPaidYuan + paid / 100);
+      if (paidRow && (paidRow as unknown[]).length > 0) continue;
     }
-    await svc.from("demand_boost_sessions").update({ status: "settled" }).eq("id", s.id).eq("status", "active");
-    settledSessions += 1;
+    if (amountYuan > 0) {
+      let paid: number;
+      try {
+        paid = await creditWalletOnce(svc, s.beneficiary_id, Math.round(amountYuan * 100), {
+          type: "demand_feedback",
+          description: `守信助力回馈周结入账（${marker}）：¥${amountYuan}`,
+          marker,
+        });
+      } catch {
+        continue; // 入账失败：不落 payout、不翻终态，下一轮续跑补发
+      }
+      totalPaidYuan = r2(totalPaidYuan + paid / 100);
+      const { error: payoutErr } = await svc.from("demand_feedback_payouts").insert({
+        beneficiary_id: s.beneficiary_id,
+        session_id: s.id,
+        amount_yuan: amountYuan,
+        week_of: weekOf,
+        status: "paid",
+      });
+      if (payoutErr && !isUniqueViolation(payoutErr)) continue; // 已入账未落行：下一轮凭 marker 幂等补落行
+    }
+    const releaseYuan = r2(Number(s.remaining_yuan ?? 0));
+    const releasedTotal = r2(Number(s.released_yuan ?? 0) + releaseYuan);
+    const query = svc
+      .from("demand_boost_sessions")
+      .update({ status: "settled", remaining_yuan: 0, released_yuan: releasedTotal })
+      .eq("id", s.id)
+      .in("status", ["active", "expired", "settled"])
+      .eq("remaining_yuan", Number(s.remaining_yuan ?? 0));
+    const { data: firstTry, error: updErr } = await query.select("id");
+    let updated = firstTry;
+    if (updErr) {
+      // released_yuan 列尚未迁移上库时降级为纯终态翻转（钱已幂等落账，列补齐后由迁移重算收口）
+      const retry = await svc
+        .from("demand_boost_sessions")
+        .update({ status: "settled", remaining_yuan: 0 })
+        .eq("id", s.id)
+        .in("status", ["active", "expired", "settled"])
+        .eq("remaining_yuan", Number(s.remaining_yuan ?? 0))
+        .select("id");
+      updated = retry.data;
+    }
+    if (updated && (updated as unknown[]).length > 0) settledSessions += 1;
   }
   return { settledSessions, totalPaidYuan };
 }
@@ -501,19 +594,70 @@ async function sharesHousehold(svc: Svc, a: string, b: string): Promise<boolean>
   return ((ga ?? []) as Array<{ group_id?: string }>).some((r) => setB.has(String(r.group_id ?? "")));
 }
 
-/** 单次助力（原子预锁：先扣账本余量映射再落行，失败整单回滚语义由插入+会话更新顺序保证）。 */
+interface BoostSessionSnapshot {
+  id: string; beneficiary_id: string; contract_id?: string | null;
+  remaining_yuan?: number; released_yuan?: number; status?: string; expires_at?: string; consumed_yuan?: number;
+}
+
+/** 过期原子释放：优先 20261230 RPC（锁行翻 expired + remaining 全额转 released 留痕）；
+ * RPC 未上库时以 remaining 快照为 CAS 版本号降级翻转（并发已改动则不覆盖）。 */
+async function expireBoostSession(svc: Svc, s: BoostSessionSnapshot): Promise<void> {
+  const { error } = await svc.rpc("expire_boost_session_atomic", { p_session_id: s.id });
+  if (!error) return;
+  if (!isMissingRpc(error, "expire_boost_session_atomic")) return; // 会话已由他方处置；时间过期事实不变
+  const snapshot = Number(s.remaining_yuan ?? 0);
+  const releasedTotal = r2(Number(s.released_yuan ?? 0) + snapshot);
+  const withReleased = await svc
+    .from("demand_boost_sessions")
+    .update({ status: "expired", remaining_yuan: 0, released_yuan: releasedTotal })
+    .eq("id", s.id)
+    .eq("status", "active")
+    .eq("remaining_yuan", snapshot)
+    .select("id");
+  if (!withReleased.error) return;
+  await svc
+    .from("demand_boost_sessions")
+    .update({ status: "expired", remaining_yuan: 0 })
+    .eq("id", s.id)
+    .eq("status", "active")
+    .eq("remaining_yuan", snapshot);
+}
+
+/** 单次助力（原子预锁）：前置拦截本单当事人与同人重复；落行+扣水位走原子 RPC 一事务完成，
+ * RPC 未上库时以 remaining CAS+唯一索引降级（未命中补偿删行重试），绝不重复扣水位。 */
 export async function assistBoost(svc: Svc, token: string, helperId: string, nowMs: number = Date.now()) {
   const { data: session } = await svc.from("demand_boost_sessions").select("*").eq("token", token).maybeSingle();
-  const s = session as {
-    id: string; beneficiary_id: string; remaining_yuan?: number; status?: string; expires_at?: string; consumed_yuan?: number;
-  } | null;
+  const s = session as BoostSessionSnapshot | null;
   if (!s) throw new BoostError("SESSION_NOT_FOUND", 404, "助力链接已失效");
   if (s.status !== "active") throw new BoostError("SESSION_CLOSED", 409, "本单助力已结束");
   if (Date.parse(s.expires_at ?? "") <= nowMs) {
-    await svc.from("demand_boost_sessions").update({ status: "expired" }).eq("id", s.id).eq("status", "active");
+    await expireBoostSession(svc, s);
     throw new BoostError("SESSION_EXPIRED", 409, "72 小时助力窗已结束");
   }
   if (s.beneficiary_id === helperId) throw new BoostError("SELF_ASSIST_FORBIDDEN", 403, "不能给自己助力");
+  if (s.contract_id) {
+    const { data: party } = await svc
+      .from("contracts")
+      .select("provider_id, customer_id")
+      .eq("id", s.contract_id)
+      .maybeSingle();
+    const parties = party as { provider_id?: string | null; customer_id?: string | null } | null;
+    if (parties?.provider_id === helperId) {
+      throw new BoostError("PROVIDER_ASSIST_FORBIDDEN", 403, "本单服务方不能给本单买家助力");
+    }
+    if (parties?.customer_id === helperId) {
+      throw new BoostError("SELF_ASSIST_FORBIDDEN", 403, "不能给自己助力");
+    }
+  }
+  const { data: priorAssist } = await svc
+    .from("demand_boost_assists")
+    .select("id")
+    .eq("session_id", s.id)
+    .eq("helper_id", helperId)
+    .limit(1);
+  if (priorAssist && (priorAssist as unknown[]).length > 0) {
+    throw new BoostError("DUPLICATE_ASSIST", 409, "你已为本单助力过");
+  }
   const remaining = r2(Number(s.remaining_yuan ?? 0));
   if (remaining <= 0) throw new BoostError("SESSION_FULL", 409, "本单助力额度已积满");
 
@@ -554,29 +698,69 @@ export async function assistBoost(svc: Svc, token: string, helperId: string, now
   });
   if (computed.paused || computed.amountYuan <= 0) throw new BoostError("FEEDBACK_PAUSED", 409, PAUSED_MESSAGE);
 
+  const assistRow = {
+    session_id: s.id,
+    helper_id: helperId,
+    helper_is_new_realname: helperIsNewRealname,
+    same_household: sameHousehold,
+    amount_yuan: computed.amountYuan,
+    crit_kind: computed.critKind,
+    week_of: weekOf,
+  };
+  const { data: rpcData, error: rpcErr } = await svc.rpc("apply_boost_assist_atomic", {
+    p_session_id: s.id,
+    p_helper_id: helperId,
+    p_amount_yuan: computed.amountYuan,
+    p_helper_is_new_realname: helperIsNewRealname,
+    p_same_household: sameHousehold,
+    p_crit_kind: computed.critKind,
+    p_week_of: weekOf,
+  });
+  if (!rpcErr) {
+    const r = rpcData as {
+      ok?: boolean; code?: string; remaining_yuan?: number; assist?: Record<string, unknown>;
+    } | null;
+    if (!r?.ok) {
+      if (r?.code === "DUPLICATE_ASSIST") throw new BoostError("DUPLICATE_ASSIST", 409, "你已为本单助力过");
+      if (r?.code === "SESSION_EXPIRED") throw new BoostError("SESSION_EXPIRED", 409, "72 小时助力窗已结束");
+      if (r?.code === "SESSION_NOT_FOUND") throw new BoostError("SESSION_NOT_FOUND", 404, "助力链接已失效");
+      if (r?.code === "INSUFFICIENT_REMAINING") throw new BoostError("SESSION_FULL", 409, "本单助力额度已积满");
+      throw new BoostError("SESSION_CLOSED", 409, "本单助力已结束");
+    }
+    return {
+      assist: (r.assist ?? assistRow) as Record<string, unknown>,
+      computed,
+      remainingYuan: r2(Number(r.remaining_yuan ?? remaining - computed.amountYuan)),
+      balanceYuanAfter: r2(balanceYuan - computed.amountYuan),
+    };
+  }
+  if (!isMissingRpc(rpcErr, "apply_boost_assist_atomic")) {
+    throw new BoostError("ASSIST_FAILED", 500, "助力失败，请稍后重试");
+  }
+  // RPC 未上库降级：插行（唯一索引拦重复）→ 以 remaining 快照 CAS 扣水位，未命中补偿删行后提示重试
   const { data: assist, error } = await svc
     .from("demand_boost_assists")
-    .insert({
-      session_id: s.id,
-      helper_id: helperId,
-      helper_is_new_realname: helperIsNewRealname,
-      same_household: sameHousehold,
-      amount_yuan: computed.amountYuan,
-      crit_kind: computed.critKind,
-      week_of: weekOf,
-    })
+    .insert(assistRow)
     .select("*")
     .single();
+  if (error && isUniqueViolation(error)) throw new BoostError("DUPLICATE_ASSIST", 409, "你已为本单助力过");
   if (error || !assist) throw new BoostError("ASSIST_FAILED", 500, "助力失败，请稍后重试");
   const newRemaining = r2(remaining - computed.amountYuan);
-  await svc
+  const { data: casUpdated } = await svc
     .from("demand_boost_sessions")
     .update({
       remaining_yuan: newRemaining,
       consumed_yuan: r2(Number(s.consumed_yuan ?? 0) + computed.amountYuan),
       ...(newRemaining <= 0 ? { status: "settled" } : {}),
     })
-    .eq("id", s.id);
+    .eq("id", s.id)
+    .eq("status", "active")
+    .eq("remaining_yuan", remaining)
+    .select("id");
+  if (!casUpdated || (casUpdated as unknown[]).length === 0) {
+    await svc.from("demand_boost_assists").delete().eq("id", (assist as { id?: string }).id ?? "");
+    throw new BoostError("ASSIST_CONFLICT", 409, "助力正在处理中，请重试");
+  }
   return { assist: assist as Record<string, unknown>, computed, remainingYuan: newRemaining, balanceYuanAfter: r2(balanceYuan - computed.amountYuan) };
 }
 

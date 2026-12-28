@@ -108,6 +108,61 @@ export function detectClosedCircle(history: PairHistoryItem[], nowMs: number): b
   return top2 / recent.length >= 0.8;
 }
 
+export interface SmallRapidPairInput {
+  providerId: string;
+  customerId: string;
+  gmvYuan: number;
+  excluded?: boolean;
+}
+
+export interface SmallRapidPairWarning {
+  providerId: string;
+  customerId: string;
+  orderCount: number;
+  totalGmvYuan: number;
+  avgGmvYuan: number;
+  reason: "small_rapid_pair";
+}
+
+/**
+ * 小额高频同对手刷单基础防线（留痕提示，不拦截发放）：
+ * 同一 (provider, customer) 对在一周内有 3~4 单（<5，≥5 单归 detectClosedCircle 闭环口径）、
+ * 且每单均为小额（≤¥500）→ 记一条警告随周结结果留痕，供运营复核；不改变既有分配公式。
+ */
+export function detectSmallRapidPairs(
+  orders: SmallRapidPairInput[],
+  opts: { minOrders?: number; maxOrdersExclusive?: number; smallOrderMaxYuan?: number } = {},
+): SmallRapidPairWarning[] {
+  const minOrders = opts.minOrders ?? 3;
+  const maxOrdersExclusive = opts.maxOrdersExclusive ?? 5;
+  const smallOrderMaxYuan = opts.smallOrderMaxYuan ?? 500;
+  const groups = new Map<string, { providerId: string; customerId: string; amounts: number[] }>();
+  for (const o of orders) {
+    if (o.excluded || !(Number(o.gmvYuan) > 0) || !o.providerId || !o.customerId) continue;
+    const key = `${o.providerId}|${o.customerId}`;
+    const g = groups.get(key) ?? { providerId: o.providerId, customerId: o.customerId, amounts: [] };
+    g.amounts.push(Number(o.gmvYuan));
+    groups.set(key, g);
+  }
+  const warnings: SmallRapidPairWarning[] = [];
+  for (const g of groups.values()) {
+    if (g.amounts.length < minOrders || g.amounts.length >= maxOrdersExclusive) continue;
+    if (!g.amounts.every((a) => a <= smallOrderMaxYuan)) continue;
+    const total = r2(g.amounts.reduce((s, a) => s + a, 0));
+    warnings.push({
+      providerId: g.providerId,
+      customerId: g.customerId,
+      orderCount: g.amounts.length,
+      totalGmvYuan: total,
+      avgGmvYuan: r2(total / g.amounts.length),
+      reason: "small_rapid_pair",
+    });
+  }
+  return warnings.sort((a, b) =>
+    a.providerId === b.providerId ? a.customerId.localeCompare(b.customerId) : a.providerId.localeCompare(b.providerId),
+  );
+}
+
 // ── 需求侧：72 小时平等助力立减 × 实时水位调节阀 × 暴击 ──
 
 export interface WaterValve {

@@ -1,7 +1,7 @@
 # 项目状态档案 — deal-protocol（单一真相源 · 快照卡）
 
 <!-- STATUS-AUTO:BEGIN -->
-> 自动刷新头（sync-status-header.mjs 生成，勿手改）：日期 2026-12-28 ｜ HEAD `a132112`（feat(security): AI 入模前 PII 强脱敏 + Live 真静音熔断与拒权引导）｜ 分支 feat/core-realignment ｜ 声明用例 vitest 1149 条（217 文件）+ node:test 1507 条（162 文件）
+> 自动刷新头（sync-status-header.mjs 生成，勿手改）：日期 2026-12-28 ｜ HEAD `9da60a5`（feat(family): 子女代付闭环 + 派单强唤醒 + iOS 静默 SOS 防劫持）｜ 分支 feat/core-realignment ｜ 声明用例 vitest 1164 条（218 文件）+ node:test 1507 条（162 文件）
 <!-- STATUS-AUTO:END -->
 
 > 管辖范围：`deal-protocol/` 单体仓库。技术债唯一事实源 → [`docs/DEBT_CLEANUP_REGISTER.md`](DEBT_CLEANUP_REGISTER.md)。

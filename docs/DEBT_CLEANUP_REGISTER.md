@@ -491,7 +491,7 @@
 
 ## 2026-12-28 云端迁移待办补登（工程治理 P0 · 裁决 A）
 
-> **云端事实裁决（2026-12-28）**：云端 Supabase 自会话初期暂停至今从未解冻，`supabase/migrations/` 下 `20261210`–`20261229` 全部 44 份新增迁移在云端均为【未上云待执行】。既有登记（本台账云端 DDL 同步两处范围表述）覆盖 `20261210`–`20261213` 共 32 份；本节补登 `20261214`–`20261229` 共 12 份逐文件状态。执行通道：云端解冻后在 SQL Editor 按文件名顺序手工执行，或合并 master 后经 `.github/workflows/db-migration.yml`（Management API 应用）；**严禁裸 `supabase db push`**（`package.json` 的 `db:migrate` 脚本已于工程治理批准移除）。`20261214` 起新增迁移文件必须先登记入本节清单再提交，由 `scripts/check-migrations-registered.mjs` 物理拦截（check:quick + pre-commit 同步执行）。
+> **云端事实裁决（2026-12-28）**：云端 Supabase 自会话初期暂停至今从未解冻，`supabase/migrations/` 下 `20261210`–`20261230` 全部 45 份新增迁移在云端均为【未上云待执行】。既有登记（本台账云端 DDL 同步两处范围表述）覆盖 `20261210`–`20261213` 共 32 份；本节补登 `20261214`–`20261229` 共 12 份逐文件状态。执行通道：云端解冻后在 SQL Editor 按文件名顺序手工执行，或合并 master 后经 `.github/workflows/db-migration.yml`（Management API 应用）；**严禁裸 `supabase db push`**（`package.json` 的 `db:migrate` 脚本已于工程治理批准移除）。`20261214` 起新增迁移文件必须先登记入本节清单再提交，由 `scripts/check-migrations-registered.mjs` 物理拦截（check:quick + pre-commit 同步执行）。
 
 ### 云端迁移待办清单（补登 12 份）
 
@@ -509,5 +509,8 @@
 | `20261227_batch20_household_partner.sql` | 未上云待执行 |
 | `20261228_batch20_org_type_other.sql` | 未上云待执行 |
 | `20261229_batch21_feedback_remote.sql` | 未上云待执行 |
+| `20261230_notifications_wallet_boost_hardening.sql` | 未上云待执行 |
+
+> 🔴 **上云顺序红旗（第 3 刀 · 2026-12-28 补记）**：`20261213_provider_payout_accounts.sql`（唯一 CREATE TABLE）**必须先于** `20261213_module7_wallet_reviews.sql`（其 `:10` DELETE / `:18` 唯一索引引用 provider_payout_accounts）执行，**不可按字典序**（m < p，module7 会先撞不存在的表）。`.github/workflows/db-migration.yml` 的 ALL 手工模式按 `ls | sort` 字典序、`scripts/apply-migration-api.mjs` 按传入顺序逐个执行，均无依赖排序——解冻窗口须显式分批：先单独应用 provider_payout_accounts，再应用 module7，其余按序；`20261230` 通知白名单重建兜底全部 20261213 同日文件（contract_expired/pay/sos_alert 不再被后序 DROP 抹除），须最后执行。
 
 > 注：本节行内文件名即迁移台账门禁的登记凭证（按文件名存在性校验）。迁移上云后将状态列改为「已上云（日期）」并保留登记行，不得删行。`20261210`–`20261213` 共 32 份同样为未上云待执行，待云端解冻窗口按序执行，本节不重复逐行登记（既有范围登记见上文云端 DDL 同步两处）。

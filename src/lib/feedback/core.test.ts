@@ -6,6 +6,7 @@ import {
   computeBoostAssist,
   computePerfPayouts,
   detectClosedCircle,
+  detectSmallRapidPairs,
   isPerfectEligible,
   synthesizeMarket,
   waterValveForBalance,
@@ -169,6 +170,27 @@ describe("批21 纯线上水印预览锁与 3 次修改上限", () => {
     expect(used).toMatchObject({ remaining: 0, canReviseFree: false });
     expect(revisionAllowance({}).canReviseFree).toBe(true);
     expect(isRemoteTerms({ bizParams: { onlineOnly: true } })).toBe(true);
+  });
+});
+
+describe("第3刀 小额高频同对手刷单基础防线（<5 单留痕，不动 ≥5 单闭环口径）", () => {
+  const o = (providerId: string, customerId: string, gmvYuan: number, excluded = false) => ({
+    providerId, customerId, gmvYuan, excluded,
+  });
+
+  it("同对 3~4 单且每单 ≤¥500 → 留痕警告", () => {
+    const w = detectSmallRapidPairs([o("p1", "c1", 100), o("p1", "c1", 200), o("p1", "c1", 300)]);
+    expect(w).toEqual([
+      { providerId: "p1", customerId: "c1", orderCount: 3, totalGmvYuan: 600, avgGmvYuan: 200, reason: "small_rapid_pair" },
+    ]);
+    expect(detectSmallRapidPairs([o("p1", "c1", 10), o("p1", "c1", 10), o("p1", "c1", 10), o("p1", "c1", 10)])).toHaveLength(1);
+  });
+
+  it("2 单不报；5 单归闭环口径不报；含大单不报；已剔除不计", () => {
+    expect(detectSmallRapidPairs([o("p1", "c1", 100), o("p1", "c1", 100)])).toEqual([]);
+    expect(detectSmallRapidPairs([o("p1", "c1", 100), o("p1", "c1", 100), o("p1", "c1", 100), o("p1", "c1", 100), o("p1", "c1", 100)])).toEqual([]);
+    expect(detectSmallRapidPairs([o("p1", "c1", 100), o("p1", "c1", 100), o("p1", "c1", 600)])).toEqual([]);
+    expect(detectSmallRapidPairs([o("p1", "c1", 100), o("p1", "c1", 100), o("p1", "c1", 100, true)])).toEqual([]);
   });
 });
 
