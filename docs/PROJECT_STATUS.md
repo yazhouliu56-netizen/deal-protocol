@@ -1,7 +1,7 @@
 # 项目状态档案 — deal-protocol（单一真相源 · 快照卡）
 
 <!-- STATUS-AUTO:BEGIN -->
-> 自动刷新头（sync-status-header.mjs 生成，勿手改）：日期 2026-12-27 ｜ HEAD `c925e86`（feat(batch22b): contract 4-tab slimming, PublicShell unification, emoji zeroing - full closeout）｜ 分支 feat/core-realignment ｜ 声明用例 vitest 1120 条（212 文件）+ node:test 1495 条（160 文件）
+> 自动刷新头（sync-status-header.mjs 生成，勿手改）：日期 2026-12-28 ｜ HEAD `7b24335`（docs(archive): register batch22b convergence and refresh status header/LAST_SYNC at batch22 closeout）｜ 分支 feat/core-realignment ｜ 声明用例 vitest 1120 条（212 文件）+ node:test 1495 条（160 文件）
 <!-- STATUS-AUTO:END -->
 
 > 管辖范围：`deal-protocol/` 单体仓库。技术债唯一事实源 → [`docs/DEBT_CLEANUP_REGISTER.md`](DEBT_CLEANUP_REGISTER.md)。
@@ -10,19 +10,19 @@
 
 ## Current Phase
 
-**第 12 批收官（2026-12-13）：元审视整改 + 旧宇宙退休 + 三级合规。** `/demo`/`waves`/`oto-ui`（残部）/`/dp` 彻底删除，现役零件（MapView/槽位/ProofCamera/ToastHost/AuthUrlGate/DuoEmpty 等）抽离至 `src/components/shared/`；16 套旧宇宙 E2E 删除，cabin/journey 扶正 CI 主线（`e2e-map` SUITE_ORDER = milestone + cabin + journey），`feat/**` 纳入 CI 触发；内容合规重塑三级体系（违法硬拦/场景偏好分级/地区可配置档案 + 审计日志表同批建表并启用 RLS）；wild-tables 新增 RLS 门禁且存量 6 表补锁、零存量债；verifier 插件与 `.cursorrules` 清除；根目录与 docs/ 过期报告归档 `docs/archive/`；README/宪法/债务台账同步刷新。
+**第 22 批收官（2026-12-27）：全站 UI/UX 终极重构（22A P0–P3 + 22B P4–P6）。** 22A：单层 60px 顶栏与头像菜单、独立 `/workspace/orders`、欢迎态对话舱合体草案卡、大厅吸顶筛选与三级需求卡、生产支付未配置文案与调试路由门禁；22B：合同页四页签 + 吸顶状态条 + 当前情境主卡、争议发起统一进 DisputeCenter、PublicShell 收编全部公开页、165 处象形 Emoji 清零并增守护考卷。此前主线：Batch20 核心架构升级（老板签署《FINAL_CONSENSUS》全案落地）→ Batch21 双边活水回馈引擎 + 纯线上防盗 + 经典微机制；第 12 批元审视整改（旧宇宙退休、三级合规、wild-tables RLS 门禁、第一性原理入本地 check）。详细收官摘要见下方 LAST_SYNC 首条。
 
 此前主线（批 3–11，2026-12）：3A 底座（双身份/技能预审/LLM 网关/模板落库）→ 3B 交易闭环 → 3C 工作台 UI 与登录统一 → 4A/4B 首页收敛大一统（浅色工作台唯一门面、单 Tailwind/单字体、Duo Token 收编、水合铁律）→ 5A/5B interpret 升维与对话舱首页 → 6 批契约人话化 → 7A/7B Gemini Live 实时语音引擎 → 8A 系统根治 + 8B/8C 验收网与切换根治 → 9 批纠偏（防重三件套、引导保留、复杂度门禁）→ 10 批五步引导与条件定价 → 11 批槽位去重/全因子定价/合规 v1。
 
-下一步（债务台账为准）：84 份历史迁移合并基线（发版/云端同步窗口执行）；zod→v4、vitest→v4 卫生升级；第 13 批补前端入口——服务方钱包提现页、合同内文字 IM、用户侧争议详情/反证页。
+下一步（债务台账为准）：云端迁移待办全部未执行——`20261210`–`20261229` 共 44 份仅本地已应用，云端须在解冻窗口按文件名顺序经 SQL Editor 手工执行（或合并 master 后走 `db-migration.yml`），清单见 `DEBT_CLEANUP_REGISTER.md`「云端迁移待办清单」节，严禁裸 `db push`；84 份历史迁移合并基线（发版窗口）；zod→v4、vitest→v4 卫生升级。
 
 ## Test Baseline
 
-以当次门禁输出为准（自动头声明计数见文首 STATUS-AUTO 块）。最近实跑（12 批收官）：`npm run check` PASS、`npm run build` PASS、`npm run test:e2e:user` 双套全绿（cabin 52 + journey 34）、first-principle 与 convergence 门禁绿、清理 `left=0`（细数见收官汇报，不在此手抄以免腐烂）。
+以当次门禁输出为准（自动头声明计数见文首 STATUS-AUTO 块）。最近实跑（Batch22B 收官，2026-12-27）：`npm run check` PASS（node:test 1493/0）、`npm run build` PASS、check:quick PASS、convergence --full PASS、first-principle PASS、cabin 全量 83/0、journey 全量 293/0、双套 CLEANUP residue=0（细数见 LAST_SYNC，不在此手抄以免腐烂）。
 
 ## Architecture Baseline
 
-单体：`src/base/` 纯核（ESLint 物理门禁） + `src/ammo/` 弹药表 + `src/adapters/` 六边形外联 + `src/app/api/` 账本主链（demands/protocols/contracts/milestone_schedules）+ `src/components/workspace/` 现役工作台 + `src/components/shared/` 共享零件。
+单体：`src/base/` 纯核（ESLint 物理门禁；三层隔离：禁 UI/DB/框架面 import，IO 经 adapters 注入） + `src/ammo/` 弹药表 + `src/adapters/` 六边形外联 + `src/app/api/` 账本主链（demands/protocols/contracts/milestone_schedules）+ `src/components/workspace/` 现役工作台 + `src/components/shared/` 共享零件。
 Next.js 16 App Router · React 19 · TS strict。AI 四层运行时（会话理解/实时语音/规则纯核/交易托管）见 DESIGN_CONSTITUTION §7。
 
 ## LAST_SYNC

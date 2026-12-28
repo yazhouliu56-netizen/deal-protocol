@@ -76,7 +76,10 @@ const eslintConfig = defineConfig([
       "no-restricted-imports": ["error", {
         "patterns": [
           { "group": ["@supabase/*", "**/@supabase/*"], "message": "底座零 Supabase：DB/Realtime 访问请走 src/adapters/ 注入。" },
-          { "group": ["@/adapters/*", "**/adapters/*"], "message": "红线 3 反向依赖：base 严禁 import adapters，改经端口注入。" }
+          { "group": ["@/adapters/*", "**/adapters/*"], "message": "红线 3 反向依赖：base 严禁 import adapters，改经端口注入。" },
+          { "group": ["react", "react/**", "react-dom", "next", "next/**"], "message": "底座纯核禁框架面：React/Next 请走 components/app 层，base 只留纯逻辑。" },
+          { "group": ["@/lib/*", "**/lib/*", "@/components/*", "**/components/*", "@/hooks/*", "**/hooks/*", "@/app/*", "**/app/*"], "message": "三层隔离：base 严禁 import lib/components/hooks/app 层（@/ammo 与 @/types 为合法依赖）。"
+          }
         ]
       }],
       "no-restricted-globals": ["error",

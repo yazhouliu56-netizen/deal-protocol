@@ -1,4 +1,11 @@
 {
   "$schema": "https://opencode.ai/config.json",
+  "instructions": ["docs/FINAL_CONSENSUS.md", "docs/PROJECT_STATUS.md"],
+  "permissions": [
+    { "action": "read", "resource": "**/.env*", "effect": "deny" },
+    { "action": "read", "resource": "*.env", "effect": "deny" },
+    { "action": "edit", "resource": "**/.env*", "effect": "deny" },
+    { "action": "edit", "resource": "*.env", "effect": "deny" }
+  ],
   "plugins": []
 }

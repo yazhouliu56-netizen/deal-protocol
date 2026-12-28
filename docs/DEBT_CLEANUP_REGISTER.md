@@ -486,3 +486,28 @@
 | 2026-08-23 | Step1 | �¶�ģ����� | modules/mM02-mM13 + m02-auth + m04-protocol-generation + m12-push | [x] ����������ɾ����m03/m05/m08 Ϊ m06/m07 ѪҺ������ |
 | 2026-08-23 | Step1 | �����¶� lib | lib/agent-gateway.ts + lib/mockData.ts | [x] ��ɾ����destFilter ˫�ļ��ȸĵ� types/ammo�� |
 | 2026-08-23 | Step1 | �������������� | tests/{m02-auth,m04-protocol-gen,m12-concurrent-grab,m12-push,p2-integration,e2e-integration}.test.ts + p0 MemoryLockProvider �� | [x] ������������ 1623��1589 ��Ԥ������ |
+
+---
+
+## 2026-12-28 云端迁移待办补登（工程治理 P0 · 裁决 A）
+
+> **云端事实裁决（2026-12-28）**：云端 Supabase 自会话初期暂停至今从未解冻，`supabase/migrations/` 下 `20261210`–`20261229` 全部 44 份新增迁移在云端均为【未上云待执行】。既有登记（本台账云端 DDL 同步两处范围表述）覆盖 `20261210`–`20261213` 共 32 份；本节补登 `20261214`–`20261229` 共 12 份逐文件状态。执行通道：云端解冻后在 SQL Editor 按文件名顺序手工执行，或合并 master 后经 `.github/workflows/db-migration.yml`（Management API 应用）；**严禁裸 `supabase db push`**（`package.json` 的 `db:migrate` 脚本已于工程治理批准移除）。`20261214` 起新增迁移文件必须先登记入本节清单再提交，由 `scripts/check-migrations-registered.mjs` 物理拦截（check:quick + pre-commit 同步执行）。
+
+### 云端迁移待办清单（补登 12 份）
+
+| 迁移文件 | 云端状态 |
+|---|---|
+| `20261214_batch11_pii_preferences_commission.sql` | 未上云待执行 |
+| `20261214_batch12_retention.sql` | 未上云待执行 |
+| `20261214_batch13_surgery.sql` | 未上云待执行 |
+| `20261215_batch15_safety.sql` | 未上云待执行 |
+| `20261215_batch17b_warranty.sql` | 未上云待执行 |
+| `20261215_batch18_retention.sql` | 未上云待执行 |
+| `20261216_batch19a_growth_safety.sql` | 未上云待执行 |
+| `20261216_batch19b_addendums_enroute.sql` | 未上云待执行 |
+| `20261216_batch19c_topology_membership.sql` | 未上云待执行 |
+| `20261227_batch20_household_partner.sql` | 未上云待执行 |
+| `20261228_batch20_org_type_other.sql` | 未上云待执行 |
+| `20261229_batch21_feedback_remote.sql` | 未上云待执行 |
+
+> 注：本节行内文件名即迁移台账门禁的登记凭证（按文件名存在性校验）。迁移上云后将状态列改为「已上云（日期）」并保留登记行，不得删行。`20261210`–`20261213` 共 32 份同样为未上云待执行，待云端解冻窗口按序执行，本节不重复逐行登记（既有范围登记见上文云端 DDL 同步两处）。

@@ -1,7 +1,16 @@
 #!/bin/sh
-# pre-commit 双门禁（Step 4 定稿）：tsc + convergence-check，合计 <25s。
+# pre-commit 门禁（裁决 B · 约 10 秒级）：master 禁直提交 + tsc + convergence 快速路径 + 秒级静态门禁组。
+# 秒级组：wild-tables / frozen-ledgers / first-principle / migrations-registered / copy-guards / file-size。
+# 重型检查（lint:changed ~20s、npm test）留在 check:quick / check，不塞进每次 commit。
 # Uses node directly: bare `npx` resolves to a missing POSIX shim in this environment.
-# tsc 来源：原 .git/hooks/pre-commit 原样迁移；收敛行 Step 4 新增。
+
+# P4：master 本地禁直提交（合并提交 MERGE_HEAD 豁免；本地只在 feat/* 分支开发）
+CUR_BRANCH=$(git symbolic-ref --short HEAD 2>/dev/null || echo "")
+if [ "$CUR_BRANCH" = "master" ] && [ ! -f "$(git rev-parse --git-dir 2>/dev/null)/MERGE_HEAD" ]; then
+  echo "[pre-commit] BLOCKED: 禁止在 master 分支直接提交（合并提交除外）。请切换到 feat/* 分支开发后再提交。"
+  exit 1
+fi
+
 echo "[pre-commit] running tsc --noEmit ..."
 node node_modules/typescript/bin/tsc --noEmit
 tsc_code=$?
@@ -18,5 +27,12 @@ if [ $conv_code -ne 0 ]; then
   echo "[pre-commit] BLOCKED: convergence gate failed. Add the CONVERGENCE-LOG.md row in THIS commit or use --no-verify."
   exit $conv_code
 fi
-echo "[pre-commit] PASS (tsc + convergence)"
+
+# 秒级静态门禁组（任一失败即拦截；各脚本为毫秒~秒级纯静态扫描）
+for gate in check-wild-tables check-frozen-ledgers verify-first-principle check-migrations-registered check-copy-guards check-file-size; do
+  echo "[pre-commit] running $gate ..."
+  node "scripts/$gate.mjs" || { echo "[pre-commit] BLOCKED: $gate failed. Fix the violation or commit with --no-verify."; exit 1; }
+done
+
+echo "[pre-commit] PASS (master-guard + tsc + convergence + static gates)"
 exit 0

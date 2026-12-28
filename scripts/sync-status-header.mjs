@@ -20,6 +20,29 @@ function sh(cmd) {
   }
 }
 
+// --check 模式（裁决 E）：只读校验 STATUS-AUTO 头新鲜度，仅 warn、恒 exit 0 不拦截，
+// 避免收官 docs(archive) 提交与状态刷新互为前置的鸡生蛋循环；挂在 pre-push 作提示。
+if (process.argv.includes("--check")) {
+  let doc = "";
+  try {
+    doc = readFileSync(STATUS, "utf8");
+  } catch {
+    console.warn("[sync-status] WARN: PROJECT_STATUS.md 不可读，跳过新鲜度检查");
+    process.exit(0);
+  }
+  const m = doc.match(/HEAD `([0-9a-f]{7,40})`/);
+  const autoSha = m?.[1] ?? "";
+  const head = sh("git rev-parse HEAD");
+  const head1 = sh("git rev-parse HEAD~1");
+  const fresh = autoSha !== "" && (head.startsWith(autoSha) || (head1 !== "" && head1.startsWith(autoSha)));
+  if (fresh) {
+    console.log(`[sync-status] OK: STATUS-AUTO HEAD ${autoSha} 新鲜`);
+  } else {
+    console.warn(`[sync-status] WARN: STATUS-AUTO HEAD ${autoSha || "(缺失)"} 落后于当前 HEAD ${head.slice(0, 7)}，收官/发版前运行 node scripts/sync-status-header.mjs 刷新`);
+  }
+  process.exit(0);
+}
+
 function walk(dir, out = []) {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
     if (e.name === "node_modules" || e.name.startsWith(".")) continue;

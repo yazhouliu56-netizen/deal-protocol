@@ -49,6 +49,8 @@ done
 
 [ "$ANY_REAL" -eq 0 ] && exit 0
 echo "[pre-push] max tier over pushed refs: $TOP_TIER"
+# 状态头新鲜度（裁决 E）：仅 warn 不拦截，避免与 docs(archive) 收官提交鸡生蛋循环
+node scripts/sync-status-header.mjs --check </dev/null || true
 case "$TOP_TIER" in
   CLEAN|T-Doc) echo "[pre-push] nothing to gate."; exit 0 ;;
   T3) echo "[pre-push] note: convergence enforced at commit time (pre-commit gate)." ;;

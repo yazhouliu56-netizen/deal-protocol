@@ -30,6 +30,14 @@ The single source of truth is `docs/DESIGN_CONSTITUTION.md`.
 - **宪法收敛门禁（必执行）**：任何结构性改动（文件 rename/抽层/契约修订）提交前，先在该 commit 的说明里写「宪法收敛：条文 #n」并到 docs/CONVERGENCE-LOG.md 登记该 commit，再运行 npm run check:convergence（或 node scripts/convergence-check.mjs），exit 0 才能 commit。门禁检测 git rename，未登记即拦截。注意：docs/CONVERGENCE-LOG.md 已超过 95KB，登记时严禁整文件 Read，仅用工具读取末尾最后 30 行后追加。
 <!-- END:design-constitution -->
 
+<!-- BEGIN:governance-hardlines -->
+# 工程治理红线（2026-12-28 老板裁决固化）
+
+- **单一真相源指针**：商业/架构共识以 `docs/FINAL_CONSENSUS.md` 为准；项目状态以 `docs/PROJECT_STATUS.md` 为准；技术债与云端迁移待办以 `docs/DEBT_CLEANUP_REGISTER.md` 为准。
+- **master 禁直提交**：本地只在 `feat/*` 分支开发，master 仅接受合并提交（pre-commit 物理拦截，MERGE_HEAD 豁免）；**禁裸 `supabase db push`**（`db:migrate` 脚本已移除），云端迁移只走 `.github/workflows/db-migration.yml` 或 SQL Editor 按文件名顺序手工执行。
+- **三层隔离**：`src/base/` 纯核禁 import React/Next/UI 与 DB（禁 `react`/`next`/`@/lib`/`@/components`/`@/hooks`/`@/app`、`@supabase/*`、adapters 反向引用），IO 一律经 `src/adapters/` 注入；`@/ammo`、`@/types` 为合法依赖。物理门禁：`eslint.config.mjs` base 块 + `check:first-principle`。
+<!-- END:governance-hardlines -->
+
 ## 命令速查（先看这张表）
 
 > 包管理器：npm（`package-lock.json`）；Node >= 22（CI 用 Node 22）。所有命令在项目根目录执行。
@@ -40,7 +48,7 @@ The single source of truth is `docs/DESIGN_CONSTITUTION.md`.
 | 首次安装 / CI | `npm ci` | 严格按 lockfile 安装 |
 | 依赖变更 | `npm install` | 同步 `package-lock.json`；`check` 会拦截未同步 |
 | 日常自检（默认） | `npm run check` | tsc + lint:changed + wild-tables + frozen-ledgers + `npm test`；约 70s |
-| 提交前快速 | `npm run check:quick` | tsc + lint:changed + wild-tables + frozen-ledgers；约 25s |
+| 提交前快速 | `npm run check:quick` | tsc + lint:changed + wild-tables + frozen-ledgers + migrations-registered + first-principle + copy-guards + file-size；约 28s |
 | 推送前预演 | `npm run check:full` | 按 Tier 追加 `build` / `verify:scoped` |
 | 全量类型检查 | `node node_modules/typescript/bin/tsc --noEmit` | 与 CI `npx tsc --noEmit` 等价；Windows 安全写法 |
 | 全量 lint | `npm run lint` | 与 CI lint 一致；日常 `check` 只 lint 变更文件 |
@@ -83,12 +91,12 @@ npm run test:verify
 
 **完成定义（DoD · 分级门禁）——按 `detect-tier` 定级执行，统一入口 `npm run check`：**
 - T-Doc（纯文档/md）：门禁跳过，直接合入（仍需如实说明未验证范围）。
-- T0（纯逻辑 base/ammo/adapters/test）：`npm run check` 全绿（tsc + lint:changed + wild-tables + frozen-ledgers + npm test），呈报通过数。
+- T0（纯逻辑 base/ammo/adapters/test）：`npm run check` 全绿（tsc + lint:changed + wild-tables + frozen-ledgers + first-principle + npm test），呈报通过数。
 - T1（UI/视图/根配置）：`npm run check` 全绿 + `npm run build` exit 0。
 - T2（关键链路行为）：T1 + `npm run verify:scoped -- --files=<changed>` 对应链路 PASS（映射无命中→smoke 退化）；新缺陷模式必须转化为新考卷/断言（缺陷→考卷复利条款）。
 - T3（重命名/契约修订）：T2 + `npm run check:convergence` exit 0 + CONVERGENCE-LOG 登记（commit 说明写「宪法收敛：条文 #n」）。
 - Release（发版/Tag）：`node node_modules/typescript/bin/tsc --noEmit` + 全量 `npm run test:verify`（= verify-prod，套件数以 e2e-map 为准）+ `npm run lint` + `npm run check:first-principle`。
-- 档位：`npm run check:quick`（tsc + lint:changed + wild-tables + frozen-ledgers，供 pre-commit）；`npm run check:full`（按 Tier 跑满，本地预演 pre-push）。
+- 档位：`npm run check:quick`（tsc + lint:changed + wild-tables + frozen-ledgers + migrations-registered + first-principle + copy-guards + file-size；pre-commit 只取 tsc + 其中秒级静态子集 + convergence，约 10s）；`npm run check:full`（按 Tier 跑满，本地预演 pre-push）。
 - test-only 改动恒 T0；重命名改动恒 ≥T1（真 rename 恒 T3），不豁免。
 - **E2E 切片硬约束（2026-12-18 重构）**：日常开发与修 Bug 严禁无过滤全量跑 `e2e-user-journey.mjs` / `e2e-user-cabin.mjs` 或 `test:e2e:user`（已改为快速切片组合）；只允许对变更模块跑 `--only=<mN|section>` 或 `verify:scoped`。全量回归严格留到整批全部切片通过后的最后 1 次收口。
 - **E2E 失败 2 次熔断（禁止盲跑碰运气）**：同一 E2E 连续失败 2 次，严禁第 3 次直接重跑完整 E2E；必须先读失败日志、截图（`.runtime/e2e-artifacts/`）、服务日志及测试数据清理状态（可调用 `diagnose` Skill），修复确认根因后先用最小 `--only` 复测通过，再允许全量收口。
@@ -102,7 +110,7 @@ npm run test:verify
 > 实测基线（批16）：tsc 热缓存 6.8s / lint:changed 9–16s / 双跑道单测 71.8s / build 51.7s / 舱 E2E ~137s / 旅程 E2E ~1200s（等待策略改造后以当次实测为准）。分级安全门禁不变，本节只规范"何时跑哪一套"。
 
 - **日常单点/切片开发**：优先 `npm run check:quick` + 定向受影响单测文件（`npm run test:units -- <path>`）+ `node scripts/e2e-user-journey.mjs --only=<mN|别名>` 做快速反馈；不要每改一个小环节就重复跑全套单测与全量 `build`。
-- **提交流程**：同一连贯任务的修改尽量合并为 1~2 次干净提交（pre-commit 每次约 15s：tsc + convergence 快速路径；convergence 历史全量仅 `--full`/pre-push 跑）。
+- **提交流程**：同一连贯任务的修改尽量合并为 1~2 次干净提交（pre-commit 每次约 10s：tsc + convergence 快速路径 + 秒级静态门禁组 wild-tables/frozen-ledgers/first-principle/migrations-registered/copy-guards/file-size + master 禁直提交守卫；convergence 历史全量仅 `--full`/pre-push 跑）。
 - **仅整批收官或准备提交验收时**：统一跑 1 次完整 `npm run check` + `npm run build` + 全量 E2E 收口验证；失败先用 `--only` 切片定位，再全量复跑确认。
 - **长任务拆批**：每个独立批次（探针定位→修复→验证）完成后新开会话或执行 `/compact`，避免单会话上下文滚雪球导致判断退化与 TTFT 变慢。
 

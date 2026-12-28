@@ -38,7 +38,6 @@
     "restart:prod": "node scripts/restart-prod.mjs",
     "export:glb": "node scripts/export-sofa-glb.mjs",
     "test:smoke": "playwright test e2e/production-smoke.spec.ts",
-    "db:migrate": "supabase db push",
     "db:types": "supabase gen types typescript --local > src/types/database.types.ts",
     "db:seed": "tsx scripts/seed-local.ts",
     "db:seed:local": "tsx scripts/seed-local-v2.ts"

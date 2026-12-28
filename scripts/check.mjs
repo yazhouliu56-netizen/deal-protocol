@@ -1,7 +1,7 @@
 /**
  * Step 2 · 统一调度入口（Agent/人只记这一句）：
  *   npm run check          默认 ~95-110s（批16 实测）：tsc + lint:changed + npm test（日常自检核心入口）
- *   npm run check --quick  ~20-38s（批16 实测）：tsc + lint:changed（pre-commit 专用）
+ *   npm run check --quick  ~28s（22B/治理批实测）：tsc + lint:changed + 野表/冻结账本/迁移登记/第一性原理/拷贝守卫/体积守卫（pre-commit 只取 tsc + 秒级静态子集）
  *   npm run check --full   按 Tier 跑满：T1 +build，T2 +verify-scoped（本地预演 pre-push）
  *   npm run check --only=e2e-match.mjs  静态门禁 + 指定 e2e（逃生舱）
  * 行为铁律：永远先打印 Tier/Reason 头再执行；fail-fast；秒级分段计时收尾。
@@ -118,8 +118,26 @@ step("first-principle", () => {
   if (r.status !== 0) fail("first-principle");
 });
 
+// 4.8 迁移台账门禁（P2 · 2026-12-28）：20261214 起迁移必须登记入 DEBT_CLEANUP_REGISTER.md（毫秒级）。
+step("migrations-registered", () => {
+  const r = spawnSync(process.execPath, ["scripts/check-migrations-registered.mjs"], { cwd: root, stdio: "inherit" });
+  if (r.status !== 0) fail("migrations-registered");
+});
+
+// 4.9 拷贝守卫（P3）：象形 Emoji 清零 + 敏感词零命中，与 vitest 双考卷同口径（毫秒级）。
+step("copy-guards", () => {
+  const r = spawnSync(process.execPath, ["scripts/check-copy-guards.mjs"], { cwd: root, stdio: "inherit" });
+  if (r.status !== 0) fail("copy-guards");
+});
+
+// 4.10 体积守卫（P5）：新文件 800 行硬顶 + 存量巨文件棘轮基线（毫秒级）。
+step("file-size", () => {
+  const r = spawnSync(process.execPath, ["scripts/check-file-size.mjs"], { cwd: root, stdio: "inherit" });
+  if (r.status !== 0) fail("file-size");
+});
+
 if (mode === "quick") {
-  console.log("\n[check] QUICK PASS ✓ (tsc + lint + wild-tables + frozen-ledgers)");
+  console.log("\n[check] QUICK PASS ✓ (tsc + lint + wild-tables + frozen-ledgers + migrations-registered + first-principle + copy-guards + file-size)");
   summary();
   process.exit(0);
 }
