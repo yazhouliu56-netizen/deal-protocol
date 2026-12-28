@@ -261,9 +261,16 @@ try {
     await gp.keyboard.press("Enter").catch(() => {});
     const typedOk = await gWait(async () => (await gText()).includes("文件很贵重请小心"), "guest-typed-echo", 45000);
     step("模块1 游客可打字对话 1 句（配额内真实解读）", typedOk);
-    await gp.getByLabel("实时通话").click().catch(() => {});
+    // 第4刀裁决：gemini-4-live 入口默认环境门控隐藏（未开 NEXT_PUBLIC_GEMINI_LIVE_ENABLED 时按钮不存在）；
+    // 门控开启时仍走「点通话→登录抽屉」，关闭时改点登录钮达成同一登录续接链路（期望与产品口径对齐）。
+    const liveBtnVisible = await gp.getByLabel("实时通话").isVisible().catch(() => false);
+    if (liveBtnVisible) {
+      await gp.getByLabel("实时通话").click().catch(() => {});
+    } else {
+      await gp.getByTestId("guest-login-btn").click().catch(() => {});
+    }
     const sheetOk = await gWait(async () => gp.getByTestId("auth-tab-login").isVisible().catch(() => false), "guest-live-login-sheet", 30000);
-    step("模块1 游客点实时通话温柔弹出登录抽屉", sheetOk);
+    step("模块1 游客点实时通话（门控开启时）或登录钮温柔弹出登录抽屉", sheetOk);
     await loginViaEmailForm(gp, resolveAccount("A")).catch(() => {});
     await gp.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w3", { timeout: 5000 }).catch(() => {});
     const restored = await gWait(async () => {

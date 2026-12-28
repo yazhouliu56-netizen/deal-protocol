@@ -647,8 +647,14 @@ try {
     await A.page.getByPlaceholder("争议原因（可选）").fill("迟到二十分钟影响使用").catch(() => {});
     await A.page.getByRole("button", { name: "发起争议" }).first().click().catch(() => {});
     await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w30", { timeout: 5000 }).catch(() => {});
+    await A.page.locator("button", { hasText: "确认发起争议" }).last().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     await A.page.locator("button", { hasText: "确认发起争议" }).last().click().catch(() => {});
     await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w31", { timeout: 5000 }).catch(() => {});
+    // 条件等待（以库为准）：争议行落库 + 合同 dispute_status=OPEN 后再重载断言中心显现（避免创建提交未落库竞态）
+    await waitDb(async () => {
+      const { data } = await svc.from("disputes").select("id").eq("contract_id", contract2Id).limit(1);
+      return (data ?? []).length > 0 ? data : null;
+    });
     await A.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
     await A.page.getByTestId("contract-tab-safety").click().catch(() => {});
     const centerShown = await waitText(A.page, "争议协商与举证中心", 30000);
@@ -680,7 +686,9 @@ try {
     await B.page.getByTestId("contract-tab-safety").click().catch(() => {});
     await B.page.getByTestId("dispute-center").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w32", { timeout: 5000 }).catch(() => {});
+    await B.page.getByLabel("反证文字").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     await B.page.getByLabel("反证文字").fill("已按时到达现场，迟到原因是客户地址变更，附行程记录说明。").catch(() => {});
+    await B.page.getByTestId("counter-submit").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     await B.page.getByTestId("counter-submit").click().catch(() => {});
     const counterOk = await waitText(B.page, "反证已提交", 25000);
     step("13A 服务方反证提交成功", counterOk);
@@ -689,7 +697,9 @@ try {
     await A.page.getByTestId("contract-tab-safety").click().catch(() => {});
     await A.page.getByTestId("dispute-center").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w33", { timeout: 5000 }).catch(() => {});
+    await A.page.getByLabel("和解退款比例").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     await A.page.getByLabel("和解退款比例").fill("30").catch(() => {});
+    await A.page.getByTestId("proposal-submit").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     await A.page.getByTestId("proposal-submit").click().catch(() => {});
     const proposedOk = await waitText(A.page, "和解方案已发出", 25000);
     step("13A 和解提议发出（退30%）", proposedOk);
@@ -744,11 +754,21 @@ try {
   // ── 个人中心手机号只读 + 保存不覆写 ──
   await B.page.goto(BASE + "/profile", { waitUntil: "domcontentloaded", timeout: 90000 });
   await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w36", { timeout: 5000 }).catch(() => {});
-  const phoneState = await B.page.evaluate(() => {
-    const inputs = [...document.querySelectorAll("input")];
-    const phone = inputs.find((i) => (i.value || "").includes("****"));
-    return { maskedPresent: !!phone, disabled: phone ? phone.disabled : null, value: phone?.value ?? "" };
-  }).catch(() => ({}));
+  // 条件等待：资料接口返回前脱敏手机号输入框尚未填充（页面快照轮询至命中，替代单次读）
+  const phoneState = await (async () => {
+    const t0 = Date.now();
+    let s = { maskedPresent: false, disabled: null, value: "" };
+    while (Date.now() - t0 < 30000) {
+      s = await B.page.evaluate(() => {
+        const inputs = [...document.querySelectorAll("input")];
+        const phone = inputs.find((i) => (i.value || "").includes("****"));
+        return { maskedPresent: !!phone, disabled: phone ? phone.disabled : null, value: phone?.value ?? "" };
+      }).catch(() => s);
+      if (s.maskedPresent) break;
+      await sleep(600);
+    }
+    return s;
+  })();
   step("手机号脱敏只读展示", phoneState.maskedPresent && phoneState.disabled === true, JSON.stringify(phoneState));
   const phoneBefore = profSnapshot?.phone ?? null;
   await B.page.getByPlaceholder("请输入姓名").fill("测试师傅阿强").catch(() => {});
@@ -1497,11 +1517,24 @@ if (runModule("m5")) {
     await A.page.getByTestId("confirm-arrival-btn").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     await A.page.getByTestId("confirm-arrival-btn").click().catch(() => {});
     await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w80", { timeout: 5000 }).catch(() => {});
+    // 条件等待（以库为准）：确认到达必须先落库再让 B 重载点击开工，避免文本稳定等待与 POST 提交竞态
+    await waitDb(async () => {
+      const { data: confDemand } = await svc.from("demands").select("arrival_confirmed_at").eq("id", m5offId).maybeSingle();
+      return confDemand?.arrival_confirmed_at ? true : null;
+    });
     await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
     await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w81", { timeout: 5000 }).catch(() => {});
+    // 重载后 loadAll 完成前按钮不存在（文本稳定等待会在加载屏误判稳定）：以按钮就绪为准再点击，并以 DB 状态轮询断言开工
+    await B.page.waitForFunction(() => {
+      const b = [...document.querySelectorAll("button")].find((x) => (x.textContent || "").trim() === "开始服务");
+      return !!b && !b.disabled;
+    }, null, { timeout: 30000 }).catch(() => {});
     await B.page.getByRole("button", { name: "开始服务" }).click().catch(() => {});
     await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w82", { timeout: 5000 }).catch(() => {});
-    const { data: startedDemand } = await svc.from("demands").select("status").eq("id", m5offId).maybeSingle();
+    const startedDemand = await waitDb(async () => {
+      const { data } = await svc.from("demands").select("status").eq("id", m5offId).maybeSingle();
+      return data?.status === "STARTED" ? data : null;
+    });
     step("模块5 客户确认到达后服务方成功开工", startedDemand?.status === "STARTED", `status=${startedDemand?.status}`);
 
     // 交验 → 原图直览 + 自动放款倒计时 → 退回整改 → 重交 → (自动放款或手动放款)
@@ -1537,7 +1570,10 @@ if (runModule("m5")) {
     await B.page.getByTestId("sos-resolve-btn").click().catch(() => {});
     await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w88", { timeout: 5000 }).catch(() => {});
     const { data: creditAfterSos } = await svc.from("profiles").select("credit_score").eq("id", userBId).maybeSingle();
-    const { data: sosResolvedRows } = await svc.from("evidence_log").select("id").eq("event_type", "sos_resolved").limit(1);
+    const sosResolvedRows = await waitDb(async () => {
+      const { data } = await svc.from("evidence_log").select("id").eq("event_type", "sos_resolved").limit(1);
+      return (data ?? []).length > 0 ? data : null;
+    });
     step("模块5 SOS 触发并解除且不误扣服务方信用", creditAfterSos?.credit_score === creditBeforeSos?.credit_score && (sosResolvedRows ?? []).length > 0, `before=${creditBeforeSos?.credit_score} after=${creditAfterSos?.credit_score}`);
 
     // 重交验 → 到期自动放款（有 CRON_SECRET 走真 cron，否则手动放款兜底断言）
@@ -1546,7 +1582,10 @@ if (runModule("m5")) {
     await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w89", { timeout: 5000 }).catch(() => {});
     await B.page.getByRole("button", { name: "提交交付验收" }).first().click().catch(() => {});
     await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w90", { timeout: 5000 }).catch(() => {});
-    const { data: m5row } = await svc.from("milestone_schedules").select("id, status, auto_confirm_at, sla_hours").eq("contract_id", m5ContractId).order("step_number").limit(1).maybeSingle();
+    const m5row = await waitDb(async () => {
+      const { data } = await svc.from("milestone_schedules").select("id, status, auto_confirm_at, sla_hours").eq("contract_id", m5ContractId).order("step_number").limit(1).maybeSingle();
+      return data?.auto_confirm_at ? data : null;
+    });
     step("模块5 重交验后 SLA 死线已立（auto_confirm_at 非空）", !!m5row?.auto_confirm_at, `auto=${m5row?.auto_confirm_at} sla=${m5row?.sla_hours}`);
     let autoReleased = false;
     if (env.CRON_SECRET && m5row?.id) {
@@ -1554,7 +1593,10 @@ if (runModule("m5")) {
       const cronResp = await B.page.request.get(`${BASE}/api/cron/check-timeouts`, { headers: { Authorization: `Bearer ${env.CRON_SECRET}` } }).catch(() => null);
       const cronJson = cronResp ? await cronResp.json().catch(() => null) : null;
       await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w91", { timeout: 5000 }).catch(() => {});
-      const { data: afterAuto } = await svc.from("milestone_schedules").select("status").eq("id", m5row.id).maybeSingle();
+      const afterAuto = await waitDb(async () => {
+        const { data } = await svc.from("milestone_schedules").select("status").eq("id", m5row.id).maybeSingle();
+        return data?.status === "RELEASED" ? data : null;
+      }, 15000);
       autoReleased = afterAuto?.status === "RELEASED";
       console.log("M5_CRON=" + JSON.stringify(cronJson).slice(0, 200));
     }
@@ -1565,7 +1607,10 @@ if (runModule("m5")) {
       await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w93", { timeout: 5000 }).catch(() => {});
       await A.page.getByRole("button", { name: /确认验收并放款/ }).last().click().catch(() => {});
       await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w94", { timeout: 5000 }).catch(() => {});
-      const { data: afterManual } = await svc.from("milestone_schedules").select("status").eq("id", m5row?.id ?? "").maybeSingle();
+      const afterManual = await waitDb(async () => {
+        const { data } = await svc.from("milestone_schedules").select("status").eq("id", m5row?.id ?? "").maybeSingle();
+        return data?.status === "RELEASED" ? data : null;
+      }, 15000);
       autoReleased = afterManual?.status === "RELEASED";
       console.log("M5_MANUAL_FALLBACK=" + JSON.stringify(afterManual));
     }
@@ -2754,15 +2799,27 @@ if (runModule("m11")) {
       await waitText(B.page, "已交验（待放款）", 25000).catch(() => false);
       await C.page.goto(BASE + "/workspace/contracts/" + commContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
       await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w168", { timeout: 5000 }).catch(() => {});
+      await C.page.getByText("确认验收并放款本期").first().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
       await C.page.getByText("确认验收并放款本期").first().click().catch(() => {});
       await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w169", { timeout: 5000 }).catch(() => {});
+      await C.page.locator("button", { hasText: "确认验收并放款" }).last().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
       await C.page.locator("button", { hasText: "确认验收并放款" }).last().click().catch(() => {});
       await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w170", { timeout: 5000 }).catch(() => {});
-      const { data: balAfterRow } = userBId
-        ? await svc.from("provider_wallets").select("balance").eq("provider_id", userBId).maybeSingle()
-        : { data: null };
-      const balAfter = Number(balAfterRow?.balance ?? 0);
       const expectedNet = expectedFee != null ? 3000 - expectedFee : null;
+      // 条件等待（以库为准）：放款入账落库后再读余额（单次读易与结算提交竞态得 delta=0）
+      let balAfter = balBefore;
+      const polledBal = await waitDb(async () => {
+        if (!userBId || expectedNet == null) return null;
+        const { data } = await svc.from("provider_wallets").select("balance").eq("provider_id", userBId).maybeSingle();
+        const bal = Number(data?.balance ?? 0);
+        return Math.abs(bal - balBefore - expectedNet) < 0.005 ? bal : null;
+      }, 30000);
+      if (polledBal != null) {
+        balAfter = Number(polledBal);
+      } else if (userBId) {
+        const { data: balAfterRow } = await svc.from("provider_wallets").select("balance").eq("provider_id", userBId).maybeSingle();
+        balAfter = Number(balAfterRow?.balance ?? 0);
+      }
       step(
         "模块11 结算实得与试算分毫不差（¥3000 功能型）",
         expectedNet != null && Math.abs(balAfter - balBefore - expectedNet) < 0.005,
