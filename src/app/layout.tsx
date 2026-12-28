@@ -3,9 +3,9 @@ import localFont from "next/font/local";
 import SessionProvider from "@/components/SessionProvider";
 import Script from "next/script";
 import { UXProvider } from "@/components/providers/UXProvider";
-import ToastHost from "@/components/shared/ToastHost";
+import ToastHostLazy from "@/components/shared/ToastHostLazy";
 import { NotificationProvider } from "@/components/providers/NotificationProvider";
-import AuthSheet from "@/components/shared/auth/AuthSheet";
+import AuthSheetLazy from "@/components/shared/auth/AuthSheetLazy";
 import "./globals.css";
 import { getSiteUrl } from "@/lib/site-url";
 
@@ -121,9 +121,9 @@ export default function RootLayout({
                 </nav>
               </footer>
               {/* P9-1 Toast 单轨：全路由唯一挂载（zustand store + Duo 样式） */}
-              <ToastHost />
-              {/* 模块1：登录抽屉全局单挂载（此前仅考卷挂载、生产端 ?auth=open 无人应答） */}
-              <AuthSheet />
+              <ToastHostLazy />
+              {/* 模块1：登录抽屉全局单挂载（此前仅考卷挂载、生产端 ?auth=open 无人应答）；第6刀改为唤醒后按需分片 */}
+              <AuthSheetLazy />
             </UXProvider>
             </NotificationProvider>
           <Script id="register-sw" strategy="afterInteractive">

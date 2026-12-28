@@ -230,9 +230,19 @@ describe("AiDemandCabin 对话舱", () => {
   });
 
   it("7B 实时通话：patch 增量合并进契约卡，widgets 动态渲染并可点选同步", async () => {
+    // 第6刀：Live 桥懒加载——须显式开启开关并点击「通话」后桥才挂载并 connect（默认零加载 SDK）
     liveMockState.state = "listening";
+    process.env.NEXT_PUBLIC_GEMINI_LIVE_ENABLED = "true";
+    try {
     const onPublish = vi.fn(async () => ({ ok: true }));
     const c = mount(<AiDemandCabin onPublish={onPublish} />);
+    const callBtn = [...c.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === "实时通话")!;
+    expect(callBtn).toBeTruthy();
+    await act(async () => {
+      callBtn.click();
+      await wait(80);
+    });
+    expect(liveMockState.connect).toHaveBeenCalled();
     expect(c.textContent).toContain("正在聆听");
     expect(c.textContent).toContain("给 AI 看一眼现场");
 
@@ -264,7 +274,10 @@ describe("AiDemandCabin 对话舱", () => {
     });
     // 10 批：已确认项收拢顶部标签栏（✓ 问题：值），不再以「已确认：」文案常驻
     expect(c.querySelector("[data-testid='confirmed-bar']")?.textContent).toContain("贵重");
-    liveMockState.state = "idle";
+    } finally {
+      liveMockState.state = "idle";
+      delete process.env.NEXT_PUBLIC_GEMINI_LIVE_ENABLED;
+    }
   });
 
   it("信息不完备时确认按钮禁用并提示还差什么", async () => {

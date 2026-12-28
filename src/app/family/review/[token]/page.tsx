@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { getServiceClient } from "@/lib/supabase-client";
 import { loadFamilyReview } from "@/lib/family/review-token";
+import { withTimeout } from "@/lib/with-timeout";
 import FamilyConfirmButton from "./FamilyConfirmButton";
 import PublicShell from "@/components/shared/PublicShell";
 import { Users } from "lucide-react";
@@ -20,7 +21,8 @@ export default async function FamilyReviewPage({ params }: { params: Promise<{ t
   const { token } = await params;
   let dto: Awaited<ReturnType<typeof loadFamilyReview>> | null = null;
   try {
-    dto = await loadFamilyReview(getServiceClient(), token);
+    // 第6刀：查库 2s 硬超时——超时按链接无效安全呈现（不悬挂、不泄漏数据）
+    dto = await withTimeout(loadFamilyReview(getServiceClient(), token), 2000, "family-review-timeout");
   } catch {
     dto = null;
   }

@@ -5,6 +5,7 @@ import { notFound } from "next/navigation";
 import { BadgeCheck, ShieldCheck, Star } from "lucide-react";
 import { getServiceClient } from "@/lib/supabase-client";
 import { loadPublicTrustProfile } from "@/lib/trust/public-profile";
+import { withTimeout } from "@/lib/with-timeout";
 import PublicShell from "@/components/shared/PublicShell";
 import AvatarPreset from "@/components/shared/AvatarPreset";
 import ShareQrPoster from "@/components/shared/ShareQrPoster";
@@ -19,7 +20,8 @@ export const dynamic = "force-dynamic";
 
 async function loadDto(id: string) {
   try {
-    return await loadPublicTrustProfile(getServiceClient(), id);
+    // 第6刀：公开页查库 2s 硬超时——DB 慢查/断连时快速降级 null（页面走 notFound，不白屏悬挂）
+    return await withTimeout(loadPublicTrustProfile(getServiceClient(), id), 2000, "public-trust-timeout");
   } catch {
     return null;
   }

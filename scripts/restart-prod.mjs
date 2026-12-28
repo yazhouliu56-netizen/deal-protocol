@@ -141,7 +141,8 @@ let ready = false;
 for (let i = 0; i < 30 && !ready; i++) {
   await new Promise((r) => setTimeout(r, 1000));
   try {
-    const res = await fetch(`http://localhost:${port}`);
+    // 第6刀：就绪轮询改打零 DB 的 liveness 端点（3s 单次超时），避免 DB 未启时被首页查库拖死
+    const res = await fetch(`http://localhost:${port}/api/health/live`, { signal: AbortSignal.timeout(3000) });
     if (res.ok) ready = true;
   } catch {
     /* not up yet */

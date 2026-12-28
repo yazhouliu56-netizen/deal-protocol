@@ -13,6 +13,7 @@ import {
   type AmmoValueType,
   type TemplateBaseRange,
 } from "../ammo/template-config";
+import { withTimeout } from "../with-timeout";
 
 type Svc = SupabaseClient;
 
@@ -201,19 +202,36 @@ export function capsulePriceMapFromEntries(entries: Array<{ category: string; al
   return map;
 }
 
-/** 首页服务端注入专用：读目录并组装胶囊起价表；无库/无 env 时回 {}（胶囊不显锚，降级不阻断）。 */
+/** 首页查价 DB 查询硬超时（毫秒）：超时即降级 {}（胶囊不显锚），首页渲染不被 DB 抖动拖死。 */
+export const CAPSULE_QUERY_TIMEOUT_MS = 1200;
+
+/**
+ * 首页服务端注入专用：读目录并组装胶囊起价表；无库/无 env/查询超时时回 {}（胶囊不显锚，降级不阻断）。
+ * 第6刀：查询加 1200ms 超时熔断——DB 不可达/慢查时首页 ≤1.2s 完成降级（价格须源自模板配置，禁静态写死价）。
+ */
 export async function loadCapsuleStartPrices(): Promise<Record<string, number>> {
+  let rows: Array<Record<string, unknown>> | null;
   try {
     const svc = getServiceClient();
-    const { data } = await svc
+    const query = svc
       .from("ammo_templates")
       .select(ENTRY_COLS)
       .eq("enabled", true)
       .in("lifecycle_status", ["official", "trial"])
-      .limit(200);
-    if (!data) return {};
+      .limit(200) as unknown as Promise<{ data: unknown }>;
+    const res = await withTimeout(query, CAPSULE_QUERY_TIMEOUT_MS, "capsule-prices-timeout");
+    rows = (res.data ?? null) as Array<Record<string, unknown>> | null;
+  } catch (e) {
+    console.warn("[catalog] loadCapsuleStartPrices degraded to {} (capsule anchors hidden)", {
+      timeoutMs: CAPSULE_QUERY_TIMEOUT_MS,
+      reason: e instanceof Error ? e.name : "unknown",
+    });
+    return {};
+  }
+  if (!rows) return {};
+  try {
     const entries: Array<{ category: string; aliases: string[]; base: TemplateBaseRange }> = [];
-    for (const raw of data as Array<Record<string, unknown>>) {
+    for (const raw of rows) {
       const category = String(raw.category ?? "").trim();
       if (!category) continue;
       const base = pricingConfigToBase((raw.pricing_config ?? null) as AmmoPricingConfig | null, category);

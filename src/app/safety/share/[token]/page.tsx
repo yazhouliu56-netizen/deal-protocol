@@ -3,6 +3,7 @@ import { ShieldCheck, TriangleAlert } from "lucide-react";
 import { getServiceClient } from "@/lib/supabase-client";
 import { maskPublicArea } from "@/lib/demand/public-area";
 import { latestRows, evaluateSide } from "@/lib/guard-watch";
+import { withTimeout } from "@/lib/with-timeout";
 import PublicShell from "@/components/shared/PublicShell";
 
 /**
@@ -20,7 +21,7 @@ function roundedCoord(v: number | null | undefined): string {
   return typeof v === "number" && Number.isFinite(v) ? v.toFixed(2) : "暂无定位";
 }
 
-export default async function SafetySharePage({ params }: { params: Promise<{ token: string }> }) {
+async function SafetySharePageInner({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
   const svc = getServiceClient();
   // eslint-disable-next-line react-hooks/purity -- 服务端单次渲染取时合法
@@ -173,4 +174,22 @@ export default async function SafetySharePage({ params }: { params: Promise<{ to
       </p>
     </PublicShell>
   );
+}
+
+/**
+ * 第6刀总超时熔断：串行多查整体 4s 硬顶——DB 慢查/断连时回落「链接已过期」安全壳（不悬挂、不泄漏）。
+ */
+export default async function SafetySharePage({ params }: { params: Promise<{ token: string }> }) {
+  try {
+    return await withTimeout(SafetySharePageInner({ params }), 4000, "safety-share-timeout");
+  } catch {
+    return (
+      <PublicShell maxWidth="max-w-md" testId="safety-share-expired">
+        <p className="py-10 text-center text-lg font-bold text-[var(--color-duo-eel)]">守护链接已过期</p>
+        <p className="text-center text-sm leading-6 text-[var(--color-duo-wolf)]">
+          该行程分享已失效（结案后 24 小时自动作废）。如需确认对方安全，请直接电话联系本人。
+        </p>
+      </PublicShell>
+    );
+  }
 }

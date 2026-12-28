@@ -35,10 +35,10 @@ const MapViewLazy = dynamic(() => import("@/components/shared/MapView"), {
   ssr: false,
   loading: () => <div className="flex h-full items-center justify-center rounded-2xl bg-[var(--color-duo-polar)] text-xs text-[var(--color-duo-wolf)]">地图加载中…（也可直接输入商圈）</div>,
 });
+const LiveVoiceBridge = dynamic(() => import("@/components/cabin/LiveVoiceBridge"), { ssr: false });
 import { readVoiceBroadcastPref } from "@/lib/voice-pref";
 import { stopSpeaking } from "@/lib/speak";
 import { useVoiceConversation } from "@/adapters/ai/voice/useVoiceConversation";
-import { useGeminiLiveSession } from "@/lib/live/useGeminiLiveSession";
 import { applyLivePatchToCabinState, mergeManualProtectedResult, toInterpretResult } from "@/lib/live/apply-patch";
 import type { GuidedField } from "@/base/order/publish-draft";
 import { sanitizeLiveToolCall, type PatchContractDraftDelta } from "@/base/live/tools";
@@ -51,8 +51,7 @@ import CabinRetentionControls from "./CabinRetentionControls";
 import { ComplianceAppealBanner, PatchSuggestionBanner } from "./CabinBanners";
 import { getBrowserSupabase } from "@/lib/supabase-browser";
 import GuidedWidget from "./GuidedWidget";
-import LiveCallDock from "./LiveCallDock";
-import PressToTalkVoiceBar from "@/components/cabin/PressToTalkVoiceBar";
+import PressToTalkVoiceBar from "@/components/cabin/PressToTalkVoiceBar"; import type { LiveVoiceBridgeHandlers } from "@/components/cabin/LiveVoiceBridge";
 
 export interface CabinPublishResult {
   ok: boolean;
@@ -484,8 +483,9 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
     };
   }, []);
 
-  // 7B Gemini Live 实时通话：转写进气泡流、工具增量合并进草案（STATE_DELTA）、微件动态渲染。
-  const live = useGeminiLiveSession({
+  // 7B Gemini Live（第6刀抽离：handlers 仍由舱内持有，SDK 会话与 Dock 移入 LiveVoiceBridge 懒桥）。
+  const [liveBridgeOn, setLiveBridgeOn] = useState(false);
+  const liveHandlers = useMemo<LiveVoiceBridgeHandlers>(() => ({
     mode: "demander",
     getDraftSnapshot: () => {
       // 模块8 完整续传快照：新字段 + 已答引导 + 分期 + photoFacts + 手改锁全量（断线不失忆）
@@ -553,10 +553,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
     onIdleTimeout: () => {
       appendMsg("assistant", "实时通话已自动挂断（长时间无语音往来），右侧草案已保留，继续打字告诉我即可。");
     },
-  });
-
-  const liveActive = live.state !== "idle" && live.state !== "closed";
-  const liveConnected = live.state === "connected" || live.state === "listening" || live.state === "speaking";
+  }), [handleLivePatch, onlineOnly, quoteMode, exactAddress, appendMsg]);
 
   const startLiveCall = useCallback(() => {
     if (!isAuthed) {
@@ -568,12 +565,12 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
     voice.stopSpeaking();
     setLiveError(null);
     setCameraSuggest(null);
-    void live.connect().catch(() => {});
-  }, [isAuthed, live, onRequestLogin, voice]);
+    setLiveBridgeOn(true);
+  }, [isAuthed, onRequestLogin, voice]);
 
   // 8C 一键新建：清空对话/草案/手改锁/暂存，开启全新需求（通话中先挂断）。
   const resetCabin = useCallback(() => {
-    live.disconnect();
+    setLiveBridgeOn(false);
     manualDirtyRef.current.clear();
     outputBufferRef.current = "";
     setMessages([{ role: "assistant", text: WELCOME }]);
@@ -601,14 +598,13 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
     } catch {
       /* ignore */
     }
-  }, [live]);
+  }, []);
 
   const hangupLive = useCallback(() => {
     setHasInteracted(true);
-    live.disconnect();
     setCameraSuggest(null);
     appendMsg("assistant", "通话结束，右侧草案已保留完整——可以继续打字补充，也可以直接确认发布匹配。");
-  }, [appendMsg, live]);
+  }, [appendMsg]);
 
   /** 模块1 游客胶囊冷启动：本地纯装配预设草案，0 LLM Token；草案照常经 sessionStorage 保留待登录续接。 */
   const sendGuestPreset = useCallback(
@@ -1574,27 +1570,18 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
           </div>
         )}
 
-        {/* 7B 实时通话状态条（仅通话进行中渲染；草案状态通话结束后完整保留） */}
-        {liveActive && (
-          <LiveCallDock
-            state={live.state}
-            muted={live.muted}
-            liveConnected={liveConnected}
-            onToggleMute={() => live.setMuted(!live.muted)}
-            onInterrupt={() => live.interrupt()}
-            onHangup={hangupLive}
-            onSendFrame={(dataUrl) => live.sendImageFrame(dataUrl)}
-            onFreezeFrame={(dataUrl, auto) => handleFreezeFrame(dataUrl, auto)}
+        {/* 7B 实时通话（第6刀：LiveVoiceBridge 按需懒加载，@google/genai 不进首屏） */}
+        {liveBridgeOn && (
+          <LiveVoiceBridge
+            {...liveHandlers}
+            onClose={() => setLiveBridgeOn(false)}
+            onHangupRequest={hangupLive}
+            onFreezeFrame={handleFreezeFrame}
             showCamera={!isPrivacySensitiveText(`${draft.category} ${result?.domainProfile?.scene ?? ""}`)}
             cameraSuggestReason={cameraSuggest}
             lastLine={liveLastLine}
             error={liveError}
           />
-        )}
-        {liveActive && (
-          <p className="-mt-1 mb-2 text-xs text-[var(--color-duo-wolf)]">
-            通话中也可以打字发送，草案以你最后改动的内容为准（手改不会被 AI 覆盖）。
-          </p>
         )}
 
         {/* 模块10 合规申诉入口（被拦截后可一键提交复核）——批13 拆分至 CabinBanners */}
@@ -1628,7 +1615,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
             }}
           />
           {/* 第4刀：gemini-4-live 直连入口默认关闭，显式开 NEXT_PUBLIC_GEMINI_LIVE_ENABLED=true 才暴露 */}
-          {!liveActive && process.env.NEXT_PUBLIC_GEMINI_LIVE_ENABLED === "true" && (
+          {!liveBridgeOn && process.env.NEXT_PUBLIC_GEMINI_LIVE_ENABLED === "true" && (
             <button
               type="button"
               onClick={startLiveCall}

@@ -64,13 +64,19 @@ if (opt.only) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function probe() {
-  try {
-    const ctl = new AbortController();
-    const t = setTimeout(() => ctl.abort(), 5000);
-    const r = await fetch(`http://127.0.0.1:${opt.port}/`, { signal: ctl.signal });
-    clearTimeout(t);
-    return r.ok || r.status < 500;
-  } catch { return false; }
+  // 第6刀治本：只打零 DB 的 liveness 端点（不再打需查库的首页），单次 8s + 3 轮重试——
+  // 冷编译慢启动（端口活着但首次响应慢）与进程真崩溃由此区分：慢启动第二轮即过，真崩跑满三轮判死。
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const ctl = new AbortController();
+      const t = setTimeout(() => ctl.abort(), 8000);
+      const r = await fetch(`http://127.0.0.1:${opt.port}/api/health/live`, { signal: ctl.signal });
+      clearTimeout(t);
+      if (r.ok || r.status < 500) return true;
+    } catch { /* 未就绪/超时：下一轮重试 */ }
+    if (attempt < 2) await sleep(1000);
+  }
+  return false;
 }
 
 /** 三元组确认自有 prod：pid 存活 + 进程名 node + 端口属主 == pid。任一不符即未确认。 */

@@ -1,7 +1,10 @@
 "use client";
 
 import DemanderView from "@/components/workspace/DemanderView";
-import ProviderView from "@/components/workspace/ProviderView";
+import dynamic from "next/dynamic";
+
+// 第6刀：服务方大厅按需懒加载——默认需求方/游客首屏不再打包整套供给端视图
+const ProviderView = dynamic(() => import("@/components/workspace/ProviderView"), { ssr: false });
 import { useWorkspaceView } from "@/components/workspace/WorkspaceNav";
 
 /**
