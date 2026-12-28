@@ -22,13 +22,13 @@ import { isChatLocked, isRideOverdue } from "@/lib/safety/policy";
 import { Bot, Camera, CircleCheck, FileText, Handshake, MapPin, MessagesSquare, Mic, Monitor, Phone, PhoneOff, Receipt, ShieldCheck, Sparkles, TriangleAlert, Users, Wrench } from "lucide-react";
 import { LightboxShell } from "@/components/shared/ModalShell";
 import ContractReschedulePanel from "./ContractReschedulePanel";
-import Batch21ContractPanel from "./Batch21ContractPanel";
-import { ContractEscrowReceipt, ContractSettledActions, ContractWarrantyPanel } from "./ContractSettledPanels"; import FamilyProxyPayBanner from "./FamilyProxyPayBanner";
+import Batch21ContractPanel from "./Batch21ContractPanel"; import EldercareArrivalHealthCheck from "./EldercareArrivalHealthCheck";
+import { ContractEscrowReceipt, ContractSettledActions, ContractWarrantyPanel } from "./ContractSettledPanels"; import FamilyProxyPayBanner from "./FamilyProxyPayBanner"; import RevisionScopeHint, { RevisionScopeAdviceNote } from "./RevisionScopeHint";
 import { useVoiceConversation } from "@/adapters/ai/voice/useVoiceConversation";
 import { useGeminiLiveSession } from "@/lib/live/useGeminiLiveSession";
 import { downscalePhotoToDataUrl } from "@/lib/photo";
 import { buildRefundGroups } from "@/lib/contract/refund-display";
-import { checkTextsCompliance, COMPLIANCE_MESSAGE } from "@/base/safe/content-compliance";
+import { checkTextsCompliance, COMPLIANCE_MESSAGE } from "@/base/safe/content-compliance"; import { isEldercareCompanionOrder } from "@/base/contracts/eldercare-arrival";
 import type { NegotiatePatchDelta } from "@/base/live/tools";
 import LiveCallDock from "./LiveCallDock";
 import DisputeCenter from "./DisputeCenter";
@@ -114,7 +114,7 @@ interface TermsShape {
   /** 批21 纯线上快照：水印预览锁与免费修改轮次（建约写入）。 */
   isRemote?: boolean;
   maxFreeRevisions?: number;
-  revisionsUsed?: number;
+  revisionsUsed?: number; revisionScopeAdvice?: { label?: string; rationale?: string[]; round?: number } | null;
   bizParams?: { onlineOnly?: boolean } | null;
   generatedBy?: string;
   arbitrationAgreement?: boolean;
@@ -319,6 +319,7 @@ export default function ContractWorkspace() {
   const [arrivalCodeShow, setArrivalCodeShow] = useState<string | null>(null);
   const [arrivalDistanceM, setArrivalDistanceM] = useState<number | null>(null);
   const [arrivalCodeInput, setArrivalCodeInput] = useState("");
+  const [elderHealth, setElderHealth] = useState<{ confirmed: boolean; photoUrl: string | null }>({ confirmed: false, photoUrl: null });
   const [proofGallery, setProofGallery] = useState<Record<string, { images: string[]; description: string }>>({});
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
   const [revisionTarget, setRevisionTarget] = useState<MilestoneRow | null>(null);
@@ -384,6 +385,7 @@ export default function ContractWorkspace() {
       return {};
     }
   }, [contract]);
+  const isEldercare = isEldercareCompanionOrder({ title: demandTitle, category: terms.title });
 
   // 7B 协商 Live 口述：口述增量自动回填微调表单（金额/时间/分期/条款/理由），人核对后才提交。
   const applyNegotiatePatch = useCallback((patch: NegotiatePatchDelta) => {
@@ -504,13 +506,9 @@ export default function ContractWorkspace() {
         .eq("id", crow.demand_id)
         .maybeSingle();
       if (d) {
-        setDemandStatus((d as { status: string }).status);
-        setDemandTitle((d as { title: string }).title);
-        setDemandProtocolId((d as { protocol_id?: string | null }).protocol_id ?? null);
-        const dd = d as { arrival_confirmed_at?: string | null; arrival_code?: string | null; arrival_distance_m?: number | null };
-        setArrivalConfirmedAt(dd.arrival_confirmed_at ?? null);
-        setArrivalCodeShow(dd.arrival_code ?? null);
-        setArrivalDistanceM(typeof dd.arrival_distance_m === "number" ? dd.arrival_distance_m : null);
+        const dd = d as { status: string; title: string; protocol_id?: string | null; arrival_confirmed_at?: string | null; arrival_code?: string | null; arrival_distance_m?: number | null };
+        setDemandStatus(dd.status); setDemandTitle(dd.title); setDemandProtocolId(dd.protocol_id ?? null);
+        setArrivalConfirmedAt(dd.arrival_confirmed_at ?? null); setArrivalCodeShow(dd.arrival_code ?? null); setArrivalDistanceM(dd.arrival_distance_m ?? null);
       }
     }
     // 模块7 评价统一读口：走服务端双盲接口（批15 起只回本人回执，对方内容永不下发本页）
@@ -856,14 +854,10 @@ export default function ContractWorkspace() {
       // 模块5 到场核验：ARRIVED 附当前定位；STARTED 附核销码（无则靠客户确认/近距定位门禁）
       if (nextStatus === "ARRIVED") {
         const p = await new WebGeoSrc().current().catch(() => null);
-        if (p) {
-          body.latitude = p.lat;
-          body.longitude = p.lng;
-        }
+        if (p) { body.latitude = p.lat; body.longitude = p.lng; }
       }
-      if (nextStatus === "STARTED" && arrivalCodeInput.trim()) {
-        body.arrivalCode = arrivalCodeInput.trim();
-      }
+      if (nextStatus === "ARRIVED" && isEldercare) { body.eldercareHealthConfirmed = elderHealth.confirmed; if (elderHealth.photoUrl) body.eldercareArrivalPhotoUrl = elderHealth.photoUrl; }
+      if (nextStatus === "STARTED" && arrivalCodeInput.trim()) body.arrivalCode = arrivalCodeInput.trim();
       const r = await postJson(`/api/demands/${contract.demand_id}/status`, body, "PATCH");
       if (r.ok && nextStatus === "ARRIVED") await loadAll();
       return r.ok
@@ -2479,8 +2473,9 @@ export default function ContractWorkspace() {
             <p className="mt-2 text-sm text-[var(--color-duo-wolf)]">
               当前进度：{DEMAND_STATUS_LABELS[demandStatus ?? ""] ?? UNKNOWN_STATUS_LABEL}
             </p>
+            {isProvider && nextStatus === "ARRIVED" && !onlineOnlyShow && (<EldercareArrivalHealthCheck demandId={contract.demand_id ?? ""} title={demandTitle} category={terms.title} disabled={busy === "advance-ARRIVED"} onChange={setElderHealth} />)}
             {isProvider && nextStatus && nextStatus !== "COMPLETED" && (
-              <button onClick={() => void advance(nextStatus)} disabled={busy === `advance-${nextStatus}`} className={`${primaryBtn} mt-3`}>
+              <button onClick={() => void advance(nextStatus)} disabled={busy === `advance-${nextStatus}` || (isEldercare && nextStatus === "ARRIVED" && !elderHealth.confirmed)} className={`${primaryBtn} mt-3`}>
                 {busy === `advance-${nextStatus}` ? "提交中…" : advanceLabel[nextStatus] ?? `推进到 ${nextStatus}`}
               </button>
             )}
@@ -2550,6 +2545,7 @@ export default function ContractWorkspace() {
                 {(m.revision_count ?? 0) > 0 && m.revision_comment && (
                   <p className="mt-2 rounded-2xl bg-amber-50 px-3 py-2 text-sm leading-6 text-amber-900" data-testid="revision-bar" role="alert">
                     <b>整改意见（第{m.revision_count}次退回）：</b>{m.revision_comment}
+                    <RevisionScopeAdviceNote advice={terms.revisionScopeAdvice} />
                     {m.status === "SUBMITTED" ? " · 已按意见重新提交，待验收" : ""}
                   </p>
                 )}
@@ -2897,6 +2893,7 @@ export default function ContractWorkspace() {
                   rows={3}
                   className="w-full rounded-2xl border border-[var(--color-duo-swan)] bg-white px-3 py-2 text-base text-[var(--color-duo-eel)] outline-none focus:border-[var(--color-duo-blue)]"
                 />
+                <RevisionScopeHint contractId={contractId} comment={revisionText} scopeSummary={[terms.title || demandTitle, revisionTarget?.title].filter(Boolean).join(" ")} />
               </div>
             }
           />

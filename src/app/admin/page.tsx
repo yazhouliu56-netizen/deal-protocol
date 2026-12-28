@@ -10,6 +10,7 @@ import {
   FileText, ShieldAlert, Scale, Settings, Gavel, Wallet, Clock, Sparkles, type LucideIcon,
 } from "lucide-react";
 import { isAdminProfile } from "@/lib/role";
+import ErrorTraceLookup from "@/components/admin/ErrorTraceLookup";
 
 interface UnifiedStats {
   todayNewDemands: number;
@@ -113,6 +114,10 @@ export default function AdminOverviewPage() {
 
       <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4">
         {cards.map((card) => <StatCard key={card.title} {...card} />)}
+      </div>
+
+      <div className="mt-8">
+        <ErrorTraceLookup />
       </div>
 
       <div className="mt-8 grid gap-6 lg:grid-cols-2">

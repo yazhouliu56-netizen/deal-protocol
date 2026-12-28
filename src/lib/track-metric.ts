@@ -37,6 +37,7 @@ export const METRIC_NAMES = [
   'factory.generated',
   'factory.sandbox.pass',
   'copilot.used',
+  'client_error_trace',
 ] as const;
 
 export type MetricName = (typeof METRIC_NAMES)[number];

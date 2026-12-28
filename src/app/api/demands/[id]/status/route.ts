@@ -4,6 +4,13 @@ import { getRouteClient } from "@/lib/supabase-route-client"
 import { getServiceClient } from "@/lib/supabase-client"
 import { DEMAND_STATUSES } from "@/lib/demand/state"
 import { distanceKm } from "@/base/geo/geo"
+import {
+  evaluateEldercareArrivalGate,
+  isEldercareCompanionOrder,
+  sanitizeArrivalPhotoUrl,
+  ELDERCARE_HEALTH_REQUIRED_MESSAGE,
+} from "@/base/contracts/eldercare-arrival"
+import { recordEldercareArrivalHealth } from "@/lib/eldercare/arrival-health"
 
 /**
  * 模块5 履约推进：
@@ -30,14 +37,14 @@ export const PATCH = withAuth(async (req, user, ...args) => {
   // 需求行（含坐标/核销码/确认戳）与线上标记（协议行 bizParams）
   const { data: demandRow } = await supabase
     .from("demands")
-    .select("id, status, matched_provider_id, latitude, longitude, arrival_code, arrival_confirmed_at, arrival_distance_m, protocol_id")
+    .select("id, status, title, matched_provider_id, latitude, longitude, arrival_code, arrival_confirmed_at, arrival_distance_m, protocol_id")
     .eq("id", demandId)
     .maybeSingle()
   const demand = demandRow as {
     status?: string; matched_provider_id?: string | null;
     latitude?: number | null; longitude?: number | null;
     arrival_code?: string | null; arrival_confirmed_at?: string | null;
-    arrival_distance_m?: number | null; protocol_id?: string | null;
+    arrival_distance_m?: number | null; protocol_id?: string | null; title?: string | null;
   } | null
   if (!demand) {
     return NextResponse.json({ error: "订单不存在" }, { status: 404 })
@@ -47,6 +54,7 @@ export const PATCH = withAuth(async (req, user, ...args) => {
   }
 
   let onlineOnly = false
+  let eldercareSignals: Array<string | null> = []
   let demandLat = typeof demand.latitude === "number" ? demand.latitude : null
   let demandLng = typeof demand.longitude === "number" ? demand.longitude : null
   if (demand.protocol_id) {
@@ -58,9 +66,12 @@ export const PATCH = withAuth(async (req, user, ...args) => {
     const cf = ((protoRow as { category_fields?: Record<string, unknown> } | null)?.category_fields ?? {}) as Record<string, unknown>
     const bp = ((cf.bizParams ?? {}) as Record<string, unknown>) ?? {}
     onlineOnly = bp.onlineOnly === true
+    eldercareSignals = [cf.category, cf.ammoId, cf.templateId, cf.scene, cf.categoryLabel, cf.title].map((v) => (typeof v === "string" ? v : null))
     if (demandLat == null && typeof cf.latitude === "number") demandLat = cf.latitude
     if (demandLng == null && typeof cf.longitude === "number") demandLng = cf.longitude
   }
+  // 第5刀高龄陪伴/陪诊初态互认：分类只认标题与协议类目信号（非陪诊单恒 false 不触发门禁）
+  const eldercare = !onlineOnly && isEldercareCompanionOrder({ title: demand.title, texts: eldercareSignals })
 
   const TRANSITIONS: Record<string, string[]> = onlineOnly
     ? {
@@ -94,12 +105,19 @@ export const PATCH = withAuth(async (req, user, ...args) => {
   // 3B Task4：履约推进前置托管校验——关联合同必须已全款托管 HELD（无合同/未托管一律冻结推进）
   const { data: contractRow } = await supabase
     .from("contracts")
-    .select("fund_status")
+    .select("id, fund_status, terms")
     .eq("demand_id", demandId)
     .order("created_at", { ascending: false })
     .limit(1)
     .maybeSingle()
   const fundStatus = (contractRow as { fund_status?: string } | null)?.fund_status
+  const contractRowId = (contractRow as { id?: string } | null)?.id
+  const existingHealthAt = ((): string | null => {
+    try {
+      const t = JSON.parse(typeof (contractRow as { terms?: unknown } | null)?.terms === "string" ? String((contractRow as { terms?: unknown }).terms) : "{}") as { eldercareArrivalHealth?: { confirmedAt?: unknown } }
+      return typeof t.eldercareArrivalHealth?.confirmedAt === "string" ? t.eldercareArrivalHealth.confirmedAt : null
+    } catch { return null }
+  })()
   if (fundStatus !== "HELD") {
     return NextResponse.json(
       {
@@ -110,6 +128,17 @@ export const PATCH = withAuth(async (req, user, ...args) => {
       },
       { status: 409 },
     )
+  }
+
+  // 第5刀初态互认门禁：陪诊单在 ARRIVED/STARTED 必须已勾选（或已有留痕），否则中文提示拦截（不误伤非陪诊单）
+  const healthGate = evaluateEldercareArrivalGate({
+    isEldercare: eldercare,
+    nextStatus,
+    confirmedByBody: body.eldercareHealthConfirmed === true,
+    existingConfirmedAt: existingHealthAt,
+  })
+  if (!healthGate.allowed) {
+    return NextResponse.json({ error: healthGate.code, message: ELDERCARE_HEALTH_REQUIRED_MESSAGE }, { status: 409 })
   }
 
   // 模块5 到场核验：ARRIVED 记录定位与距离并生成核销码；STARTED 三选一门禁
@@ -185,6 +214,16 @@ export const PATCH = withAuth(async (req, user, ...args) => {
     console.warn("[demands/status] service_stage sync failed (non-blocking):", syncErr)
   }
 
+  // 第5刀：初态互认留痕（terms 合并 + 现场照 evidence 锚；助手内 best-effort，失败不回滚推进）
+  if (eldercare && body.eldercareHealthConfirmed === true && contractRowId) {
+    await recordEldercareArrivalHealth(svc, {
+      contractId: contractRowId,
+      demandId,
+      providerId,
+      photoUrl: sanitizeArrivalPhotoUrl(body.eldercareArrivalPhotoUrl),
+    })
+  }
+
   // 13B 系统事件气泡：履约阶段推进同步进沟通室时间轴（失败不阻塞主推进）。
   try {
     const stageEventText: Record<string, string> = {
@@ -215,5 +254,6 @@ export const PATCH = withAuth(async (req, user, ...args) => {
     arrivalDistanceM,
     geoVerified,
     onlineOnly,
+    eldercare,
   })
 })

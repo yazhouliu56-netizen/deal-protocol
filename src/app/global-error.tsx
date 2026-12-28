@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import TraceCodePanel from "@/components/error/TraceCodePanel";
 
 /**
  * 根 layout 本体异常兜底（Batch② loading/error 矩阵 · Next 16.2 契约）。
@@ -49,6 +50,7 @@ export default function GlobalError({
           <p style={{ fontSize: 12, color: "#767676", margin: "0 0 12px" }}>
             加载遇到意外问题，重试即可恢复
           </p>
+          <TraceCodePanel source="global" digest={error.digest} errorName={error.name} plain />
           <button
             type="button"
             onClick={() => unstable_retry()}

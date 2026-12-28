@@ -9,6 +9,8 @@ import { useFulfillmentMutation } from "@/hooks/useFulfillmentMutation"
 import { getBrowserSupabase } from "@/lib/supabase-browser"
 import GuardStrip from "@/components/guard/GuardStrip"
 import { uploadPhotoWithRetry } from "@/lib/upload"
+import EldercareArrivalHealthCheck from "@/components/workspace/EldercareArrivalHealthCheck"
+import { isEldercareCompanionOrder } from "@/base/contracts/eldercare-arrival"
 import type { GeoPoint, MapDot } from "@/base/geo/mapConfig"
 
 const MapWithNoSSR = dynamic(() => import("@/components/shared/MapView"), {
@@ -44,6 +46,19 @@ const STATUS_MAP = {
   settled: { label: "已结算", next: null, btnText: "服务已结算" },
 }
 
+/** 第5刀参数对齐：到场推进时附当前定位（取不到则 null，服务端按无定位核验口径处理）。 */
+function getCurrentPositionSafe(): Promise<{ lat: number; lng: number } | null> {
+  return new Promise((resolve) => {
+    if (typeof navigator === "undefined" || !navigator.geolocation) return resolve(null)
+    const timer = setTimeout(() => resolve(null), 5000)
+    navigator.geolocation.getCurrentPosition(
+      (pos) => { clearTimeout(timer); resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }) },
+      () => { clearTimeout(timer); resolve(null) },
+      { timeout: 5000, maximumAge: 60000 },
+    )
+  })
+}
+
 type StatusConfig = { label: string; next: string | null; btnText: string }
 const STATUS_FALLBACK: StatusConfig = { label: "未知状态", next: null, btnText: "状态同步中，请下拉刷新" } as const
 
@@ -58,6 +73,8 @@ export default function OrderFulfillmentClient({
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [uploadedImages, setUploadedImages] = useState<string[]>(demand.certificate_images || [])
   const [uploading, setUploading] = useState(false)
+  const [arrivalCode, setArrivalCode] = useState("")
+  const [elderHealth, setElderHealth] = useState<{ confirmed: boolean; photoUrl: string | null }>({ confirmed: false, photoUrl: null })
   const [isPressing, setIsPressing] = useState(false)
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -66,11 +83,12 @@ export default function OrderFulfillmentClient({
   const { execute: executeStatusTransition } = useFulfillmentMutation(
     `status_${demand.id}`,
     async (data: unknown) => {
-      const { nextStatus, imageUrls } = data as { nextStatus: string; imageUrls: string[] }
+      const { nextStatus, imageUrls, latitude, longitude, arrivalCode: code4, eldercareHealthConfirmed, eldercareArrivalPhotoUrl } =
+        data as { nextStatus: string; imageUrls: string[]; latitude?: number; longitude?: number; arrivalCode?: string; eldercareHealthConfirmed?: boolean; eldercareArrivalPhotoUrl?: string }
       const res = await fetch(`/api/demands/${demand.id}/status`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ nextStatus, providerId, imageUrls }),
+        body: JSON.stringify({ nextStatus, providerId, imageUrls, latitude, longitude, arrivalCode: code4, eldercareHealthConfirmed, eldercareArrivalPhotoUrl }),
       })
       const json = await res.json()
       if (!res.ok || !json.success) {
@@ -83,6 +101,10 @@ export default function OrderFulfillmentClient({
   const currentConfig: StatusConfig =
     (STATUS_MAP as Record<string, StatusConfig>)[demand.status] ?? STATUS_FALLBACK
   const isMissingCertificates = demand.status === "STARTED" && uploadedImages.length < 2
+  // 第5刀：陪诊/照护单到场推进（→ARRIVED）前必须先勾健康初态互认（与主合同页同口径，后端双闸）
+  const eldercare = isEldercareCompanionOrder({ title: demand.title })
+  const elderHealthBlocked = eldercare && currentConfig.next === "ARRIVED" && !elderHealth.confirmed
+  const advanceBlocked = isMissingCertificates || elderHealthBlocked
 
   // D8 地图栈归一（Batch 4 C15）：Leaflet MapComponent 出清 → MapLibre MapView 单点锚定
   // 模块2： demands.latitude/longitude 为直存列（20261213 迁移补齐）；缺失时回落成都市中心防止 NaN 点位
@@ -95,14 +117,26 @@ export default function OrderFulfillmentClient({
   ]
 
   const handleStatusAdvance = async () => {
-    if (!currentConfig.next || loading || isMissingCertificates) return
+    if (!currentConfig.next || loading || advanceBlocked) return
     setLoading(true)
     setErrorMsg(null)
 
     try {
+      // 第5刀参数对齐主链：ARRIVED 附定位 + 初态互认；STARTED 附 4 位核销码
+      const extra: { latitude?: number; longitude?: number; arrivalCode?: string; eldercareHealthConfirmed?: boolean; eldercareArrivalPhotoUrl?: string } = {}
+      if (currentConfig.next === "ARRIVED") {
+        const p = await getCurrentPositionSafe()
+        if (p) { extra.latitude = p.lat; extra.longitude = p.lng }
+        if (eldercare) {
+          extra.eldercareHealthConfirmed = elderHealth.confirmed
+          if (elderHealth.photoUrl) extra.eldercareArrivalPhotoUrl = elderHealth.photoUrl
+        }
+      }
+      if (currentConfig.next === "STARTED" && arrivalCode.trim()) extra.arrivalCode = arrivalCode.trim()
       const result = await executeStatusTransition({
         nextStatus: currentConfig.next,
         imageUrls: uploadedImages,
+        ...extra,
       }) as { success: boolean; updatedStatus: string }
 
       if (result.success) {
@@ -134,7 +168,7 @@ export default function OrderFulfillmentClient({
   }
 
   const startPress = () => {
-    if (!currentConfig.next || loading || isMissingCertificates) return
+    if (!currentConfig.next || loading || advanceBlocked) return
     setIsPressing(true)
     timerRef.current = setTimeout(() => {
       handleStatusAdvance()
@@ -306,6 +340,26 @@ export default function OrderFulfillmentClient({
           </div>
         )}
 
+        {demand.status === "DEPARTED" && (
+          <EldercareArrivalHealthCheck demandId={demand.id} title={demand.title} onChange={setElderHealth} />
+        )}
+
+        {demand.status === "ARRIVED" && (
+          <div className="bg-white border border-zinc-200 rounded-2xl p-5 shadow-sm space-y-2">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-400">开工核销</h3>
+            <input
+              aria-label="到场核销码"
+              data-testid="arrival-code-input"
+              value={arrivalCode}
+              onChange={(e) => setArrivalCode(e.target.value.replace(/[^\d]/g, "").slice(0, 4))}
+              placeholder="4 位到场核销码（问买家要）"
+              inputMode="numeric"
+              className="min-h-[44px] w-full rounded-2xl border border-zinc-200 px-3 text-base outline-none focus:border-[var(--color-duo-blue)]"
+            />
+            <p className="text-xs text-zinc-500">或等买家确认到达 / 在订单附近定位后直接开工。</p>
+          </div>
+        )}
+
         {errorMsg && (
           <div className="p-3 bg-red-50 text-red-500 text-xs rounded-xl border border-red-200">
             {errorMsg}
@@ -316,14 +370,14 @@ export default function OrderFulfillmentClient({
       {currentConfig.next && (
         <div className="fixed bottom-0 left-0 right-0 p-4 pb-[max(env(safe-area-inset-bottom,0px),1rem)] bg-white/80 backdrop-blur border-t border-zinc-200 flex justify-center z-50">
           <div
-                        className={`duo-3d-button relative w-full max-w-md h-14 rounded-2xl overflow-hidden select-none touch-manipulation bg-[var(--color-duo-green)] border-[var(--color-duo-green-dark)] text-neutral-900 transition-all ${isMissingCertificates ? "cursor-not-allowed opacity-60 saturate-50" : "cursor-pointer active:brightness-95"}`}
+                        className={`duo-3d-button relative w-full max-w-md h-14 rounded-2xl overflow-hidden select-none touch-manipulation bg-[var(--color-duo-green)] border-[var(--color-duo-green-dark)] text-neutral-900 transition-all ${advanceBlocked ? "cursor-not-allowed opacity-60 saturate-50" : "cursor-pointer active:brightness-95"}`}
             onMouseDown={startPress}
             onMouseUp={endPress}
             onMouseLeave={endPress}
             onTouchStart={startPress}
             onTouchEnd={endPress}
           >
-            {!isMissingCertificates && (
+            {!advanceBlocked && (
               <div
                                 className="absolute left-0 top-0 bottom-0 bg-white/30 origin-left"
                 style={{
@@ -336,6 +390,8 @@ export default function OrderFulfillmentClient({
             <div className="absolute inset-0 flex items-center justify-center font-extrabold text-base text-neutral-900 pointer-events-none">
               {loading ? (
                 <div className="w-5 h-5 border-2 border-current border-t-transparent rounded-full animate-spin" />
+              ) : elderHealthBlocked ? (
+                "请先勾选上方长辈健康初态互认"
               ) : isMissingCertificates ? (
                 `请先拍 ${2 - uploadedImages.length} 张完工照 (还差 ${2 - uploadedImages.length} 张)`
               ) : (

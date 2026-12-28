@@ -5,6 +5,7 @@ import { MilestoneRowError, requestRevisionRow } from "@/lib/milestone/rows";
 import { checkContentCompliance, COMPLIANCE_MESSAGE } from "@/base/safe/content-compliance";
 import { logComplianceHit } from "@/lib/compliance/audit-log";
 import { loadComplianceContext } from "@/lib/compliance/context";
+import { recordRevisionScopeAdvice } from "@/lib/remote/revision-scope-record";
 
 /**
  * 模块5 退回整改（Request Revision）：需求方对已交验期填写修改意见 →
@@ -27,7 +28,17 @@ export const POST = withAuth(async (req, user, ...args: unknown[]) => {
   void params.id;
   try {
     const r = await requestRevisionRow(getServiceClient(), params.mid, user.id, comment);
-    return NextResponse.json({ ok: true, ...r });
+    // 第5刀：第 2/3 次免费修改落痕范围建议（仅提示供协商，绝不阻断已成功的退回）
+    let revisionScopeAdvice: Awaited<ReturnType<typeof recordRevisionScopeAdvice>> | null = null;
+    if ((r.revisionsUsed ?? 0) >= 2) {
+      revisionScopeAdvice = await recordRevisionScopeAdvice(getServiceClient(), {
+        contractId: params.id,
+        milestoneId: params.mid,
+        comment,
+        round: r.revisionsUsed ?? 2,
+      });
+    }
+    return NextResponse.json({ ok: true, ...r, revisionScopeAdvice });
   } catch (e) {
     if (e instanceof MilestoneRowError) {
       return NextResponse.json({ error: e.message, code: e.code }, { status: e.status });

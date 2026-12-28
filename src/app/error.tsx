@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import DuoButton from "@/components/ui/DuoButton";
+import TraceCodePanel from "@/components/error/TraceCodePanel";
 
 /**
  * 根级错误边界（Batch② loading/error 矩阵 · Next 16.2 契约：unstable_retry）。
@@ -32,6 +33,7 @@ export default function RootError({
         {error.digest && (
           <p className="text-[10px] text-[var(--color-duo-hare)]">digest: {error.digest}</p>
         )}
+        <TraceCodePanel source="root" digest={error.digest} errorName={error.name} />
         <DuoButton
           variant="primary"
           size="md"

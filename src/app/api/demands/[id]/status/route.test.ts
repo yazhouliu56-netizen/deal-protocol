@@ -18,6 +18,7 @@ vi.mock("@/lib/api-auth", () => ({
 const updatePayloads: Array<Record<string, unknown>> = [];
 let demand: Record<string, unknown> | null = null;
 let protoBiz: Record<string, unknown> = {};
+let protoFields: Record<string, unknown> = {};
 
 function chain(rows: unknown[], single: unknown) {
   const c: Record<string, unknown> = {
@@ -50,7 +51,7 @@ vi.mock("@/lib/supabase-route-client", () => ({
 vi.mock("@/lib/supabase-client", () => ({
   getServiceClient: () => ({
     from: (table: string) => {
-      if (table === "protocols") return chain([], { category_fields: { bizParams: protoBiz } });
+      if (table === "protocols") return chain([], { category_fields: { bizParams: protoBiz, ...protoFields } });
       if (table === "contract_messages") return chain([], null);
       throw new Error(`unexpected svc table ${table}`);
     },
@@ -70,8 +71,9 @@ function patchReq(body: Record<string, unknown>) {
 beforeEach(() => {
   updatePayloads.length = 0;
   protoBiz = {};
+  protoFields = {};
   demand = {
-    id: "d-1", status: "ARRIVED", matched_provider_id: "provider-1",
+    id: "d-1", status: "ARRIVED", title: "日常保洁", matched_provider_id: "provider-1",
     latitude: 30.5728, longitude: 104.0668,
     arrival_code: "1234", arrival_confirmed_at: null, arrival_distance_m: 900,
     protocol_id: "p-1",
@@ -104,6 +106,40 @@ describe("履约推进防假到场（模块5）", () => {
     const bad = await PATCH(patchReq({ nextStatus: "DEPARTED" }));
     expect(bad.status).toBe(400);
     const ok = await PATCH(patchReq({ nextStatus: "STARTED" }));
+    expect(ok.status).toBe(200);
+  });
+
+  it("第5刀陪诊单：ARRIVED 未勾初态互认 → 409 中文提示拦截（不落库推进）", async () => {
+    demand = { ...(demand as object), status: "DEPARTED", title: "陪诊陪护半天", arrival_code: null, arrival_distance_m: null };
+    const res = await PATCH(patchReq({ nextStatus: "ARRIVED", latitude: 30.5728, longitude: 104.0668 }));
+    const j = (await res.json()) as { error: string; message?: string };
+    expect(res.status).toBe(409);
+    expect(j.error).toBe("ELDERCARE_HEALTH_CONFIRM_REQUIRED");
+    expect(j.message).toContain("初态互认");
+    expect(updatePayloads.some((u) => u.status === "ARRIVED")).toBe(false);
+  });
+
+  it("第5刀陪诊单：ARRIVED 已勾选初态互认 → 放行", async () => {
+    demand = { ...(demand as object), status: "DEPARTED", title: "陪诊陪护半天", arrival_code: null, arrival_distance_m: null };
+    const res = await PATCH(patchReq({ nextStatus: "ARRIVED", eldercareHealthConfirmed: true }));
+    expect(res.status).toBe(200);
+    expect(updatePayloads.some((u) => u.status === "ARRIVED")).toBe(true);
+  });
+
+  it("第5刀协议类目信号同样触发门禁：标题普通但 category=看护陪诊 未勾选 → 409", async () => {
+    protoFields = { category: "看护陪诊" };
+    demand = { ...(demand as object), status: "DEPARTED", arrival_code: null, arrival_distance_m: null };
+    const res = await PATCH(patchReq({ nextStatus: "ARRIVED" }));
+    expect(res.status).toBe(409);
+  });
+
+  it("第5刀陪诊单 STARTED：仅核销码正确但未勾初态互认且无既有留痕 → 仍拦（防绕过）", async () => {
+    demand = { ...(demand as object), title: "医院陪护就医" };
+    const res = await PATCH(patchReq({ nextStatus: "STARTED", arrivalCode: "1234" }));
+    const j = (await res.json()) as { error: string };
+    expect(res.status).toBe(409);
+    expect(j.error).toBe("ELDERCARE_HEALTH_CONFIRM_REQUIRED");
+    const ok = await PATCH(patchReq({ nextStatus: "STARTED", arrivalCode: "1234", eldercareHealthConfirmed: true }));
     expect(ok.status).toBe(200);
   });
 
