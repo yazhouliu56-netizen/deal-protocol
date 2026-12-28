@@ -13,8 +13,10 @@ vi.mock("@/adapters/ai/voice/useVoiceConversation", () => ({
     browserTtsSupported: true,
     listening: false,
     speaking: false,
+    level: 0,
     startListening: vi.fn(async () => {}),
     stopListening: vi.fn(),
+    cancelListening: vi.fn(),
     speakText: vi.fn(async () => {}),
     stopSpeaking: vi.fn(),
   }),
@@ -204,18 +206,27 @@ describe("AiDemandCabin 对话舱", () => {
     expect(c.querySelector("[data-testid='published-card']")?.textContent).toContain("已成功发布");
   });
 
-  it("7B 实时通话：未登录点击走登录引导；已登录 idle 态显示通话按钮", async () => {
+  it("第4刀 Live 门控：未显式开启不暴露通话按钮；开启后未登录点击走登录引导", async () => {
     liveMockState.connect.mockClear();
     const onPublish = vi.fn(async () => ({ ok: true }));
     const onRequestLogin = vi.fn();
-    const c = mount(<AiDemandCabin onPublish={onPublish} isAuthed={false} onRequestLogin={onRequestLogin} />);
-    const callBtn = [...c.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === "实时通话")!;
-    expect(callBtn).toBeTruthy();
-    await act(async () => {
-      callBtn.click();
-    });
-    expect(onRequestLogin).toHaveBeenCalledTimes(1);
-    expect(liveMockState.connect).not.toHaveBeenCalled();
+    // 默认（未开 NEXT_PUBLIC_GEMINI_LIVE_ENABLED）：国内用户不见直连境外入口
+    const c0 = mount(<AiDemandCabin onPublish={onPublish} isAuthed onRequestLogin={onRequestLogin} />);
+    expect([...c0.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === "实时通话")).toBeUndefined();
+    // 显式开启后恢复既有门控行为（未登录点通话走登录引导）
+    process.env.NEXT_PUBLIC_GEMINI_LIVE_ENABLED = "true";
+    try {
+      const c = mount(<AiDemandCabin onPublish={onPublish} isAuthed={false} onRequestLogin={onRequestLogin} />);
+      const callBtn = [...c.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === "实时通话")!;
+      expect(callBtn).toBeTruthy();
+      await act(async () => {
+        callBtn.click();
+      });
+      expect(onRequestLogin).toHaveBeenCalledTimes(1);
+      expect(liveMockState.connect).not.toHaveBeenCalled();
+    } finally {
+      delete process.env.NEXT_PUBLIC_GEMINI_LIVE_ENABLED;
+    }
   });
 
   it("7B 实时通话：patch 增量合并进契约卡，widgets 动态渲染并可点选同步", async () => {

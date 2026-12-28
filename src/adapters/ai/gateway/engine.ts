@@ -14,8 +14,10 @@ import { scrubPiiForModel } from "@/base/risk/pii-scrub";
 import {
   activeProviders,
   CHAT_TEMPERATURE,
+  classifyChatComplexity,
   extraBodyFor,
   JSON_TEMPERATURE,
+  orderChatProviders,
   type GatewayTask,
   type ProviderEntry,
 } from "./providers";
@@ -130,6 +132,50 @@ function scrubMessages(messages: unknown[]): unknown[] {
   });
 }
 
+/** 从消息数组提取最后一条 user 文本（复杂度判定用，0 模型调用）。 */
+function lastUserText(messages: unknown[]): string {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i] as { role?: string; content?: unknown } | null;
+    if (!m || m.role !== "user") continue;
+    if (typeof m.content === "string") return m.content;
+    if (Array.isArray(m.content)) {
+      return m.content
+        .map((part) => {
+          if (typeof part === "string") return part;
+          const p = part as { text?: unknown } | null;
+          return typeof p?.text === "string" ? p.text : "";
+        })
+        .join("");
+    }
+    return "";
+  }
+  return "";
+}
+
+/**
+ * 静态前缀缓存标记（第 4 刀）：只给首条消息的文本部件加 cache_control ephemeral，
+ * 让支持方把静态系统前缀走提示缓存折扣；不改文本内容与顺序。已是数组部件时给首个文本部件打标。
+ */
+export function applyPromptCacheControl(messages: unknown[]): unknown[] {
+  if (!Array.isArray(messages) || messages.length === 0) return messages;
+  const first = messages[0] as Record<string, unknown> | null;
+  if (!first || typeof first !== "object") return messages;
+  const marked = { ...first };
+  if (typeof marked.content === "string") {
+    marked.content = [{ type: "text", text: marked.content, cache_control: { type: "ephemeral" } }];
+  } else if (Array.isArray(marked.content)) {
+    marked.content = marked.content.map((part, idx) => {
+      if (idx !== 0 || !part || typeof part !== "object") return part;
+      const p = part as Record<string, unknown>;
+      if (typeof p.text !== "string" && p.type !== "text") return part;
+      return { ...p, cache_control: { type: "ephemeral" } };
+    });
+  } else {
+    return messages;
+  }
+  return [marked, ...messages.slice(1)];
+}
+
 function jsonBody(
   p: ProviderEntry,
   task: GatewayTask,
@@ -138,7 +184,7 @@ function jsonBody(
 ) {
   return JSON.stringify({
     model: p.model,
-    messages,
+    messages: p.supportsPromptCache ? applyPromptCacheControl(messages) : messages,
     temperature:
       overrides?.temperature ?? (task === "chat" ? CHAT_TEMPERATURE : JSON_TEMPERATURE),
     ...(overrides?.maxTokens ? { max_tokens: overrides.maxTokens } : {}),
@@ -189,7 +235,12 @@ export async function streamChat(messages: unknown[]): Promise<ChatOutcome> {
     return { status: 200, sse: cached, provider: "cache" };
   }
 
-  const chain = orderByHealth(activeProviders("chat").filter((p) => !isCooling(p.name)));
+  // 快慢双脑：本地规则判定复杂度后重排链（lite 优先极速档、heavy 优先重脑档）
+  const complexity = classifyChatComplexity(lastUserText(safeMessages));
+  const chain = orderChatProviders(
+    orderByHealth(activeProviders("chat").filter((p) => !isCooling(p.name))),
+    complexity,
+  );
   let lastDetail = "no providers";
   for (const provider of chain) {
     const upstreamRes = await upstream(provider, "chat", safeMessages);

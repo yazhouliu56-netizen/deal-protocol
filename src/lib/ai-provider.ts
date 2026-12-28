@@ -1,6 +1,12 @@
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible"
 import { google } from "@ai-sdk/google"
-import { allProviders, activeProviders, isValidKey } from "@/adapters/ai/gateway/providers"
+import {
+  allProviders,
+  activeProviders,
+  isValidKey,
+  orderChatProviders,
+  type ChatComplexity,
+} from "@/adapters/ai/gateway/providers"
 
 const MOCK = "mock-"
 
@@ -25,7 +31,7 @@ function modelFromEntry(entry: { name: string; endpoint: string; apiKey: string;
  * - 最后降级为 legacy deepseek/gemini/mock，保障离线/无 key 时不抛异常。
  * - 任务隔离：本函数仅服务 chat 主对话；small-model tasks（voice-intent 等）由 Gateway per-task 路由隔离，不受此影响。
  */
-export function getAIModel() {
+export function getAIModel(opts?: { complexity?: ChatComplexity }) {
   const rawProvider = (
     process.env.NEXT_PUBLIC_LLM_PROVIDER ||
     process.env.AI_PROVIDER ||
@@ -48,8 +54,10 @@ export function getAIModel() {
     // 显式指定但 Gateway 无对应有效 key 时，继续走链式降级而非直接 mock，避免“配置了却走 mock”的困惑
   }
 
-  // 2) 无显式命中：走 Gateway chat 优先级链首个可用（已按 ordering 排序，isValidKey 已过滤）
-  const chain = activeProviders("chat")
+  // 2) 无显式命中：走 Gateway chat 优先级链首个可用（已按 ordering 排序，isValidKey 已过滤）；
+  // complexity 给定时先按快慢双脑规则重排（第 4 刀），显式 env 指定仍优先于自动分流。
+  const rawChain = activeProviders("chat")
+  const chain = opts?.complexity ? orderChatProviders(rawChain, opts.complexity) : rawChain
   if (chain.length > 0) {
     return modelFromEntry(chain[0])
   }

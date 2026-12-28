@@ -3,6 +3,21 @@ import { getAIModel } from "@/lib/ai-provider";
 import { generateText } from "ai";
 import { google } from "@ai-sdk/google";
 import { aiIpGuard } from "@/lib/ai-public-guard";
+import { extensionForMime, mimeForExtension } from "@/lib/voice/recorder-codec";
+
+/**
+ * 上行音频的 (文件名, mediaType) 收口（第 4 刀）：优先 blob.type（录音协商的真实格式），
+ * 缺失/不可信（空或 octet-stream）时由文件名扩展名反推；iOS mp4 落 .m4a。
+ */
+export function resolveAsrUpload(blob: { type?: string; name?: string }): { filename: string; mediaType: string } {
+  const rawName = (blob.name ?? "").split(/[\\/]/).pop() ?? "";
+  const type = (blob.type ?? "").trim().toLowerCase();
+  const byExt = rawName.includes(".") ? mimeForExtension(rawName) : "audio/webm";
+  const mediaType = type.startsWith("audio/") ? type : byExt;
+  const ext = extensionForMime(mediaType);
+  const safeBase = rawName.replace(/\.[^.]*$/, "").replace(/[^a-zA-Z0-9_-]/g, "-").slice(0, 32) || "voice";
+  return { filename: `${safeBase}.${ext}`, mediaType };
+}
 
 /**
  * 音频多模态模型选择（5A 修复）：优先显式 Gemini Flash（原生多模态音频通道），
@@ -72,7 +87,7 @@ export async function POST(req: Request) {
           role: "user",
           content: [
             { type: "text", text: "Transcribe this audio recording:" },
-            { type: "file", data: { type: "data", data: base64 }, mediaType: audio.type || "audio/webm" },
+            { type: "file", data: { type: "data", data: base64 }, mediaType: resolveAsrUpload(audio).mediaType },
           ],
         },
       ],
@@ -140,7 +155,7 @@ async function transcribe(file: Blob): Promise<NextResponse> {
   const upstream = new FormData();
   upstream.append("model", MODEL);
   upstream.append("stream", "false");
-  upstream.append("file", file, "voice.webm");
+  upstream.append("file", file, resolveAsrUpload(file).filename);
 
   try {
     const res = await fetch(UPSTREAM, {

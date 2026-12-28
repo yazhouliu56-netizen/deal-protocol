@@ -20,7 +20,7 @@ vi.mock("@ai-sdk/google", () => ({ google: googleMock }));
 vi.mock("@/lib/ai-provider", () => ({ getAIModel: () => "FALLBACK_MODEL" }));
 vi.mock("@/lib/ai-public-guard", () => ({ aiIpGuard: () => null }));
 
-import { POST, resolveAudioModel } from "./route";
+import { POST, resolveAsrUpload, resolveAudioModel } from "./route";
 
 const savedKey = process.env.GEMINI_API_KEY;
 const savedModel = process.env.GEMINI_MODEL;
@@ -72,5 +72,23 @@ describe("POST /api/asr 音频链（5A 修复）", () => {
     expect(firstCall.instructions).toContain("speech-to-text");
     expect(firstCall.messages.some((m) => m.role === "system")).toBe(false);
     expect(firstCall.messages[0].role).toBe("user");
+  });
+});
+
+describe("resolveAsrUpload（第4刀格式收口）", () => {
+  it("iOS mp4 录音落 .m4a 且 mediaType 为 audio/mp4", () => {
+    expect(resolveAsrUpload({ type: "audio/mp4", name: "voice.mp4" })).toEqual({
+      filename: "voice.m4a",
+      mediaType: "audio/mp4",
+    });
+  });
+
+  it("blob.type 缺失时由扩展名反推；路径与非法字符被清洗", () => {
+    expect(resolveAsrUpload({ type: "", name: "../../my voice.webm" }).mediaType).toBe("audio/webm");
+    expect(resolveAsrUpload({ type: "application/octet-stream", name: "a/b.ogg" })).toEqual({
+      filename: "b.ogg",
+      mediaType: "audio/ogg",
+    });
+    expect(resolveAsrUpload({ type: "audio/webm;codecs=opus" }).filename).toBe("voice.webm");
   });
 });

@@ -31,6 +31,8 @@ export interface ProviderEntry {
   cooldownMs: number;
   /** 任务专属 body 参数（如智谱 hybrid-thinking 禁用）。 */
   extraBody?: Record<string, unknown>;
+  /** 是否支持在首条消息上透传 cache_control 静态前缀缓存标记（第 4 刀；未声明者完全不加，不影响原链）。 */
+  supportsPromptCache?: boolean;
 }
 
 /**
@@ -115,6 +117,7 @@ export function allProviders(): ProviderEntry[] {
       ordering: { chat: 2 },
       minGapMs: 900,
       cooldownMs: 15_000,
+      supportsPromptCache: true,
     },
     // ── 主模型扩展（任务隔离：仅 chat，避免污染 voice-intent 等小模型链路） ──
     {
@@ -126,6 +129,7 @@ export function allProviders(): ProviderEntry[] {
       ordering: { chat: 4 },
       minGapMs: 900,
       cooldownMs: 15_000,
+      supportsPromptCache: true,
     },
     {
       name: "kimi",
@@ -220,3 +224,50 @@ export function extraBodyFor(name: string): Record<string, unknown> {
 
 export const CHAT_TEMPERATURE = 0.4;
 export const JSON_TEMPERATURE = 0.1;
+
+// ── 快慢双脑：纯本地规则复杂度判定（0 额外模型调用，第 4 刀）──
+
+export type ChatComplexity = "lite" | "heavy";
+export type ProviderTier = "lite" | "standard" | "heavy";
+
+const HEAVY_KEYWORDS = [
+  "医疗", "诊断", "用药", "手术", "疾病", "抑郁", "自杀",
+  "纠纷", "争议", "仲裁", "赔付", "律师", "法律", "合同条款", "违约", "报警",
+  "禁忌", "过敏",
+  "便宜点", "砍价", "讨价", "议价", "降价", "打折", "少收", "优惠", "免单",
+] as const;
+const MULTI_CONDITION_CONNECTORS = ["而且", "并且", "同时", "以及", "另外", "还要", "还有", "再就是"] as const;
+
+/** 复杂度判定：长段/医疗合规/纠纷议价/多条件复合 → heavy；其余短问答/确认/改时间地点 → lite。 */
+export function classifyChatComplexity(text: string | null | undefined): ChatComplexity {
+  const t = (text ?? "").trim();
+  if (!t) return "lite";
+  if (HEAVY_KEYWORDS.some((k) => t.includes(k))) return "heavy";
+  if (t.length > 160) return "heavy";
+  const connectors = MULTI_CONDITION_CONNECTORS.reduce((n, c) => n + (t.split(c).length - 1), 0);
+  if (connectors >= 3) return "heavy";
+  return "lite";
+}
+
+/** 由行名/模型名粗分档位（lite 系极速小模型 ↔ heavy 系重脑行）；按连字符分词精确匹配，防 "gemini" 含 "mini" 之类误判。 */
+export function providerTier(entry: Pick<ProviderEntry, "name" | "model">): ProviderTier {
+  const tokens = `${entry.name} ${entry.model}`.toLowerCase().split(/[^a-z0-9\u4e00-\u9fa5]+/).filter(Boolean);
+  if (tokens.some((t) => t === "heavy" || t === "max" || t === "pro" || t === "ultra")) return "heavy";
+  if (tokens.some((t) => t === "lite" || t === "mini" || t === "nano" || t === "small")) return "lite";
+  return "standard";
+}
+
+/**
+ * 按复杂度稳定重排 chat 链（同档内保持原 ordering 序）：
+ * lite 优先极速小模型档；heavy 优先重脑档。未命中档位时原序兜底，绝不丢供应商。
+ */
+export function orderChatProviders(chain: ProviderEntry[], complexity: ChatComplexity): ProviderEntry[] {
+  const rank = (tier: ProviderTier): number => {
+    if (complexity === "lite") return tier === "lite" ? 0 : tier === "standard" ? 1 : 2;
+    return tier === "heavy" ? 0 : tier === "standard" ? 1 : 2;
+  };
+  return chain
+    .map((entry, idx) => ({ entry, idx, rank: rank(providerTier(entry)) }))
+    .sort((a, b) => a.rank - b.rank || a.idx - b.idx)
+    .map((x) => x.entry);
+}

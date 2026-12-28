@@ -27,7 +27,7 @@ import { buildDemandBodyFromDraft, type QuoteMode } from "@/lib/demand/draft-to-
 import { useCabinHabitMemory } from "./useCabinHabitMemory";
 import { maskPublicArea } from "@/lib/demand/public-area";
 import { downscaleImageDataUrl, downscalePhotoToDataUrl } from "@/lib/photo";
-import { Camera, CloudRain, Hand, HeartPulse, Hammer, Map as MapIcon, MapPin, Mic, Monitor, Phone, Settings, Truck, Users, Wrench, type LucideIcon } from "lucide-react";
+import { Camera, CloudRain, Hand, HeartPulse, Hammer, Map as MapIcon, MapPin, Monitor, Phone, Settings, Truck, Users, Wrench, type LucideIcon } from "lucide-react";
 import { WebGeoSrc } from "@/adapters/geo/geoAdapter";
 import dynamic from "next/dynamic";
 
@@ -52,6 +52,7 @@ import { ComplianceAppealBanner, PatchSuggestionBanner } from "./CabinBanners";
 import { getBrowserSupabase } from "@/lib/supabase-browser";
 import GuidedWidget from "./GuidedWidget";
 import LiveCallDock from "./LiveCallDock";
+import PressToTalkVoiceBar from "@/components/cabin/PressToTalkVoiceBar";
 
 export interface CabinPublishResult {
   ok: boolean;
@@ -812,21 +813,18 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
     [answerGuided, appendMsg, voice],
   );
 
-  const onMicToggle = useCallback(() => {
+  // 第 4 刀按住说话：按下停播起听，松开发出/上滑取消由 PressToTalkVoiceBar 驱动。
+  const onPressStart = useCallback(() => {
     if (busyRef.current) return;
-    if (voice.listening) {
-      voice.stopListening();
-      return;
-    }
     voice.stopSpeaking();
     void voice.startListening({
-      onText: (t) => {
-        void send(t);
-      },
+      onText: (t) => { void send(t); },
       onInterim: (t) => setInput(t),
       onError: (m) => appendMsg("assistant", m),
     });
   }, [appendMsg, send, voice]);
+  const onPressEnd = useCallback((commit: boolean) => { if (commit) voice.stopListening(); else voice.cancelListening(); }, [voice]);
+  const onMicToggle = useCallback(() => { if (busyRef.current) return; if (voice.listening) { voice.stopListening(); return; } onPressStart(); }, [onPressStart, voice]);
 
   const onPickPhotos = useCallback(async (files: FileList | null) => {
     if (!files || files.length === 0) return;
@@ -1629,7 +1627,8 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
               e.target.value = "";
             }}
           />
-          {!liveActive && (
+          {/* 第4刀：gemini-4-live 直连入口默认关闭，显式开 NEXT_PUBLIC_GEMINI_LIVE_ENABLED=true 才暴露 */}
+          {!liveActive && process.env.NEXT_PUBLIC_GEMINI_LIVE_ENABLED === "true" && (
             <button
               type="button"
               onClick={startLiveCall}
@@ -1668,19 +1667,14 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
             aria-label="需求输入"
             className="min-w-0 flex-1 bg-transparent px-2 text-base text-[var(--color-duo-eel)] outline-none placeholder:text-[var(--color-duo-hare)]"
           />
-          <button
-            type="button"
-            onClick={onMicToggle}
+          <PressToTalkVoiceBar
+            listening={voice.listening}
+            level={voice.level}
             disabled={busy}
-            aria-pressed={voice.listening}
-            className={`inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-full px-3.5 text-sm font-medium transition disabled:opacity-50 ${
-              voice.listening
-                ? "voice-listening bg-[var(--color-duo-green)] text-neutral-900"
-                : "bg-[var(--color-duo-blue-mist)] text-[var(--color-duo-blue-ink)] hover:brightness-105"
-            }`}
-          >
-            <Mic className="size-4" aria-hidden="true" />{voice.listening ? "正在听…点我结束" : "语音说"}
-          </button>
+            onPressStart={onPressStart}
+            onPressEnd={onPressEnd}
+            onToggle={onMicToggle}
+          />
           <button
             type="button"
             aria-label="发送"

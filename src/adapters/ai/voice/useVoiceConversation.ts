@@ -12,6 +12,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { transcribeViaApi } from "./asrClient";
 import { speak as speakViaTtsApi, speakWithBrowser } from "./ttsClient";
 import { stopSpeaking as stopBrowserSpeaking } from "@/lib/speak";
+import { pickRecorderCodec } from "@/lib/voice/recorder-codec";
+import { SpeechQueue } from "@/lib/voice/tts-queue";
 
 interface LiveReco {
   lang: string;
@@ -39,8 +41,12 @@ export interface VoiceConversation {
   browserTtsSupported: boolean;
   listening: boolean;
   speaking: boolean;
+  /** 实时麦克风音量 0~1（录音路径由 AnalyserNode 驱动；原生识别路径恒 0）。 */
+  level: number;
   startListening: (handlers: VoiceConversationHandlers) => Promise<void>;
   stopListening: () => void;
+  /** 丢弃本轮录音（按住说话上滑取消）：不转写、不回调 onText。 */
+  cancelListening: () => void;
   speakText: (text: string) => Promise<void>;
   stopSpeaking: () => void;
 }
@@ -59,11 +65,78 @@ export function useVoiceConversation(): VoiceConversation {
   const [browserTtsSupported, setBrowserTtsSupported] = useState(false);
   const [listening, setListening] = useState(false);
   const [speaking, setSpeaking] = useState(false);
+  const [level, setLevel] = useState(0);
   const recoRef = useRef<LiveReco | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
+  const discardRef = useRef(false);
+  const levelRafRef = useRef<number | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
   const handlersRef = useRef<VoiceConversationHandlers | null>(null);
+  const queueRef = useRef<SpeechQueue | null>(null);
+
+  const getQueue = useCallback((): SpeechQueue => {
+    if (!queueRef.current) {
+      queueRef.current = new SpeechQueue({
+        speak: async (text) => {
+          const hasBrowserTts = typeof window !== "undefined" && "speechSynthesis" in window;
+          if (hasBrowserTts) {
+            await speakWithBrowser(text);
+          } else {
+            await speakViaTtsApi(text);
+          }
+        },
+        cancel: () => stopBrowserSpeaking(),
+      });
+    }
+    return queueRef.current;
+  }, []);
+
+  const stopLevelMeter = useCallback(() => {
+    if (levelRafRef.current != null) cancelAnimationFrame(levelRafRef.current);
+    levelRafRef.current = null;
+    try {
+      void audioCtxRef.current?.close();
+    } catch {
+      /* ignore */
+    }
+    audioCtxRef.current = null;
+    setLevel(0);
+  }, []);
+
+  const startLevelMeter = useCallback(
+    (stream: MediaStream) => {
+      try {
+        const Ctor = window.AudioContext ??
+          (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (!Ctor) return;
+        const ctx = new Ctor();
+        audioCtxRef.current = ctx;
+        void ctx.resume().catch(() => {});
+        const source = ctx.createMediaStreamSource(stream);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 256;
+        source.connect(analyser);
+        const buf = new Uint8Array(analyser.fftSize);
+        const tick = () => {
+          analyser.getByteTimeDomainData(buf);
+          let sum = 0;
+          for (let i = 0; i < buf.length; i++) {
+            const v = (buf[i] - 128) / 128;
+            sum += v * v;
+          }
+          const rms = Math.sqrt(sum / buf.length);
+          setLevel(Math.min(1, rms * 3));
+          levelRafRef.current = requestAnimationFrame(tick);
+        };
+        tick();
+      } catch {
+        /* 音量反馈不可用时静默降级（功能不受影响） */
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
     const raf = requestAnimationFrame(() => {
@@ -77,9 +150,11 @@ export function useVoiceConversation(): VoiceConversation {
       try { recoRef.current?.abort(); } catch { /* ignore */ }
       try { recorderRef.current?.stop(); } catch { /* ignore */ }
       streamRef.current?.getTracks().forEach((t) => t.stop());
+      stopLevelMeter();
+      queueRef.current?.stop();
       stopBrowserSpeaking();
     };
-  }, []);
+  }, [stopLevelMeter]);
 
   const stopListening = useCallback(() => {
     setListening(false);
@@ -96,7 +171,25 @@ export function useVoiceConversation(): VoiceConversation {
     }
   }, []);
 
+  const cancelListening = useCallback(() => {
+    discardRef.current = true;
+    setListening(false);
+    stopLevelMeter();
+    const reco = recoRef.current;
+    if (reco) {
+      recoRef.current = null;
+      try { reco.abort(); } catch { /* ignore */ }
+      return;
+    }
+    const mr = recorderRef.current;
+    if (mr && mr.state !== "inactive") {
+      recorderRef.current = null;
+      try { mr.stop(); } catch { /* ignore */ }
+    }
+  }, [stopLevelMeter]);
+
   const startListening = useCallback(async (handlers: VoiceConversationHandlers) => {
+    discardRef.current = false;
     handlersRef.current = handlers;
     const Ctor = getLiveRecoCtor();
     if (Ctor) {
@@ -116,6 +209,7 @@ export function useVoiceConversation(): VoiceConversation {
           if (r?.isFinal) finalText += t;
           else interim += t;
         }
+        if (discardRef.current) return;
         if (interim) handlersRef.current?.onInterim?.(interim);
         if (finalText) {
           handlersRef.current?.onText(finalText);
@@ -152,16 +246,25 @@ export function useVoiceConversation(): VoiceConversation {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       streamRef.current = stream;
       chunksRef.current = [];
-      const mr = new MediaRecorder(stream);
+      // 格式协商（第 4 刀）：iOS mp4 优先，构造不支持时回落浏览器默认 mimeType。
+      const codec = pickRecorderCodec();
+      let mr: MediaRecorder;
+      try {
+        mr = new MediaRecorder(stream, { mimeType: codec.mimeType });
+      } catch {
+        mr = new MediaRecorder(stream);
+      }
       mr.ondataavailable = (ev) => {
         if (ev.data && ev.data.size > 0) chunksRef.current.push(ev.data);
       };
       mr.onstop = () => {
         stream.getTracks().forEach((t) => t.stop());
         streamRef.current = null;
-        const blob = new Blob(chunksRef.current, { type: mr.mimeType || "audio/webm" });
+        stopLevelMeter();
+        const discarded = discardRef.current;
+        const blob = new Blob(chunksRef.current, { type: mr.mimeType || codec.mimeType });
         chunksRef.current = [];
-        if (blob.size === 0) return;
+        if (discarded || blob.size === 0) return;
         void transcribeViaApi(blob)
           .then((text) => handlersRef.current?.onText(text))
           .catch(() => {
@@ -171,45 +274,46 @@ export function useVoiceConversation(): VoiceConversation {
       recorderRef.current = mr;
       mr.start();
       setListening(true);
+      startLevelMeter(stream);
     } catch {
       handlers.onError?.("麦克风授权失败，请检查浏览器权限");
     }
-  }, []);
+  }, [startLevelMeter, stopLevelMeter]);
 
   const stopSpeaking = useCallback(() => {
+    queueRef.current?.stop();
     stopBrowserSpeaking();
     setSpeaking(false);
   }, []);
 
-  const speakText = useCallback(async (text: string) => {
-    const t = text.trim();
-    if (!t) return;
-    // 新一轮播报先打断旧一轮（原生通道可即时取消；服务端音频路径以播完/静默降级）。
-    stopBrowserSpeaking();
-    setSpeaking(true);
-    try {
-      const hasBrowserTts = typeof window !== "undefined" && "speechSynthesis" in window;
-      if (hasBrowserTts) {
-        // 浏览器端播报通道存在即走原生（成败都不再打服务端 TTS：服务端双链未通时
-        // 逐条 503 只会污染控制台且无实际播报收益——8B 走查实测揪出）。
-        await speakWithBrowser(t);
-      } else {
-        await speakViaTtsApi(t);
+  const speakText = useCallback(
+    async (text: string) => {
+      const t = text.trim();
+      if (!t) return;
+      // 豆包风队列：新播报打断旧播报，文本在队列内清洗（剥 Markdown/PROTOCOL_JSON 机器块）。
+      // 浏览器端播报通道存在即走原生（成败都不打服务端 TTS——8B 走查实测揪出逐条 503 之弊）。
+      setSpeaking(true);
+      try {
+        getQueue().interrupt(t);
+        await getQueue().whenIdle();
+      } catch {
+        /* 播报失败不阻断业务（宪法 #10 降级） */
+      } finally {
+        setSpeaking(false);
       }
-    } catch {
-      /* 播报失败不阻断业务（宪法 #10 降级） */
-    } finally {
-      setSpeaking(false);
-    }
-  }, []);
+    },
+    [getQueue],
+  );
 
   return {
     webSpeechSupported,
     browserTtsSupported,
     listening,
     speaking,
+    level,
     startListening,
     stopListening,
+    cancelListening,
     speakText,
     stopSpeaking,
   };

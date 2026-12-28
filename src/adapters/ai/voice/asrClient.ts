@@ -1,7 +1,9 @@
 /**
- * 客户端语音识别链路：GLM-ASR（/api/asr）优先 → Web Speech API 降级。
- * 录音由 VoiceBar 用 MediaRecorder 完成；这里只负责「音频 blob → 文本」。
+ * 客户端语音识别链路：GLM-ASR（/api/asr `file`）优先 → 多模态 `audio` 兜底 → Web Speech API。
+ * 录音由 MediaRecorder 完成（格式由 recorder-codec 协商）；这里只负责「音频 blob → 文本」，
+ * 上行文件名按 blob 实际 mimeType 生成（iOS mp4 落 .m4a，不再硬编码 voice.webm）。
  */
+import { filenameForAudioBlob } from "@/lib/voice/recorder-codec";
 
 /** 浏览器原生语音识别（Chrome webkitSpeechRecognition）。 */
 interface WebSpeechReco {
@@ -56,15 +58,16 @@ export function recognizeWithWebSpeech(lang = "zh-CN"): Promise<string> {
 
 /**
  * 主链路：录音 blob → /api/asr。
- * 5A 双通道：先试 `audio` 字段（服务端 Gemini 多模态转写），失败再试 `file` 字段（智谱 GLM-ASR）；
+ * 第 4 刀国内主线：先试 `file` 字段（服务端智谱 GLM-ASR），失败再试 `audio` 字段（多模态兜底）；
  * 两者皆败 → 抛错由 recognizeSpeech 落浏览器原生识别。
  */
 export async function transcribeViaApi(blob: Blob): Promise<string> {
   let lastError: unknown = null;
-  for (const field of ["audio", "file"] as const) {
+  const filename = filenameForAudioBlob(blob);
+  for (const field of ["file", "audio"] as const) {
     try {
       const form = new FormData();
-      form.append(field, blob, "voice.webm");
+      form.append(field, blob, filename);
       const res = await fetch("/api/asr", { method: "POST", body: form });
       if (!res.ok) throw new Error(`api-asr ${res.status}`);
       const data = (await res.json()) as { text?: string };
