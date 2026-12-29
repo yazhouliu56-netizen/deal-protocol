@@ -338,7 +338,7 @@ try {
   await waitText(B.page, "幸福家园", 45000).catch(() => false);
   let tb = await text(B.page);
   step("大厅见地点", tb.includes("地点：幸福家园") || tb.includes("幸福家园"));
-  step("大厅单价标注需求方预算", tb.includes("需求方预算 ¥200"));
+  step("大厅单价标注下单人预算", tb.includes("下单人预算 ¥200"));
   step("大厅筛选控件存在", (await B.page.locator('[data-testid="hall-filters"]').count().catch(() => 0)) > 0);
   step("大厅无调试脏单", !tb.includes("调试匹配"));
   await B.page.getByPlaceholder(/搜标题/).fill("不存在的词xyz").catch(() => {});
@@ -363,10 +363,10 @@ try {
   step("接单落地确认页（源自要约）", onContract);
   tb = await text(B.page);
   const btnTexts = await B.page.evaluate(() => [...document.querySelectorAll("button")].map((b) => (b.textContent || "").trim())).catch(() => []);
-  step("服务方页无付款动词按钮", !btnTexts.some((t) => t.includes("去付款托管") || t.includes("同意协议并模拟") || t.includes("全款担保托管支付")));
+  step("服务方页无付款动词按钮", !btnTexts.some((t) => t.includes("去付款到平台暂存") || t.includes("同意协议并模拟") || t.includes("全款付款到平台安全暂存")));
   const contract1Url = B.page.url();
   contract1Id = contract1Url.split("/contracts/")[1]?.replace(/[^a-f0-9-]/g, "") || null;
-  step("退款两组人话无阶段5", tb.includes("若需求方取消/违约") && tb.includes("若服务方爽约/违约") && !tb.includes("阶段 5") && !tb.includes("阶段5") && !tb.includes("客户全退"));
+  step("退款两组人话无阶段5", tb.includes("若下单人取消/违约") && tb.includes("若服务方爽约/违约") && !tb.includes("阶段 5") && !tb.includes("阶段5") && !tb.includes("客户全退"));
 
   // ── 修改约定三分支：B 发起改价 → A 保持原约 ──
   await B.page.getByText("发起修改约定").first().click().catch(() => {});
@@ -398,7 +398,7 @@ try {
     await A.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
     await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w6", { timeout: 5000 }).catch(() => {});
   }
-  const kept = keptDb && (await waitText(A.page, "全款托管", 15000));
+  const kept = keptDb && (await waitText(A.page, "全款平台暂存", 15000));
   ta = await text(A.page);
   const amtIdx = ta.indexOf("合同金额");
   console.log(`KEEP_DETAIL keptDb=${keptDb} kept=${kept} has200=${ta.includes("¥200")} hasAccept=${ta.includes("接受修改并锁定")} hasKeep=${ta.includes("保持原约")} amtSnippet=${JSON.stringify(ta.slice(Math.max(0, amtIdx), amtIdx + 40))}`);
@@ -409,16 +409,16 @@ try {
     [...document.querySelectorAll("button")].map((b) => (b.textContent || "").trim()).filter((t) => t.includes("托管") || t.includes("付款")),
   ).catch(() => []);
   console.log("PAY_BTNS=" + JSON.stringify(payBtns));
-  await A.page.getByRole("button", { name: /模拟托管|全款担保托管支付/ }).first().click().catch(async () => {
-    await A.page.getByText(/付款 ¥200|托管付款/).first().click();
+  await A.page.getByRole("button", { name: /模拟付款到平台暂存|全款付款到平台安全暂存/ }).first().click().catch(async () => {
+    await A.page.getByText(/付款 ¥200|付款到平台暂存/).first().click();
   });
   await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w7", { timeout: 5000 }).catch(() => {});
   const dialogBtns = await A.page.evaluate(() =>
     [...document.querySelectorAll("button")].map((b) => (b.textContent || "").trim()).filter((t) => t.includes("确认") && (t.includes("托管") || t.includes("付款"))),
   ).catch(() => []);
   console.log("PAY_DIALOG_BTNS=" + JSON.stringify(dialogBtns));
-  await A.page.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().click().catch(() => {});
-  const paid = await waitText(A.page, "履约进度与分期验收", 25000);
+  await A.page.locator("button", { hasText: /确认模拟付款到平台暂存|确认全款付款到平台安全暂存|确认付款到平台安全暂存/ }).last().click().catch(() => {});
+  const paid = await waitText(A.page, "服务进度与分期验收", 25000);
   step("A 担保付款进入履约", paid);
 
   // ── B 单轨履约 + 凭证不足就地红字 + 传图交验 ──
@@ -543,10 +543,10 @@ try {
     console.log("SIMULATED legacy no-row contract");
     await A.page.goto(BASE + "/workspace/contracts/" + contract2Id, { waitUntil: "domcontentloaded", timeout: 90000 });
     await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w24", { timeout: 5000 }).catch(() => {});
-    await A.page.getByRole("button", { name: /模拟托管|全款担保托管支付|同意协议并/ }).first().click().catch(() => {});
+    await A.page.getByRole("button", { name: /模拟付款到平台暂存|全款付款到平台安全暂存|同意协议并/ }).first().click().catch(() => {});
     await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w25", { timeout: 5000 }).catch(() => {});
-    await A.page.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().click().catch(() => {});
-    await waitText(A.page, "履约进度与分期验收", 20000).catch(() => false);
+    await A.page.locator("button", { hasText: /确认模拟付款到平台暂存|确认全款付款到平台安全暂存|确认付款到平台安全暂存/ }).last().click().catch(() => {});
+    await waitText(A.page, "服务进度与分期验收", 20000).catch(() => false);
     await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
     await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w26", { timeout: 5000 }).catch(() => {});
     for (const label of ["我已出发", "我已到达现场"]) {
@@ -1374,17 +1374,17 @@ if (runModule("m4")) {
     await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w67", { timeout: 5000 }).catch(() => {});
     const cashierText = await A.page.evaluate(() => document.body.innerText).catch(() => "");
     const cashierOk = cashierText.includes("无平台附加费");
-    await A.page.getByRole("button", { name: /确认模拟托管付款|确认全款担保托管/ }).click().catch(() => {});
+    await A.page.getByRole("button", { name: /确认模拟付款到平台暂存|确认全款付款到平台安全暂存|确认付款到平台安全暂存/ }).click().catch(() => {});
     // 条件等待：DB 进 HELD 或电子凭证卡出现任一为准（固定 900ms 后读文案易先于凭证渲染）
     const m4HeldDb = await waitDb(async () => {
       const { data } = await svc.from("contracts").select("fund_status").eq("id", m4ContractId).maybeSingle();
       return data?.fund_status === "HELD" ? data : null;
     }, 45000);
     await A.page.getByTestId("contract-tab-protocol").click().catch(() => {});
-    const m4VoucherShown = await waitText(A.page, "平台资金担保电子凭证", 30000).catch(() => false);
-    step("模块4 收银台明示无附加费且付款进托管", cashierOk && (!!m4HeldDb || m4VoucherShown || (await text(A.page)).includes("平台资金担保电子凭证")), `cashier=${cashierOk}`);
+    const m4VoucherShown = await waitText(A.page, "平台保障电子凭证", 30000).catch(() => false);
+    step("模块4 收银台明示无附加费且付款进托管", cashierOk && (!!m4HeldDb || m4VoucherShown || (await text(A.page)).includes("平台保障电子凭证")), `cashier=${cashierOk}`);
     const receiptText = await A.page.getByTestId("escrow-receipt").textContent().catch(() => "");
-    step("模块4 托管后电子凭证卡含流水号与实付金额", receiptText.includes("托管流水号") && receiptText.includes("¥250"), receiptText.replace(/\s+/g, " ").slice(0, 120));
+    step("模块4 托管后电子凭证卡含流水号与实付金额", receiptText.includes("平台暂存流水号") && receiptText.includes("¥250"), receiptText.replace(/\s+/g, " ").slice(0, 120));
 
     const { data: depAfter } = await svc.from("demand_publish_deposits").select("status, refund_ref").eq("demand_id", m4aId).maybeSingle();
     const quotaAfter = await A.page.evaluate(async () => {
@@ -1407,7 +1407,7 @@ if (runModule("m4")) {
     await A.page.getByTestId("buyer-bill").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w68", { timeout: 5000 }).catch(() => {});
     const buyerText = await A.page.getByTestId("buyer-bill").textContent().catch(() => "");
-    step("模块4 买家账单见托管支出与退款到账", buyerText.includes("托管付款") && buyerText.includes("退款到账"), buyerText.replace(/\s+/g, " ").slice(0, 220));
+    step("模块4 买家账单见平台暂存支出与退款到账", buyerText.includes("平台暂存支出") && buyerText.includes("退款到账"), buyerText.replace(/\s+/g, " ").slice(0, 220));
 
     // 没收路径：新单若缴了诚意金，取消后应置 forfeited 不退
     const m4b = await publishViaApi(A.page, {
@@ -1459,7 +1459,7 @@ if (runModule("m5")) {
     await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w70", { timeout: 5000 }).catch(() => {});
     await A.page.getByRole("button", { name: /同意协议并/ }).first().click().catch(() => {});
     await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w71", { timeout: 5000 }).catch(() => {});
-    await A.page.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().click().catch(() => {});
+    await A.page.locator("button", { hasText: /确认模拟付款到平台暂存|确认全款付款到平台安全暂存|确认付款到平台安全暂存/ }).last().click().catch(() => {});
     await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w72", { timeout: 5000 }).catch(() => {});
     await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
     await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w73", { timeout: 5000 }).catch(() => {});
@@ -1496,7 +1496,7 @@ if (runModule("m5")) {
     await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w74", { timeout: 5000 }).catch(() => {});
     await A.page.getByRole("button", { name: /同意协议并/ }).first().click().catch(() => {});
     await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w75", { timeout: 5000 }).catch(() => {});
-    await A.page.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().click().catch(() => {});
+    await A.page.locator("button", { hasText: /确认模拟付款到平台暂存|确认全款付款到平台安全暂存|确认付款到平台安全暂存/ }).last().click().catch(() => {});
     await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w76", { timeout: 5000 }).catch(() => {});
 
     await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
@@ -1847,7 +1847,7 @@ if (runModule("m7")) {
     await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w114", { timeout: 5000 }).catch(() => {});
     await A.page.getByRole("button", { name: /同意协议并/ }).first().click().catch(() => {});
     await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w115", { timeout: 5000 }).catch(() => {});
-    await A.page.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().click().catch(() => {});
+    await A.page.locator("button", { hasText: /确认模拟付款到平台暂存|确认全款付款到平台安全暂存|确认付款到平台安全暂存/ }).last().click().catch(() => {});
     await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w116", { timeout: 5000 }).catch(() => {});
     await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
     await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w117", { timeout: 5000 }).catch(() => {});
@@ -2309,7 +2309,7 @@ if (runModule("m10")) {
     await C.page.getByRole("button", { name: /同意协议并/ }).first().click().catch(() => {});
     console.log("M10B_URL=" + B.page.url() + " contractId=" + m10bContractId);
     await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w147", { timeout: 5000 }).catch(() => {});
-    await C.page.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().click().catch(() => {});
+    await C.page.locator("button", { hasText: /确认模拟付款到平台暂存|确认全款付款到平台安全暂存|确认付款到平台安全暂存/ }).last().click().catch(() => {});
     await A.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w148", { timeout: 5000 }).catch(() => {});
     await B.page.goto(BASE + "/workspace/contracts/" + m10bContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
     await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w149", { timeout: 5000 }).catch(() => {});
@@ -2785,7 +2785,7 @@ if (runModule("m11")) {
       await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w162", { timeout: 5000 }).catch(() => {});
       await C.page.getByRole("button", { name: /同意协议并/ }).first().click().catch(() => {});
       await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w163", { timeout: 5000 }).catch(() => {});
-      await C.page.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().click().catch(() => {});
+      await C.page.locator("button", { hasText: /确认模拟付款到平台暂存|确认全款付款到平台安全暂存|确认付款到平台安全暂存/ }).last().click().catch(() => {});
       await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w164", { timeout: 5000 }).catch(() => {});
       await B.page.goto(BASE + "/workspace/contracts/" + commContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
       await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w165", { timeout: 5000 }).catch(() => {});
@@ -3068,7 +3068,7 @@ if (runModule("m12")) {
     await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w175", { timeout: 5000 }).catch(() => {});
     await C.page.getByRole("button", { name: /同意协议并/ }).first().click().catch(() => {});
     await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w176", { timeout: 5000 }).catch(() => {});
-    await C.page.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().click().catch(() => {});
+    await C.page.locator("button", { hasText: /确认模拟付款到平台暂存|确认全款付款到平台安全暂存|确认付款到平台安全暂存/ }).last().click().catch(() => {});
     await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w177", { timeout: 5000 }).catch(() => {});
     await B.page.goto(BASE + "/workspace/contracts/" + recContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
     await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w178", { timeout: 5000 }).catch(() => {});
@@ -3262,7 +3262,7 @@ if (runModule("m14")) {
     const helpText = await A.page.evaluate(() => document.body.innerText || "").catch(() => "");
     step(
       "批14 帮助中心 /help 200 且五段规则齐全",
-      helpOk && helpText.includes("全款担保怎么保安全") && helpText.includes("防刷诚意金何时退") && helpText.includes("SOS 安全守护"),
+      helpOk && helpText.includes("全款保障怎么保安全") && helpText.includes("防刷诚意金何时退") && helpText.includes("SOS 安全守护"),
       `page=${helpOk}`,
     );
 
@@ -3401,7 +3401,7 @@ if (runModule("m15")) {
     await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w192", { timeout: 5000 }).catch(() => {});
     await C.page.getByRole("button", { name: /同意协议并/ }).first().click().catch(() => {});
     await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w193", { timeout: 5000 }).catch(() => {});
-    await C.page.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().click().catch(() => {});
+    await C.page.locator("button", { hasText: /确认模拟付款到平台暂存|确认全款付款到平台安全暂存|确认付款到平台安全暂存/ }).last().click().catch(() => {});
     await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w194", { timeout: 5000 }).catch(() => {});
     await B.page.goto(BASE + "/workspace/contracts/" + tbContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
     await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w195", { timeout: 5000 }).catch(() => {});
@@ -3581,10 +3581,10 @@ if (runModule("m17")) {
     const capsuleText = await capsulePrice.textContent().catch(() => "");
     step(
       "模块17 首页信任条四承诺齐且无歧义词、胶囊起价锚服务端注入可见",
-      (trustText || "").includes("全款托管担保") &&
+      (trustText || "").includes("全款付款到平台暂存") &&
         (trustText || "").includes("实名 AES 加密") &&
         (trustText || "").includes("结案 24h 自动隐门牌") &&
-        (trustText || "").includes("线下履约行程守护") &&
+        (trustText || "").includes("线下服务行程守护") &&
         !(trustText || "").includes("平台担保") &&
         !(trustText || "").includes("先行赔付") &&
         (capsuleText || "").includes("起"),
@@ -3596,7 +3596,7 @@ if (runModule("m17")) {
     const privacyText = await guestPage17.getByTestId("draft-privacy-note").textContent().catch(() => "");
     step(
       "模块17 草案卡发布确认上方门牌隐私明示可见（线下口径）",
-      privacyVisible && (privacyText || "").includes("精确门牌仅在履约期间"),
+      privacyVisible && (privacyText || "").includes("精确门牌仅在服务期间"),
       `text=${(privacyText || "").slice(0, 40)}`,
     );
     await guestPage17.setViewportSize({ width: 375, height: 812 }).catch(() => {});
@@ -3660,7 +3660,7 @@ if (runModule("m17b")) {
     await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w207", { timeout: 5000 }).catch(() => {});
     await C.page.getByRole("button", { name: /同意协议并/ }).first().click().catch(() => {});
     await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w208", { timeout: 5000 }).catch(() => {});
-    await C.page.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().click().catch(() => {});
+    await C.page.locator("button", { hasText: /确认模拟付款到平台暂存|确认全款付款到平台安全暂存|确认付款到平台安全暂存/ }).last().click().catch(() => {});
     await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
     await B.page.getByRole("button", { name: "开始办理" }).first().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     await B.page.getByRole("button", { name: "开始办理" }).first().click().catch(() => {});
@@ -4120,8 +4120,8 @@ if (runModule("m19c")) {
     await C.page.goto(BASE + "/workspace/contracts/" + ctrV1, { waitUntil: "domcontentloaded", timeout: 90000 });
     await C.page.getByRole("button", { name: /同意协议并/ }).first().waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     await C.page.getByRole("button", { name: /同意协议并/ }).first().click().catch(() => {});
-    await C.page.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
-    await C.page.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().click().catch(() => {});
+    await C.page.locator("button", { hasText: /确认模拟付款到平台暂存|确认全款付款到平台安全暂存|确认付款到平台安全暂存/ }).last().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    await C.page.locator("button", { hasText: /确认模拟付款到平台暂存|确认全款付款到平台安全暂存|确认付款到平台安全暂存/ }).last().click().catch(() => {});
     await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
     await B.page.getByRole("button", { name: /开始办理|开始服务/ }).first().waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     await B.page.getByRole("button", { name: /开始办理|开始服务/ }).first().click().catch(() => {});
@@ -4267,8 +4267,8 @@ if (runModule("m19b")) {
       await C.page.goto(BASE + "/workspace/contracts/" + cid, { waitUntil: "domcontentloaded", timeout: 90000 });
       await C.page.getByRole("button", { name: /同意协议并/ }).first().waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
       await C.page.getByRole("button", { name: /同意协议并/ }).first().click().catch(() => {});
-      await C.page.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
-      await C.page.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().click().catch(() => {});
+      await C.page.locator("button", { hasText: /确认模拟付款到平台暂存|确认全款付款到平台安全暂存|确认付款到平台安全暂存/ }).last().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+      await C.page.locator("button", { hasText: /确认模拟付款到平台暂存|确认全款付款到平台安全暂存|确认付款到平台安全暂存/ }).last().click().catch(() => {});
       return waitDb(async () => {
         const { data } = await svc.from("contracts").select("fund_status").eq("id", cid).maybeSingle();
         return data?.fund_status === "HELD" ? data : null;
@@ -4350,8 +4350,8 @@ if (runModule("m19b")) {
     const acceptBtn1 = C.page.locator(`[data-testid^="addendum-accept-"]`).first();
     await acceptBtn1.waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     await acceptBtn1.click().catch(() => {});
-    await C.page.locator("button", { hasText: "同意增项并补足托管差额" }).last().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
-    await C.page.locator("button", { hasText: "同意增项并补足托管差额" }).last().click().catch(() => {});
+    await C.page.locator("button", { hasText: "同意补充项目并补足平台暂存差额" }).last().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    await C.page.locator("button", { hasText: "同意补充项目并补足平台暂存差额" }).last().click().catch(() => {});
     const afterAccept1 = await waitDb(async () => {
       const { data } = await svc.from("contracts").select("amount").eq("id", ctrB1).maybeSingle();
       return data && Number(data.amount) === 300 ? data : null;
@@ -4717,8 +4717,8 @@ if (runModule("m19a")) {
 
     await C.page.getByRole("button", { name: /同意协议并/ }).first().waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     await C.page.getByRole("button", { name: /同意协议并/ }).first().click().catch(() => {});
-    await C.page.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
-    await C.page.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().click().catch(() => {});
+    await C.page.locator("button", { hasText: /确认模拟付款到平台暂存|确认全款付款到平台安全暂存|确认付款到平台安全暂存/ }).last().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    await C.page.locator("button", { hasText: /确认模拟付款到平台暂存|确认全款付款到平台安全暂存|确认付款到平台安全暂存/ }).last().click().catch(() => {});
     // SOS 公益热线入口（GuardStrip 工具箱）
     await C.page.getByTestId("contract-tab-safety").click().catch(() => {});
     await C.page.getByTestId("hotline-psych").waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
@@ -5030,8 +5030,8 @@ if (runModule("m18")) {
     await C.page.goto(BASE + "/workspace/contracts/" + etaContractId, { waitUntil: "domcontentloaded", timeout: 90000 });
     await C.page.getByRole("button", { name: /同意协议并/ }).first().waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     await C.page.getByRole("button", { name: /同意协议并/ }).first().click().catch(() => {});
-    await C.page.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
-    await C.page.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().click().catch(() => {});
+    await C.page.locator("button", { hasText: /确认模拟付款到平台暂存|确认全款付款到平台安全暂存|确认付款到平台安全暂存/ }).last().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    await C.page.locator("button", { hasText: /确认模拟付款到平台暂存|确认全款付款到平台安全暂存|确认付款到平台安全暂存/ }).last().click().catch(() => {});
     await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
     await B.page.getByRole("button", { name: "我已出发" }).first().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     await B.page.getByRole("button", { name: "我已出发" }).first().click().catch(() => {});
@@ -5255,8 +5255,8 @@ if (runModule("m20")) {
       await customerPage.goto(BASE + "/workspace/contracts/" + contractId, { waitUntil: "domcontentloaded", timeout: 90000 });
       await customerPage.getByRole("button", { name: /同意协议并/ }).first().waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
       await customerPage.getByRole("button", { name: /同意协议并/ }).first().click().catch(() => {});
-      await customerPage.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
-      await customerPage.locator("button", { hasText: /确认模拟托管付款|确认全款担保付款|确认全款担保托管/ }).last().click().catch(() => {});
+      await customerPage.locator("button", { hasText: /确认模拟付款到平台暂存|确认全款付款到平台安全暂存|确认付款到平台安全暂存/ }).last().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+      await customerPage.locator("button", { hasText: /确认模拟付款到平台暂存|确认全款付款到平台安全暂存|确认付款到平台安全暂存/ }).last().click().catch(() => {});
       return waitDb(async () => {
         const { data } = await svc.from("contracts").select("fund_status").eq("id", contractId).maybeSingle();
         return data?.fund_status === "HELD" ? data : null;
@@ -5592,8 +5592,8 @@ if (runModule("m21")) {
       await customerPage.goto(BASE + "/workspace/contracts/" + contractId, { waitUntil: "domcontentloaded", timeout: 90000 });
       await customerPage.getByRole("button", { name: /同意协议并/ }).first().waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
       await customerPage.getByRole("button", { name: /同意协议并/ }).first().click().catch(() => {});
-      await customerPage.locator("button", { hasText: /确认模拟托管付款|确认全款担保托管/ }).last().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
-      await customerPage.locator("button", { hasText: /确认模拟托管付款|确认全款担保付款|确认全款担保托管/ }).last().click().catch(() => {});
+      await customerPage.locator("button", { hasText: /确认模拟付款到平台暂存|确认全款付款到平台安全暂存|确认付款到平台安全暂存/ }).last().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+      await customerPage.locator("button", { hasText: /确认模拟付款到平台暂存|确认全款付款到平台安全暂存|确认付款到平台安全暂存/ }).last().click().catch(() => {});
       return waitDb(async () => {
         const { data } = await svc.from("contracts").select("fund_status").eq("id", contractId).maybeSingle();
         return data?.fund_status === "HELD" ? data : null;

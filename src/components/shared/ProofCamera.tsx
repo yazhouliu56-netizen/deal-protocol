@@ -223,7 +223,7 @@ export default function ProofCamera({
         height: result.height,
         lines: result.lines,
       };
-      // CRITICAL 伪造拦截：仍透传载荷但附带告警（上层可据 riskLevel 阻断核销）
+      // CRITICAL 伪造拦截：仍透传载荷但附带告警（上层可据 riskLevel 阻断确认完成）
       onCaptured?.(payload as unknown as IProofCaptureResult);
     } else if (result) {
       // 降级：无鉴真报告时仍透传水印结果（兼容旧测试 mock 未走鉴真）

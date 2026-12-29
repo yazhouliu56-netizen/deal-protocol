@@ -6,7 +6,7 @@ import AcceptanceCard from "./AcceptanceCard"
 import GuardStrip from "@/components/guard/GuardStrip"
 import ConfirmArrivalButton from "./ConfirmArrivalButton"
 
-/** 履约中四态才挂守护条（OPEN/完工/取消不扰；ADR-0022 需求方侧）。 */
+/** 服务进行中四态才挂守护条（OPEN/完工/取消不扰；ADR-0022 下单人侧）。 */
 const GUARD_ACTIVE_STATUSES = ["ASSIGNED", "DEPARTED", "ARRIVED", "STARTED"]
 
 export const dynamic = "force-dynamic"

@@ -345,7 +345,7 @@ export default function ProfilePage() {
           </div>
         </div>
 
-        {/* 模块1 真钱包入口卡：余额以钱包为准，直达钱包页看流水（替代旧假空态/重复托管卡） */}
+        {/* 模块1 真钱包入口卡：余额以钱包为准，直达钱包页看流水（替代旧假空态/重复平台暂存卡） */}
         <Card className="border-2 border-[var(--color-duo-swan)] bg-white" data-testid="profile-wallet-card">
           <CardContent className="flex flex-wrap items-center justify-between gap-3 py-5">
             <div>
@@ -548,8 +548,8 @@ export default function ProfilePage() {
             {/* 模块7 《信用分规则与恢复说明》：明示分值与修复路径（与系统真实改分口径一致） */}
             <div className="mb-3 rounded-xl bg-[var(--color-duo-polar)] px-3 py-2.5 text-xs leading-5 text-[var(--color-duo-wolf)]" data-testid="credit-rules">
               <p className="font-bold text-[var(--color-duo-eel)]">信用分规则与恢复说明（满分 100）</p>
-              <p>合同评价在双方揭晓时生效：5★ ＋2 · 4★ ＋1 · 3★ ±0 · 2★ −3 · 1★ −5。准时到场、按约交验与验收放款等正向履约会加分；爽约、迟到违约、争议败诉等会扣分，明细见下方逐笔记录。</p>
-              <p>修复方式：把分数丢了不要紧——继续正常完成订单、准时履约拿到好评即可逐步回升；长期没有负面事件时分数也会随时间自然修复。评价是双盲且批次匿名的：本单评分不单独亮出，累计满额或周期到期后打乱顺序统一在口碑墙展示。</p>
+              <p>合同评价在双方揭晓时生效：5★ ＋2 · 4★ ＋1 · 3★ ±0 · 2★ −3 · 1★ −5。准时到场、按约交验与验收放款等正向服务会加分；爽约、迟到违约、争议败诉等会扣分，明细见下方逐笔记录。</p>
+              <p>修复方式：把分数丢了不要紧——继续正常完成订单、准时服务拿到好评即可逐步回升；长期没有负面事件时分数也会随时间自然修复。评价是双盲且批次匿名的：本单评分不单独亮出，累计满额或周期到期后打乱顺序统一在口碑墙展示。</p>
             </div>
             {creditEvents.length === 0 ? (
               <p className="text-sm text-[var(--color-duo-wolf)]" data-testid="credit-events-empty">

@@ -2,7 +2,7 @@ import type { MetadataRoute } from "next";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "Deal-Protocol 智能协议托管平台",
+    name: "Deal-Protocol 智能协议服务平台",
     short_name: "DealProtocol",
     start_url: "/",
     display: "standalone",

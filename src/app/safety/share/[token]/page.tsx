@@ -8,7 +8,7 @@ import PublicShell from "@/components/shared/PublicShell";
 
 /**
  * 批15 免登录亲友行程守护页（/safety/share/[token]）：服务端按令牌校验后脱敏渲染——
- * 只见脱敏商圈、约 1km 网格位置、履约状态、实名徽章、最近活动与 SOS 状态；零姓名/电话/精确门牌。
+ * 只见脱敏商圈、约 1km 网格位置、服务状态、实名徽章、最近活动与 SOS 状态；零姓名/电话/精确门牌。
  */
 export const dynamic = "force-dynamic";
 
@@ -57,8 +57,8 @@ async function SafetySharePageInner({ params }: { params: Promise<{ token: strin
   } | null;
 
   const FUND_LABEL: Record<string, string> = {
-    HELD: "履约进行中",
-    PENDING_HELD: "等待托管确认",
+    HELD: "服务进行中",
+    PENDING_HELD: "等待平台暂存确认",
     COMPLETED: "已完成待结算",
     SATISFACTION_HELD: "结算中",
     SETTLED: "已结案",
@@ -100,7 +100,7 @@ async function SafetySharePageInner({ params }: { params: Promise<{ token: strin
       const { data: profs } = await svc.from("profiles").select("id, verification_status").in("id", partyIds);
       const byId = new Map(((profs ?? []) as Array<{ id: string; verification_status?: string | null }>).map((p) => [String(p.id), p.verification_status]));
       verifiedFlags = [
-        { role: "需求方", verified: byId.get(String(c.customer_id)) === "approved" },
+        { role: "下单人", verified: byId.get(String(c.customer_id)) === "approved" },
         { role: "服务方", verified: byId.get(String(c.provider_id)) === "approved" },
       ];
     }
@@ -110,7 +110,7 @@ async function SafetySharePageInner({ params }: { params: Promise<{ token: strin
         const view = evaluateSide(r, nowMs);
         const mins = Math.max(0, Math.round((nowMs - Date.parse(r.created_at)) / 60000));
         return {
-          roleLabel: r.reporter_id === c.customer_id ? "需求方" : "服务方",
+          roleLabel: r.reporter_id === c.customer_id ? "下单人" : "服务方",
           stateText: view?.state === "LIVE" ? "信号正常" : view?.state === "DEGRADED" ? "信号中断中" : view?.state === "LOST" ? "长时间未活动" : "定位已关闭",
           coordText: `${roundedCoord(r.lat)}, ${roundedCoord(r.lng)}（约 1km 网格）`,
           lastSeenText: mins < 1 ? "刚刚活动" : `${mins} 分钟前活动`,
@@ -124,7 +124,7 @@ async function SafetySharePageInner({ params }: { params: Promise<{ token: strin
     }
   }
 
-  const fundLabel = FUND_LABEL[String(c?.fund_status ?? "")] ?? "履约状态确认中";
+  const fundLabel = FUND_LABEL[String(c?.fund_status ?? "")] ?? "服务状态确认中";
   const stageLabel = STAGE_LABEL[Math.max(0, Math.min(5, c?.service_stage ?? 0))];
 
   return (

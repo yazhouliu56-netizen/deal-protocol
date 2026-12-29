@@ -345,7 +345,7 @@ export default function ContractChatPanel({
         }}
         className="flex min-h-[44px] w-full items-center gap-2 text-left"
       >
-        <span className="text-base font-bold text-[var(--color-duo-eel)]">双方履约沟通（实时）</span>
+        <span className="text-base font-bold text-[var(--color-duo-eel)]">双方服务沟通（实时）</span>
         {unreadCount > 0 && (
           <span className="min-w-5 rounded-full bg-red-600 px-1.5 text-center text-[11px] font-bold text-white" data-testid="chat-unread-badge">
             {unreadCount}

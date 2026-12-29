@@ -415,7 +415,7 @@ export default function VerificationPage() {
                   ? "请根据审核意见修改后重新提交"
                   : status === "pending"
                     ? "资料核验中，还差最后步骤即可自动通过"
-                    : "完成认证后即可接单并获得平台担保交易服务"}
+                    : "完成认证后即可接单并获得平台保障交易服务"}
               </p>
             </div>
 

@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * 批13 拆分：已结算区两小面板（托管电子凭证 + 收藏/复约动作行），自 ContractWorkspace 原位抽出。
+ * 批13 拆分：已结算区两小面板（平台暂存电子凭证 + 收藏/复约动作行），自 ContractWorkspace 原位抽出。
  * 收藏切换状态收归本组件；文案、data-testid、请求口径逐字不变。
  */
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -25,9 +25,9 @@ export interface EscrowReceiptLike {
   created_at: string;
 }
 
-/** 《平台资金担保电子凭证》卡（HELD 且有台账时渲染，显隐由父页控制）。 */
+/** 《平台保障电子凭证》卡（HELD 且有台账时渲染，显隐由父页控制）。 */
 export function ContractEscrowReceipt({ receipt }: { receipt: EscrowReceiptLike }) {
-  // 批14 克制庆祝：全款托管刚生效（凭证 2 分钟内新鲜）且同会话未庆祝过 → 轻盈彩带一次
+  // 批14 克制庆祝：全款平台暂存刚生效（凭证 2 分钟内新鲜）且同会话未庆祝过 → 轻盈彩带一次
   useEffect(() => {
     try {
       const freshMs = Date.now() - Date.parse(receipt.created_at);
@@ -42,12 +42,12 @@ export function ContractEscrowReceipt({ receipt }: { receipt: EscrowReceiptLike 
   }, [receipt.created_at, receipt.provider_payment_id]);
   return (
     <section className="rounded-3xl border border-[var(--color-duo-green)]/40 bg-[var(--color-duo-green)]/5 p-5 shadow-sm" data-testid="escrow-receipt">
-      <h2 className="font-bold text-[var(--color-duo-eel)]">《平台资金担保电子凭证》</h2>
+      <h2 className="font-bold text-[var(--color-duo-eel)]">《平台保障电子凭证》</h2>
       <div className="mt-2 grid gap-1.5 text-sm leading-6 sm:grid-cols-2">
-        <p><span className="font-medium text-[var(--color-duo-wolf)]">托管流水号：</span>{receipt.provider_payment_id ?? "—"}</p>
+        <p><span className="font-medium text-[var(--color-duo-wolf)]">平台暂存流水号：</span>{receipt.provider_payment_id ?? "—"}</p>
         <p><span className="font-medium text-[var(--color-duo-wolf)]">实付金额：</span><b className="text-[var(--color-duo-eel)]">{formatYuan(Number(receipt.amount ?? 0))}</b>（与合同全款一致）</p>
-        <p><span className="font-medium text-[var(--color-duo-wolf)]">支付渠道：</span>{receipt.channel === "mock" ? (process.env.NODE_ENV === "production" ? "平台担保托管" : "本地测试通道（模拟托管）") : (receipt.channel ?? "—")}</p>
-        <p><span className="font-medium text-[var(--color-duo-wolf)]">托管时间：</span>{receipt.created_at ? new Date(receipt.created_at).toLocaleString("zh-CN", { hour12: false }) : "—"}</p>
+        <p><span className="font-medium text-[var(--color-duo-wolf)]">支付渠道：</span>{receipt.channel === "mock" ? (process.env.NODE_ENV === "production" ? "平台保障暂存" : "本地测试通道（模拟付款到平台暂存）") : (receipt.channel ?? "—")}</p>
+        <p><span className="font-medium text-[var(--color-duo-wolf)]">平台暂存时间：</span>{receipt.created_at ? new Date(receipt.created_at).toLocaleString("zh-CN", { hour12: false }) : "—"}</p>
       </div>
       <p className="mt-1.5 text-[11px] text-[var(--color-duo-hare)]">本凭证由平台支付台账生成，流水号可在「我的钱包 · 消费与退款账单」中核对。</p>
     </section>
@@ -521,7 +521,7 @@ export function ContractWarrantyPanel(props: {
                       onClick={() =>
                         ask({
                           title: "提交返工交验？",
-                          body: "完工图将展示给买家确认，确认合格后本单结案并计入质保履约。",
+                          body: "完工图将展示给买家确认，确认合格后本单结案并计入质保服务。",
                           confirmLabel: "提交交验",
                           onConfirm: () =>
                             runAction(() =>
@@ -549,7 +549,7 @@ export function ContractWarrantyPanel(props: {
                     onClick={() =>
                       ask({
                         title: "确认返修合格结案？",
-                        body: "确认后本次返修正式结案，并计入服务方质保履约记录。",
+                        body: "确认后本次返修正式结案，并计入服务方质保服务记录。",
                         confirmLabel: "确认合格结案",
                         onConfirm: () =>
                           runAction(() =>

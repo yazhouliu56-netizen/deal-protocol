@@ -117,7 +117,7 @@ export default function DisputeCenter({
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           action: "open_dispute",
-          reason: reasonText.trim() || "履约争议（工作台发起）",
+          reason: reasonText.trim() || "服务争议（工作台发起）",
         }),
       });
       const j = (await res.json().catch(() => null)) as { error?: string; message?: string } | null;
@@ -332,7 +332,7 @@ export default function DisputeCenter({
       <div>
         <h3 className="text-sm font-bold text-amber-900">证据时间轴</h3>
         <ol className="mt-2 space-y-1.5 text-sm leading-6 text-[var(--color-duo-eel)]">
-          <li>· 协议成立：合同金额 ¥{amountYuan.toFixed(2)} 已托管担保（{stageLabel}）</li>
+          <li>· 协议成立：合同金额 ¥{amountYuan.toFixed(2)} 已平台暂存平台保障（{stageLabel}）</li>
           <li>· 争议发起（{dispute.createdAt.slice(0, 10)}）：{dispute.reason}</li>
           <li>· 发起方举证：{evidenceText(dispute.evidence) || "尚未补充文字举证"}</li>
           <li>· 对方反证：{evidenceText(dispute.responderEvidence) || "尚未提交"}</li>
@@ -427,7 +427,7 @@ export default function DisputeCenter({
               </div>
               {ratioNum > 0 && (
                 <p className="mt-2 text-xs text-[var(--color-duo-wolf)]">
-                  对方接受后将退 ¥{proposalAmount.toFixed(2)} 给需求方，余款按规则结算给服务方。
+                  对方接受后将退 ¥{proposalAmount.toFixed(2)} 给下单人，余款按规则结算给服务方。
                 </p>
               )}
               <button type="button" disabled={busy || !(ratioNum >= 0) || ratioText === ""} onClick={() => void submitProposal()} className={btnCls + " mt-3"} data-testid="proposal-submit">

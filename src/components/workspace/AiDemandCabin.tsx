@@ -51,7 +51,7 @@ import CabinRetentionControls from "./CabinRetentionControls";
 import { ComplianceAppealBanner, PatchSuggestionBanner } from "./CabinBanners";
 import { getBrowserSupabase } from "@/lib/supabase-browser";
 import GuidedWidget from "./GuidedWidget";
-import PressToTalkVoiceBar from "@/components/cabin/PressToTalkVoiceBar"; import type { LiveVoiceBridgeHandlers } from "@/components/cabin/LiveVoiceBridge";
+import PressToTalkVoiceBar from "@/components/cabin/PressToTalkVoiceBar"; import type { LiveVoiceBridgeHandlers } from "@/components/cabin/LiveVoiceBridge"; import { usePlatformFeatures } from "./usePlatformFeatures";
 
 export interface CabinPublishResult {
   ok: boolean;
@@ -132,7 +132,7 @@ async function makeThumbFromDataUrl(dataUrl: string): Promise<string | null> {
  * 语音双通道：原生 Web Speech 实时出字（hook 内优先）/ 录音转写兜底；播报受右上角开关控制。
  */
 export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmoIdFor, isAuthed = true, onRequestLogin, batch20Summary, advancedSlot, onStartedChange }: AiDemandCabinProps) {
-  const voice = useVoiceConversation();
+  const voice = useVoiceConversation(); const features = usePlatformFeatures();
   const [messages, setMessages] = useState<ChatMsg[]>([{ role: "assistant", text: WELCOME }]);
   const [input, setInput] = useState("");
   const [draft, setDraft] = useState<TalkDraft>(() => emptyDraft());
@@ -148,7 +148,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
   const [onlineOnly, setOnlineOnly] = useState(false);
   // 批19A 恶劣天气勾选（发单人手动标识；估价 +20% 全额归出勤服务方）
   const [severeWeather, setSevereWeather] = useState(false);
-  // 批19B 材料三模式（维修/安装类草案卡可见；检测费仅 inspect_first 预设进托管约定）
+  // 批19B 材料三模式（维修/安装类草案卡可见；检测费仅 inspect_first 预设进平台暂存约定）
   const [materialMode, setMaterialMode] = useState<"labor_only" | "all_inclusive" | "inspect_first">("all_inclusive");
   const [inspectionFeeDraft, setInspectionFeeDraft] = useState("50");
   // 批19C 多席位拓扑（默认 1:1 不变；仅已接线的 1 对多/0 佣金搭子局可展开选择）
@@ -158,7 +158,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [providerSlotsDraft, setProviderSlotsDraft] = useState("2");
   const isRepairishDraft = /维修|安装|装修|装机|家电|空调|洗衣机|冰箱|热水器|水电|电脑/.test(draft.category);
-  // 批12：A1 极速预授权直签 + 周期重复服务 + 复约定向（发单时随单落库）
+  // 批12：A1 极速直签（干完确认再扣款） + 周期重复服务 + 复约定向（发单时随单落库）
   const [preAuthorized, setPreAuthorized] = useState(false);
   const [preauthConfirmOpen, setPreauthConfirmOpen] = useState(false);
   const preauthConfirmedRef = useRef(false);
@@ -1120,7 +1120,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
   }, []);
 
   const handleConfirmPublish = useCallback(async () => {
-    // 批12 预授权透明确认：A1 快签开启时发布前弹确认（确认后同入口直发，ref 防循环）
+    // 批12 极速直签透明确认：A1 快签开启时发布前弹确认（确认后同入口直发，ref 防循环）
     if (preAuthorized && quoteMode === "A1" && !preauthConfirmedRef.current) {
       setPreauthConfirmOpen(true);
       return;
@@ -1191,7 +1191,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
                     materialMode === "inspect_first" ? Math.max(0, Number(inspectionFeeDraft) || 0) : Math.max(0, Number(inspectionFeeDraft) || 0),
                 }
               : {}),
-            ...(topologyMode !== "one_to_one"
+            ...((features.multiSeatScene || features.buddyScene) && topologyMode !== "one_to_one"
               ? {
                   topologyMode,
                   providerSlots: Math.max(1, Number(providerSlotsDraft) || 1),
@@ -1369,10 +1369,10 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
   useEffect(() => {
     onStartedChange?.(started);
   }, [started, onStartedChange]);
-  // 高级约定偏离默认标准单时抽屉自动亮出（恶劣天气/多人/预授权/周期/定向预约）
+  // 高级约定偏离默认标准单时抽屉自动亮出（恶劣天气/多人/极速直签/周期/定向预约）
   const advancedActive =
     severeWeather ||
-    topologyMode !== "one_to_one" ||
+    ((features.multiSeatScene || features.buddyScene) && topologyMode !== "one_to_one") ||
     preAuthorized ||
     recurringOn ||
     Boolean(rebookTarget);
@@ -1703,7 +1703,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
           </div>
         )}
         <p className="pt-3 text-center text-[11px] leading-4 text-[var(--color-duo-hare)]" data-testid="cabin-trust-line">
-          全款托管担保 · 验收后放款 · 实名 AES 加密 · 结案 24h 自动隐门牌 · 线下履约行程守护
+          全款付款到平台暂存 · 平台保障 · 验收后放款 · 实名 AES 加密 · 结案 24h 自动隐门牌 · 线下服务行程守护
         </p>
       </div>
 
@@ -1738,7 +1738,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
             if (v && quoteMode === "A1") setQuoteMode("A2");
             if (!v && quoteMode === "A2") setQuoteMode("A1");
           }}
-          quoteMode={quoteMode}
+          quoteMode={quoteMode} showProfessionalQuoteModes={features.advancedQuoteModes}
           onQuoteModeChange={(m) => {
             manualDirtyRef.current.add("quoteMode");
             setQuoteMode(m);
@@ -1888,7 +1888,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
                     )}
                   </div>
                   {/* 批19C 多人协作折叠选项（默认 1:1；搭子局为 0 佣金互助模式） */}
-                  <div className="rounded-2xl border border-[var(--color-duo-swan)] bg-[var(--color-duo-polar)] p-3" data-testid="topology-picker">
+                  {(features.multiSeatScene || features.buddyScene) && (<div className="rounded-2xl border border-[var(--color-duo-swan)] bg-[var(--color-duo-polar)] p-3" data-testid="topology-picker">
                     <button
                       type="button"
                       aria-expanded={topologyOpen}
@@ -1908,7 +1908,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
                               ["one_to_many", "1 对多招人"],
                               ["buddy_meetup", "0佣金搭子局"],
                             ] as const
-                          ).map(([mode, label]) => (
+                          ).filter(([mode]) => mode === "one_to_one" || (mode === "one_to_many" ? features.multiSeatScene : features.buddyScene)).map(([mode, label]) => (
                             <button
                               key={mode}
                               type="button"
@@ -1940,7 +1940,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
                         )}
                       </div>
                     )}
-                  </div>
+                  </div>)}
                   {isRepairishDraft && (
                     <div className="rounded-2xl border border-[var(--color-duo-swan)] bg-[var(--color-duo-polar)] p-3" data-testid="material-mode-picker">
                       <p className="flex items-center gap-1.5 text-xs font-bold text-[var(--color-duo-eel)]"><Hammer className="size-4" aria-hidden="true" />材料模式（维修/安装类必选，写入合同）</p>
@@ -1971,7 +1971,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
                       </div>
                       <p className="mt-1.5 text-[11px] leading-4 text-[var(--color-duo-wolf)]">
                         {materialMode === "labor_only" && "自备配件错漏无法装时，仍按约付基础空跑/检测费。"}
-                        {materialMode === "all_inclusive" && "约定范围内工时与材料一口价；超约增项须先增项单确认再施工。"}
+                        {materialMode === "all_inclusive" && "约定范围内工时与材料一口价；超约补充项目须先确认再施工。"}
                         {materialMode === "inspect_first" && "先上门检测定损：继续修检测费抵扣，不修仅结检测费。"}
                       </p>
                       {(materialMode === "inspect_first" || materialMode === "labor_only") && (

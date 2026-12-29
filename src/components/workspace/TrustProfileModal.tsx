@@ -264,7 +264,7 @@ export default function TrustProfileModal({
             </div>
 
             <div className="space-y-1.5 text-sm text-[var(--color-duo-eel)]">
-              <p>作为服务方完成 <b>{data.completedAsProvider}</b> 单 · 作为需求方完成 <b>{data.completedAsCustomer}</b> 单</p>
+              <p>作为服务方完成 <b>{data.completedAsProvider}</b> 单 · 作为下单人完成 <b>{data.completedAsCustomer}</b> 单</p>
               <p>
                 历史评分 <b>{data.reviewCount > 0 ? `${data.avgRating} / 5` : "暂无"}</b>
                 {data.reviewCount > 0 && <span className="text-[var(--color-duo-wolf)]">（{data.reviewCount} 条评价）</span>}
@@ -273,7 +273,7 @@ export default function TrustProfileModal({
               <p className="text-xs text-[var(--color-duo-wolf)]">{data.verifiedLabel} · 争议败诉 {data.disputeLosses} 次</p>
               {data.warranty && data.warranty.total > 0 && (
                 <p className="text-xs font-bold text-[var(--color-duo-eel)]" data-testid="trust-warranty-rate">
-                  质保履约 {data.warranty.rate}%（{data.warranty.fulfilled}/{data.warranty.total}）
+                  质保服务 {data.warranty.rate}%（{data.warranty.fulfilled}/{data.warranty.total}）
                 </p>
               )}
               {data.cityBeatPct != null && (
@@ -320,7 +320,7 @@ export default function TrustProfileModal({
                 <ul className="mt-1.5 space-y-1 text-xs leading-5 text-[var(--color-duo-wolf)]">
                   {data.creditHighlights.map((h, i) => (
                     <li key={i}>
-                      <span className="font-bold text-[var(--color-duo-green-ink)]">+{h.delta}</span> {h.reason ?? "履约加分"}
+                      <span className="font-bold text-[var(--color-duo-green-ink)]">+{h.delta}</span> {h.reason ?? "服务加分"}
                       {h.at ? ` · ${new Date(h.at).toLocaleDateString()}` : ""}
                     </li>
                   ))}
@@ -385,7 +385,7 @@ export default function TrustProfileModal({
                                 data-testid={`wall-appeal-input-${r.id}`}
                                 value={appealReason}
                                 onChange={(e) => setAppealReason(e.target.value)}
-                                placeholder="说明为何怀疑该评价为报复性低分（如：曾发生争议且对方败诉、履约证据已留存等）"
+                                placeholder="说明为何怀疑该评价为报复性低分（如：曾发生争议且对方败诉、服务证据已留存等）"
                                 rows={2}
                                 className="w-full rounded-lg border border-[var(--color-duo-swan)] bg-white px-2 py-1.5 text-[var(--color-duo-eel)]"
                               />
@@ -469,7 +469,7 @@ export default function TrustProfileModal({
             </div>
 
             <p className="text-[11px] leading-4 text-[var(--color-duo-hare)]">
-              本名片只展示平台公开履约信息（昵称、信用、单数、匿名评价），不含任何联系方式与证件信息。
+              本名片只展示平台公开服务信息（昵称、信用、单数、匿名评价），不含任何联系方式与证件信息。
             </p>
           </div>
         )}

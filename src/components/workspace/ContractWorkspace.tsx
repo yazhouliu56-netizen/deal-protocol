@@ -215,8 +215,8 @@ export default function ContractWorkspace() {
   const [demandProtocolId, setDemandProtocolId] = useState<string | null>(null);
   const [sosSent, setSosSent] = useState(false);
   const [rideChecked, setRideChecked] = useState(false);
-  // 22B 合同页四 Tab：履约与验收 / 协议与增项质保 / 双方沟通 / 安全与售后（纯展示分流，状态机不变）
-  // 默认页签按 fund 派生（PENDING→协议、HELD→履约、已结案→安全售后），用户点击后 override 接管
+  // 22B 合同页四 Tab：服务与验收 / 协议与补充项目质保 / 双方沟通 / 安全与售后（纯展示分流，状态机不变）
+  // 默认页签按 fund 派生（PENDING→协议、HELD→服务、已结案→安全售后），用户点击后 override 接管
   const [tabOverride, setTabOverride] = useState<"fulfill" | "protocol" | "chat" | "safety" | null>(null);
   const [chatUnread, setChatUnread] = useState(0);
   // 批18 买家轻 ETA：只读服务端档位结果（永不含坐标），在途时 30s 轮询
@@ -226,7 +226,7 @@ export default function ContractWorkspace() {
     etaMinutes: number | null;
     etaClock: string | null;
   } | null>(null);
-  // 批19B 服务方 SOP 工具清单（首次打开 HELD 合同时服务端生成并缓存进 terms）+ 增项单列表/表单态
+  // 批19B 服务方 SOP 工具清单（首次打开 HELD 合同时服务端生成并缓存进 terms）+ 补充项目单列表/表单态
   const [sopGuide, setSopGuide] = useState<{ tools: string[]; steps: string[]; tips: string[]; source?: string } | null>(null);
   const [sopChecked, setSopChecked] = useState<Record<string, boolean>>({});
   const [addendums, setAddendums] = useState<Array<Record<string, unknown>>>([]);
@@ -247,7 +247,7 @@ export default function ContractWorkspace() {
         const j = (await r.json().catch(() => null)) as typeof etaInfo;
         if (!cancelled && r.ok && j) setEtaInfo(j);
       } catch {
-        /* ETA 拉取失败不阻断履约条 */
+        /* ETA 拉取失败不阻断服务条 */
       }
     };
     queueMicrotask(() => {
@@ -263,7 +263,7 @@ export default function ContractWorkspace() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [contractId, etaFundStatus, etaIsCustomer]);
 
-  // 批19B SOP 与增项列表拉取（合同加载且当事方时）
+  // 批19B SOP 与补充项目列表拉取（合同加载且当事方时）
   const sopFundStatus = contract?.fund_status ?? "";
   const sopIsProvider = !!user && contract?.provider_id === user.id;
   const sopIsParty = !!user && (contract?.provider_id === user.id || contract?.customer_id === user.id);
@@ -305,14 +305,14 @@ export default function ContractWorkspace() {
   const [splits, setSplits] = useState<SplitRow[]>([]);
   const [names, setNames] = useState<Record<string, string>>({});
   const [trustUserId, setTrustUserId] = useState<string | null>(null);
-  // 模块2 履约地址（精确门牌仅合同双方可见，大厅永不下发）
+  // 模块2 服务地址（精确门牌仅合同双方可见，大厅永不下发）
   const [exactAddressShow, setExactAddressShow] = useState<string | null>(null);
   const [onlineOnlyShow, setOnlineOnlyShow] = useState(false);
   // 批15：脱敏商圈展示 + 门牌隐藏态 + 黑名单（驱动锁聊计算）
   const [publicAreaShow, setPublicAreaShow] = useState<string | null>(null);
   const [addressHidden, setAddressHidden] = useState(false);
   const [blockedIds, setBlockedIds] = useState<string[]>([]);
-  // 模块4 托管电子凭证 + 可用通道
+  // 模块4 平台暂存电子凭证 + 可用通道
   const [escrowReceipt, setEscrowReceipt] = useState<{ channel: string | null; amount: number | null; provider_payment_id: string | null; created_at: string } | null>(null);
   // 模块5 到场核验 + 原图画廊 + 退回整改
   const [arrivalConfirmedAt, setArrivalConfirmedAt] = useState<string | null>(null);
@@ -464,7 +464,7 @@ export default function ContractWorkspace() {
     }
     const crow = c as ContractRow;
     setContract(crow);
-    // 批15 履约地址受控读口：结案满 24h / 拉黑后服务端永久脱敏（前端不再直查协议行）
+    // 批15 服务地址受控读口：结案满 24h / 拉黑后服务端永久脱敏（前端不再直查协议行）
     try {
       const ar = await fetch(`/api/contracts/${contractId}/fulfill-address`)
         .then((r) => (r.ok ? r.json() : null))
@@ -486,7 +486,7 @@ export default function ContractWorkspace() {
         if (j?.blocks) setBlockedIds(j.blocks.map((b) => b.blockedId));
       })
       .catch(() => {});
-    // 模块4 托管凭证：已托管后拉支付状态读口取首笔成功流水
+    // 模块4 平台暂存凭证：已付款到平台暂存后拉支付状态读口取首笔成功流水
     if (crow.fund_status && crow.fund_status !== "PENDING_HELD" && crow.fund_status !== "PENDING") {
       try {
         const rr = await fetch(`/api/payment/status/${contractId}`);
@@ -824,7 +824,7 @@ export default function ContractWorkspace() {
   const doPay = () =>
     act("pay", async () => {
       // 8B 实测揪出：不显式传通道时服务端默认走 PAYMENT_CHANNEL 环境（本地为 wechat），
-      // 返回 200 预支付参数却不推进托管——按钮显示「模拟托管」但点了没反应。显式对齐 UI 通道。
+      // 返回 200 预支付参数却不推进平台暂存——按钮显示「模拟付款到平台暂存」但点了没反应。显式对齐 UI 通道。
       const ch =
         process.env.NEXT_PUBLIC_PAYMENT_CHANNEL ||
         (process.env.NODE_ENV !== "production" ? "mock" : "");
@@ -851,7 +851,7 @@ export default function ContractWorkspace() {
     act(`advance-${nextStatus}`, async () => {
       if (!contract?.demand_id) return { ok: false, msg: "合同未关联需求。" };
       const body: Record<string, unknown> = { nextStatus };
-      // 模块5 到场核验：ARRIVED 附当前定位；STARTED 附核销码（无则靠客户确认/近距定位门禁）
+      // 模块5 到场核验：ARRIVED 附当前定位；STARTED 附到场确认码（无则靠客户确认/近距定位门禁）
       if (nextStatus === "ARRIVED") {
         const p = await new WebGeoSrc().current().catch(() => null);
         if (p) { body.latitude = p.lat; body.longitude = p.lng; }
@@ -941,7 +941,7 @@ export default function ContractWorkspace() {
     }
   };
 
-  // 模块5 退回整改提交（需求方对已交验期填写意见 → 回待重交并清倒计时）
+  // 模块5 退回整改提交（下单人对已交验期填写意见 → 回待重交并清倒计时）
   const submitRevision = async () => {
     if (!revisionTarget) return;
     if (!revisionText.trim()) {
@@ -1042,7 +1042,7 @@ export default function ContractWorkspace() {
         : { ok: false, msg: `评价失败：${r.json.message || r.json.error || `状态码 ${r.status}`}` };
     });
 
-  // 批19B 现场勘验增项：服务方发起（费用明细 + ≥1 故障照，服务端再验）
+  // 批19B 现场勘验补充项目：服务方发起（费用明细 + ≥1 故障照，服务端再验）
   const submitAddendum = () =>
     act("addendum-create", async () => {
       const r = await postJson(`/api/contracts/${contractId}/addendums`, {
@@ -1061,8 +1061,8 @@ export default function ContractWorkspace() {
         await loadAll();
       }
       return r.ok
-        ? { ok: true, msg: "增项申请已提交，等待买家确认。" }
-        : { ok: false, msg: `增项发起失败：${r.json.message || r.json.error || `状态码 ${r.status}`}` };
+        ? { ok: true, msg: "补充项目申请已提交，等待买家确认。" }
+        : { ok: false, msg: `补充项目发起失败：${r.json.message || r.json.error || `状态码 ${r.status}`}` };
     });
 
   const respondAddendumAction = (addendumId: string, action: "accept" | "decline_inspection" | "reject") =>
@@ -1070,7 +1070,7 @@ export default function ContractWorkspace() {
       const r = await postJson(`/api/contracts/${contractId}/addendums/${addendumId}/respond`, { action });
       if (r.ok) await loadAll();
       return r.ok
-        ? { ok: true, msg: action === "accept" ? "已同意增项并补足托管。" : action === "decline_inspection" ? "已仅结清检测费，余款原路退回。" : "已拒绝本次增项。" }
+        ? { ok: true, msg: action === "accept" ? "已同意补充项目并补足平台暂存。" : action === "decline_inspection" ? "已仅结清检测费，余款原路退回。" : "已拒绝本次补充项目。" }
         : { ok: false, msg: `处置失败：${r.json.message || r.json.error || `状态码 ${r.status}`}` };
     });
 
@@ -1078,7 +1078,7 @@ export default function ContractWorkspace() {
 
   // 4A 二次确认发起器：不可逆动作先弹站内确认（含金额与后果复述），确认后才真正执行。
   const askPay = () => {
-    // 模块4 收银台透明：费用明细（合同价即实付、无附加费）+ 三大担保承诺 + 截止时间 + 可用通道
+    // 模块4 收银台透明：费用明细（合同价即实付、无附加费）+ 三大平台保障承诺 + 截止时间 + 可用通道
     void fetch("/api/payment/channels")
       .then((r) => (r.ok ? r.json() : null))
       .then((j) => {
@@ -1086,7 +1086,7 @@ export default function ContractWorkspace() {
       })
       .catch(() => {});
     setConfirmState({
-      title: "全款担保托管付款",
+      title: "付款到平台安全暂存",
       body: (
         <div className="space-y-1.5 text-sm leading-6">
           <p>
@@ -1114,13 +1114,13 @@ export default function ContractWorkspace() {
           )}
           {feeWaiverPreview?.isDirectContract && (
             <p className="rounded-2xl bg-[var(--color-duo-polar)] px-3 py-2 text-[var(--color-duo-wolf)]" data-testid="cashier-direct-note">
-              本单为自带关系直签托管（固定 4%）：不叠加任何平台补贴券，会员减免不适用。
+              本单为自带关系直签平台暂存（固定 4%）：不叠加任何平台补贴券，会员减免不适用。
             </p>
           )}
           <ul className="list-disc pl-5 text-[var(--color-duo-eel)]">
-            <li>全款锁存平台担保账户，服务方单独不可支取</li>
+            <li>全款锁存平台保障账户，服务方单独不可支取</li>
             <li>验收确认后才逐期放款，未达标款项不会自动打给服务方</li>
-            <li>未履约按合同退款规则原路退回（取消/争议退款均生成退款流水可查）</li>
+            <li>未服务按合同退款规则原路退回（取消/争议退款均生成退款流水可查）</li>
           </ul>
           {contract?.payment_deadline && (
             <p>请在 <b>{new Date(contract.payment_deadline).toLocaleString("zh-CN", { hour12: false })}</b> 前完成付款，超时合同将自动作废并释放需求。</p>
@@ -1128,11 +1128,11 @@ export default function ContractWorkspace() {
           {payChannels.length > 0 && (
             <p className="text-xs text-[var(--color-duo-wolf)]">当前可用通道：{payChannels.map((c) => c.label).join(" / ")}</p>
           )}
-          {isMockPay && <p className="text-amber-700">当前为本地测试通道（模拟托管），不会真实扣款。</p>}
+          {isMockPay && <p className="text-amber-700">当前为本地测试通道（模拟付款到平台暂存），不会真实扣款。</p>}
           {payConfigMissing && <p className="text-amber-700">正式支付通道尚未配置，请联系平台完成配置后再付款。</p>}
         </div>
       ),
-      confirmLabel: isMockPay ? "确认模拟托管付款" : "确认全款担保托管",
+      confirmLabel: isMockPay ? "确认模拟付款到平台暂存付款" : "确认全款付款到平台安全暂存",
       action: () => void doPay(),
     });
   };
@@ -1253,7 +1253,7 @@ export default function ContractWorkspace() {
       const r = await postJson("/api/sos/trigger", {
         protocolId: demandProtocolId || undefined,
         waveId: contract.demand_id,
-        note: "合同履约紧急求助（合同页安全守护区）",
+        note: "合同服务紧急求助（合同页安全守护区）",
         silent: silentMode,
         level: 3,
         latitude: geo?.lat,
@@ -1355,8 +1355,8 @@ export default function ContractWorkspace() {
   };
   const nextStatus = demandStatus ? nextAdvance[demandStatus] : undefined;
 
-  // 4B 全生命周期步骤条：接单定稿 → 全款托管 → 履约交付 → 验收结算 → 互评（当前步 + 下一步指引）。
-  const STEP_LABELS = ["接单定稿", "全款托管", "履约交付", "验收结算", "互评"];
+  // 4B 全生命周期步骤条：接单定稿 → 全款平台暂存 → 服务交付 → 验收结算 → 互评（当前步 + 下一步指引）。
+  const STEP_LABELS = ["接单定稿", "全款平台暂存", "服务交付", "验收结算", "互评"];
   // 8A 步骤由实际进度驱动（fund + 协商态 + 里程碑/需求状态），不再 HELD 一律第 3 步。
   const anyReleased = milestones.some((m) => m.status === "RELEASED");
   const allReleased = milestones.length > 0 && milestones.every((m) => m.status === "RELEASED");
@@ -1400,7 +1400,7 @@ export default function ContractWorkspace() {
           ? "双方评价已完成，感谢使用。"
           : "下一步：给对方评个分，评价将展示在对方主页。"
         : fund === "COMPLETED" || fund === "SATISFACTION_HELD"
-          ? "履约已完成，款项正在结算分账中。"
+          ? "服务已完成，款项正在结算分账中。"
           : fund === "HELD"
             ? isProvider
               ? "下一步：按下方时间线推进（出发→到场→开工），每期备齐凭证后点「提交交付验收」。"
@@ -1411,11 +1411,11 @@ export default function ContractWorkspace() {
                 : "下一步：查看上方红绿对比，接受修改、保持原约或拒绝退回大厅，三选一。"
               : neg === "LOCKED"
                 ? isCustomer
-                  ? "下一步：点击下方「全款担保托管」完成付款托管。"
-                  : "下一步：等待需求方完成担保付款，付款后即可开始履约。"
+                  ? "下一步：点击下方「全款付款到平台安全暂存」完成付款到平台暂存。"
+                  : "下一步：等待下单人完成付款到平台暂存，付款后即可开始服务。"
                 : isCustomer
-                  ? "下一步：直接去付款托管，或先发起一次修改约定。"
-                  : "接单要点已生成：请先核对下方约定；如需调整可发起一次修改约定，随后等待需求方确认并担保付款。";
+                  ? "下一步：直接去付款到平台暂存，或先发起一次修改约定。"
+                  : "接单要点已生成：请先核对下方约定；如需调整可发起一次修改约定，随后等待下单人确认并付款到平台暂存。";
 
   // 8A C2：无分期行的存量整单合同合成一行展示（交验→整单放款闭环，不再死路）。
   const displayMilestones: MilestoneRow[] =
@@ -1441,17 +1441,17 @@ export default function ContractWorkspace() {
         : { tab: "protocol" as const, title: "有一项修改约定待您决定", desc: "先看红绿对比，再三选一处理；决定前请勿付款。", cta: "去处理决定" };
     }
     if (fund === "PENDING_HELD" && neg === "LOCKED" && isCustomer) {
-      return { tab: "protocol" as const, title: "协议已锁定，去完成全款托管", desc: "全款进入平台担保托管后，服务方即可履约。", cta: "去完成托管付款" };
+      return { tab: "protocol" as const, title: "协议已锁定，去完成全款平台暂存", desc: "全款进入平台保障暂存后，服务方即可服务。", cta: "去完成付款到平台暂存" };
     }
     if (fund === "PENDING_HELD") {
       return isCustomer
-        ? { tab: "protocol" as const, title: "先确认协议，再担保付款", desc: "核对契约四块与金额，确认无误后完成全款托管。", cta: "去确认协议" }
-        : { tab: "protocol" as const, title: "核对接单要点后确认", desc: "确认要点或发起一次修改约定，等需求方付款后履约。", cta: "去确认接单要点" };
+        ? { tab: "protocol" as const, title: "先确认协议，再付款到平台暂存", desc: "核对契约四块与金额，确认无误后完成全款平台暂存。", cta: "去确认协议" }
+        : { tab: "protocol" as const, title: "核对接单要点后确认", desc: "确认要点或发起一次修改约定，等下单人付款后服务。", cta: "去确认接单要点" };
     }
     if (fund === "HELD") {
-      if (isProvider) return { tab: "fulfill" as const, title: demandStatus === "COMPLETED" ? "等待买家逐期验收放款" : "继续履约并完成交验", desc: nextHint, cta: "去履约与交验" };
+      if (isProvider) return { tab: "fulfill" as const, title: demandStatus === "COMPLETED" ? "等待买家逐期验收放款" : "继续服务并完成交验", desc: nextHint, cta: "去服务与交验" };
       const hasSubmitted = displayMilestones.some((m) => m.status === "SUBMITTED");
-      return { tab: "fulfill" as const, title: hasSubmitted ? "本期交付已提交，请验收放款" : "等待服务方履约，可查看进度", desc: nextHint, cta: hasSubmitted ? "去验收放款" : "查看履约进度" };
+      return { tab: "fulfill" as const, title: hasSubmitted ? "本期交付已提交，请验收放款" : "等待服务方服务，可查看进度", desc: nextHint, cta: hasSubmitted ? "去验收放款" : "查看服务进度" };
     }
     if (fund === "COMPLETED" || fund === "SATISFACTION_HELD") {
       return { tab: "safety" as const, title: "结算处理中", desc: "款项正在分账，明细生成后在此展示。", cta: "查看结算进度" };
@@ -1527,7 +1527,7 @@ export default function ContractWorkspace() {
 
       {/* 22B 四 Tab 分流主内容 */}
       <div className="flex flex-wrap gap-1.5 rounded-2xl border border-[var(--color-duo-swan)] bg-white p-1.5 shadow-sm" role="tablist" aria-label="合同内容分区">
-        {([["fulfill", "履约与验收"], ["protocol", "协议与增项质保"], ["chat", "双方沟通"], ["safety", "安全与售后"]] as const).map(([key, label]) => (
+        {([["fulfill", "服务与验收"], ["protocol", "协议与补充项目质保"], ["chat", "双方沟通"], ["safety", "安全与售后"]] as const).map(([key, label]) => (
           <button
             key={key}
             type="button"
@@ -1594,11 +1594,11 @@ export default function ContractWorkspace() {
             <p className="mt-1 text-[11px] leading-4 text-[var(--color-duo-hare)]" data-testid="contract-stamps">
               电子协议存证编号 OTC-{String(contract.id).slice(0, 8).toUpperCase()}
               {contract.created_at ? ` · 建约 ${fmtStamp(contract.created_at as string)}` : ""}
-              {` · 需求方确认 ${fmtStamp(contract.agreed_by_customer_at as string | null) ?? "待确认"}`}
+              {` · 下单人确认 ${fmtStamp(contract.agreed_by_customer_at as string | null) ?? "待确认"}`}
               {` · 服务方确认 ${fmtStamp(contract.agreed_by_provider_at as string | null) ?? "待确认"}`}
             </p>
             <p className="mt-1 text-xs text-[var(--color-duo-wolf)]">
-              需求方：
+              下单人：
               <button
                 type="button"
                 data-testid="trust-entry-customer"
@@ -1618,21 +1618,21 @@ export default function ContractWorkspace() {
               </button>
             </p>
             {onlineOnlyShow ? (
-              <p className="mt-1 flex items-center gap-1 text-xs font-bold text-[var(--color-duo-blue-ink)]" data-testid="contract-online-only"><Monitor className="size-4" aria-hidden="true" />纯线上远程交付（无地址履约）</p>
+              <p className="mt-1 flex items-center gap-1 text-xs font-bold text-[var(--color-duo-blue-ink)]" data-testid="contract-online-only"><Monitor className="size-4" aria-hidden="true" />纯线上远程交付（无地址服务）</p>
             ) : exactAddressShow ? (
               <p className="mt-1 text-xs text-[var(--color-duo-wolf)]" data-testid="contract-exact-address">
-                履约地址（仅双方可见）：{exactAddressShow}
+                服务地址（仅双方可见）：{exactAddressShow}
               </p>
             ) : addressHidden ? (
               <p className="mt-1 text-xs text-[var(--color-duo-wolf)]" data-testid="contract-address-hidden">
-                履约商圈：{publicAreaShow ?? "已隐藏"}（出于隐私安全保护，精确门牌已自动隐藏）
+                服务商圈：{publicAreaShow ?? "已隐藏"}（出于隐私安全保护，精确门牌已自动隐藏）
               </p>
             ) : null}
             {isProvider && (
               <p className="mt-1 text-xs font-medium text-[var(--color-duo-blue-ink)]">
-                接单确认与服务约定（源自需求方要约 · AI 辅助整理条款）
+                接单确认与服务约定（源自下单人要约 · AI 辅助整理条款）
                 {fund === "PENDING_HELD" &&
-                  ` · 已接单，等待需求方担保付款${contract.amount ? `（完成后预计结算 ${formatYuan((Number(contract.amount) - (terms.commission?.commissionYuan ?? Number(contract.amount) * (terms.commission?.effectiveRate ?? terms.commission?.platform ?? 0))))}${terms.commission?.capped ? "，抽佣已按单笔封顶 ¥300" : ""}）` : ""}`}
+                  ` · 已接单，等待下单人付款到平台暂存${contract.amount ? `（完成后预计结算 ${formatYuan((Number(contract.amount) - (terms.commission?.commissionYuan ?? Number(contract.amount) * (terms.commission?.effectiveRate ?? terms.commission?.platform ?? 0))))}${terms.commission?.capped ? "，抽佣已按单笔封顶 ¥300" : ""}）` : ""}`}
               </p>
             )}
           </div>
@@ -1752,7 +1752,7 @@ export default function ContractWorkspace() {
             {(terms.stages ?? []).length === 0 && <li>按订单整体交付并验收</li>}
           </ol>
           <p className="mt-2 text-sm text-[var(--color-duo-wolf)]">
-            <span className="font-medium text-[var(--color-duo-eel)]">履约证据：</span>
+            <span className="font-medium text-[var(--color-duo-eel)]">服务证据：</span>
             {(terms.evidence ?? []).map((e) => `${e.label}${e.required ? "（必填）" : ""}`).join("、") || "完工照片"}
           </p>
           {terms.customNotes && (
@@ -1771,19 +1771,19 @@ export default function ContractWorkspace() {
             </p>
             <p>
               <span className="font-medium text-[var(--color-duo-eel)]">服务地点：</span>
-              {terms.area || "按订单约定地点履约（见需求详情）"}
+              {terms.area || "按订单约定地点服务（见需求详情）"}
             </p>
             <p>
-              <span className="font-medium text-[var(--color-duo-eel)]">履约进度：</span>
+              <span className="font-medium text-[var(--color-duo-eel)]">服务进度：</span>
               {DEMAND_STATUS_LABELS[demandStatus ?? ""] ?? UNKNOWN_STATUS_LABEL}
             </p>
           </div>
           <h3 className="mt-4 text-sm font-bold text-[var(--color-duo-eel)]">③ 总金额与分期里程碑</h3>
           <p className="mt-1 text-sm text-[var(--color-duo-wolf)]">
             总金额 <span className="text-base font-bold text-[var(--color-duo-eel)]">¥{amountLabel}</span>
-            {" · 担保状态："}
+            {" · 平台保障状态："}
             {FUND_STATUS_LABELS[fund ?? ""] ?? UNKNOWN_STATUS_LABEL}
-            {" · 平台全款担保，验收后逐期放款"}
+            {" · 全款由平台保障，验收后逐期放款"}
           </p>
           <ol className="mt-1 list-decimal space-y-1 pl-5 text-sm leading-6 text-[var(--color-duo-wolf)]">
             {(terms.stages ?? []).map((s, i) => (
@@ -1800,7 +1800,7 @@ export default function ContractWorkspace() {
           <h2 className="font-bold text-[var(--color-duo-eel)]">④ 行业保障与违约赔付摘要</h2>
           {refundGroups.customerFault.length > 0 && (
             <div className="mt-2">
-              <h3 className="text-sm font-semibold text-[var(--color-duo-eel)]">若需求方取消/违约</h3>
+              <h3 className="text-sm font-semibold text-[var(--color-duo-eel)]">若下单人取消/违约</h3>
               <ul className="mt-1 list-disc space-y-1 pl-5 text-sm leading-6 text-[var(--color-duo-wolf)]">
                 {refundGroups.customerFault.map((it, i) => (
                   <li key={i}>
@@ -1857,8 +1857,8 @@ export default function ContractWorkspace() {
           <h2 className="font-bold text-[var(--color-duo-eel)]">修改约定（限 1 次）</h2>
           <p className="mt-1 text-sm text-[var(--color-duo-wolf)]">
             {isProvider
-              ? "接单要点已生成：先核对下方约定，确认无误可点「确认接单要点」；想改条件就发起一次修改约定，等需求方确认。"
-              : "确认无误可直接托管付款；想调整条件可先发起一次修改约定，等服务方确认。"}
+              ? "接单要点已生成：先核对下方约定，确认无误可点「确认接单要点」；想改条件就发起一次修改约定，等下单人确认。"
+              : "确认无误可直接付款到平台暂存；想调整条件可先发起一次修改约定，等服务方确认。"}
           </p>
           <div className="mt-3 flex flex-wrap gap-2">
             <button onClick={openNegotiate} className={ghostBtn}>发起修改约定（限 1 次）</button>
@@ -1900,7 +1900,7 @@ export default function ContractWorkspace() {
             )}
             {isCustomer && (
               <button onClick={askPay} disabled={busy === "pay"} className={primaryBtn}>
-                {busy === "pay" ? "托管中…" : `同意协议并${payActionLabel(isMockPay, amountLabel)}`}
+                {busy === "pay" ? "平台暂存中…" : `同意协议并${payActionLabel(isMockPay, amountLabel)}`}
               </button>
             )}
             {isCustomer && (
@@ -2065,7 +2065,7 @@ export default function ContractWorkspace() {
                   拒绝报价并释放需求
                 </button>
               </div>
-              <p className="mt-2 text-xs text-amber-800">同意后协议锁定，请继续完成全款托管付款；拒绝后合同作废、需求退回大厅重新匹配。</p>
+              <p className="mt-2 text-xs text-amber-800">同意后协议锁定，请继续完成全款付款到平台暂存；拒绝后合同作废、需求退回大厅重新匹配。</p>
             </>
           ) : (
             <>
@@ -2090,27 +2090,27 @@ export default function ContractWorkspace() {
 
       {isParty && fund === "PENDING_HELD" && neg === "LOCKED" && isCustomer && (
         <section className="rounded-2xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm">
-          <h2 className="font-bold text-[var(--color-duo-eel)]">全款托管</h2>
+          <h2 className="font-bold text-[var(--color-duo-eel)]">全款平台暂存</h2>
           <p className="mt-1 text-sm text-[var(--color-duo-wolf)]">
-            协议已锁定。点击后按合同金额全款进入平台担保托管，履约验收后逐期放款。
-            {isMockPay && "（当前为本地测试通道，模拟托管不会真实扣款。）"}
+            协议已锁定。点击后按合同金额全款进入平台保障暂存，服务验收后逐期放款。
+            {isMockPay && "（当前为本地测试通道，模拟付款到平台暂存不会真实扣款。）"}
             {payConfigMissing && "（正式支付通道尚未配置，请联系平台完成配置。）"}
           </p>
           <button onClick={askPay} disabled={busy === "pay"} className={`${primaryBtn} mt-3`}>
-            {busy === "pay" ? "托管中…" : payActionLabel(isMockPay, amountLabel)}
+            {busy === "pay" ? "平台暂存中…" : payActionLabel(isMockPay, amountLabel)}
           </button>
         </section>
       )}
 
       {isParty && fund === "HELD" && escrowReceipt && <ContractEscrowReceipt receipt={escrowReceipt} />}
 
-      {/* 批20：家庭会员双倍保障徽标（建约快照 +30 天，托管后至结算全程可见） */}
+      {/* 批20：家庭会员双倍保障徽标（建约快照 +30 天，付款到平台暂存后至结算全程可见） */}
       {isParty && terms.householdMemberDoubleProtection === true && (
         <p className="rounded-2xl bg-[var(--color-duo-blue-mist)] px-4 py-3 text-sm font-bold leading-6 text-[var(--color-duo-blue-ink)]" data-testid="household-double-protection-badge">
           <ShieldCheck className="mr-1 inline size-4" aria-hidden="true" />家庭会员双倍意外与财产保障升级 · 质保期免费延长 +30 天
         </p>
       )}
-          {/* 22B 质保返修面板归入「协议与增项质保」Tab（自结算区迁入，逻辑不变） */}
+          {/* 22B 质保返修面板归入「协议与补充项目质保」Tab（自结算区迁入，逻辑不变） */}
           {/* 批17B 质保窗：已结算且快照天数>0 时呈现徽标/返修面板（当事双方可见） */}
           {isParty && fund === "SETTLED" && warrantyDays > 0 && (
             <ContractWarrantyPanel
@@ -2130,8 +2130,8 @@ export default function ContractWorkspace() {
           {isParty && <Batch21ContractPanel contractId={contract.id} isProvider={isProvider} isCustomer={isCustomer} fundStatus={fund} slot="fulfill" />}
       {isParty && fund === "HELD" && (
         <section className="space-y-4 rounded-2xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm">
-          <h2 className="font-bold text-[var(--color-duo-eel)]">履约进度与分期验收</h2>
-          {/* 批12 行前友好改期：已托管、开工前、改期 <2 次时可发起；待处理时对方见对比卡（批13 抽至 ContractReschedulePanel） */}
+          <h2 className="font-bold text-[var(--color-duo-eel)]">服务进度与分期验收</h2>
+          {/* 批12 行前友好改期：已平台暂存、开工前、改期 <2 次时可发起；待处理时对方见对比卡（批13 抽至 ContractReschedulePanel） */}
           <ContractReschedulePanel
             rescheduleRequest={contract?.reschedule_request}
             rescheduleCount={contract?.reschedule_count}
@@ -2234,10 +2234,10 @@ export default function ContractWorkspace() {
             </div>
           )}
 
-          {/* 批19B 现场勘验增项单（Change Order 2.0）：服务方发起 + 买家三路透明处置 */}
+          {/* 批19B 现场勘验补充项目单（Change Order 2.0）：服务方发起 + 买家三路透明处置 */}
           {fund === "HELD" && (isProvider || isCustomer) && (
             <section className="rounded-2xl border border-[var(--color-duo-swan)] bg-white p-4" data-testid="addendum-section">
-              <h3 className="flex items-center gap-1.5 text-sm font-bold text-[var(--color-duo-eel)]"><Wrench className="size-4" aria-hidden="true" />现场勘验增项（材料/工时变更）</h3>
+              <h3 className="flex items-center gap-1.5 text-sm font-bold text-[var(--color-duo-eel)]"><Wrench className="size-4" aria-hidden="true" />现场勘验补充项目（材料/工时变更）</h3>
               {terms.materialMode && (
                 <p className="mt-1 text-xs leading-5 text-[var(--color-duo-wolf)]" data-testid="addendum-material-mode-note">
                   材料模式：
@@ -2245,7 +2245,7 @@ export default function ContractWorkspace() {
                     ? `先上门检测定损（预设检测费 ¥${terms.inspectionFeeYuan ?? 0}，继续修抵扣、不修仅结检测费）`
                     : terms.materialMode === "labor_only"
                       ? `纯人工安装 · 自备材料（配件错漏仍付基础检测费 ¥${terms.inspectionFeeYuan ?? 0}）`
-                      : "一口价包工包料（超约增项须先确认）"}
+                      : "一口价包工包料（超约补充项目须先确认）"}
                 </p>
               )}
               {addendums.map((a) => {
@@ -2257,9 +2257,9 @@ export default function ContractWorkspace() {
                 return (
                   <div key={aid} className="mt-3 rounded-2xl bg-[var(--color-duo-polar)] p-3" data-testid={`addendum-card-${aid}`}>
                     <p className="text-sm font-bold text-[var(--color-duo-eel)]">
-                      增项 +¥{total}（工时 ¥{Number(a.extra_labor_yuan ?? 0)} + 材料 ¥{Number(a.extra_material_yuan ?? 0)}）
+                      补充项目 +¥{total}（工时 ¥{Number(a.extra_labor_yuan ?? 0)} + 材料 ¥{Number(a.extra_material_yuan ?? 0)}）
                       <span className="ml-2 text-xs font-medium text-[var(--color-duo-blue-ink)]" data-testid={`addendum-status-${aid}`}>
-                        {status === "pending" ? "待买家确认" : status === "accepted_paid" ? "已同意并补足托管" : status === "declined_inspection_settled" ? "已仅结检测费结案" : "已被拒绝"}
+                        {status === "pending" ? "待买家确认" : status === "accepted_paid" ? "已同意并补足平台暂存" : status === "declined_inspection_settled" ? "已仅结检测费结案" : "已被拒绝"}
                       </span>
                     </p>
                     <p className="mt-1 text-sm leading-6 text-[var(--color-duo-wolf)]">{String(a.reason ?? "")}</p>
@@ -2285,14 +2285,14 @@ export default function ContractWorkspace() {
                           className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-green)] px-4 text-sm font-bold text-neutral-900 shadow-sm active:scale-[0.98]"
                           onClick={() =>
                             setConfirmState({
-                              title: "同意增项并补足托管？",
-                              body: <p className="text-sm leading-6 text-[var(--color-duo-eel)]">将补足托管差额 ¥{total}，合同金额同步增加并更新全文，服务方继续履约。</p>,
-                              confirmLabel: `同意增项并补足托管差额 ¥${total}`,
+                              title: "同意补充项目并补足平台暂存？",
+                              body: <p className="text-sm leading-6 text-[var(--color-duo-eel)]">将补足平台暂存差额 ¥{total}，合同金额同步增加并更新全文，服务方继续服务。</p>,
+                              confirmLabel: `同意补充项目并补足平台暂存差额 ¥${total}`,
                               action: () => void respondAddendumAction(aid, "accept"),
                             })
                           }
                         >
-                          ✓ 同意增项并补足托管差额 ¥{total}
+                          ✓ 同意补充项目并补足平台暂存差额 ¥{total}
                         </button>
                         {terms.materialMode === "inspect_first" && (
                           <button
@@ -2305,7 +2305,7 @@ export default function ContractWorkspace() {
                                 title: "不修了，仅结清检测费？",
                                 body: (
                                   <p className="text-sm leading-6 text-[var(--color-duo-eel)]">
-                                    仅放款上门检测费 ¥{terms.inspectionFeeYuan ?? 0} 给服务方，剩余已托管金额 ¥{Math.max(0, Number(contract.amount ?? 0) - Number(terms.inspectionFeeYuan ?? 0))} 原路退回，本合同结案。
+                                    仅放款上门检测费 ¥{terms.inspectionFeeYuan ?? 0} 给服务方，剩余已平台暂存金额 ¥{Math.max(0, Number(contract.amount ?? 0) - Number(terms.inspectionFeeYuan ?? 0))} 原路退回，本合同结案。
                                   </p>
                                 ),
                                 confirmLabel: `仅结清检测费 ¥${terms.inspectionFeeYuan ?? 0}`,
@@ -2324,14 +2324,14 @@ export default function ContractWorkspace() {
                           className="inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-swan)] bg-white px-4 text-sm font-medium text-[var(--color-duo-wolf)] active:scale-[0.98]"
                           onClick={() =>
                             setConfirmState({
-                              title: "拒绝本次增项？",
+                              title: "拒绝本次补充项目？",
                               body: <p className="text-sm leading-6 text-[var(--color-duo-eel)]">拒绝后按原约继续沟通；如需计较可带全套照片/小票发起争议仲裁。</p>,
-                              confirmLabel: "拒绝本次增项",
+                              confirmLabel: "拒绝本次补充项目",
                               action: () => void respondAddendumAction(aid, "reject"),
                             })
                           }
                         >
-                          拒绝本次增项
+                          拒绝本次补充项目
                         </button>
                       </div>
                     )}
@@ -2340,7 +2340,7 @@ export default function ContractWorkspace() {
               })}
               {isProvider && (
                 <div className="mt-3 space-y-2 border-t border-[var(--color-duo-swan)] pt-3" data-testid="addendum-create-form">
-                  <p className="flex items-center gap-1.5 text-sm font-bold text-[var(--color-duo-eel)]"><Wrench className="size-4" aria-hidden="true" />现场勘验 · 发起增项/材料申请</p>
+                  <p className="flex items-center gap-1.5 text-sm font-bold text-[var(--color-duo-eel)]"><Wrench className="size-4" aria-hidden="true" />现场勘验 · 发起补充项目/材料申请</p>
                   <div className="flex flex-wrap gap-2">
                     <label className="text-xs font-medium text-[var(--color-duo-wolf)]">
                       新增工时费（元）
@@ -2354,8 +2354,8 @@ export default function ContractWorkspace() {
                   <input
                     className={`${inputCls} max-w-lg`}
                     data-testid="addendum-reason-input"
-                    aria-label="增项说明"
-                    placeholder="增项说明：故障情况 + 外出采购规则（短途采购按实票，路程补贴封顶 ¥30）"
+                    aria-label="补充项目说明"
+                    placeholder="补充项目说明：故障情况 + 外出采购规则（短途采购按实票，路程补贴封顶 ¥30）"
                     value={addReason}
                     onChange={(e) => setAddReason(e.target.value)}
                   />
@@ -2405,7 +2405,7 @@ export default function ContractWorkspace() {
                     onClick={() => void submitAddendum()}
                     className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-blue)] px-4 text-sm font-bold text-white shadow-sm disabled:opacity-50 active:scale-[0.98]"
                   >
-                    {busy === "addendum-create" ? "提交中…" : "提交增项申请（通知买家确认）"}
+                    {busy === "addendum-create" ? "提交中…" : "提交补充项目申请（通知买家确认）"}
                   </button>
                   {addDamagePhotos.length === 0 && <p className="text-xs text-[var(--color-duo-hare)]">上传至少 1 张故障/现场实况照片后可提交。</p>}
                 </div>
@@ -2446,10 +2446,10 @@ export default function ContractWorkspace() {
           )}
 
           {/* 8A 单轨时间线：出发→到场→开工在条上推进，最后交验在下方分期卡完成（同一套凭证规则）。
-              模块5：纯线上单分流为 已托管待办理→开始办理→提交交付成果，不渲染出发/到场。 */}
+              模块5：纯线上单分流为 已平台暂存待办理→开始办理→提交交付成果，不渲染出发/到场。 */}
           <div className="rounded-2xl bg-[var(--color-duo-polar)] p-4" data-testid="fulfill-strip">
-            <ol className="flex flex-wrap items-center gap-2" aria-label="履约进度">
-              {(onlineOnlyShow ? ["已托管待办理", "开始办理", "提交交付成果并交验"] : ["出发", "到场", "开工", "交验"]).map((label, i) => {
+            <ol className="flex flex-wrap items-center gap-2" aria-label="服务进度">
+              {(onlineOnlyShow ? ["已平台暂存待办理", "开始办理", "提交交付成果并交验"] : ["出发", "到场", "开工", "交验"]).map((label, i) => {
                 const rank = onlineOnlyShow ? (demandStatus === "COMPLETED" ? 2 : demandStatus === "STARTED" ? 1 : 0) : fulfillRank;
                 const done = rank > i;
                 const current = rank === i;
@@ -2479,15 +2479,15 @@ export default function ContractWorkspace() {
                 {busy === `advance-${nextStatus}` ? "提交中…" : advanceLabel[nextStatus] ?? `推进到 ${nextStatus}`}
               </button>
             )}
-            {/* 模块5 开工核销：未确认到场时可输入买家告知的 4 位码，或等买家点确认到达 */}
+            {/* 模块5 开工确认完成：未确认到场时可输入买家告知的 4 位码，或等买家点确认到达 */}
             {isProvider && nextStatus === "STARTED" && !onlineOnlyShow && !arrivalConfirmedAt && (
               <div className="mt-2 flex flex-wrap items-center gap-2" data-testid="arrival-code-row">
                 <input
-                  aria-label="到场核销码"
+                  aria-label="到场确认码"
                   data-testid="arrival-code-input"
                   value={arrivalCodeInput}
                   onChange={(e) => setArrivalCodeInput(e.target.value.replace(/[^\d]/g, "").slice(0, 4))}
-                  placeholder="4 位到场核销码（问买家要）"
+                  placeholder="4 位到场确认码（问买家要）"
                   inputMode="numeric"
                   className="min-h-[44px] w-44 rounded-2xl border border-[var(--color-duo-swan)] bg-white px-3 text-base text-[var(--color-duo-eel)] outline-none focus:border-[var(--color-duo-blue)]"
                 />
@@ -2503,7 +2503,7 @@ export default function ContractWorkspace() {
                 </p>
                 {arrivalCodeShow && (
                   <p className="mt-1 text-sm text-[var(--color-duo-wolf)]">
-                    到场核销码 <b className="text-base tracking-widest text-[var(--color-duo-blue-ink)]">{arrivalCodeShow}</b>（当面告诉师傅让他输入开工，或直接点下方确认）
+                    到场确认码 <b className="text-base tracking-widest text-[var(--color-duo-blue-ink)]">{arrivalCodeShow}</b>（当面告诉师傅让他输入开工，或直接点下方确认）
                   </p>
                 )}
                 <button
@@ -2529,7 +2529,7 @@ export default function ContractWorkspace() {
               </p>
             )}
             {isProvider && !nextStatus && demandStatus === "COMPLETED" && (
-              <p className="mt-2 text-sm text-[var(--color-duo-wolf)]">已申报完工，等待需求方逐期验收放款。</p>
+              <p className="mt-2 text-sm text-[var(--color-duo-wolf)]">已申报完工，等待下单人逐期验收放款。</p>
             )}
           </div>
 
@@ -2656,7 +2656,7 @@ export default function ContractWorkspace() {
                         }}
                       />
                       <p className="mt-1 text-xs text-[var(--color-duo-hare)]">
-                        凭证规则：照片每张算 1 条、文字说明算 1 条，交验至少需要 2 条。照片自动压缩随提交存证，需求方将用真图做 AI 初检比对。
+                        凭证规则：照片每张算 1 条、文字说明算 1 条，交验至少需要 2 条。照片自动压缩随提交存证，下单人将用真图做 AI 初检比对。
                       </p>
                       {!onlineOnlyShow && (
                         <label className="mt-2 flex min-h-[44px] cursor-pointer items-start gap-2 rounded-2xl bg-[var(--color-duo-polar)] px-3 py-2 text-sm leading-6 text-[var(--color-duo-eel)]" data-testid={`cleanup-selfcheck-${m.id}`}>
@@ -2775,7 +2775,7 @@ export default function ContractWorkspace() {
             <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4" data-testid="ridecheck-banner" role="status">
               <p className="flex items-center gap-1.5 text-sm font-bold text-amber-900"><ShieldCheck className="size-4" aria-hidden="true" />安全探询：请问目前一切平安吗？</p>
               <p className="mt-1 text-xs leading-5 text-amber-800">
-                本次履约已超过预计结束时间且暂无新的报平安记录。若一切平安请点下方复位；若遇险情可用上方守护条一键 SOS 或拨打 110。
+                本次服务已超过预计结束时间且暂无新的报平安记录。若一切平安请点下方复位；若遇险情可用上方守护条一键 SOS 或拨打 110。
               </p>
               <button
                 type="button"
@@ -2805,7 +2805,7 @@ export default function ContractWorkspace() {
           <div className="rounded-2xl border border-red-200 bg-red-50 p-4">
             <h3 className="text-sm font-semibold text-red-800">安全守护</h3>
             <p className="mt-1 text-xs leading-5 text-red-700">
-              履约中遇到人身安全威胁时，可一键触发 SOS：平台值班将立即收到报警，相关订单将被冻结并留存证据。
+              服务进行中遇到人身安全威胁时，可一键触发 SOS：平台值班将立即收到报警，相关订单将被冻结并留存证据。
             </p>
             <button
               onClick={askSos}
@@ -2850,7 +2850,7 @@ export default function ContractWorkspace() {
 
           <div className="rounded-2xl bg-[var(--color-duo-polar)] p-4">
             <h3 className="text-sm font-semibold text-[var(--color-duo-eel)]">取消订单</h3>
-            <p className="mt-1 text-xs leading-5 text-[var(--color-duo-wolf)]">付款前可由需求方按统一规则取消；履约争议统一在「安全与售后」页签的争议中心发起，平台按证据与协议裁决。</p>
+            <p className="mt-1 text-xs leading-5 text-[var(--color-duo-wolf)]">付款前可由下单人按统一规则取消；服务争议统一在「安全与售后」页签的争议中心发起，平台按证据与协议裁决。</p>
             {isCustomer && (
               <button onClick={askCancel} disabled={busy === "cancel-demand"} className={ghostBtn}>
                 {busy === "cancel-demand" ? "处理中…" : "按统一规则取消需求"}
@@ -2932,7 +2932,7 @@ export default function ContractWorkspace() {
         <section className="rounded-2xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm" data-testid="settling-block">
           <h2 className="font-bold text-[var(--color-duo-eel)]">结算处理中</h2>
           <p className="mt-1 text-sm leading-6 text-[var(--color-duo-wolf)]">
-            履约已完成，款项正在结算分账中。分账明细生成后将在这里展示：服务方实得与平台抽佣会逐项列明。
+            服务已完成，款项正在结算分账中。分账明细生成后将在这里展示：服务方实得与平台抽佣会逐项列明。
           </p>
         </section>
       )}

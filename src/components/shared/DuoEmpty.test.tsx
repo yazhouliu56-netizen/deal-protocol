@@ -44,11 +44,11 @@ describe("批14 帮助中心 /help 渲染", () => {
   it("五段规则齐全：担保/诚意金/整改和解/抽佣提现/SOS", () => {
     const html = renderToStaticMarkup(<HelpPage />);
     expect(html).toContain('data-testid="help-page"');
-    expect(html).toContain("全款担保怎么保安全");
+    expect(html).toContain("全款保障怎么保安全");
     expect(html).toContain("防刷诚意金何时退");
     expect(html).toContain("退回整改与争议和解");
     expect(html).toContain("抽佣与提现");
     expect(html).toContain("SOS 安全守护");
-    expect(html).toContain("成交并完成托管后自动原路退回");
+    expect(html).toContain("成交并完成付款到平台暂存后自动原路退回");
   });
 });

@@ -92,7 +92,7 @@ export default async function GET() {
             marginBottom: 32,
           }}
         >
-          去中心化服务交易 & 智能资金托管
+          去中心化服务交易 & 智能资金平台暂存
         </span>
         <div
           style={{
@@ -101,7 +101,7 @@ export default async function GET() {
             alignItems: "center",
           }}
         >
-          {["AI 匹配", "担保托管", "协议保障"].map((tag) => (
+          {["AI 匹配", "平台保障暂存", "协议保障"].map((tag) => (
             <span
               key={tag}
               style={{

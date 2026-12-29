@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * 批14 服务方【我的接单档期】未来 7 天视图：聚合已托管/待确认合同约定时间块、
+ * 批14 服务方【我的接单档期】未来 7 天视图：聚合已平台暂存/待确认合同约定时间块、
  * 周期契约下一期预定时间与个人免打扰时段，帮助师傅一眼看清忙闲、避免档期撞车。
  */
 import { useEffect, useState } from "react";
@@ -39,7 +39,7 @@ export default function ScheduleWeek({ userId }: { userId: string }) {
             if (!startsAt) continue;
             list.push({
               id: `contract-${c.id}`,
-              title: typeof terms.title === "string" && terms.title ? String(terms.title) : "托管合同履约",
+              title: typeof terms.title === "string" && terms.title ? String(terms.title) : "平台暂存合同服务",
               startsAt,
               kind: "contract",
               amountYuan: Number(c.amount ?? 0) || null,
@@ -84,7 +84,7 @@ export default function ScheduleWeek({ userId }: { userId: string }) {
         <h2 className="text-lg font-bold text-[var(--color-duo-eel)]">我的接单档期（未来 7 天）</h2>
       </div>
       <p className="mt-1 text-sm text-[var(--color-duo-wolf)]">
-        已托管合同的约定时间与周期契约下一期都汇总在这里，接单前先看一眼忙闲，避免档期撞车。
+        已平台暂存合同的约定时间与周期契约下一期都汇总在这里，接单前先看一眼忙闲，避免档期撞车。
       </p>
       {quietHours && (
         <p className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-[var(--color-duo-blue-mist)] px-3 py-1 text-xs font-bold text-[var(--color-duo-blue-ink)]" data-testid="schedule-quiet-hours">

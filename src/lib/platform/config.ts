@@ -1,5 +1,6 @@
 import { getServiceClient } from "@/lib/supabase-client"
 import type { CommissionPolicy } from "@/base/pricing/commission"
+import { DEFAULT_PLATFORM_FEATURES, isConfigCacheFresh, mergePlatformConfig, normalizePlatformFeatures, type PlatformFeatures } from "./features"
 
 // ── Types ──
 
@@ -91,6 +92,8 @@ export interface PlatformConfig {
     ratePerOrder: number
     poolAllocation: PoolAllocation
   }
+  /** 首月冷启动入口总开关（JSONB 内字段，免迁移；旧行缺省回落全关）。 */
+  features: PlatformFeatures
 }
 
 // ── Defaults ──
@@ -183,6 +186,7 @@ export function getDefaultConfig(): PlatformConfig {
         sos: 0.10,
       },
     },
+    features: { ...DEFAULT_PLATFORM_FEATURES },
   }
 }
 
@@ -198,17 +202,23 @@ export function getCreditLevel(score: number, config: PlatformConfig): CreditLev
   return sorted[sorted.length - 1]
 }
 
-// ── Runtime: in-memory cache + DB ──
+// ── Runtime: in-memory cache（短 TTL + 在飞去重）+ DB ──
 
 let cachedConfig: PlatformConfig | null = null
+let cachedAtMs = 0
+let inflightConfig: Promise<PlatformConfig> | null = null
 
 export function clearConfigCache(): void {
   cachedConfig = null
+  cachedAtMs = 0
+  inflightConfig = null
 }
 
-export async function getConfig(): Promise<PlatformConfig> {
-  if (cachedConfig) return cachedConfig
+function normalizeConfig(raw: PlatformConfig): PlatformConfig {
+  return { ...raw, features: normalizePlatformFeatures(raw.features) }
+}
 
+async function fetchConfigFromDb(): Promise<PlatformConfig> {
   // 服务端专用（调用方：penalty lib / admin 路由，均为服务端）：
   // service 直读，RLS 保持零策略锁死，anon 一律不可见。
   const supabase = getServiceClient()
@@ -225,20 +235,34 @@ export async function getConfig(): Promise<PlatformConfig> {
       .insert({ id: 'singleton', config })
     if (insertError) throw insertError
     cachedConfig = config
+    cachedAtMs = Date.now()
     return config
   }
 
   // Seed 迁移写入的是 JSONB 对象，updateConfig 历史写入的是 JSON 字符串；
   // 双形状兼容，否则 JSON.parse(对象) 抛错 → 全网回退默认费率。
-  cachedConfig = (typeof row.config === "string" ? JSON.parse(row.config) : row.config) as PlatformConfig
+  cachedConfig = normalizeConfig((typeof row.config === "string" ? JSON.parse(row.config) : row.config) as PlatformConfig)
+  cachedAtMs = Date.now()
   return cachedConfig
 }
 
+export async function getConfig(): Promise<PlatformConfig> {
+  if (cachedConfig && isConfigCacheFresh(cachedAtMs, Date.now())) return cachedConfig
+  inflightConfig ??= fetchConfigFromDb().finally(() => { inflightConfig = null })
+  return inflightConfig
+}
+
 export async function updateConfig(data: PlatformConfig): Promise<void> {
+  // 基于最新库内配置做字段级合并后整行写回，避免并发整对象 upsert 互相覆盖；
+  // 写后刷新进程缓存（时间戳随之更新），其余进程靠短 TTL 在约 1 分钟内收敛。
+  const latest = await fetchConfigFromDb()
+  const merged = mergePlatformConfig(latest, data)
   const supabase = getServiceClient()
   const { error } = await supabase
     .from('platform_config')
-    .upsert({ id: 'singleton', config: data }, { onConflict: 'id' })
+    .upsert({ id: 'singleton', config: merged }, { onConflict: 'id' })
   if (error) throw error
-  cachedConfig = data
+  cachedConfig = merged
+  cachedAtMs = Date.now()
+  inflightConfig = null
 }

@@ -312,7 +312,7 @@ export function SmsLeadSheet({ open, onOpenChange, onVerified, pageKey }: SmsLea
         <DialogHeader>
           <DialogTitle>验证手机号以接收接单通知</DialogTitle>
           <DialogDescription>
-            师傅接单后将第一时间短信通知你，全程资金官方托管。
+            师傅接单后将第一时间短信通知你，全程资金由平台安全暂存。
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-3">

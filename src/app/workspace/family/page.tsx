@@ -406,7 +406,7 @@ export default function FamilyPage() {
                     {(d.price ?? d.budget) != null && <span>¥{d.price ?? d.budget}</span>}
                     {contractByDemand[d.id] ? (
                       <Link href={`/workspace/contracts/${contractByDemand[d.id]}`} className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-green)] px-3 text-xs font-bold text-neutral-900" data-testid={`family-pay-link-${d.id}`}>
-                        一键去代付托管
+                        一键帮家人完成付款
                       </Link>
                     ) : (
                       <Link href="/" className="inline-flex min-h-[44px] items-center rounded-full bg-white px-3 text-xs font-bold text-[var(--color-duo-blue-ink)]">

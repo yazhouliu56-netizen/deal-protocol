@@ -98,7 +98,7 @@ export function ColdStartStrip({
           {certCount > 0 && <span>· 已审核资质 {certCount} 项</span>}
         </li>
         <li>接单完成率 {completionRate}%</li>
-        {warrantyTotal > 0 && warrantyRate != null && <li>质保履约 {warrantyRate}%（{warrantyTotal} 单定案）</li>}
+        {warrantyTotal > 0 && warrantyRate != null && <li>质保服务 {warrantyRate}%（{warrantyTotal} 单定案）</li>}
         {gearCount > 0 && (
           <li className="flex items-center gap-1.5">
             <Wrench className="size-3.5 shrink-0" aria-hidden="true" /> 自带装备 {gearCount} 项（见下方清单）

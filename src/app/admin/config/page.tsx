@@ -13,6 +13,7 @@ import {
   CardContent,
 } from "@/components/ui/card"
 import type { PlatformConfig, CreditLevel } from "@/lib/platform/config"
+import { DEFAULT_PLATFORM_FEATURES, PLATFORM_FEATURE_KEYS, PLATFORM_FEATURE_LABELS, normalizePlatformFeatures } from "@/lib/platform/features"
 import type { CommissionPolicy } from "@/base/pricing/commission"
 
 // 批20 四维低佣默认策略（与 base/pricing/commission DEFAULT_COMMISSION_POLICY 同步；client 占位用）
@@ -56,6 +57,7 @@ const EMPTY_CONFIG: PlatformConfig = {
   credit: { levels: [] },
   rules: { cancelThreshold: 3, cancelPenaltyCount: 5, cancelPenaltyCredit: 100, cancelPenaltyDays: 7 },
   insurance: { ratePerOrder: 0.01, poolAllocation: { warranty: 0.4, customer: 0.3, provider: 0.2, sos: 0.1 } },
+  features: { ...DEFAULT_PLATFORM_FEATURES },
 }
 
 export default function AdminConfigPage() {
@@ -71,7 +73,7 @@ export default function AdminConfigPage() {
         const res = await fetch("/api/admin/config")
         if (!res.ok) { toast("加载配置失败", "error"); return }
         const data = await res.json()
-        setConfig(data.config)
+        setConfig({ ...data.config, features: normalizePlatformFeatures(data.config?.features) })
       } catch { toast("网络错误", "error") }
       finally { setLoading(false) }
     })()
@@ -217,6 +219,25 @@ export default function AdminConfigPage() {
                     onChange={e => setConfig({ ...config, fees: { ...config.fees, satisfactionHold: (parseFloat(e.target.value) || 0) / 100 } })}
                   />
                 </div>
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* ── 首月冷启动功能开关（仅控制入口外显，直达路由不封禁；免费家庭空间不受影响） ── */}
+          <Card>
+            <CardHeader>
+              <CardTitle>首月功能开关</CardTitle>
+              <CardDescription>默认全关渐进放量；修改后约 1 分钟内全站生效（进程短缓存）</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <div className="grid gap-2 sm:grid-cols-2" data-testid="features-panel">
+                {PLATFORM_FEATURE_KEYS.map((k) => (
+                  <label key={k} className="flex min-h-[44px] items-center gap-2 text-sm">
+                    <input type="checkbox" data-testid={`feature-${k}`} checked={config.features?.[k] ?? false}
+                      onChange={(e) => setConfig({ ...config, features: { ...normalizePlatformFeatures(config.features), [k]: e.target.checked } })} />
+                    {PLATFORM_FEATURE_LABELS[k]}
+                  </label>
+                ))}
               </div>
             </CardContent>
           </Card>

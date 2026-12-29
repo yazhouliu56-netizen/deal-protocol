@@ -113,7 +113,7 @@ export default function OrderFulfillmentClient({
       ? { lat: demand.latitude, lng: demand.longitude }
       : { lat: 30.5728, lng: 104.0668 }
   const targetDots: MapDot[] = [
-    { id: `target-${demand.id}`, position: targetPoint, hot: 1, category: "履约目标" },
+    { id: `target-${demand.id}`, position: targetPoint, hot: 1, category: "服务目标" },
   ]
 
   const handleStatusAdvance = async () => {
@@ -122,7 +122,7 @@ export default function OrderFulfillmentClient({
     setErrorMsg(null)
 
     try {
-      // 第5刀参数对齐主链：ARRIVED 附定位 + 初态互认；STARTED 附 4 位核销码
+      // 第5刀参数对齐主链：ARRIVED 附定位 + 初态互认；STARTED 附 4 位到场确认码
       const extra: { latitude?: number; longitude?: number; arrivalCode?: string; eldercareHealthConfirmed?: boolean; eldercareArrivalPhotoUrl?: string } = {}
       if (currentConfig.next === "ARRIVED") {
         const p = await getCurrentPositionSafe()
@@ -214,7 +214,7 @@ export default function OrderFulfillmentClient({
 
   return (
     <div className="min-h-screen bg-zinc-50 pb-24 text-zinc-900 select-none">
-      {/* Batch⑤-5：深黑顶栏→Duo 白底（履约语义零动） */}
+      {/* Batch⑤-5：深黑顶栏→Duo 白底（服务语义零动） */}
       <header className="bg-white/90 backdrop-blur-xl border-b-2 border-[var(--color-duo-swan)] text-[var(--color-duo-eel)] p-4 sticky top-0 z-50 flex items-center justify-between shadow-sm">
         <span className="text-sm font-medium">工单 ID: {demand.id.slice(0, 8)}...</span>
         <span className="bg-[var(--color-duo-blue)] border-b-2 border-[var(--color-duo-blue-dark)] text-neutral-900 text-xs px-2 py-0.5 rounded-full font-bold">
@@ -278,7 +278,7 @@ export default function OrderFulfillmentClient({
         </div>
 
         <div className="bg-white border border-zinc-200 rounded-2xl p-5 shadow-sm">
-          <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-400 mb-4">履约进度条</h3>
+          <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-400 mb-4">服务进度条</h3>
           <div className="flex justify-between items-center text-xs relative">
             {Object.keys(STATUS_MAP).map((statusKey, index) => {
               const currentStatusIndex = Object.keys(STATUS_MAP).indexOf(demand.status)
@@ -346,13 +346,13 @@ export default function OrderFulfillmentClient({
 
         {demand.status === "ARRIVED" && (
           <div className="bg-white border border-zinc-200 rounded-2xl p-5 shadow-sm space-y-2">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-400">开工核销</h3>
+            <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-400">开工确认完成</h3>
             <input
-              aria-label="到场核销码"
+              aria-label="到场确认码"
               data-testid="arrival-code-input"
               value={arrivalCode}
               onChange={(e) => setArrivalCode(e.target.value.replace(/[^\d]/g, "").slice(0, 4))}
-              placeholder="4 位到场核销码（问买家要）"
+              placeholder="4 位到场确认码（问买家要）"
               inputMode="numeric"
               className="min-h-[44px] w-full rounded-2xl border border-zinc-200 px-3 text-base outline-none focus:border-[var(--color-duo-blue)]"
             />

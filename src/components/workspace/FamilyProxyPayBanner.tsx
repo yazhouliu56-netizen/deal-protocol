@@ -3,7 +3,7 @@
 /**
  * 第 2 刀家庭代付横幅（独立子组件，ContractWorkspace 零膨胀挂载）：
  * 家庭户主/代付管理员进入长辈合同页时，经 GET /api/contracts/[id]/proxy-pay 资格预读后展示；
- * 非代付资格/本人/已托管恒自隐（return null）。付款真实拦截与审计在 POST /api/payment/create。
+ * 非代付资格/本人/已平台暂存恒自隐（return null）。付款真实拦截与审计在 POST /api/payment/create。
  * 金额恒以合同库为准（不接受前端传金额）；成功后回调父页 loadAll 刷新并提示长辈已收到通知。
  */
 import { useEffect, useState } from "react";
@@ -71,15 +71,15 @@ export default function FamilyProxyPayBanner({
   return (
     <section className="mt-3 rounded-2xl border border-[var(--color-duo-blue)] bg-[var(--color-duo-blue-mist)] p-4" data-testid="family-proxy-pay-banner">
       <p className="flex items-center gap-1.5 text-sm font-bold text-[var(--color-duo-blue-ink)]">
-        <ShieldCheck className="size-4" aria-hidden="true" /> 这是家人的订单，你可以替家人完成托管付款
+        <ShieldCheck className="size-4" aria-hidden="true" /> 这是家人的订单，你可以替家人完成付款到平台暂存
       </p>
       <p className="mt-1 text-sm leading-6 text-[var(--color-duo-blue-ink)]">
-        合同全款 ¥{amountLabel} 将按合同金额进入平台担保托管（金额以合同为准，不会多扣）；付款后长辈会收到「家人已代付完成」通知。
-        {isMockPay && "（当前为本地测试通道，模拟托管不会真实扣款。）"}
+        合同全款 ¥{amountLabel} 将按合同金额进入平台保障暂存（金额以合同为准，不会多扣）；付款后长辈会收到「家人已代付完成」通知。
+        {isMockPay && "（当前为本地测试通道，模拟付款到平台暂存不会真实扣款。）"}
         {payConfigMissing && "（正式支付通道尚未配置，请联系平台完成配置后再付款。）"}
       </p>
       {done ? (
-        <p className="mt-2 text-sm font-bold text-[var(--color-duo-green-ink)]" data-testid="family-proxy-pay-done">已替家人完成托管付款，长辈已收到通知。</p>
+        <p className="mt-2 text-sm font-bold text-[var(--color-duo-green-ink)]" data-testid="family-proxy-pay-done">已替家人完成付款到平台暂存，长辈已收到通知。</p>
       ) : confirming ? (
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <button type="button" onClick={() => void submit()} disabled={busy} className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-green)] px-4 py-1.5 text-sm font-bold text-neutral-900 disabled:opacity-50" data-testid="family-proxy-pay-confirm">
@@ -91,7 +91,7 @@ export default function FamilyProxyPayBanner({
         </div>
       ) : (
         <button type="button" onClick={() => setConfirming(true)} className="mt-2 inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-green)] px-4 py-1.5 text-sm font-bold text-neutral-900" data-testid="family-proxy-pay-btn">
-          替家人托管付款
+          替家人付款到平台暂存
         </button>
       )}
       {error && <p className="mt-2 text-sm text-red-700" role="alert" data-testid="family-proxy-pay-error">{error}</p>}

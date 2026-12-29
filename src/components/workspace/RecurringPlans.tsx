@@ -73,7 +73,7 @@ export default function RecurringPlans() {
         setMsg(j?.error || "操作失败，请稍后重试");
         return;
       }
-      setMsg(action === "generate" ? "下期合同已生成，请在订单列表确认托管付款。" : "周期计划已更新。");
+      setMsg(action === "generate" ? "下期合同已生成，请在订单列表确认付款到平台暂存。" : "周期计划已更新。");
       await load();
     } catch {
       setMsg("操作失败，请检查网络后重试");
@@ -90,7 +90,7 @@ export default function RecurringPlans() {
   return (
     <section className="mt-6 rounded-3xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm" data-testid="recurring-plans-section">
       <h2 className="flex items-center gap-1.5 text-lg font-bold text-[var(--color-duo-eel)]"><CalendarDays className="size-5 text-[var(--color-duo-blue-ink)]" aria-hidden="true" />我的周期契约</h2>
-      <p className="mt-1 text-sm text-[var(--color-duo-wolf)]">按次托管、不捆绑巨款：每期结算后自动生成下一期合同，确认托管后履约；随时可暂停或终止后续周期。</p>
+      <p className="mt-1 text-sm text-[var(--color-duo-wolf)]">按次付款到平台暂存、不捆绑巨款：每期结算后自动生成下一期合同，确认付款到平台暂存后服务；随时可暂停或终止后续周期。</p>
       {msg && <p className="mt-2 text-sm text-[var(--color-duo-blue-ink)]" role="status">{msg}</p>}
       <div className="mt-3 space-y-3">
         {plans.map((p) => (
@@ -105,7 +105,7 @@ export default function RecurringPlans() {
             <p className="mt-1 text-xs leading-5 text-[var(--color-duo-wolf)]">
               每期 ¥{Number(p.amount_per_cycle).toFixed(2)}
               {p.status === "active" && p.next_run_at ? ` · 下期约 ${new Date(p.next_run_at).toLocaleDateString("zh-CN")}` : ""}
-              {p.status === "active" ? " · 剩余别忘了确认下一期托管" : ""}
+              {p.status === "active" ? " · 剩余别忘了确认下一期平台暂存" : ""}
             </p>
             <div className="mt-2 flex flex-wrap gap-2">
               {p.status === "active" && (

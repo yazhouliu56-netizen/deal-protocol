@@ -10,7 +10,7 @@ import { useRealtimeSync } from "@/lib/realtime/useRealtimeSync";
 import ConfirmDialog from "./ConfirmDialog";
 import DuoEmpty from "@/components/shared/DuoEmpty";
 import { Inbox, Wallet } from "lucide-react";
-import { formatYuan } from "@/lib/format";
+import { formatYuan } from "@/lib/format"; import { usePlatformFeatures } from "./usePlatformFeatures";
 
 interface FlowItem {
   id: string;
@@ -75,7 +75,7 @@ interface FeePreview {
 const CHANNEL_LABEL: Record<string, string> = { ALIPAY: "支付宝", WECHAT: "微信支付", BANK: "银行卡" };
 
 export default function WalletView() {
-  const { user } = useSession();
+  const { user } = useSession(); const features = usePlatformFeatures();
   const [overview, setOverview] = useState<OverviewData | null>(null);
   const [accounts, setAccounts] = useState<PayoutAccount[]>([]);
   const [loadErr, setLoadErr] = useState("");
@@ -266,7 +266,7 @@ export default function WalletView() {
       <header>
         <h2 className="flex items-center gap-1.5 text-lg font-bold text-[var(--color-duo-eel)]"><Wallet className="size-5 text-[var(--color-duo-blue-ink)]" aria-hidden="true" />我的钱包</h2>
         <p className="mt-0.5 text-xs text-[var(--color-duo-wolf)]">
-          合同款由平台担保托管，验收放款后实时进入可提现余额；提现经管理员审核后打款，手续费从到账金额中扣除。
+          合同款先到平台暂存，验收放款后实时进入可提现余额；提现经管理员审核后打款，手续费从到账金额中扣除。
         </p>
       </header>
 
@@ -315,11 +315,11 @@ export default function WalletView() {
         <>
       <section className="grid gap-3 sm:grid-cols-3" data-testid="wallet-cards">
         <div className={cardCls}>
-          <p className="text-xs text-[var(--color-duo-wolf)]">担保进行中</p>
+          <p className="text-xs text-[var(--color-duo-wolf)]">平台保障暂存中</p>
           <p className="mt-1 text-2xl font-bold text-[var(--color-duo-eel)]" data-testid="wallet-escrow">
             ¥{overview ? overview.inEscrowAmount.toFixed(2) : "—"}
           </p>
-          <p className="mt-0.5 text-[11px] text-[var(--color-duo-hare)]">合同托管中、待验收放款的金额合计</p>
+          <p className="mt-0.5 text-[11px] text-[var(--color-duo-hare)]">合同平台暂存中、待验收放款的金额合计</p>
         </div>
         <div className={cardCls}>
           <p className="text-xs text-[var(--color-duo-wolf)]">可提现余额</p>
@@ -340,7 +340,7 @@ export default function WalletView() {
       </section>
 
       {/* 批21 服务质量绩效激励（supply_perf 周结池实时预期）+ 本周守信回馈余量条；22B 收为紧凑可展开细条 */}
-      <section className={cardCls} data-testid="wallet-perf-card">
+      {features.perfIncentiveEntry && (<section className={cardCls} data-testid="wallet-perf-card">
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="text-base font-bold text-[var(--color-duo-eel)]">服务质量绩效激励（每周一结算）</h3>
           {feedbackSummary && (
@@ -369,7 +369,7 @@ export default function WalletView() {
         ) : (
           <p className="mt-2 text-sm text-[var(--color-duo-wolf)]">绩效汇总加载中…</p>
         )}
-      </section>
+      </section>)}
 
       <section className={cardCls} data-testid="wallet-feedback-bar">
         <h3 className="text-base font-bold text-[var(--color-duo-eel)]">本周守信回馈余量</h3>
@@ -562,19 +562,19 @@ export default function WalletView() {
         </>
       )}
 
-      {/* 模块4 买家账单：托管支出 / 担保锁款 / 退款到账 + 诚意金逐笔（需求方视角，模块7 独立视图） */}
+      {/* 模块4 买家账单：平台暂存支出 / 平台保障暂存 / 退款到账 + 诚意金逐笔（下单人视角，模块7 独立视图） */}
       {walletTab === "spend" && (
       <section className={cardCls} data-testid="buyer-bill">
-        <h3 className="text-base font-bold text-[var(--color-duo-eel)]">消费与退款账单（需求方视角）</h3>
+        <h3 className="text-base font-bold text-[var(--color-duo-eel)]">消费与退款账单（下单人视角）</h3>
         <div className="mt-2 grid gap-2 sm:grid-cols-3">
           <div className="rounded-2xl bg-[var(--color-duo-polar)] px-3 py-2.5">
-            <p className="text-[11px] text-[var(--color-duo-wolf)]">累计托管支出</p>
+            <p className="text-[11px] text-[var(--color-duo-wolf)]">累计平台暂存支出</p>
             <p className="mt-0.5 text-lg font-bold text-[var(--color-duo-eel)]" data-testid="buyer-paid-total">
               ¥{overview?.buyer ? overview.buyer.escrowPaidTotal.toFixed(2) : "—"}
             </p>
           </div>
           <div className="rounded-2xl bg-[var(--color-duo-polar)] px-3 py-2.5">
-            <p className="text-[11px] text-[var(--color-duo-wolf)]">当前担保锁款中</p>
+            <p className="text-[11px] text-[var(--color-duo-wolf)]">当前平台保障暂存中</p>
             <p className="mt-0.5 text-lg font-bold text-[var(--color-duo-eel)]" data-testid="buyer-locked">
               ¥{overview?.buyer ? overview.buyer.escrowLockedAmount.toFixed(2) : "—"}
             </p>
@@ -602,7 +602,7 @@ export default function WalletView() {
             </li>
           ))}
           {overview && (overview.buyer?.flows.length ?? 0) === 0 && (
-            <li><DuoEmpty icon={Inbox} desc="暂无消费记录，付款托管后这里会逐笔显示" action="去发布需求" onAction={() => { window.location.href = "/"; }} testId="wallet-buyer-empty" launchTestId="wallet-buyer-empty-action" /></li>
+            <li><DuoEmpty icon={Inbox} desc="暂无消费记录，付款到平台暂存后这里会逐笔显示" action="去发布需求" onAction={() => { window.location.href = "/"; }} testId="wallet-buyer-empty" launchTestId="wallet-buyer-empty-action" /></li>
           )}
         </ul>
       </section>

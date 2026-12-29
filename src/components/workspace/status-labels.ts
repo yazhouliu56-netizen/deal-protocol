@@ -16,10 +16,10 @@ export const DEMAND_STATUS_LABELS: Record<string, string> = {
 };
 
 export const FUND_STATUS_LABELS: Record<string, string> = {
-  // 8A：PENDING 与 PENDING_HELD 不再同译（原同为"待付款托管"造成状态误读）。
+  // 8A：PENDING 与 PENDING_HELD 不再同译（原同为"待付款暂存"造成状态误读）。
   PENDING: "待接单",
-  PENDING_HELD: "待付款托管",
-  HELD: "已托管（履约中）",
+  PENDING_HELD: "待付款到平台暂存",
+  HELD: "已付款到平台暂存（服务进行中）",
   COMPLETED: "已完成（待结算）",
   SATISFACTION_HELD: "满意度暂存（结算中）",
   SETTLED: "已结算",
@@ -37,7 +37,7 @@ export const NEGOTIATION_LABELS: Record<string, string> = {
 
 export const MILESTONE_LABELS: Record<string, string> = {
   PENDING: "未开始",
-  HELD: "托管中",
+  HELD: "平台暂存中",
   SUBMITTED: "已交验（待放款）",
   RELEASED: "已放款",
   REFUNDED: "已退款",
@@ -72,13 +72,13 @@ export function skillGateLabel(gate: string | null | undefined, risk: string | n
 }
 
 /**
- * 托管付款按钮文案（4A 环境感知）：
- * mock 通道 → 温柔提示本地测试；真实通道 → 正式担保托管文案，绝不混入"模拟"。
+ * 付款到平台暂存按钮文案（4A 环境感知）：
+ * mock 通道 → 温柔提示本地测试；真实通道 → 正式平台保障文案，绝不混入"模拟"。
  */
 export function payActionLabel(isMockChannel: boolean, amountLabel: string): string {
   return isMockChannel
-    ? `模拟托管（本地测试通道）付款 ¥${amountLabel}`
-    : `全款担保托管支付 ¥${amountLabel}`;
+    ? `模拟付款到平台暂存（本地测试通道）¥${amountLabel}`
+    : `全款付款到平台安全暂存 ¥${amountLabel}`;
 }
 
 /** 倒计时格式化：≤0 → 已超时；≥1天 → 天时分；否则 时:分:秒。 */

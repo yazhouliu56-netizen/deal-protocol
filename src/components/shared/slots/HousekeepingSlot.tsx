@@ -13,36 +13,36 @@ import DuoPill, { type DuoPillTone } from "@/components/ui/DuoPill";
  * 家政保洁特化插槽（Housekeeping Slot · 清洁蓝 theme-housekeeping）。
  *
  * 白皮书 §五 5.7 对比矩阵 · 家政列：
- * - 履约核心：现场增项改价确认单（OnsiteQuoteHook 的 UI 形态）+ Before/After 双拍照片池；
- * - 核销完工：双方碰一碰 NFC / 雇主验收清单打钩（由 FulfillmentCockpit 底部 CTA 承载）；
+ * - 服务核心：现场补充项目改价确认单（OnsiteQuoteHook 的 UI 形态）+ Before/After 双拍照片池；
+ * - 确认完成完工：双方碰一碰 NFC / 雇主验收清单打钩（由 FulfillmentCockpit 底部 CTA 承载）；
  * - 争议售后：损坏包赔（财产险理赔直连，IMPACT 引信 propertyInsurance 投影）。
  * 自包含 CSS（外骨骼零改动，差异全收敛插槽区，红线 2）。
  * P0-3/P1-1 全链：原生相机直拍 ➔ 水印压制 ➔ SHA-256 ➔ 五信号快筛 ➔ 存证载荷结构化入账。
  *
  * Duo 化（Batch① 2026-09，Companion 先例）：清洁蓝暗岛 `<style>` 去除，白底
  * DuoCardShell + DuoButton/DuoPill；场景身份由父级 data-theme="housekeeping" 承载。
- * 确认增项/拍照打卡收敛 primary/secondary，拒绝对 outline，损坏包赔 danger；
+ * 确认补充项目/拍照打卡收敛 primary/secondary，拒绝对 outline，损坏包赔 danger；
  * 照片鉴真徽标用 DuoPill dark（深底 overlay 专用）。
  * 逻辑与埋点不变：props/state/ProofCamera 接线 + data-slot/testid/action 全保留。
  */
 
 export interface HousekeepingQuote {
-  /** 增项项目名（如「深度除螨」「空调清洗」）。 */
+  /** 补充项目项目名（如「深度除螨」「空调清洗」）。 */
   item: string;
-  /** 增项金额（¥）。 */
+  /** 补充项目金额（¥）。 */
   amountYuan: number;
   /** 是否已被雇主确认。 */
   confirmed: boolean;
 }
 
 export interface HousekeepingSlotProps {
-  /** 现场增项改价确认单（未提供则不渲染增项卡）。 */
+  /** 现场补充项目改价确认单（未提供则不渲染补充项目卡）。 */
   quote?: HousekeepingQuote;
   /** Before/After 双拍照片（验真徽标依据 fuze trace.photoProof 语义）。 */
   photos?: { before: string | null; after: string | null };
-  /** 增项确认（OnsiteQuoteHook 放行语义）。 */
+  /** 补充项目确认（OnsiteQuoteHook 放行语义）。 */
   onAcceptQuote?: () => void;
-  /** 增项拒绝（BLOCK 语义：不确认则履约卡在 IN_SERVICE）。 */
+  /** 补充项目拒绝（BLOCK 语义：不确认则服务卡在 IN_SERVICE）。 */
   onRejectQuote?: () => void;
   /** 损坏包赔理赔直连（财产险入口）。 */
   onClaimDamage?: () => void;
@@ -50,7 +50,7 @@ export interface HousekeepingSlotProps {
   baseAmountYuan?: number;
   /** 现场加价上限比例（对齐弹药 maxSurchargeRatio；缺省 0.5 = 50%）。 */
   maxSurchargeRatio?: number;
-  /** 需求方定制要求（阶段3 语义驯化产物）：结构化渲染中性定制标签（着装/年龄/性别）。 */
+  /** 下单人定制要求（阶段3 语义驯化产物）：结构化渲染中性定制标签（着装/年龄/性别）。 */
   customRequirements?: INormalizedCustomIntent;
   /** 关联订单号（水印订单哈希，P0-3 全链透传）。 */
   orderNo?: string;
@@ -60,7 +60,7 @@ export interface HousekeepingSlotProps {
   onProofCaptured?: (phaseKey: "before" | "after", result: IProofCaptureResult) => void;
 }
 
-/** 家政保洁插槽：增项改价确认单 + 双拍照片池 + 损坏包赔直连。 */
+/** 家政保洁插槽：补充项目改价确认单 + 双拍照片池 + 损坏包赔直连。 */
 const DRESS_LABEL_HK: Record<string, string> = {
   THEMED_MAID: "女仆主题",
   THEMED_COSPLAY: "角色扮演/制服",
@@ -210,15 +210,15 @@ export default function HousekeepingSlot({
           }`}
         >
           {overCap
-            ? `⚠️ 增项 +¥${quote.amountYuan} 超过上限 ¥${capYuan}（基础金额 ${maxSurchargeRatio * 100}%）——超出部分需双方重新确认，防坐地起价`
-            : `现场加价上限为订单基础金额的 ${maxSurchargeRatio * 100}%（¥${capYuan}），超限增项将拦截（防坐地起价）`}
+            ? `⚠️ 补充项目 +¥${quote.amountYuan} 超过上限 ¥${capYuan}（基础金额 ${maxSurchargeRatio * 100}%）——超出部分需双方重新确认，防坐地起价`
+            : `现场加价上限为订单基础金额的 ${maxSurchargeRatio * 100}%（¥${capYuan}），超限补充项目将拦截（防坐地起价）`}
         </section>
       )}
       {quote && (
         <section className="flex items-center justify-between gap-2 rounded-2xl bg-[var(--color-duo-polar)] border-2 border-[var(--color-duo-swan)] px-3 py-2">
           <div>
             <strong className="text-sm font-extrabold text-[var(--color-duo-eel)]">
-              现场增项：{quote.item}
+              现场补充项目：{quote.item}
             </strong>
             <div className="text-sm font-extrabold text-[var(--color-duo-yellow-ink)]">
               +¥{quote.amountYuan}
@@ -230,7 +230,7 @@ export default function HousekeepingSlot({
             ) : (
               <>
                 <DuoButton size="sm" variant="primary" onClick={onAcceptQuote}>
-                  确认增项
+                  确认补充项目
                 </DuoButton>
                 <DuoButton size="sm" variant="outline" onClick={onRejectQuote}>
                   拒绝

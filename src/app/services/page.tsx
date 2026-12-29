@@ -96,7 +96,7 @@ export default async function ServicesIndexPage() {
       <footer className="mt-8 flex items-start gap-2 rounded-2xl bg-[var(--color-duo-polar)] p-4 text-sm leading-6 text-[var(--color-duo-wolf)]">
         <ShieldCheck className="mt-0.5 size-5 shrink-0 text-[var(--color-duo-blue-ink)]" aria-hidden="true" />
         <p>
-          全款进入担保托管，逐期验收后放款；平台不承保、不垫资，付款通道均为持牌第三方支付机构。精确门牌仅履约期对当事方可见，结案 24 小时后自动脱敏隐藏。
+          全款进入平台保障暂存，逐期验收后放款；平台不承保、不垫资，付款通道均为持牌第三方支付机构。精确门牌仅服务期对当事方可见，结案 24 小时后自动脱敏隐藏。
         </p>
       </footer>
     </PublicShell>

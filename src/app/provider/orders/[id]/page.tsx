@@ -62,7 +62,7 @@ export default async function OrderDetailPage({ params }: PageProps) {
       }
     }
   } catch {
-    /* 策略读取失败保持原下发（不阻断履约页） */
+    /* 策略读取失败保持原下发（不阻断服务页） */
   }
 
   return (

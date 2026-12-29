@@ -674,7 +674,7 @@ try {
   // 6) 切视角 + 刷新暂存保留
   await page.getByRole("tab", { name: "服务方", exact: true }).first().click();
   await page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w32", { timeout: 5000 }).catch(() => {});
-  await page.getByRole("tab", { name: "需求方", exact: true }).first().click();
+  await page.getByRole("tab", { name: "下单人", exact: true }).first().click();
   await page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w33", { timeout: 5000 }).catch(() => {});
   t = await bodyText();
   step("切视角草稿保留", t.includes("明天下午三点") && t.includes("其他"));

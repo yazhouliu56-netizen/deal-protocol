@@ -8,8 +8,8 @@ import DuoPill from "@/components/ui/DuoPill";
  * 同城陪玩特化插槽（Companion Slot · 夜幕紫 theme-companion）。
  *
  * 白皮书 §五 5.7 对比矩阵 · 陪玩列（高人身风险）：
- * - 履约核心：隐私防骚扰盾（虚拟号保护 + 实时行程守护，PROXIMITY 引信 privacy/sos 投影）；
- * - 核销完工：300m 安全距离脱离自动停表（departureDistanceMeters，默认 300m）；
+ * - 服务核心：隐私防骚扰盾（虚拟号保护 + 实时行程守护，PROXIMITY 引信 privacy/sos 投影）；
+ * - 确认完成完工：300m 安全距离脱离自动停表（departureDistanceMeters，默认 300m）；
  * - 争议售后：伪装假电话一键脱身（IStealthCalculator 同源掩护哲学）+ 敏感词一键拉黑。
  * 契约：`ICompanionSlotProps`（src/types/ui-viewport.ts）。
  *

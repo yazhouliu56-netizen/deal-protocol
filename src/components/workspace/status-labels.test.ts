@@ -20,8 +20,9 @@ describe("状态标签全覆盖（后端枚举不裸奔到界面）", () => {
   });
 
   it("资金状态含 PENDING_HELD/HELD/SETTLED", () => {
-    expect(FUND_STATUS_LABELS.PENDING_HELD).toContain("待付款");
-    expect(FUND_STATUS_LABELS.HELD).toContain("托管");
+    expect(FUND_STATUS_LABELS.PENDING_HELD).toContain("待付款到平台暂存");
+    expect(FUND_STATUS_LABELS.HELD).toContain("平台暂存");
+    expect(FUND_STATUS_LABELS.HELD).not.toContain("托管");
     expect(FUND_STATUS_LABELS.SETTLED).toBe("已结算");
   });
 
@@ -50,14 +51,16 @@ describe("4A 黑话清零：技能准入与状态兜底", () => {
 });
 
 describe("4A 支付通道词面：mock 与真实通道分离", () => {
-  it("mock 通道 → 模拟托管本地测试文案", () => {
-    expect(payActionLabel(true, "200")).toContain("模拟托管");
+  it("mock 通道 → 模拟付款到平台暂存本地测试文案", () => {
+    expect(payActionLabel(true, "200")).toContain("模拟付款到平台暂存");
     expect(payActionLabel(true, "200")).toContain("本地测试通道");
   });
 
-  it("真实通道 → 全款担保托管支付，无'模拟'字样", () => {
+  it("真实通道 → 全款付款到平台安全暂存，无'模拟'与黑话字样", () => {
     const out = payActionLabel(false, "200");
-    expect(out).toContain("全款担保托管支付");
+    expect(out).toContain("全款付款到平台安全暂存");
+    expect(out).not.toContain("托管");
+    expect(out).not.toContain("担保");
     expect(out).not.toContain("模拟");
     expect(out).toContain("¥200");
   });

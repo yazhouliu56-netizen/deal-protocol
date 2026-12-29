@@ -18,7 +18,7 @@ import OnboardingChecklist from "./OnboardingChecklist";
 import DuoEmpty from "@/components/shared/DuoEmpty";
 import { formatYuan } from "@/lib/format";
 import { Calendar, Inbox, MapPin, MessageCircle, Monitor, Share2, ShieldCheck, Zap } from "lucide-react";
-import { maskPublicArea } from "@/lib/demand/public-area";
+import { maskPublicArea } from "@/lib/demand/public-area"; import { usePlatformFeatures } from "./usePlatformFeatures";
 import { WebGeoSrc } from "@/adapters/geo/geoAdapter";
 
 interface TemplateRow {
@@ -53,7 +53,7 @@ export default function DemanderView({
   capsulePrices,
   ordersOnly = false,
 }: { capsulePrices?: Record<string, number>; ordersOnly?: boolean } = {}) {
-  const router = useRouter();
+  const router = useRouter(); const features = usePlatformFeatures();
   const { user } = useSession();
   const [templates, setTemplates] = useState<TemplateRow[]>([]);
   // 批20 发单增益：家庭名义/固定熟人/直签（对话舱与传统表共用，POST 时合并）
@@ -113,7 +113,7 @@ export default function DemanderView({
   const [copiedDemandId, setCopiedDemandId] = useState<string | null>(null);
   const shareDemand = async (d: DemandRow) => {
     const link = `${window.location.origin}/demands/${d.id}${user?.id ? `?ref=${user.id}` : ""}`;
-    const text = `【OTO 同城服务】${d.title}${d.price != null ? ` · 预算 ¥${d.price}` : ""}，熟人接单走平台担保，详情：${link}`;
+    const text = `【OTO 同城服务】${d.title}${d.price != null ? ` · 预算 ¥${d.price}` : ""}，熟人接单走平台保障，详情：${link}`;
     try {
       await navigator.clipboard.writeText(text);
     } catch {
@@ -150,7 +150,7 @@ export default function DemanderView({
   const [legacyExact, setLegacyExact] = useState("");
   const [legacyOnline, setLegacyOnline] = useState(false);
   const [legacyQuoteMode, setLegacyQuoteMode] = useState<"A1" | "A2" | "B">("A1");
-  // 批12 预授权直签 + 周期重复（传统表单与对话舱同口径）
+  // 批12 极速直签（干完确认再扣款） + 周期重复（传统表单与对话舱同口径）
   const [legacyPreAuth, setLegacyPreAuth] = useState(false);
   const [legacyRecurringOn, setLegacyRecurringOn] = useState(false);
   const [legacyRecurringFreq, setLegacyRecurringFreq] = useState<"weekly" | "biweekly" | "monthly">("weekly");
@@ -272,7 +272,7 @@ export default function DemanderView({
     })();
   }, [loadChatUnread, user?.id]);
 
-  // 13B 需求方订单列表实时：接单/状态推进/合同变更秒级刷新（切后台补拉同基线）。
+  // 13B 下单人订单列表实时：接单/状态推进/合同变更秒级刷新（切后台补拉同基线）。
   useRealtimeSync({
     channelName: `demander-orders:${user?.id ?? "anon"}`,
     subscriptions: user?.id
@@ -581,7 +581,7 @@ export default function DemanderView({
         <AiDemandCabin
           batch20Summary={
             b20Publish.directOn
-              ? "本单走自带关系直签托管：平台固定 4%（封顶 ¥200），不叠加补贴券；费用结算时扣除。"
+              ? "本单走自带关系直签平台暂存：平台固定 4%（封顶 ¥200），不叠加补贴券；费用结算时扣除。"
               : b20Publish.accountGroupId
                 ? `以家庭名义发单${b20Publish.fixedProviderId ? " · 优先家庭严选固定熟人师傅" : ""}，户主可同步查看并代付。`
                 : undefined
@@ -715,7 +715,7 @@ export default function DemanderView({
             <input type="checkbox" checked={legacyOnline} onChange={(e) => setLegacyOnline(e.target.checked)} data-testid="legacy-online-toggle" className="h-4 w-4" />
             <Monitor className="size-4 text-[var(--color-duo-blue-ink)]" aria-hidden="true" />纯线上远程交付（免地址与距离）
           </label>
-          <select
+          {features.advancedQuoteModes && (<select
             aria-label="接单模式"
             data-testid="legacy-quote-mode"
             value={legacyQuoteMode}
@@ -725,14 +725,14 @@ export default function DemanderView({
             <option value="A1">快接直签</option>
             <option value="A2">单接可带报价</option>
             <option value="B">多人报价比选</option>
-          </select>
+          </select>)}
           <label className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[var(--color-duo-swan)] bg-white px-3 text-xs font-bold text-[var(--color-duo-eel)]">
             <input type="checkbox" checked={legacyPreAuth} disabled={legacyQuoteMode !== "A1"} onChange={(e) => setLegacyPreAuth(e.target.checked)} data-testid="legacy-preauth-toggle" className="h-4 w-4" />
-            <Zap className="size-4 text-amber-500" aria-hidden="true" />接单即自动担保生效（预授权快签，仅快接直签）
+            <Zap className="size-4 text-amber-500" aria-hidden="true" />接单即自动平台保障生效（极速直签，仅快接直签）
           </label>
           <label className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[var(--color-duo-swan)] bg-white px-3 text-xs font-bold text-[var(--color-duo-eel)]">
             <input type="checkbox" checked={legacyRecurringOn} onChange={(e) => setLegacyRecurringOn(e.target.checked)} data-testid="legacy-recurring-toggle" className="h-4 w-4" />
-            <Calendar className="size-4 text-[var(--color-duo-blue-ink)]" aria-hidden="true" />周期重复服务（按次托管）
+            <Calendar className="size-4 text-[var(--color-duo-blue-ink)]" aria-hidden="true" />周期重复服务（按次付款到平台暂存）
           </label>
           {legacyRecurringOn && (
             <>
@@ -999,7 +999,7 @@ export default function DemanderView({
           depositResolverRef.current?.(true);
           depositResolverRef.current = null;
         }}
-        body="本周 3 次免费发单额度已用完。本单需单独预付 ¥1 诚意发布金（独立于合同款）：成交托管后自动原路退回 ¥1；无人接单过期或主动撤单不予退还，防止免费刷广告。"
+        body="本周 3 次免费发单额度已用完。本单需单独预付 ¥1 诚意发布金（独立于合同款）：成交付款到平台暂存后自动原路退回 ¥1；无人接单过期或主动撤单不予退还，防止免费刷广告。"
       />
 
       <TrustProfileModal userId={trustUserId} onClose={() => setTrustUserId(null)} />

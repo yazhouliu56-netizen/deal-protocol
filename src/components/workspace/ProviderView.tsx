@@ -46,7 +46,7 @@ interface DemandRow {
   protocol_id: string | null;
   timeslot_start: string | null;
   created_at: string;
-  /** 模块1 需求方公开名片摘要（白名单 DTO，无 PII）。 */
+  /** 模块1 下单人公开名片摘要（白名单 DTO，无 PII）。 */
   demander?: {
     id: string;
     displayName: string;
@@ -555,10 +555,10 @@ export default function ProviderView({ ordersOnly = false }: { ordersOnly?: bool
     if (c.negotiation_status === "PENDING_COUNTERPARTY_CONFIRM") {
       return c.modified_by === user?.id ? "已发起修改，等对方确认" : "等我确认修改约定";
     }
-    if (c.fund_status === "HELD") return "履约进行中";
+    if (c.fund_status === "HELD") return "服务进行中";
     if (c.negotiation_status === "DRAFT") {
-      // 8A 角色分词：付款动作只有需求方能执行，服务方胶囊只说「待需求方付款」。
-      return c.customer_id === user?.id ? "去付款托管" : "待需求方付款";
+      // 8A 角色分词：付款动作只有下单人能执行，服务方胶囊只说「待下单人付款」。
+      return c.customer_id === user?.id ? "去付款到平台暂存" : "待下单人付款";
     }
     return FUND_STATUS_LABELS[c.fund_status ?? ""] ?? UNKNOWN_STATUS_LABEL;
   };
@@ -714,7 +714,7 @@ export default function ProviderView({ ordersOnly = false }: { ordersOnly?: bool
         <>
       <section>
         <h2 className="text-lg font-bold text-[var(--color-duo-eel)]">需求大厅（可接单）</h2>
-        <p className="mt-1 text-sm text-[var(--color-duo-wolf)]">点【立即接单】即确认接下这单；接单要点源自需求方要约，AI 只是辅助整理成协议，跳到协议页与需求方确认后担保付款。</p>
+        <p className="mt-1 text-sm text-[var(--color-duo-wolf)]">点【立即接单】即确认接下这单；接单要点源自下单人要约，AI 只是辅助整理成协议，跳到协议页与下单人确认后付款到平台暂存。</p>
         {/* 22A 一条吸顶筛选栏：定位状态 + 搜索/语音 + 筛选与雷达抽屉 + 列表/地图切换 */}
         <div className="sticky top-16 z-30 mt-3 rounded-2xl border border-[var(--color-duo-swan)] bg-white/85 p-2 shadow-sm backdrop-blur-xl" data-testid="hall-filter-bar">
           <div className="flex flex-wrap items-center gap-2">
@@ -1016,7 +1016,7 @@ export default function ProviderView({ ordersOnly = false }: { ordersOnly?: bool
                   )}
                   <div className="mt-1 text-xs text-[var(--color-duo-wolf)]">
                     {DEMAND_STATUS_LABELS[d.status] ?? UNKNOWN_STATUS_LABEL}
-                    {(d.price ?? d.budget) != null && <> · 需求方预算 ¥{d.price ?? d.budget}</>}
+                    {(d.price ?? d.budget) != null && <> · 下单人预算 ¥{d.price ?? d.budget}</>}
                     {d.timeslot_start && <> · 约定 {friendlyTime(d.timeslot_start)}</>}
                     <> · 地点：{d.protocol_id ? (areaByProtocol[d.protocol_id] ?? "见详情") : "见详情"}</>
                     {(d as { allowProviderQuote?: boolean }).allowProviderQuote && (
@@ -1059,7 +1059,7 @@ export default function ProviderView({ ordersOnly = false }: { ordersOnly?: bool
                       )}
                     </div>
                   )}
-                  {/* 22A 卡面只留展开钮；需求方名片/听一听/关注点/匹配标签全部收入展开区 */}
+                  {/* 22A 卡面只留展开钮；下单人名片/听一听/关注点/匹配标签全部收入展开区 */}
                   <div className="mt-2 flex flex-wrap gap-2">
                     <button
                       type="button"
@@ -1081,7 +1081,7 @@ export default function ProviderView({ ordersOnly = false }: { ordersOnly?: bool
                             className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-[var(--color-duo-swan)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--color-duo-eel)] shadow-sm hover:border-[var(--color-duo-blue)]"
                           >
                             <AvatarPreset preset={d.demander.avatarPreset} label={d.demander.displayName} size={22} />
-                            需求方：{d.demander.displayName}
+                            下单人：{d.demander.displayName}
                             {d.demander.verified && <span className="inline-flex items-center gap-0.5 text-[var(--color-duo-green-ink)]"><ShieldCheck className="size-3.5" aria-hidden="true" />实名</span>}
                             <span className="text-[var(--color-duo-wolf)]">信用 {d.demander.creditScore}</span>
                           </button>
@@ -1117,7 +1117,7 @@ export default function ProviderView({ ordersOnly = false }: { ordersOnly?: bool
                         <div className="mt-2 flex flex-wrap gap-2" data-testid="hall-photo-thumbs">
                           {focus.thumbs.map((u, i) => (
                             // eslint-disable-next-line @next/next/no-img-element -- 发单现场缩略图 dataURL/公开图
-                            <img key={i} src={u} alt="需求方现场照片" className="h-24 w-24 rounded-2xl object-cover shadow-sm" />
+                            <img key={i} src={u} alt="下单人现场照片" className="h-24 w-24 rounded-2xl object-cover shadow-sm" />
                           ))}
                         </div>
                       )}
@@ -1304,7 +1304,7 @@ export default function ProviderView({ ordersOnly = false }: { ordersOnly?: bool
                   {" · "}
                   {NEGOTIATION_LABELS[c.negotiation_status ?? "NONE"] ?? UNKNOWN_STATUS_LABEL}
                   {" · "}
-                  {c.customer_id === user?.id ? "我是需求方" : "我是服务方"}
+                  {c.customer_id === user?.id ? "我是下单人" : "我是服务方"}
                 </div>
               </div>
               <Link
@@ -1346,7 +1346,7 @@ export default function ProviderView({ ordersOnly = false }: { ordersOnly?: bool
                   {formatYuan(netPreviewFor(grabConfirmFor, Number(grabConfirmFor.price ?? grabConfirmFor.budget ?? 0)).net)}
                 </span>
               </p>
-              <p className="text-xs text-[var(--color-duo-wolf)]">违约责任按智能协议退款规则执行；确认后立即生成协议并锁定本单，买家付款托管后开始履约。</p>
+              <p className="text-xs text-[var(--color-duo-wolf)]">违约责任按智能协议退款规则执行；确认后立即生成协议并锁定本单，买家付款到平台暂存后开始服务。</p>
             </div>
           ) : undefined
         }

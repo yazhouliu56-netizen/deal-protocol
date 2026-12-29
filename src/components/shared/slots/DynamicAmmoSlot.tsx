@@ -21,10 +21,10 @@ import { ModalShell } from "@/components/shared/ModalShell";
 import DuoPill, { type DuoPillTone } from "@/components/ui/DuoPill";
 
 /**
- * 长尾动态弹药通用履约插槽（Dynamic Ammo Slot · 自适应 theme-dynamic）。
+ * 长尾动态弹药通用服务插槽（Dynamic Ammo Slot · 自适应 theme-dynamic）。
  *
  * 非三大官方标杆（housekeeping / meetup / companion）之外的任意长尾/动态
- * 弹药（如 DRONE_CROP_SPRAY 农田植保热注册弹药）在此获得通用履约视口：
+ * 弹药（如 DRONE_CROP_SPRAY 农田植保热注册弹药）在此获得通用服务视口：
  * - 动态参数快照：订单固化 bizParams（亩数 / 农药类型 / 作物种类等）结构化展示；
  * - 存证打卡区：声明 WATERMARK_CAMERA 的弹药展示 Before/After 双拍位拍照打卡，
  *   集成 ProofCamera 全链（原生相机 ➔ 水印压制 ➔ SHA-256 ➔ 五信号快筛）；
@@ -49,11 +49,11 @@ export interface DynamicAmmoSlotProps {
   evidencePhotos?: { before?: string | null; after?: string | null };
   /** 拍照打卡上传请求（携带相位键 "before" | "after"，由调用方完成真实上传；P0-3 全链新增第二参结构化载荷）。 */
   onUploadProof?: (phaseKey: string, result?: IProofCaptureResult) => void;
-  /** 结构化存证回调（与 onUploadProof 同步触发，供履约证据链入账）。 */
+  /** 结构化存证回调（与 onUploadProof 同步触发，供服务证据链入账）。 */
   onProofCaptured?: (phaseKey: "before" | "after", result: IProofCaptureResult) => void;
   /** 插槽动作事件（"dispute" 申请调解/申诉等，由座舱上层接线）。 */
   onActionClick?: (actionKey: string) => void;
-  /** 需求方定制要求（阶段3 语义驯化产物）：参数快照区渲染中性定制标签。 */
+  /** 下单人定制要求（阶段3 语义驯化产物）：参数快照区渲染中性定制标签。 */
   customRequirements?: INormalizedCustomIntent;
   /** 关联订单号（水印订单哈希，P0-3 全链透传）。 */
   orderNo?: string;
@@ -65,7 +65,7 @@ export interface DynamicAmmoSlotProps {
 export function describeFuzeBadges(fuze: IFuzePolicy): string[] {
   const badges: string[] = [];
   if (fuze.propertyInsurance) badges.push("财产险");
-  if (fuze.deposit.strategy !== "NONE") badges.push("定金托管");
+  if (fuze.deposit.strategy !== "NONE") badges.push("定金平台暂存");
   if (fuze.advanceFreeze.enabled) badges.push("预付冻结");
   if (fuze.geoFence.enabled) badges.push(`LBS围栏${fuze.geoFence.radiusM ? ` ${fuze.geoFence.radiusM}m` : ""}`);
   if (fuze.privacy.virtualNumber) badges.push("虚拟号");
@@ -84,7 +84,7 @@ export function fuzeBadgeIconOf(badge: string): LucideIcon {
   return ShieldCheck;
 }
 
-/** 弹药声明的物理传感器清单（8 维镜像只读投影；缺省 = 纯软件履约）。 */
+/** 弹药声明的物理传感器清单（8 维镜像只读投影；缺省 = 纯软件服务）。 */
 export function requiredSensorKinds(ammo: IAmmoDefinition): string[] {
   return ammo.holographic?.requiredSensors ?? [];
 }
@@ -187,7 +187,7 @@ const SECTION_POLAR =
 const PHOTO_CELL =
   "relative aspect-[4/3] rounded-2xl border-2 border-dashed border-[var(--color-duo-swan)] bg-[var(--color-duo-polar)] flex flex-col items-center justify-center gap-1.5 text-xs font-bold text-[var(--color-duo-wolf)] overflow-hidden";
 
-/** 长尾动态弹药通用履约插槽：参数快照 + 存证打卡 + 引信徽标 + 申诉入口。 */
+/** 长尾动态弹药通用服务插槽：参数快照 + 存证打卡 + 引信徽标 + 申诉入口。 */
 const DRESS_LABEL_DYN: Record<string, string> = {
   THEMED_MAID: "女仆主题",
   THEMED_COSPLAY: "角色扮演/制服",
@@ -268,7 +268,7 @@ export default function DynamicAmmoSlot({
 
   return (
     <div className={`${SLOT_CARD} ${themeClass}`} data-slot="dynamic-ammo" data-theme={normalizeAmmoTheme(ammo.holographic?.theme)}>
-      <h4 className="m-0 mb-1 flex items-center gap-1.5 text-[15px] font-extrabold text-[var(--color-duo-eel)]"><Settings className="size-4" aria-hidden="true" />动态履约 · {ammo.category}</h4>
+      <h4 className="m-0 mb-1 flex items-center gap-1.5 text-[15px] font-extrabold text-[var(--color-duo-eel)]"><Settings className="size-4" aria-hidden="true" />动态服务 · {ammo.category}</h4>
       <div className="text-xs font-bold text-[var(--color-duo-wolf)]">
         {ammo.ammoId} · v{ammo.version}
       </div>
@@ -369,7 +369,7 @@ export default function DynamicAmmoSlot({
           ) : (
             <span className="inline-flex items-center gap-1 text-[12px] text-[var(--color-duo-wolf)]">
               <TriangleAlert className="size-4" aria-hidden="true" />
-              完成 Before/After 双拍后按弹药契约核销（红线 4 零信任物理感知）
+              完成 Before/After 双拍后按弹药契约确认完成（红线 4 零信任物理感知）
             </span>
           )}
         </div>
@@ -433,7 +433,7 @@ export default function DynamicAmmoSlot({
 
 
 /* ═══════════════════════════════════════════════════════════════════
- * 战役 4 · 履约座舱插槽宿主层（DynamicAmmoSlot 唯一正轨化）
+ * 战役 4 · 服务座舱插槽宿主层（DynamicAmmoSlot 唯一正轨化）
  *
  * CockpitAmmoSlot 是座舱插槽区的唯一装配入口：
  * - variant="dyn"（长尾动态弹）→ 本体 DynamicAmmoSlot 全功能渲染，六原子

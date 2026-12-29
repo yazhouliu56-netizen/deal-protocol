@@ -3,7 +3,7 @@
 import DemanderView from "@/components/workspace/DemanderView";
 import dynamic from "next/dynamic";
 
-// 第6刀：服务方大厅按需懒加载——默认需求方/游客首屏不再打包整套供给端视图
+// 第6刀：服务方大厅按需懒加载——默认下单人/游客首屏不再打包整套供给端视图
 const ProviderView = dynamic(() => import("@/components/workspace/ProviderView"), { ssr: false });
 import { useWorkspaceView } from "@/components/workspace/WorkspaceNav";
 
@@ -16,7 +16,7 @@ export default function WorkspaceHome({ capsulePrices }: { capsulePrices?: Recor
   return (
     <div>
       <h1 className="sr-only">
-        {view === "demander" ? "需求方工作台：发布需求，托管付款，验收放款" : "服务方工作台：大厅接单，履约赚钱"}
+        {view === "demander" ? "下单人工作台：发布需求，付款到平台暂存，验收放款" : "服务方工作台：大厅接单，服务赚钱"}
       </h1>
       <div>{view === "demander" ? <DemanderView capsulePrices={capsulePrices} /> : <ProviderView />}</div>
     </div>

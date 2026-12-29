@@ -55,7 +55,7 @@ export const AUTH_OPEN_EVENT = "oto:auth-open";
 export const AUTH_CHANGED_EVENT = "oto:auth-changed";
 
 const ROLE_LABEL: Record<AuthRole, string> = {
-  employer: "需求方 · 雇主",
+  employer: "下单人 · 雇主",
   provider: "响应者 · 服务者",
   host: "组局主理人",
 };
@@ -677,7 +677,7 @@ export default function AuthSheet() {
                       <span className="auth-demo-emoji"><Zap className="size-5" aria-hidden="true" /></span>
                       <span>
                         <span className="auth-demo-label">一键登录：测试用户 A（13000000001）</span>
-                        <span className="auth-demo-role block">本地开发快捷登录 · 需求方账号</span>
+                        <span className="auth-demo-role block">本地开发快捷登录 · 下单人账号</span>
                       </span>
                     </button>
                     <button

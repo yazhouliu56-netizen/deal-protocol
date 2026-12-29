@@ -58,7 +58,7 @@ describe("ProtocolPreviewCard 80/20", () => {
     expect(t).toContain("¥2,500".replace(",", "")); // ¥2500 确定性折算
     expect(t).toContain("墙面霉斑明显");
     expect(t).toContain("完工现场对比照片");
-    expect(t).toContain("平台全款担保");
+    expect(t).toContain("全款由平台保障");
   });
 
   it("全文默认折叠，点开才见专属验收规则，再点收起", () => {

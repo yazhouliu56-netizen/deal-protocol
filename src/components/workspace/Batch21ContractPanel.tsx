@@ -2,13 +2,13 @@
 
 /**
  * 批21 合同页附加面板（22B 按业务归属拆双槽位，经 slot 分发）：
- * - slot="fulfill"（履约 Tab）：纯线上证据态/修改余量、温和安灯暂停、服务方主动自赔（含买家待确认双钮自隐）、理赔包；
+ * - slot="fulfill"（服务 Tab）：纯线上证据态/修改余量、温和安灯暂停、服务方主动自赔（含买家待确认双钮自隐）、理赔包；
  * - slot="safety"（安全售后 Tab）：私密再约问卷、72h 助力开启与守信确认、理赔包；
  * - slot 缺省（历史全量）：两槽位合一渲染（零回归）；
  * 无对应业务时整面板自隐（PENDING 态不留空框）。
  */
 import { useEffect, useState } from "react";
-import { HeartHandshake, Lock, Pause, ShieldCheck } from "lucide-react";
+import { HeartHandshake, Lock, Pause, ShieldCheck } from "lucide-react"; import { usePlatformFeatures } from "./usePlatformFeatures";
 
 interface EvidenceAccess {
   isRemote: boolean;
@@ -35,7 +35,7 @@ export default function Batch21ContractPanel(props: {
   fundStatus: string | null | undefined;
   slot?: "fulfill" | "safety";
 }) {
-  const { contractId, isProvider, isCustomer, fundStatus, slot } = props;
+  const { contractId, isProvider, isCustomer, fundStatus, slot } = props; const features = usePlatformFeatures();
   const [access, setAccess] = useState<EvidenceAccess | null>(null);
   const [pendingGoodwill, setPendingGoodwill] = useState<PendingGoodwill | null>(null);
   const [msg, setMsg] = useState("");
@@ -155,7 +155,7 @@ export default function Batch21ContractPanel(props: {
                 onClick={async () => {
                   const j = await post(`/api/contracts/${contractId}/pause`, { action: "pause", reason: pauseReason });
                   if (j) {
-                    setMsg("已暂停履约与自动放款时钟，双方确认恢复后继续");
+                    setMsg("已暂停服务与自动放款时钟，双方确认恢复后继续");
                     refreshAccess();
                   }
                 }}
@@ -287,7 +287,7 @@ export default function Batch21ContractPanel(props: {
               不会优先再约
             </button>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          {features.boost72hEntry && (<div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               className="rounded-full bg-emerald-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-60"
@@ -309,11 +309,11 @@ export default function Batch21ContractPanel(props: {
                 查看助力页 /boost/{boostToken.slice(0, 6)}…
               </a>
             )}
-          </div>
+          </div>)}
         </div>
       )}
 
-      {showSafety && isProvider && settled && (
+      {features.boost72hEntry && showSafety && isProvider && settled && (
         <button
           type="button"
           className="rounded-full border border-[var(--color-duo-swan)] px-4 py-2 text-sm font-bold disabled:opacity-60"

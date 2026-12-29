@@ -6,7 +6,7 @@ import Image from "next/image";
 /**
  * 吉祥物状态表（极简多邻国情绪闭环 · SVG 主 + PNG 彩蛋）。
  * 水豚 = 买家/发单侧 5 态（idle/listening/searching/success/sleepy，均有挂载）；
- * 平头哥 = 卖家/履约侧 4 态（sleeping/awake/cheering/empty，均有挂载；onroute 零挂载已切除）。
+ * 平头哥 = 卖家/服务侧 4 态（sleeping/awake/cheering/empty，均有挂载；onroute 零挂载已切除）。
  * PNG 供图仅 idle/sleeping 常态展示，awake/图裂一律回退内联 SVG（宪法 #10）。
  */
 

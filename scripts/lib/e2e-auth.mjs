@@ -97,7 +97,7 @@ function writeCache(baseUrl, account, storageState) {
 }
 
 export async function initE2eContext(ctx) {
-  await ctx.addInitScript(() => { window.__otoE2E__ = true; }).catch(() => {});
+  await ctx.addInitScript(() => { window.__otoE2E__ = true; window.__otoE2E_FEATURES__ = true; }).catch(() => {});
   return ctx;
 }
 

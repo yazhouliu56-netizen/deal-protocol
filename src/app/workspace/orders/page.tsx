@@ -6,7 +6,7 @@ import { useWorkspaceView } from "@/components/workspace/WorkspaceNav";
 
 /**
  * 22A 我的订单（顶栏主 Tab）：历史订单从发单区剥离后统一落此页，
- * 按需求方/服务方视角切换展示（视角由顶栏角色分段同步 ?view=），带发布成功深链高亮。
+ * 按下单人/服务方视角切换展示（视角由顶栏角色分段同步 ?view=），带发布成功深链高亮。
  */
 export default function WorkspaceOrdersPage() {
   const { view, setView } = useWorkspaceView();

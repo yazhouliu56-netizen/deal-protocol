@@ -143,7 +143,7 @@ export default function PartnersPage() {
           <Handshake className="size-6 text-[var(--color-duo-blue-ink)]" aria-hidden="true" /> 合作生态
         </h1>
         <p className="mt-1 text-sm leading-6 text-[var(--color-duo-wolf)]">
-          任何人可自助创建合作组织、随时进退；平台只收低佣托管存证费，组织内部如何分润由团队长与队员电子签约 ≤15% 确认。
+          任何人可自助创建合作组织、随时进退；平台只收低佣平台暂存存证费，组织内部如何分润由团队长与队员电子签约 ≤15% 确认。
         </p>
         {note && <p className="mt-2 text-sm text-[var(--color-duo-wolf)]" role="status" data-testid="partners-note">{note}</p>}
       </section>

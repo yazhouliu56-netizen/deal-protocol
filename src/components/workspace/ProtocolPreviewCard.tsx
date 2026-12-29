@@ -60,7 +60,7 @@ export interface ProtocolPreviewCardProps {
   onToggleAllowProviderQuote?: (v: boolean) => void;
   /** 模块2 接单模式：A1 快接直签 / A2 单接可带报价 / B 多人报价比选。 */
   quoteMode?: "A1" | "A2" | "B";
-  onQuoteModeChange?: (m: "A1" | "A2" | "B") => void;
+  onQuoteModeChange?: (m: "A1" | "A2" | "B") => void; /** 首月开关：false 时隐藏专业模式切牌与报价开关（缺省undefined兼容直挂载）。 */ showProfessionalQuoteModes?: boolean;
   /** 缺失芯片点击定位信号（卡片据此打开对应内联编辑并高亮 2 秒）。 */
   focusSignal?: FocusSignal | null;
   /** 批17A：纯线上单标志（发布确认上方隐私明示双文案；缺省按线下口径）。 */
@@ -207,7 +207,7 @@ export default function ProtocolPreviewCard({
   allowProviderQuote,
   onToggleAllowProviderQuote,
   quoteMode = "A1",
-  onQuoteModeChange,
+  onQuoteModeChange, showProfessionalQuoteModes,
   focusSignal,
   privacyOnlineOnly,
   batch20Summary,
@@ -225,7 +225,7 @@ export default function ProtocolPreviewCard({
   const stagesValid = stages.length > 0 && stageSum === 100;
   const gathered = guidedFields.filter((g) => g.value);
   const facts = (photoFacts ?? []).filter(Boolean);
-  // 11 批隐私红线：上门按摩等身体隐私品类强制禁用完工对比照片（开关隐藏，改时间打卡/完成确认核销）。
+  // 11 批隐私红线：上门按摩等身体隐私品类强制禁用完工对比照片（开关隐藏，改时间打卡/完成确认）。
   const privacySensitive = isPrivacySensitiveText(`${draft.category} ${domainProfile?.scene ?? ""}`);
   const needPhoto =
     !privacySensitive &&
@@ -405,13 +405,13 @@ export default function ProtocolPreviewCard({
               <p className="mt-2 rounded-2xl bg-[var(--color-duo-blue-mist)] px-3 py-2 text-xs leading-5 text-[var(--color-duo-blue-ink)]">
                 <Camera className="mr-1 inline size-4" aria-hidden="true" />已识别现场：{facts.join("；")}
                 {privacySensitive
-                  ? "（隐私服务以时间打卡/完成确认核销，不拍对比照）。"
+                  ? "（隐私服务以时间打卡/完成确认，不拍对比照）。"
                   : "。验收时须提供完工现场对比照片。"}
               </p>
             )}
             {privacySensitive ? (
               <p className="mt-2 rounded-2xl bg-[var(--color-duo-polar)] px-3 py-2.5 text-sm leading-6 text-[var(--color-duo-wolf)]" data-testid="privacy-no-photo">
-                完工凭证：时间打卡 / 完成确认核销（隐私服务不拍对比照片）
+                完工凭证：时间打卡 / 完成确认（隐私服务不拍对比照片）
               </p>
             ) : onToggleComparisonPhoto && (
               <button
@@ -452,7 +452,7 @@ export default function ProtocolPreviewCard({
             {locationSlot}
           </section>
 
-          {/* ③ 总金额、担保状态与分期里程碑 */}
+          {/* ③ 总金额、平台保障状态与分期里程碑 */}
           <section className={blockCls("money")} data-block="money">
             <div className="flex items-center justify-between gap-2">
               <BlockTitle>金额与分期验收</BlockTitle>
@@ -491,7 +491,7 @@ export default function ProtocolPreviewCard({
               )}
             </div>
             <p className="mt-0.5 text-xs text-[var(--color-duo-wolf)]">
-              平台全款担保 · 验收后逐期放款（金额按占比自动折算）
+              全款由平台保障 · 验收后逐期放款（金额按占比自动折算）
             </p>
             {priceSuggestion && (
               <div className="mt-2" data-testid="price-suggestion">
@@ -525,7 +525,7 @@ export default function ProtocolPreviewCard({
                       >
                         一键调整为参考价 ¥{priceSuggestion.recommendedYuan}
                       </button>
-                      {onToggleAllowProviderQuote && (
+                      {showProfessionalQuoteModes !== false && onToggleAllowProviderQuote && (
                         <button
                           type="button"
                           aria-pressed={!!allowProviderQuote}
@@ -571,7 +571,7 @@ export default function ProtocolPreviewCard({
                         </button>
                       ))}
                     </div>
-                    {onToggleAllowProviderQuote && !allowProviderQuote && (
+                    {showProfessionalQuoteModes !== false && onToggleAllowProviderQuote && !allowProviderQuote && (
                       <button
                         type="button"
                         onClick={() => onToggleAllowProviderQuote(true)}
@@ -612,7 +612,7 @@ export default function ProtocolPreviewCard({
                 </span>
               </button>
             )}
-            {onQuoteModeChange && (
+            {showProfessionalQuoteModes !== false && onQuoteModeChange && (
               <div className="mt-3" data-testid="quote-mode-control">
                 <p className="text-xs font-bold text-[var(--color-duo-eel)]">
                   接单模式
@@ -881,8 +881,8 @@ export default function ProtocolPreviewCard({
         )}
         <p className="mb-2 text-xs leading-5 text-[var(--color-duo-hare)]" data-testid="draft-privacy-note" role="note">
           {privacyOnlineOnly
-            ? "本单为纯线上履约，服务在云端交付，不涉及门牌展示。"
-            : "精确门牌仅在履约期间向接单服务方展示，结案 24 小时后自动脱敏隐藏。"}
+            ? "本单为纯线上服务，服务在云端交付，不涉及门牌展示。"
+            : "精确门牌仅在服务期间向接单服务方展示，结案 24 小时后自动脱敏隐藏。"}
         </p>
         <button
           onClick={onConfirm}

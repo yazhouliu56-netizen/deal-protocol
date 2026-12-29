@@ -99,7 +99,7 @@ export default async function PublicTrustPage({ params }: { params: Promise<{ id
           ))}
         </div>
         <div className="mt-4 space-y-1.5 text-sm text-[var(--color-duo-eel)]">
-          <p>作为服务方完成 <b>{dto.completedAsProvider}</b> 单 · 作为需求方完成 <b>{dto.completedAsCustomer}</b> 单</p>
+          <p>作为服务方完成 <b>{dto.completedAsProvider}</b> 单 · 作为下单人完成 <b>{dto.completedAsCustomer}</b> 单</p>
           <p className="flex flex-wrap items-center gap-1">
             <Star className="size-4 text-amber-500" aria-hidden="true" />
             历史评分 <b>{dto.reviewCount > 0 ? `${dto.avgRating} / 5` : "暂无"}</b>
@@ -109,7 +109,7 @@ export default async function PublicTrustPage({ params }: { params: Promise<{ id
           <p className="text-xs text-[var(--color-duo-wolf)]">{dto.verifiedLabel} · 争议败诉 {dto.disputeLosses} 次</p>
           {dto.warranty && dto.warranty.total > 0 && (
             <p className="text-xs font-bold text-[var(--color-duo-eel)]" data-testid="public-warranty-rate">
-              质保履约 {dto.warranty.rate}%（{dto.warranty.fulfilled}/{dto.warranty.total}）
+              质保服务 {dto.warranty.rate}%（{dto.warranty.fulfilled}/{dto.warranty.total}）
             </p>
           )}
           <ReviewDimsBars dims={dto.reviewDims} testId="public-review-dims" />
@@ -150,7 +150,7 @@ export default async function PublicTrustPage({ params }: { params: Promise<{ id
             <ul className="mt-1.5 space-y-1 text-xs leading-5 text-[var(--color-duo-wolf)]">
               {dto.creditHighlights.map((hl, i) => (
                 <li key={i}>
-                  <span className="font-bold text-[var(--color-duo-green-ink)]">+{hl.delta}</span> {hl.reason ?? "履约加分"}
+                  <span className="font-bold text-[var(--color-duo-green-ink)]">+{hl.delta}</span> {hl.reason ?? "服务加分"}
                 </li>
               ))}
             </ul>
@@ -198,7 +198,7 @@ export default async function PublicTrustPage({ params }: { params: Promise<{ id
         </Link>
       </div>
       <p className="mt-3 text-[11px] leading-4 text-[var(--color-duo-hare)]">
-        本页只展示平台公开履约信息（昵称、信用、单数、匿名评价），不含任何联系方式与证件信息。
+        本页只展示平台公开服务信息（昵称、信用、单数、匿名评价），不含任何联系方式与证件信息。
       </p>
     </PublicShell>
   );

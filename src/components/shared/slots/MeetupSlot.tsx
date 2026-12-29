@@ -7,8 +7,8 @@ import DuoCardShell from "@/components/ui/DuoCardShell";
  * 组局社交特化插槽（Meetup Slot · 活力橙 theme-meetup）。
  *
  * 白皮书 §五 5.7 对比矩阵 · 组局列：
- * - 履约核心：实时座次表（到场/未到场）+ 500m 签到围栏 + 扫码到场验真（ArrivalCheckHook UI 形态）；
- * - 核销完工：组织者点选到场成员解冻定金（由 FulfillmentCockpit 底部 CTA 承载）；
+ * - 服务核心：实时座次表（到场/未到场）+ 500m 签到围栏 + 扫码到场验真（ArrivalCheckHook UI 形态）；
+ * - 确认完成完工：组织者点选到场成员解冻定金（由 FulfillmentCockpit 底部 CTA 承载）；
  * - 争议售后：AA 多退少补对账卡 + 放鸽子申诉（爽约押金判归守约方，DELAY 引信投影）。
  *
  * Duo 化（Batch① 2026-09，Companion 先例）：活力橙暗岛 `<style>` 去除，白底

@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * 批20 发单增益面板：家庭名义发单 + 家庭严选固定熟人优先 + 自带关系直签托管（固定 4%）。
+ * 批20 发单增益面板：家庭名义发单 + 家庭严选固定熟人优先 + 自带关系直签平台暂存（固定 4%）。
  * 状态由 DemanderView 持有并在 POST /api/demands 时合并（对话舱与传统表同口径）。
  * 无家庭时家庭区整段隐藏（个人工作流零感知）；直签区为可折叠开关，默认收起。
  */
@@ -158,7 +158,7 @@ export default function Batch20PublishPanel(props: {
             }}
           />
           <Handshake className="size-4 shrink-0 text-[var(--color-duo-blue-ink)]" aria-hidden="true" />
-          自带关系直签托管（固定 4% 低费率）
+          自带关系直签平台暂存（固定 4% 低费率）
         </label>
         {directOpen && value.directOn && (
           <div className="mt-2 space-y-2">
@@ -187,7 +187,7 @@ export default function Batch20PublishPanel(props: {
                 className={inputCls}
                 value={value.directSplitNote}
                 onChange={(e) => set({ directSplitNote: e.target.value })}
-                placeholder="如：师傅 90% / 协助方 10%（平台仅按 4% 收托管存证费）"
+                placeholder="如：师傅 90% / 协助方 10%（平台仅按 4% 收平台暂存存证费）"
                 autoComplete="off"
               />
             </div>

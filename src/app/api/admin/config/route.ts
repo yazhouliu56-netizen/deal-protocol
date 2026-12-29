@@ -3,6 +3,7 @@ import { withAuth } from "@/lib/api-auth"
 import { getServiceClient } from "@/lib/supabase-client"
 import { getConfig, updateConfig } from "@/lib/platform/config"
 import type { PlatformConfig } from "@/lib/platform/config"
+import { PLATFORM_FEATURE_KEYS, normalizePlatformFeatures } from "@/lib/platform/features"
 
 import { isAdminProfile } from "@/lib/role";
 export const GET = withAuth(async (req, user) => {
@@ -97,6 +98,20 @@ export const PUT = withAuth(async (req, user) => {
     if (!Number.isInteger(br.maxAgeDays) || (br.maxAgeDays as number) < 1) {
       return NextResponse.json({ error: "batchRelease.maxAgeDays 须为正整数" }, { status: 400 })
     }
+  }
+  // 首月冷启动开关校验：已知键须为布尔（缺省跳过兼容渐进升级）；保存前归一脱敏
+  const ft = (config as { features?: unknown }).features
+  if (ft !== undefined) {
+    if (typeof ft !== "object" || ft === null || Array.isArray(ft)) {
+      return NextResponse.json({ error: "features 须为开关对象" }, { status: 400 })
+    }
+    const rec = ft as Record<string, unknown>
+    for (const k of PLATFORM_FEATURE_KEYS) {
+      if (rec[k] !== undefined && typeof rec[k] !== "boolean") {
+        return NextResponse.json({ error: `features.${k} 须为布尔开关` }, { status: 400 })
+      }
+    }
+    config.features = normalizePlatformFeatures(ft)
   }
   if (config.insurance.ratePerOrder < 0 || config.insurance.ratePerOrder > 1) {
     return NextResponse.json({ error: "保险费率必须在 0-1 之间" }, { status: 400 })

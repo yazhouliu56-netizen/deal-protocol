@@ -18,7 +18,7 @@ export default function LegalPage() {
         <section className="rounded-3xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm">
           <h2 className="text-base font-bold">一、服务说明</h2>
           <p className="mt-2 text-[var(--color-duo-wolf)]">
-            平台为需求方与服务方提供同城生活服务撮合、智能协议生成、资金担保托管与分期验收放款。
+            平台为下单人与服务方提供同城生活服务撮合、智能协议生成、资金平台保障暂存与分期验收放款。
             发布需求或接单即表示已阅读并同意本协议；平台不直接承保保险、不垫资，
             保险服务由持牌第三方机构提供。
           </p>
@@ -27,17 +27,17 @@ export default function LegalPage() {
         <section className="rounded-3xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm">
           <h2 className="text-base font-bold">二、账户与实名</h2>
           <p className="mt-2 text-[var(--color-duo-wolf)]">
-            注册需提供真实邮箱或手机号。发布需求、接单履约前须完成实名身份认证
+            注册需提供真实邮箱或手机号。发布需求、接单服务前须完成实名身份认证
             （手机号验证、身份证件核验、人脸核验）。请妥善保管登录密码与短信验证码，
             因账号保管不善导致的损失由账号持有人承担。
           </p>
         </section>
 
         <section className="rounded-3xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm">
-          <h2 className="text-base font-bold">三、交易与担保</h2>
+          <h2 className="text-base font-bold">三、交易与平台保障</h2>
           <p className="mt-2 text-[var(--color-duo-wolf)]">
-            订单款项由平台担保托管，服务方履约后经需求方确认或规则到期自动验收，
-            按协议分期放款。双方应通过平台沟通与交易，私下转账脱离平台担保的，
+            订单款项由平台保障暂存，服务方服务后经下单人确认或规则到期自动验收，
+            按协议分期放款。双方应通过平台沟通与交易，私下转账脱离平台保障的，
             钱款与售后不受平台保障；平台可能对疑似私下交易的话术作安全提示。
           </p>
         </section>
@@ -45,7 +45,7 @@ export default function LegalPage() {
         <section className="rounded-3xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm">
           <h2 className="text-base font-bold">四、隐私与个人信息</h2>
           <p className="mt-2 text-[var(--color-duo-wolf)]">
-            平台只收集履约必需的信息：账号、实名核验材料（加密存储）、订单与评价数据。
+            平台只收集服务必需的信息：账号、实名核验材料（加密存储）、订单与评价数据。
             手机号以脱敏形式展示，身份证号加密存储且仅回显脱敏尾号；公开信任名片只展示
             昵称、信用、单数与匿名评价，绝不公开联系方式与证件信息。
             未经您同意，平台不会将个人信息用于本协议之外的目的。

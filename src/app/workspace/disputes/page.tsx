@@ -87,7 +87,7 @@ export default function MyDisputesPage() {
       ) : items.length === 0 ? (
         <DuoEmpty
           icon={Scale}
-          desc="暂无争议记录。履约遇到问题时，可在合同详情页发起争议，平台会冻结款项并按证据裁决。"
+          desc="暂无争议记录。服务遇到问题时，可在合同详情页发起争议，平台会冻结款项并按证据裁决。"
           action="回到工作台"
           onAction={() => { window.location.href = "/"; }}
           testId="disputes-empty"

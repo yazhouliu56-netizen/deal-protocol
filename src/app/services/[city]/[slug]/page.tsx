@@ -42,7 +42,7 @@ export async function generateMetadata({ params }: { params: Params }): Promise<
   }
   const { entry, cityName } = data;
   const title = `${cityName}${entry.category}价格攻略（参考起价 ¥${startPriceYuan(entry)} 起）| Deal Protocol`;
-  const description = `${cityName}${entry.category}透明参考价格：起价 ¥${startPriceYuan(entry)}，推荐参考 ¥${Math.round(entry.base.rec)}。以 AI 定制确认价签约，合同价即实付价，全款担保托管，逐期验收放款。`;
+  const description = `${cityName}${entry.category}透明参考价格：起价 ¥${startPriceYuan(entry)}，推荐参考 ¥${Math.round(entry.base.rec)}。以 AI 定制确认价签约，合同价即实付价，全款付款到平台安全暂存，逐期验收放款。`;
   return {
     title,
     description,
@@ -116,9 +116,9 @@ export default async function ServiceCityPage({ params }: { params: Params }) {
 
       <section className="mt-4 grid gap-3 sm:grid-cols-3">
         {[
-          { icon: ShieldCheck, title: "全款托管担保", body: "付款进担保托管，逐期验收后放款，合同价即实付价。" },
+          { icon: ShieldCheck, title: "全款平台暂存平台保障", body: "付款进平台保障暂存，逐期验收后放款，合同价即实付价。" },
           { icon: Lock, title: "实名 AES 加密", body: "真实身份与联系方式加密落库，平台不承保、不垫资。" },
-          { icon: EyeOff, title: "门牌阅后即焚", body: "精确门牌仅履约期可见，结案 24 小时后自动脱敏隐藏。" },
+          { icon: EyeOff, title: "门牌阅后即焚", body: "精确门牌仅服务期可见，结案 24 小时后自动脱敏隐藏。" },
         ].map((s) => (
           <div key={s.title} className="rounded-2xl border border-[var(--color-duo-swan)] bg-white p-4 shadow-sm">
             <s.icon className="size-5 text-[var(--color-duo-blue-ink)]" aria-hidden="true" />

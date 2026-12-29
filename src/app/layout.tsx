@@ -39,18 +39,18 @@ export const viewport: Viewport = {
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: {
-    default: "Deal Protocol — 同城服务委托与资金托管平台",
+    default: "Deal Protocol — 同城服务委托与资金安全存放平台",
     template: "%s | Deal Protocol",
   },
   description:
-    "基于AI智能解析服务需求，一键向认证工程师网络广播发布服务委托，资金托管即时履约。同城服务委托与资金托管平台。",
+    "基于AI智能解析服务需求，一键向认证工程师网络广播发布服务委托，付款先到平台暂存，服务完成及时结算。同城服务委托与资金安全存放平台。",
   keywords: [
     "服务委托",
     "认证工程师",
-    "资金托管",
+    "资金安全存放",
     "智能契约",
-    "资金托管",
-    "担保交易",
+    "资金安全存放",
+    "平台保障交易",
     "智能匹配",
     "Deal Protocol",
   ],
@@ -73,9 +73,9 @@ export const metadata: Metadata = {
   openGraph: {
     type: "website",
     siteName: "Deal Protocol",
-    title: "Deal Protocol — 同城服务委托与资金托管平台",
+    title: "Deal Protocol — 同城服务委托与资金安全存放平台",
     description:
-      "基于AI智能解析服务需求，一键向认证工程师网络广播发布服务委托，资金托管即时履约。",
+      "基于AI智能解析服务需求，一键向认证工程师网络广播发布服务委托，付款先到平台暂存，服务完成及时结算。",
     url: SITE_URL,
     locale: "zh_CN",
     images: [
@@ -83,15 +83,15 @@ export const metadata: Metadata = {
         url: "/opengraph-image",
         width: 1200,
         height: 630,
-        alt: "Deal Protocol — 同城服务委托与资金托管平台",
+        alt: "Deal Protocol — 同城服务委托与资金安全存放平台",
       },
     ],
   },
   twitter: {
     card: "summary_large_image",
-    title: "Deal Protocol — 同城服务委托与资金托管平台",
+    title: "Deal Protocol — 同城服务委托与资金安全存放平台",
     description:
-      "基于AI智能解析服务需求，一键向认证工程师网络广播发布服务委托，资金托管即时履约。",
+      "基于AI智能解析服务需求，一键向认证工程师网络广播发布服务委托，付款先到平台暂存，服务完成及时结算。",
     images: ["/opengraph-image"],
   },
 };
@@ -117,7 +117,7 @@ export default function RootLayout({
                   <a href="/help" className="font-bold text-[var(--color-duo-blue-ink)] underline-offset-2 hover:underline" data-testid="footer-help">帮助中心</a>
                   <a href="/legal" className="hover:underline">平台服务协议</a>
                   <a href="/rights" className="hover:underline">用户权益</a>
-                  <span>Deal Protocol · 全款担保托管 · 验收后放款</span>
+                  <span>Deal Protocol · 全款付款到平台安全暂存 · 验收后放款</span>
                 </nav>
               </footer>
               {/* P9-1 Toast 单轨：全路由唯一挂载（zustand store + Duo 样式） */}

@@ -14,8 +14,8 @@ describe("m20 男盘单页", () => {
       expect(html).toContain(p.price);
     }
     expect(html).toContain("一键极速下单");
-    expect(html).toContain("现场增项先确认后加价");
-    expect(html).toContain("资金全额官方托管");
+    expect(html).toContain("现场补充项目先确认后加价");
+    expect(html).toContain("资金全额由平台安全暂存");
   });
 
   it("需求文本合成：类目标签 + 套餐 + 微调", () => {

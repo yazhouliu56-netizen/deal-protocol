@@ -16,7 +16,7 @@ import { isAdminProfile } from "@/lib/role";
 import { useNotifications } from "@/components/providers/NotificationProvider";
 import { getBrowserSupabase } from "@/lib/supabase-browser";
 import { Bell, BellOff, ChevronDown, ClipboardList, Gem, Glasses, Handshake, House, Scale, Scroll, ShieldCheck, Sparkles, Volume2, VolumeX, Wallet } from "lucide-react";
-import { applyElderModeClass, readElderModePref, writeElderModePref } from "@/lib/elder-mode";
+import { applyElderModeClass, readElderModePref, writeElderModePref } from "@/lib/elder-mode"; import { usePlatformFeatures } from "./usePlatformFeatures";
 import { stopSpeaking } from "@/lib/speak";
 import { readVoiceBroadcastPref, writeVoiceBroadcastPref } from "@/lib/voice-pref";
 import { readNotifAlertPref, writeNotifAlertPref, requestNotifyPermission } from "@/adapters/notify/systemNotify";
@@ -63,7 +63,7 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
   const { user, loading } = useSession();
-  const [view, setView] = useState<WorkspaceView>("demander");
+  const [view, setView] = useState<WorkspaceView>("demander"); const features = usePlatformFeatures();
   const [profile, setProfile] = useState<ProfileBrief | null>(null);
   // notifs 由 NotificationProvider 上下文提供（见下方 useNotifications 解构）。
   const [bellOpen, setBellOpen] = useState(false);
@@ -250,7 +250,7 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
   }
 
   if (!user) {
-    // 模块1 拆墙：游客在首页 /（需求方）可完整体验对话舱；/?view=provider 与一切子路由仍登录守卫。
+    // 模块1 拆墙：游客在首页 /（下单人）可完整体验对话舱；/?view=provider 与一切子路由仍登录守卫。
     const isHome = pathname === "/";
     const guestProviderAttempt = isHome && view === "provider";
     const guestHeader = (
@@ -325,7 +325,7 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
     return (
       <div className="mx-auto max-w-md px-4 py-20 text-center">
         <h1 className="text-xl font-bold text-[var(--color-duo-eel)]">通用 OTO 智能交易平台</h1>
-        <p className="mt-3 text-[var(--color-duo-wolf)]">AI 即时匹配并生成专属智能协议 · 资金全款平台担保 · 按阶段验收放款</p>
+        <p className="mt-3 text-[var(--color-duo-wolf)]">AI 即时匹配并生成专属智能协议 · 全款由平台保障 · 按阶段验收放款</p>
         <button onClick={goLogin} className="mt-6 inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-green)] shadow-sm px-6 py-2.5 font-medium text-neutral-900 hover:brightness-105">
           登录 / 注册
         </button>
@@ -385,7 +385,7 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
               onClick={() => setViewAndUrl("demander")}
               className={`min-h-[36px] rounded-full px-2.5 py-1 transition-colors sm:px-3.5 ${view === "demander" ? "bg-[var(--color-duo-green)] font-bold text-neutral-900 shadow-sm" : "text-[var(--color-duo-wolf)] hover:bg-white"}`}
             >
-              需求方
+              下单人
             </button>
             <button
               role="tab"
@@ -523,12 +523,12 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
                   <Link href="/workspace/family" data-testid="nav-family" className={avatarItemCls} role="menuitem">
                     <House className="size-4" aria-hidden="true" />家庭空间
                   </Link>
-                  <Link href="/workspace/partners" data-testid="nav-partners" className={avatarItemCls} role="menuitem">
+                  {features.partnersEntry && (<Link href="/workspace/partners" data-testid="nav-partners" className={avatarItemCls} role="menuitem">
                     <Handshake className="size-4" aria-hidden="true" />合作生态
-                  </Link>
-                  <Link href="/workspace/membership" data-testid="nav-membership" className={avatarItemCls} role="menuitem">
+                  </Link>)}
+                  {features.membershipEntry && (<Link href="/workspace/membership" data-testid="nav-membership" className={avatarItemCls} role="menuitem">
                     <Gem className="size-4" aria-hidden="true" />安心护航会员
-                  </Link>
+                  </Link>)}
                   <Link href="/workspace/disputes" data-testid="nav-disputes" className={avatarItemCls} role="menuitem">
                     <Scale className="size-4" aria-hidden="true" />我的争议
                   </Link>
