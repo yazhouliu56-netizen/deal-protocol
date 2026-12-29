@@ -27,15 +27,11 @@ import { buildDemandBodyFromDraft, type QuoteMode } from "@/lib/demand/draft-to-
 import { useCabinHabitMemory } from "./useCabinHabitMemory";
 import { maskPublicArea } from "@/lib/demand/public-area";
 import { downscaleImageDataUrl, downscalePhotoToDataUrl } from "@/lib/photo";
-import { Camera, CloudRain, Hand, HeartPulse, Hammer, Map as MapIcon, MapPin, Monitor, Phone, Settings, Truck, Users, Wrench, type LucideIcon } from "lucide-react";
+import { Camera, Hand, HeartPulse, Phone, Truck, Wrench } from "lucide-react";
 import { WebGeoSrc } from "@/adapters/geo/geoAdapter";
 import dynamic from "next/dynamic";
 
-const MapViewLazy = dynamic(() => import("@/components/shared/MapView"), {
-  ssr: false,
-  loading: () => <div className="flex h-full items-center justify-center rounded-2xl bg-[var(--color-duo-polar)] text-xs text-[var(--color-duo-wolf)]">地图加载中…（也可直接输入商圈）</div>,
-});
-const LiveVoiceBridge = dynamic(() => import("@/components/cabin/LiveVoiceBridge"), { ssr: false });
+const LiveVoiceBridge = dynamic(() => import("@/components/cabin/LiveVoiceBridge"), { ssr: false }); import CabinLocationField from "@/components/cabin/CabinLocationField";
 import { readVoiceBroadcastPref } from "@/lib/voice-pref";
 import { stopSpeaking } from "@/lib/speak";
 import { useVoiceConversation } from "@/adapters/ai/voice/useVoiceConversation";
@@ -47,11 +43,11 @@ import { sanitizeLiveToolCall, type PatchContractDraftDelta } from "@/base/live/
 const BUSY_STAGES = ["① 理解需求要素…", "② 梳理行业侧重点…", "③ 同步更新协议与参考价…"];
 import { assembleInterpret } from "@/base/ai/publish-interpret";
 import ProtocolPreviewCard from "./ProtocolPreviewCard";
-import CabinRetentionControls from "./CabinRetentionControls";
+import CabinAdvancedControls from "@/components/cabin/CabinAdvancedControls";
 import { ComplianceAppealBanner, PatchSuggestionBanner } from "./CabinBanners";
 import { getBrowserSupabase } from "@/lib/supabase-browser";
 import GuidedWidget from "./GuidedWidget";
-import PressToTalkVoiceBar from "@/components/cabin/PressToTalkVoiceBar"; import type { LiveVoiceBridgeHandlers } from "@/components/cabin/LiveVoiceBridge"; import { usePlatformFeatures } from "./usePlatformFeatures";
+import PressToTalkVoiceBar from "@/components/cabin/PressToTalkVoiceBar"; import type { LiveVoiceBridgeHandlers } from "@/components/cabin/LiveVoiceBridge"; import { usePlatformFeatures } from "./usePlatformFeatures"; import SceneCategoryCards, { SceneBadge, type SceneCapsule, type SceneKind } from "@/components/cabin/SceneCategoryCards";
 
 export interface CabinPublishResult {
   ok: boolean;
@@ -83,13 +79,8 @@ interface ChatMsg {
   text: string;
 }
 
-const EXAMPLES: Array<{
-  icon: LucideIcon;
-  label: string;
-  sentence: string;
-  /** 模块1 游客零成本冷启动：胶囊首轮本地预设草案（0 LLM Token）。 */
-  preset: { category: string; time: string; area: string; budgetYuan: number; note: string };
-}> = [
+/** 模块1 游客零成本冷启动胶囊：首轮本地预设草案（0 LLM Token），类型单一真源见 SceneCategoryCards。 */
+const EXAMPLES: SceneCapsule[] = [
   {
     icon: Truck, label: "同城急件跑腿", sentence: "明天下午帮我跑腿取一份文件送到国贸，文件比较贵重，预算40元",
     preset: { category: "跑腿代办", time: "明天下午", area: "国贸", budgetYuan: 40, note: "明天下午帮我跑腿取一份文件送到国贸，文件比较贵重，预算40元" },
@@ -154,6 +145,9 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
   // 批19C 多席位拓扑（默认 1:1 不变；仅已接线的 1 对多/0 佣金搭子局可展开选择）
   const [topologyMode, setTopologyMode] = useState<"one_to_one" | "one_to_many" | "buddy_meetup">("one_to_one");
   const [topologyOpen, setTopologyOpen] = useState(false);
+  // UI 第 2 刀大类场景分流：选中即绑定场景参数（纯线上 onlineOnly / 搭子团队拓扑），居家为纯线下默认
+  const [sceneKind, setSceneKind] = useState<SceneKind>("home");
+  const handleSceneChange = (next: SceneKind) => { setSceneKind(next); setOnlineOnly(next === "online"); setTopologyMode(next === "buddy" ? "buddy_meetup" : next === "team" ? "one_to_many" : "one_to_one"); };
   // 22A：草案卡高级约定抽屉（默认收起；识别到对应意图/已定制非默认项时自动亮出）
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [providerSlotsDraft, setProviderSlotsDraft] = useState("2");
@@ -590,7 +584,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
     setLiveError(null);
     setLiveLastLine(null);
     setPublishMsg(null);
-    setInput("");
+    setInput(""); setSceneKind("home"); setOnlineOnly(false); setTopologyMode("one_to_one");
     setPreviewVersion(0);
     setHasInteracted(false);
     try {
@@ -1386,10 +1380,11 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
           <div className="pb-4 pt-2 text-center">
             <h2 className="text-xl font-bold text-[var(--color-duo-eel)]">你好，今天想办什么事？</h2>
             <p className="mt-1 text-sm text-[var(--color-duo-wolf)]">打字或语音说一句，AI 帮你拟定带保障的协议草案。</p>
+            <div className="mt-3"><SceneCategoryCards scene={sceneKind} onSceneChange={handleSceneChange} features={features} homeCapsules={EXAMPLES} capsulePriceFor={capsulePriceFor} busy={busy} onCapsule={(ex) => { if (!isAuthed) { sendGuestPreset(ex); return; } void send(ex.sentence, undefined, { forceSwitch: !!draftRef.current.category }); }} /></div>
           </div>
         )}
         {started && (
-        <div className="mb-2 flex items-center justify-end">
+        <div className="mb-2 flex items-center justify-between gap-2"><SceneBadge scene={sceneKind} onSceneChange={handleSceneChange} features={features} />
           <button
             type="button"
             onClick={resetCabin}
@@ -1673,35 +1668,6 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
           </button>
         </div>
 
-        {/* 22A 欢迎态：输入舱下方 4 枚起价灵感胶囊 + 一行克制信任细字 */}
-        {!started && (
-          <div className="flex flex-wrap justify-center gap-2 pt-3" aria-label="情境示例">
-            {EXAMPLES.map((ex, exIdx) => (
-              <button
-                key={ex.label}
-                type="button"
-                disabled={busy}
-                onClick={() => {
-                  // 模块1：游客点情境胶囊走本地预设冷启动（0 Token），登录用户走真实解读链。
-                  if (!isAuthed) {
-                    sendGuestPreset(ex);
-                    return;
-                  }
-                  void send(ex.sentence, undefined, { forceSwitch: !!draftRef.current.category });
-                }}
-                className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[var(--color-duo-swan)] bg-white px-3.5 py-1.5 text-sm text-[var(--color-duo-eel)] shadow-sm transition hover:border-[var(--color-duo-blue)] hover:bg-[var(--color-duo-blue-mist)] disabled:opacity-50"
-              >
-                <span aria-hidden><ex.icon className="size-5 text-[var(--color-duo-blue-ink)]" aria-hidden="true" /></span>
-                {ex.label}
-                {capsulePriceFor(ex.preset.category) != null && (
-                  <span aria-hidden="true" data-testid={`capsule-price-${exIdx}`} className="text-xs font-bold text-[var(--color-duo-blue-ink)]">
-                    · ¥{capsulePriceFor(ex.preset.category)} 起
-                  </span>
-                )}
-              </button>
-            ))}
-          </div>
-        )}
         <p className="pt-3 text-center text-[11px] leading-4 text-[var(--color-duo-hare)]" data-testid="cabin-trust-line">
           全款付款到平台暂存 · 平台保障 · 验收后放款 · 实名 AES 加密 · 结案 24h 自动隐门牌 · 线下服务行程守护
         </p>
@@ -1738,7 +1704,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
             if (v && quoteMode === "A1") setQuoteMode("A2");
             if (!v && quoteMode === "A2") setQuoteMode("A1");
           }}
-          quoteMode={quoteMode} showProfessionalQuoteModes={features.advancedQuoteModes}
+          quoteMode={quoteMode} showProfessionalQuoteModes={features.advancedQuoteModes} sceneKind={sceneKind}
           onQuoteModeChange={(m) => {
             manualDirtyRef.current.add("quoteMode");
             setQuoteMode(m);
@@ -1748,273 +1714,10 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
           privacyOnlineOnly={onlineOnly}
           batch20Summary={batch20Summary}
           locationSlot={
-            <div className="mt-2" data-testid="address-panel">
-              <p className="text-xs text-[var(--color-duo-wolf)]">
-                {onlineOnly ? "纯线上远程交付 · 不限距离" : `大厅只看脱敏商圈：${maskPublicArea(exactAddress || draft.area)} · 精确门牌仅成交后服务方可见`}
-              </p>
-              {!onlineOnly && (
-                <input
-                  aria-label="精确门牌（仅成交后服务方可见）"
-                  data-testid="exact-address-input"
-                  value={exactAddress}
-                  onChange={(e) => setExactAddress(e.target.value)}
-                  placeholder="精确门牌（仅成交后服务方可见，如 幸福家园3号楼2单元802室）"
-                  className="mt-2 min-h-[48px] w-full rounded-2xl border border-[var(--color-duo-swan)] bg-white px-3.5 text-base text-[var(--color-duo-eel)] outline-none focus:border-[var(--color-duo-blue)]"
-                />
-              )}
-              <div className="mt-2 flex flex-wrap gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => void locateCurrent()}
-                  data-testid="locate-current-btn"
-                  className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-blue-mist)] px-3.5 text-xs font-bold text-[var(--color-duo-blue-ink)] hover:brightness-105"
-                >
-                  <MapPin className="mr-1 inline size-4" aria-hidden="true" />一键当前定位
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={mapOpen}
-                  onClick={() => setMapOpen((v) => !v)}
-                  data-testid="map-pick-toggle"
-                  className="inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-blue)] bg-white px-3.5 text-xs font-bold text-[var(--color-duo-blue-ink)] hover:bg-[var(--color-duo-blue-mist)]"
-                >
-                  <MapIcon className="mr-1 inline size-4" aria-hidden="true" />地图选点
-                </button>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={onlineOnly}
-                  onClick={() => toggleOnlineOnly(!onlineOnly)}
-                  data-testid="online-only-toggle"
-                  className={`inline-flex min-h-[44px] items-center rounded-full px-3.5 text-xs font-bold shadow-sm ${
-                    onlineOnly
-                      ? "bg-[var(--color-duo-green)] text-neutral-900"
-                      : "border border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-wolf)]"
-                  }`}
-                >
-                  <Monitor className="mr-1 inline size-4" aria-hidden="true" />纯线上远程交付{onlineOnly ? " ✓" : ""}
-                </button>
-              </div>
-              {geoPoint && (
-                <p className="mt-1.5 text-[11px] text-[var(--color-duo-wolf)]" data-testid="geo-point-readout">
-                  已选坐标 {geoPoint.lat.toFixed(4)}, {geoPoint.lng.toFixed(4)}（发布时随单落库算距离）
-                </p>
-              )}
-              {mapOpen && !onlineOnly && (
-                <div className="mt-2">
-                  <div className="h-[220px] overflow-hidden rounded-2xl border border-[var(--color-duo-swan)]">
-                    <MapViewLazy
-                      className="h-full w-full"
-                      focus={geoPoint ?? undefined}
-                      dots={geoPoint ? [{ id: "pick", position: geoPoint, hot: 1, category: "选点" }] : []}
-                      onMapClick={(p) => setGeoPoint(p)}
-                    />
-                  </div>
-                  <p className="mt-1 text-[11px] text-[var(--color-duo-wolf)]">点地图任意位置即设为服务地点；地图加载慢/失败时直接输入商圈名同样可用。</p>
-                </div>
-              )}
-              {isAuthed && (
-                <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                  {addressBook.length > 0 && (
-                    <select
-                      aria-label="选择常用地址"
-                      data-testid="saved-address-select"
-                      defaultValue=""
-                      onChange={(e) => pickSavedAddress(e.target.value)}
-                      className="min-h-[44px] rounded-full border border-[var(--color-duo-swan)] bg-white px-3 text-xs text-[var(--color-duo-eel)]"
-                    >
-                      <option value="" disabled>选择常用地址</option>
-                      {addressBook.map((a) => (
-                        <option key={a.id} value={a.id}>{a.label} · {a.public_area}</option>
-                      ))}
-                    </select>
-                  )}
-                  <input
-                    aria-label="常用地址备注名"
-                    value={addrLabel}
-                    onChange={(e) => setAddrLabel(e.target.value)}
-                    placeholder="备注名（家/公司…）"
-                    className="min-h-[44px] min-w-0 flex-1 rounded-full border border-[var(--color-duo-swan)] bg-white px-3 text-base sm:max-w-44"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => void saveCurrentToBook()}
-                    data-testid="save-address-btn"
-                    className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-green)] px-3.5 text-xs font-bold text-neutral-900 shadow-sm hover:brightness-105"
-                  >
-                    存为常用地址
-                  </button>
-                </div>
-              )}
-              {addrMsg && (
-                <p className="mt-1.5 text-xs text-[var(--color-duo-blue-ink)]" role="status">{addrMsg}</p>
-              )}
-            </div>
+            <CabinLocationField onlineOnly={onlineOnly} draftArea={draft.area} exactAddress={exactAddress} onExactAddressChange={setExactAddress} onLocate={() => void locateCurrent()} mapOpen={mapOpen} onToggleMap={() => setMapOpen((v) => !v)} onToggleOnlineOnly={toggleOnlineOnly} geoPoint={geoPoint} onGeoPoint={(p) => setGeoPoint(p)} isAuthed={isAuthed} addressBook={addressBook} onPickSaved={pickSavedAddress} addrLabel={addrLabel} onAddrLabelChange={setAddrLabel} onSaveAddress={() => void saveCurrentToBook()} addrMsg={addrMsg} />
           }
           advancedSlot={
-            <div className="mt-4 border-t border-[var(--color-duo-swan)] pt-3">
-              <button
-                type="button"
-                data-testid="advanced-drawer-toggle"
-                aria-expanded={advancedEffectiveOpen}
-                onClick={() => setAdvancedOpen((v) => !v)}
-                className="inline-flex min-h-[44px] w-full items-center gap-1.5 rounded-full border border-[var(--color-duo-swan)] bg-white px-4 text-sm font-bold text-[var(--color-duo-eel)] shadow-sm hover:bg-[var(--color-duo-polar)]"
-              >
-                <Settings className="size-4" aria-hidden="true" />高级约定（默认标准 1 对 1 · 点击定制）
-                {advancedActive && <span className="rounded-full bg-[var(--color-duo-green)] px-2 py-0.5 text-[11px] font-black text-neutral-900">已定制</span>}
-                <span aria-hidden="true" className="ml-auto">{advancedEffectiveOpen ? "▴" : "▾"}</span>
-              </button>
-              {advancedEffectiveOpen && (
-                <div className="mt-3 space-y-3" data-testid="advanced-drawer">
-                  <div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={severeWeather}
-                      onClick={() => setSevereWeather((v) => !v)}
-                      data-testid="severe-weather-toggle"
-                      className={`inline-flex min-h-[44px] items-center rounded-full px-3.5 text-xs font-bold shadow-sm ${
-                        severeWeather
-                          ? "bg-amber-400 text-neutral-900"
-                          : "border border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-wolf)]"
-                      }`}
-                    >
-                      <CloudRain className="mr-1 inline size-4" aria-hidden="true" />恶劣天气出勤{severeWeather ? " ✓" : ""}
-                    </button>
-                    {severeWeather && (
-                      <p className="mt-1.5 text-[11px] leading-4 text-[var(--color-duo-wolf)]" data-testid="severe-weather-note">
-                        已标识恶劣天气（暴雨/暴雪/台风/极寒高温）：参考价将透明追加 +20% 出勤补贴，全额归出勤服务方。
-                      </p>
-                    )}
-                  </div>
-                  {/* 批19C 多人协作折叠选项（默认 1:1；搭子局为 0 佣金互助模式） */}
-                  {(features.multiSeatScene || features.buddyScene) && (<div className="rounded-2xl border border-[var(--color-duo-swan)] bg-[var(--color-duo-polar)] p-3" data-testid="topology-picker">
-                    <button
-                      type="button"
-                      aria-expanded={topologyOpen}
-                      data-testid="topology-toggle"
-                      onClick={() => setTopologyOpen((v) => !v)}
-                      className="inline-flex min-h-[44px] items-center gap-1.5 text-sm font-bold text-[var(--color-duo-eel)]"
-                    >
-                      <Users className="mr-1 inline size-4" aria-hidden="true" />多人协作 / 拼单 / 互助搭子模式{topologyMode !== "one_to_one" ? `（${topologyMode === "buddy_meetup" ? "0佣金搭子局" : topologyMode}）` : ""}
-                      <span aria-hidden="true">{topologyOpen ? "▾" : "▸"}</span>
-                    </button>
-                    {topologyOpen && (
-                      <div className="mt-1.5">
-                        <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="契约拓扑模式">
-                          {(
-                            [
-                              ["one_to_one", "1 对 1（默认）"],
-                              ["one_to_many", "1 对多招人"],
-                              ["buddy_meetup", "0佣金搭子局"],
-                            ] as const
-                          ).filter(([mode]) => mode === "one_to_one" || (mode === "one_to_many" ? features.multiSeatScene : features.buddyScene)).map(([mode, label]) => (
-                            <button
-                              key={mode}
-                              type="button"
-                              role="radio"
-                              aria-checked={topologyMode === mode}
-                              data-testid={`topology-mode-${mode}`}
-                              onClick={() => setTopologyMode(mode)}
-                              className={`inline-flex min-h-[44px] items-center rounded-full px-3 text-xs font-bold shadow-sm ${
-                                topologyMode === mode
-                                  ? "bg-[var(--color-duo-blue)] text-white"
-                                  : "border border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-wolf)]"
-                              }`}
-                            >
-                              {label}
-                            </button>
-                          ))}
-                        </div>
-                        {topologyMode === "one_to_many" && (
-                          <label className="mt-2 flex items-center gap-2 text-xs font-medium text-[var(--color-duo-eel)]">
-                            招募服务方人数
-                            <input type="number" min={1} max={20} data-testid="topology-provider-slots" aria-label="服务方席位数" className="min-h-[44px] w-20 rounded-lg border border-[var(--color-duo-swan)] bg-white px-2 py-1 text-base" value={providerSlotsDraft} onChange={(e) => setProviderSlotsDraft(e.target.value)} />
-                            <span className="text-[var(--color-duo-hare)]">每位独立占席、各算各钱</span>
-                          </label>
-                        )}
-                        {topologyMode === "buddy_meetup" && (
-                          <p className="mt-1.5 text-[11px] leading-4 text-[var(--color-duo-wolf)]" data-testid="buddy-mode-note">
-                            0% 佣金互助搭子局：仅收 ¥1~¥5 防放鸽子守约金（碰面签到全额退回）；免费额度有限、超额缴 ¥1 诚意金；禁发公众号/楼盘/引流广告。
-                          </p>
-                        )}
-                      </div>
-                    )}
-                  </div>)}
-                  {isRepairishDraft && (
-                    <div className="rounded-2xl border border-[var(--color-duo-swan)] bg-[var(--color-duo-polar)] p-3" data-testid="material-mode-picker">
-                      <p className="flex items-center gap-1.5 text-xs font-bold text-[var(--color-duo-eel)]"><Hammer className="size-4" aria-hidden="true" />材料模式（维修/安装类必选，写入合同）</p>
-                      <div className="mt-1.5 flex flex-wrap gap-1.5" role="radiogroup" aria-label="材料模式">
-                        {(
-                          [
-                            ["labor_only", "纯人工 · 自备材料"],
-                            ["all_inclusive", "一口价包工包料"],
-                            ["inspect_first", "先检测定损"],
-                          ] as const
-                        ).map(([mode, label]) => (
-                          <button
-                            key={mode}
-                            type="button"
-                            role="radio"
-                            aria-checked={materialMode === mode}
-                            data-testid={`material-mode-${mode}`}
-                            onClick={() => setMaterialMode(mode)}
-                            className={`inline-flex min-h-[44px] items-center rounded-full px-3 text-xs font-bold shadow-sm ${
-                              materialMode === mode
-                                ? "bg-[var(--color-duo-blue)] text-white"
-                                : "border border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-wolf)]"
-                            }`}
-                          >
-                            {label}
-                          </button>
-                        ))}
-                      </div>
-                      <p className="mt-1.5 text-[11px] leading-4 text-[var(--color-duo-wolf)]">
-                        {materialMode === "labor_only" && "自备配件错漏无法装时，仍按约付基础空跑/检测费。"}
-                        {materialMode === "all_inclusive" && "约定范围内工时与材料一口价；超约补充项目须先确认再施工。"}
-                        {materialMode === "inspect_first" && "先上门检测定损：继续修检测费抵扣，不修仅结检测费。"}
-                      </p>
-                      {(materialMode === "inspect_first" || materialMode === "labor_only") && (
-                        <label className="mt-1.5 flex items-center gap-2 text-xs font-medium text-[var(--color-duo-eel)]">
-                          预设上门检测费（元）
-                          <input
-                            type="number"
-                            min={0}
-                            inputMode="decimal"
-                            data-testid="inspection-fee-input"
-                            aria-label="上门检测费"
-                            className="min-h-[44px] w-24 rounded-lg border border-[var(--color-duo-swan)] bg-white px-2 py-1 text-base"
-                            value={inspectionFeeDraft}
-                            onChange={(e) => setInspectionFeeDraft(e.target.value)}
-                          />
-                        </label>
-                      )}
-                    </div>
-                  )}
-                  <CabinRetentionControls
-                    rebookTarget={rebookTarget}
-                    onClearRebookTarget={() => setRebookTarget(null)}
-                    preAuthorized={preAuthorized}
-                    onPreAuthorizedChange={setPreAuthorized}
-                    quoteMode={quoteMode}
-                    recurringOn={recurringOn}
-                    onRecurringOnChange={setRecurringOn}
-                    recurringFreq={recurringFreq}
-                    onRecurringFreqChange={setRecurringFreq}
-                    recurringCycles={recurringCycles}
-                    onRecurringCyclesChange={setRecurringCycles}
-                    preauthConfirmOpen={preauthConfirmOpen}
-                    onPreauthConfirmCancel={() => setPreauthConfirmOpen(false)}
-                    onPreauthConfirm={() => {
-                      setPreauthConfirmOpen(false);
-                      preauthConfirmedRef.current = true;
-                      void handleConfirmPublish();
-                    }}
-                  />
-                  {advancedSlot}
-                </div>
-              )}
-            </div>
+            <CabinAdvancedControls advancedEffectiveOpen={advancedEffectiveOpen} advancedActive={advancedActive} onToggleAdvanced={() => setAdvancedOpen((v) => !v)} severeWeather={severeWeather} onSevereWeatherChange={setSevereWeather} features={features} topologyMode={topologyMode} onTopologyModeChange={setTopologyMode} topologyOpen={topologyOpen} onToggleTopology={() => setTopologyOpen((v) => !v)} providerSlotsDraft={providerSlotsDraft} onProviderSlotsDraftChange={setProviderSlotsDraft} isRepairishDraft={isRepairishDraft} materialMode={materialMode} onMaterialModeChange={setMaterialMode} inspectionFeeDraft={inspectionFeeDraft} onInspectionFeeDraftChange={setInspectionFeeDraft} rebookTarget={rebookTarget} onClearRebookTarget={() => setRebookTarget(null)} preAuthorized={preAuthorized} onPreAuthorizedChange={setPreAuthorized} quoteMode={quoteMode} recurringOn={recurringOn} onRecurringOnChange={setRecurringOn} recurringFreq={recurringFreq} onRecurringFreqChange={setRecurringFreq} recurringCycles={recurringCycles} onRecurringCyclesChange={setRecurringCycles} preauthConfirmOpen={preauthConfirmOpen} onPreauthConfirmCancel={() => setPreauthConfirmOpen(false)} onPreauthConfirm={() => { setPreauthConfirmOpen(false); preauthConfirmedRef.current = true; void handleConfirmPublish(); }}>{advancedSlot}</CabinAdvancedControls>
           }
         />
       </div>

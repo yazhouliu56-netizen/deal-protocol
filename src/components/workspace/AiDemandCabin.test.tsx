@@ -302,4 +302,26 @@ describe("AiDemandCabin 对话舱", () => {
     expect((confirm as HTMLButtonElement).disabled).toBe(true);
     expect(c.textContent).toContain("期望时间");
   });
+
+  it("UI 第 2 刀：features 关闭隐藏搭子/团队大卡，纯线上大卡绑定 onlineOnly + 线上胶囊游客预填", async () => {
+    const onPublish = vi.fn(async () => ({ ok: true }));
+    const c = mount(<AiDemandCabin onPublish={onPublish} isAuthed={false} />);
+    // 首月默认关：仅居家/纯线上两大卡，搭子/团队不占位
+    expect(c.querySelector('[data-testid="scene-card-home"]')).not.toBeNull();
+    expect(c.querySelector('[data-testid="scene-card-online"]')).not.toBeNull();
+    expect(c.querySelector('[data-testid="scene-card-buddy"]')).toBeNull();
+    expect(c.querySelector('[data-testid="scene-card-team"]')).toBeNull();
+    // 点纯线上大卡 → 绑定 onlineOnly 且胶囊切换为线上精选
+    const onlineCard = c.querySelector('[data-testid="scene-card-online"]') as HTMLButtonElement;
+    await act(async () => { onlineCard.click(); await wait(10); });
+    expect(onlineCard.getAttribute("aria-checked")).toBe("true");
+    const capsule = [...(c.querySelector('[data-testid="scene-capsules"]')?.querySelectorAll("button") ?? [])].find((b) => b.textContent?.includes("设计活动海报"))!;
+    expect(capsule).toBeTruthy();
+    await act(async () => { capsule.click(); await wait(30); });
+    // 游客预填开聊后：顶部场景徽章、纯线上隐私口径、无精确门牌输入、纯线上开关为开
+    expect(c.querySelector('[data-testid="scene-badge"]')?.textContent).toContain("纯线上技能交付");
+    expect(c.querySelector('[data-testid="draft-privacy-note"]')?.textContent).toContain("纯线上服务");
+    expect(c.querySelector('[data-testid="exact-address-input"]')).toBeNull();
+    expect(c.querySelector('[data-testid="online-only-toggle"]')?.getAttribute("aria-checked")).toBe("true");
+  });
 });

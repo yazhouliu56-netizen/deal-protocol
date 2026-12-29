@@ -9,7 +9,7 @@ import type {
   TalkDraft,
 } from "@/base/order/publish-draft";
 import { classifyBudget, type PriceSuggestion } from "@/base/pricing/suggest-price";
-import { Camera, Sparkles, TrendingUp } from "lucide-react";
+import { Camera } from "lucide-react"; import ProtocolAdvancedDrawer from "@/components/cabin/ProtocolAdvancedDrawer"; import type { SceneKind } from "@/components/cabin/SceneCategoryCards";
 import {
   checkTextsCompliance,
   COMPLIANCE_MESSAGE,
@@ -60,7 +60,7 @@ export interface ProtocolPreviewCardProps {
   onToggleAllowProviderQuote?: (v: boolean) => void;
   /** 模块2 接单模式：A1 快接直签 / A2 单接可带报价 / B 多人报价比选。 */
   quoteMode?: "A1" | "A2" | "B";
-  onQuoteModeChange?: (m: "A1" | "A2" | "B") => void; /** 首月开关：false 时隐藏专业模式切牌与报价开关（缺省undefined兼容直挂载）。 */ showProfessionalQuoteModes?: boolean;
+  onQuoteModeChange?: (m: "A1" | "A2" | "B") => void; /** 首月开关：false 时隐藏专业模式切牌与报价开关（缺省undefined兼容直挂载）。 */ showProfessionalQuoteModes?: boolean; /** UI 第 2 刀场景大类：纯线上隐藏地址/对比照，搭子隐藏分期；缺省由 privacyOnlineOnly 推导。 */ sceneKind?: SceneKind;
   /** 缺失芯片点击定位信号（卡片据此打开对应内联编辑并高亮 2 秒）。 */
   focusSignal?: FocusSignal | null;
   /** 批17A：纯线上单标志（发布确认上方隐私明示双文案；缺省按线下口径）。 */
@@ -207,15 +207,13 @@ export default function ProtocolPreviewCard({
   allowProviderQuote,
   onToggleAllowProviderQuote,
   quoteMode = "A1",
-  onQuoteModeChange, showProfessionalQuoteModes,
+  onQuoteModeChange, showProfessionalQuoteModes, sceneKind,
   focusSignal,
   privacyOnlineOnly,
   batch20Summary,
   locationSlot,
   advancedSlot,
 }: ProtocolPreviewCardProps) {
-  const [showFull, setShowFull] = useState(false);
-  const [showBasis, setShowBasis] = useState(false);
   const [budgetHighlight, setBudgetHighlight] = useState(false);
   const [pulse, setPulse] = useState<DeltaBlock | null>(null);
   const [editingBudget, setEditingBudget] = useState(false);
@@ -241,31 +239,7 @@ export default function ProtocolPreviewCard({
     { category: draft.category, scene: domainProfile?.scene },
   );
 
-  const setStage = (idx: number, patch: Partial<SuggestedStage>) =>
-    onStagesChange(stages.map((s, i) => (i === idx ? { ...s, ...patch } : s)));
-  const setWeight = (idx: number, v: number) => setStage(idx, { weightPct: v });
-  const removeStage = (idx: number) => onStagesChange(stages.filter((_, i) => i !== idx));
-  const addStage = () =>
-    onStagesChange([...stages, { title: `新阶段${stages.length + 1}`, weightPct: 0, acceptance: "验收确认" }]);
 
-  const editPreviewList = (field: "responsibilities" | "breachNotes", idx: number, v: string) => {
-    if (!liveProtocolPreview || !onPreviewChange) return;
-    onPreviewChange({
-      ...liveProtocolPreview,
-      [field]: liveProtocolPreview[field].map((x, i) => (i === idx ? v : x)),
-    });
-  };
-  const removePreviewItem = (field: "responsibilities" | "breachNotes", idx: number) => {
-    if (!liveProtocolPreview || !onPreviewChange) return;
-    onPreviewChange({
-      ...liveProtocolPreview,
-      [field]: liveProtocolPreview[field].filter((_, i) => i !== idx),
-    });
-  };
-  const addPreviewItem = (field: "responsibilities" | "breachNotes") => {
-    if (!liveProtocolPreview || !onPreviewChange) return;
-    onPreviewChange({ ...liveProtocolPreview, [field]: [...liveProtocolPreview[field], ""] });
-  };
 
   // STATE_DELTA 体感：各模块数据指纹变化时仅脉冲对应模块（首帧仅记录不脉冲）。
   const fpRef = useRef<Record<DeltaBlock, string> | null>(null);
@@ -290,8 +264,6 @@ export default function ProtocolPreviewCard({
   const blockCls = (k: DeltaBlock) =>
     `rounded-3xl p-3 transition ${pulse === k ? "duo-grow bg-[var(--color-duo-blue-mist)]/60" : ""}`;
 
-  const amountOf = (pct: number) =>
-    draft.budgetYuan > 0 ? `¥${Math.round((draft.budgetYuan * pct) / 100)}` : "¥—";
 
   // 缺失芯片点「预算」：打开预算编辑并蓝框高亮 2 秒。
   const lastBudgetSignalRef = useRef(0);
@@ -309,6 +281,15 @@ export default function ProtocolPreviewCard({
   }, [focusSignal]);
 
   const budgetGap = priceSuggestion ? classifyBudget(draft.budgetYuan, priceSuggestion) : null;
+  const resolvedSceneKind: SceneKind = sceneKind ?? (privacyOnlineOnly ? "online" : "home");
+  // UI 第 2 刀：分期开关开启/低预算预警时自动展开高级抽屉（明确用户动作才展开，默认仍折叠）
+  const [advancedSignal, setAdvancedSignal] = useState(0);
+  const prevGapKindRef = useRef<string | null>(null);
+  useEffect(() => {
+    const k = budgetGap?.kind ?? null;
+    if ((k === "belowRange" || k === "belowFloor") && prevGapKindRef.current !== k) setAdvancedSignal((s) => s + 1);
+    prevGapKindRef.current = k;
+  }, [budgetGap?.kind]);
 
   const commitBudget = () => {
     setEditingBudget(false);
@@ -367,39 +348,10 @@ export default function ProtocolPreviewCard({
                 {liveProtocolPreview.responsibilities.map((r, i) => (
                   <li key={i} className="flex items-start gap-1.5">
                     <span aria-hidden className="pt-2 text-[var(--color-duo-green-ink)]">✓</span>
-                    {onPreviewChange ? (
-                      <>
-                        <textarea
-                          rows={2}
-                          aria-label={`交付要求${i + 1}`}
-                          value={r}
-                          onChange={(e) => editPreviewList("responsibilities", i, e.target.value)}
-                          className="min-h-[44px] min-w-0 flex-1 resize-y whitespace-normal break-words rounded-2xl border border-transparent bg-transparent px-2 py-1.5 text-base leading-6 text-[var(--color-duo-eel)] focus:border-[var(--color-duo-blue)] focus:outline-none"
-                        />
-                        <button
-                          type="button"
-                          aria-label={`删除交付要求${i + 1}`}
-                          onClick={() => removePreviewItem("responsibilities", i)}
-                          className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full text-[var(--color-duo-hare)] hover:bg-[var(--color-duo-polar)]"
-                        >
-                          ×
-                        </button>
-                      </>
-                    ) : (
-                      <span>{r}</span>
-                    )}
+                    <span>{r}</span>
                   </li>
                 ))}
               </ul>
-            )}
-            {onPreviewChange && (
-              <button
-                type="button"
-                onClick={() => addPreviewItem("responsibilities")}
-                className="mt-1 inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-swan)] bg-white px-3 text-xs font-medium text-[var(--color-duo-blue-ink)] shadow-sm hover:bg-[var(--color-duo-blue-mist)]"
-              >
-                ＋ 加一条交付要求
-              </button>
             )}
             {facts.length > 0 && (
               <p className="mt-2 rounded-2xl bg-[var(--color-duo-blue-mist)] px-3 py-2 text-xs leading-5 text-[var(--color-duo-blue-ink)]">
@@ -413,7 +365,7 @@ export default function ProtocolPreviewCard({
               <p className="mt-2 rounded-2xl bg-[var(--color-duo-polar)] px-3 py-2.5 text-sm leading-6 text-[var(--color-duo-wolf)]" data-testid="privacy-no-photo">
                 完工凭证：时间打卡 / 完成确认（隐私服务不拍对比照片）
               </p>
-            ) : onToggleComparisonPhoto && (
+            ) : onToggleComparisonPhoto && resolvedSceneKind !== "online" && (
               <button
                 type="button"
                 role="switch"
@@ -440,13 +392,13 @@ export default function ProtocolPreviewCard({
                 onCommit={onDraftChange ? (v) => onDraftChange({ time: v }) : undefined}
                 autoEditSignal={focusSignal?.fieldLabel === "期望时间" ? focusSignal.n : 0}
               />
-              <EditableRow
+              {resolvedSceneKind !== "online" && (<EditableRow
                 label="服务地点"
                 value={draft.area}
                 done={!!draft.area}
                 onCommit={onDraftChange ? (v) => onDraftChange({ area: v }) : undefined}
                 autoEditSignal={focusSignal?.fieldLabel === "服务地点" ? focusSignal.n : 0}
-              />
+              />)}
             </div>
             {/* 22A 地点唯一数据源：精确定位/门牌子行与商圈行同卡同源，不再双框双状态分裂 */}
             {locationSlot}
@@ -493,109 +445,13 @@ export default function ProtocolPreviewCard({
             <p className="mt-0.5 text-xs text-[var(--color-duo-wolf)]">
               全款由平台保障 · 验收后逐期放款（金额按占比自动折算）
             </p>
-            {priceSuggestion && (
-              <div className="mt-2" data-testid="price-suggestion">
-                <button
-                  type="button"
-                  onClick={() => setShowBasis((v) => !v)}
-                  aria-expanded={showBasis}
-                  className="inline-flex min-h-[44px] items-center gap-1 rounded-full bg-[var(--color-duo-blue-mist)] px-3 text-xs font-medium text-[var(--color-duo-blue-ink)]"
-                >
-                  <Sparkles className="mr-1 inline size-4" aria-hidden="true" />AI 参考价：¥{priceSuggestion.minYuan} ~ ¥{priceSuggestion.maxYuan}
-                  <span aria-hidden>{showBasis ? "▴" : "▾"}</span>
-                </button>
-                {showBasis && (
-                  <ul className="duo-rise mt-1.5 space-y-0.5 rounded-2xl bg-[var(--color-duo-polar)] px-3 py-2 text-xs leading-5 text-[var(--color-duo-wolf)]" data-testid="price-basis">
-                    {priceSuggestion.basis.map((b, i) => (
-                      <li key={i}>· {b}</li>
-                    ))}
-                    <li>建议价 ¥{priceSuggestion.recommendedYuan}（平台底线 ¥{priceSuggestion.floorYuan}）</li>
-                  </ul>
-                )}
-                {budgetGap?.kind === "belowRange" && (
-                  <div className="mt-2 rounded-2xl bg-amber-50 px-3 py-2.5 text-xs leading-5 text-amber-800" role="status">
-                    <p>
-                      当前预算 ¥{draft.budgetYuan} 低于同类需求常见参考价（¥{priceSuggestion.minYuan}–¥{priceSuggestion.maxYuan}），接单率可能较低。
-                    </p>
-                    <div className="mt-1.5 flex flex-wrap gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => onDraftChange?.({ budgetYuan: priceSuggestion.recommendedYuan })}
-                        className="inline-flex min-h-[44px] items-center rounded-full bg-amber-600 px-3 text-xs font-bold text-white"
-                      >
-                        一键调整为参考价 ¥{priceSuggestion.recommendedYuan}
-                      </button>
-                      {showProfessionalQuoteModes !== false && onToggleAllowProviderQuote && (
-                        <button
-                          type="button"
-                          aria-pressed={!!allowProviderQuote}
-                          onClick={() => onToggleAllowProviderQuote(!allowProviderQuote)}
-                          className="inline-flex min-h-[44px] items-center rounded-full border border-amber-500 bg-white px-3 text-xs font-medium text-amber-800"
-                        >
-                          {allowProviderQuote ? "已开启：允许服务方报价协商 ✓" : "开启“允许服务方报价协商”"}
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                )}
-                {budgetGap?.kind === "belowFloor" && (
-                  <p className="mt-2 rounded-2xl bg-red-50 px-3 py-2 text-xs leading-5 text-red-700" role="alert">
-                    预算低于平台最低保障价 ¥{priceSuggestion.floorYuan}，暂无法发布——请至少填到 ¥{priceSuggestion.floorYuan}。
-                  </p>
-                )}
-                {budgetGap?.kind === "aboveRange" && (
-                  <p className="mt-2 text-xs text-[var(--color-duo-wolf)]" role="status">
-                    您的预算较充裕，建议在备注里注明更高交付标准或急迫程度，以匹配更资深的服务方。
-                  </p>
-                )}
-                {/* 模块9 情绪/体验型三档参考价：点选即采用为预算（鼓励开启服务方报价看口碑选人） */}
-                {priceSuggestion.experientialTiers && (
-                  <div className="mt-2" data-testid="experiential-tiers">
-                    <p className="text-xs font-bold text-[var(--color-duo-eel)]">按期望选一档体验预算：</p>
-                    <div className="mt-1.5 flex flex-wrap gap-1.5">
-                      {(
-                        [
-                          ["标准舒适档", priceSuggestion.experientialTiers.comfort],
-                          ["资深口碑档", priceSuggestion.experientialTiers.premium],
-                          ["专属定制档", priceSuggestion.experientialTiers.bespoke],
-                        ] as Array<[string, number]>
-                      ).map(([label, amount]) => (
-                        <button
-                          key={label}
-                          type="button"
-                          data-testid={`tier-${label}`}
-                          onClick={() => onDraftChange?.({ budgetYuan: amount })}
-                          className="inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-blue)] bg-white px-3 text-xs font-bold text-[var(--color-duo-blue-ink)] shadow-sm"
-                        >
-                          {label} ¥{amount}
-                        </button>
-                      ))}
-                    </div>
-                    {showProfessionalQuoteModes !== false && onToggleAllowProviderQuote && !allowProviderQuote && (
-                      <button
-                        type="button"
-                        onClick={() => onToggleAllowProviderQuote(true)}
-                        className="mt-1.5 inline-flex min-h-[36px] items-center rounded-full bg-[var(--color-duo-blue-mist)] px-3 text-xs font-bold text-[var(--color-duo-blue-ink)]"
-                      >
-                        开启允许服务方报价，凭口碑选人
-                      </button>
-                    )}
-                  </div>
-                )}
-                {priceSuggestion.marketNote && (
-                  <p className="mt-1.5 text-[11px] font-bold text-[var(--color-duo-blue-ink)]" data-testid="market-note">
-                    <TrendingUp className="mr-1 inline size-4" aria-hidden="true" />{priceSuggestion.marketNote}
-                  </p>
-                )}
-              </div>
-            )}
-            {onToggleStaged && (
+            {resolvedSceneKind !== "buddy" && onToggleStaged && (
               <button
                 type="button"
                 role="switch"
                 aria-checked={staged}
                 aria-label="分期验收付款"
-                onClick={() => onToggleStaged(!staged)}
+                onClick={() => { onToggleStaged(!staged); if (!staged) setAdvancedSignal((s) => s + 1); }}
                 className="mt-2 flex min-h-[44px] w-full items-center justify-between rounded-2xl border border-[var(--color-duo-swan)] bg-white px-3 text-sm text-[var(--color-duo-eel)] shadow-sm"
                 data-testid="staged-toggle"
               >
@@ -650,85 +506,12 @@ export default function ProtocolPreviewCard({
                 </div>
               </div>
             )}
-            {!staged ? (
+            {!staged && resolvedSceneKind !== "buddy" && (
               <p className="mt-2 rounded-2xl bg-[var(--color-duo-polar)] px-3 py-2.5 text-sm leading-6 text-[var(--color-duo-wolf)]" data-testid="single-stage-summary">
                 整单完工一次验收放款 ¥{draft.budgetYuan > 0 ? draft.budgetYuan : "—"}（服务方按「到达现场 →
                 开始服务 → 结束离开」完成后，由您确认一次放款 100%）
                 {stages[0]?.acceptance ? ` · 验收凭证：${stages[0].acceptance}` : ""}
               </p>
-            ) : stages.length > 0 ? (
-              <div className="mt-2 space-y-2">
-                {stages.map((s, i) => (
-                  <div key={i} className="rounded-2xl border border-[var(--color-duo-polar)] p-2" data-testid="stage-row">
-                    {/* 8C：标题独立首行完整显示，不再与金额/占比挤压截断 */}
-                    <input
-                      aria-label={`阶段${i + 1}名称`}
-                      value={s.title}
-                      onChange={(e) => setStage(i, { title: e.target.value })}
-                      className="min-h-[44px] w-full rounded-2xl border border-transparent bg-transparent px-2 py-1.5 text-base font-medium text-[var(--color-duo-eel)] focus:border-[var(--color-duo-blue)] focus:outline-none"
-                    />
-                    <div className="flex items-center gap-2 text-sm">
-                      <span className="shrink-0 text-xs font-medium text-[var(--color-duo-wolf)]">{amountOf(Number(s.weightPct) || 0)}</span>
-                      <div className="h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-[var(--color-duo-polar)]">
-                        <div
-                          className="h-full rounded-full bg-[var(--color-duo-green)] transition-all"
-                          style={{ width: `${Math.min(100, Math.max(0, Number(s.weightPct) || 0))}%` }}
-                        />
-                      </div>
-                      <input
-                        type="number"
-                        min={0}
-                        max={100}
-                        aria-label={`${s.title}权重`}
-                        className="w-14 shrink-0 rounded-lg border border-[var(--color-duo-swan)] px-2 py-1 text-base sm:w-16"
-                        value={s.weightPct}
-                        onChange={(e) => setWeight(i, Number(e.target.value))}
-                      />
-                      <span className="shrink-0 text-xs text-[var(--color-duo-hare)]">%</span>
-                      {stages.length > 1 && (
-                        <button
-                          type="button"
-                          aria-label={`删除阶段${s.title}`}
-                          onClick={() => removeStage(i)}
-                          className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full text-[var(--color-duo-hare)] hover:bg-[var(--color-duo-polar)]"
-                        >
-                          ×
-                        </button>
-                      )}
-                    </div>
-                    <input
-                      aria-label={`阶段${i + 1}验收凭证`}
-                      value={s.acceptance}
-                      onChange={(e) => setStage(i, { acceptance: e.target.value })}
-                      placeholder="验收凭证，如：完工对比照片"
-                      className="mt-1 min-h-[44px] w-full rounded-2xl border border-transparent bg-transparent px-2 py-1.5 text-sm text-[var(--color-duo-wolf)] focus:border-[var(--color-duo-blue)] focus:outline-none"
-                    />
-                  </div>
-                ))}
-                {stages.length < 5 && (
-                  <button
-                    type="button"
-                    onClick={addStage}
-                    className="inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-swan)] bg-white px-3 text-xs font-medium text-[var(--color-duo-blue-ink)] shadow-sm hover:bg-[var(--color-duo-blue-mist)]"
-                  >
-                    ＋ 加一期
-                  </button>
-                )}
-                <p className={`text-xs ${stagesValid ? "text-[var(--color-duo-green-ink)]" : "text-red-600"}`}>
-                  分期合计 {stageSum}%{stagesValid ? "" : "（须调整为 100% 才能发布）"}
-                </p>
-              </div>
-            ) : (
-              <p className="mt-1 text-sm text-[var(--color-duo-hare)]">分期建议随对话生成中，也可点下方「加一期」自建。</p>
-            )}
-            {stages.length === 0 && (
-              <button
-                type="button"
-                onClick={addStage}
-                className="mt-2 inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-swan)] bg-white px-3 text-xs font-medium text-[var(--color-duo-blue-ink)] shadow-sm hover:bg-[var(--color-duo-blue-mist)]"
-              >
-                ＋ 加一期（100%）
-              </button>
             )}
           </section>
 
@@ -744,88 +527,20 @@ export default function ProtocolPreviewCard({
               <ul className="mt-1 space-y-1.5 text-sm leading-6 text-[var(--color-duo-wolf)]">
                 {liveProtocolPreview.breachNotes.map((b, i) => (
                   <li key={i} className="flex items-start gap-1.5">
-                    {onPreviewChange ? (
-                      <>
-                        <span aria-hidden className="pt-2">•</span>
-                        <textarea
-                          rows={2}
-                          aria-label={`违约说明${i + 1}`}
-                          value={b}
-                          onChange={(e) => editPreviewList("breachNotes", i, e.target.value)}
-                          className="min-h-[44px] min-w-0 flex-1 resize-y whitespace-normal break-words rounded-2xl border border-transparent bg-transparent px-2 py-1.5 text-base leading-6 text-[var(--color-duo-eel)] focus:border-[var(--color-duo-blue)] focus:outline-none"
-                        />
-                        <button
-                          type="button"
-                          aria-label={`删除违约说明${i + 1}`}
-                          onClick={() => removePreviewItem("breachNotes", i)}
-                          className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full text-[var(--color-duo-hare)] hover:bg-[var(--color-duo-polar)]"
-                        >
-                          ×
-                        </button>
-                      </>
-                    ) : (
-                      <span>{b}</span>
-                    )}
+                    <span aria-hidden className="pt-2">•</span>
+                    <span>{b}</span>
                   </li>
                 ))}
               </ul>
             ) : (
               <p className="mt-1 text-sm text-[var(--color-duo-wolf)]">按平台统一规则处理</p>
             )}
-            {onPreviewChange && (
-              <button
-                type="button"
-                onClick={() => addPreviewItem("breachNotes")}
-                className="mt-1 inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-swan)] bg-white px-3 text-xs font-medium text-[var(--color-duo-blue-ink)] shadow-sm hover:bg-[var(--color-duo-blue-mist)]"
-              >
-                ＋ 加一条违约说明
-              </button>
-            )}
             <p className="mt-1 text-xs text-[var(--color-duo-hare)]">
               退款金额由合同规则核计算（仲裁裁决额除外），争议以协议与证据为准。
             </p>
           </section>
 
-          {/* 20% 折叠全文：默认收起，点开看完整草案条文 */}
-          <div>
-            <button
-              type="button"
-              onClick={() => setShowFull((v) => !v)}
-              aria-expanded={showFull}
-              className="inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-swan)] bg-white px-4 py-1.5 text-sm text-[var(--color-duo-blue-ink)] shadow-sm hover:bg-[var(--color-duo-blue-mist)]"
-            >
-              {showFull ? "收起完整草案全文 ▴" : "查看完整协议草案全文 ▾"}
-            </button>
-            {showFull && liveProtocolPreview && (
-              <div className="duo-rise mt-2 space-y-2 rounded-3xl bg-[var(--color-duo-polar)] p-4 text-sm leading-6 text-[var(--color-duo-wolf)]" data-testid="preview-full-text">
-                <p className="font-bold text-[var(--color-duo-eel)]">{liveProtocolPreview.title}</p>
-                {liveProtocolPreview.responsibilities.length > 0 && (
-                  <div>
-                    <p className="font-medium text-[var(--color-duo-eel)]">权责要点</p>
-                    <ul className="list-disc pl-5">
-                      {liveProtocolPreview.responsibilities.map((r) => <li key={r}>{r}</li>)}
-                    </ul>
-                  </div>
-                )}
-                {liveProtocolPreview.acceptanceRules.length > 0 && (
-                  <div>
-                    <p className="font-medium text-[var(--color-duo-eel)]">验收规则</p>
-                    <ul className="list-disc pl-5">
-                      {liveProtocolPreview.acceptanceRules.map((r) => <li key={r}>{r}</li>)}
-                    </ul>
-                  </div>
-                )}
-                {liveProtocolPreview.breachNotes.length > 0 && (
-                  <div>
-                    <p className="font-medium text-[var(--color-duo-eel)]">违约保障</p>
-                    <ul className="list-disc pl-5">
-                      {liveProtocolPreview.breachNotes.map((b) => <li key={b}>{b}</li>)}
-                    </ul>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
+          <ProtocolAdvancedDrawer sceneKind={resolvedSceneKind} autoOpenSignal={advancedSignal} liveProtocolPreview={liveProtocolPreview} onPreviewChange={onPreviewChange} priceSuggestion={priceSuggestion} budgetGap={budgetGap} budgetYuan={draft.budgetYuan} onBudgetChange={(v) => onDraftChange?.({ budgetYuan: v })} allowProviderQuote={allowProviderQuote} onToggleAllowProviderQuote={onToggleAllowProviderQuote} showProfessionalQuoteModes={showProfessionalQuoteModes} staged={staged} stages={stages} stageSum={stageSum} stagesValid={stagesValid} onStagesChange={onStagesChange} quoteMode={quoteMode} onQuoteModeChange={onQuoteModeChange} />
         </div>
       )}
 

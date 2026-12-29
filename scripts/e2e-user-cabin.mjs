@@ -25,6 +25,14 @@ function step(name, cond, extra = "") {
   if (cond) { pass++; console.log(`PASS ${name} ${extra}`); }
   else { fail++; console.log(`FAIL ${name} ${extra}`); }
 }
+/** UI 第 2 刀：草案卡低频明细默认收进「价格明细与更多约定」抽屉，交互前先真实展开（幂等）。 */
+async function expandPpcAdvanced(p) {
+  const t = p.getByTestId("ppc-advanced-toggle");
+  const visible = await t.isVisible().catch(() => false);
+  if (!visible) return;
+  const expanded = await t.getAttribute("aria-expanded").catch(() => null);
+  if (expanded !== "true") await t.click().catch(() => {});
+}
 
 function loadEnv(p) {
   const m = {};
@@ -379,6 +387,8 @@ try {
     await page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w7", { timeout: 5000 }).catch(() => {});
     // 草案卡在生成草案前只显示占位：先点一枚情境胶囊长出草案，模式控件随之出现
     await page.getByRole("button", { name: /同城急件跑腿/ }).first().click().catch(() => {});
+    await page.getByTestId("ppc-advanced-toggle").waitFor({ state: "visible", timeout: 60000 }).catch(() => {});
+    await expandPpcAdvanced(page);
     await page.getByTestId("quote-mode-b").waitFor({ state: "visible", timeout: 60000 }).catch(() => {});
     await page.getByTestId("quote-mode-b").click().catch(() => {});
     const bOk = await waitFor(async () => page.evaluate(() => document.querySelector('[data-testid="quote-mode-b"]')?.getAttribute("aria-checked") === "true").catch(() => false), "module2-quote-mode-b", 20000);
@@ -427,6 +437,7 @@ try {
   const privacyTxt = await page.evaluate(() => document.querySelector("[data-testid='privacy-no-photo']")?.textContent ?? "").catch(() => "");
   const photoSwitchBtns = await page.locator("[data-testid='protocol-preview'] button", { hasText: "完工对比照片" }).count().catch(() => -1);
   step("11批 按摩隐私禁拍：无对比照开关+打卡核销提示", privacyTxt.includes("不拍对比照片") && photoSwitchBtns === 0, `switches=${photoSwitchBtns}`);
+  await expandPpcAdvanced(page);
   step("11批 条款多行文本域（不截断）", (await page.locator("textarea[aria-label='交付要求1']").count().catch(() => 0)) > 0);
 
   // 性别偏好在「其余待选」收拢条里找得回并可选
@@ -591,6 +602,7 @@ try {
   await page.getByLabel("预算金额").fill("55");
   await page.keyboard.press("Enter");
   await page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w28", { timeout: 5000 }).catch(() => {});
+  await expandPpcAdvanced(page);
   t = await bodyText();
   step("手改 时间/地点/预算 生效", t.includes("明天下午三点") && t.includes("国贸A座") && t.includes("¥55"));
   step("AI 参考价区可见", (await page.locator("[data-testid='price-suggestion']").count().catch(() => 0)) > 0 && t.includes("AI 参考价"));
@@ -702,6 +714,7 @@ try {
       step("模块8 点采纳后预算变为 AI 建议值", t.includes("¥999"), t.slice(t.indexOf("预算"), t.indexOf("预算") + 40));
 
       // 新字段：线上/模式/商圈/精确地址/360 分钟时长 → 参考价联动
+      await expandPpcAdvanced(page);
       const priceBefore = await page.evaluate(() => document.querySelector("[data-testid='price-suggestion']")?.textContent ?? "").catch(() => "");
       await page.evaluate(() =>
         window.__otoCabinLive.patch({
@@ -858,6 +871,8 @@ try {
     let tiersOk = false;
     let tierAmount = "";
     try {
+      await page.getByTestId("ppc-advanced-toggle").waitFor({ state: "visible", timeout: 25000 }).catch(() => {});
+      await expandPpcAdvanced(page);
       await page.getByTestId("experiential-tiers").waitFor({ state: "visible", timeout: 25000 });
       tiersOk = true;
       tierAmount = (await page.getByTestId("tier-资深口碑档").textContent().catch(() => "")) ?? "";

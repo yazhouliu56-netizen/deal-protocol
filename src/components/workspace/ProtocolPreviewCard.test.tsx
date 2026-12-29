@@ -16,6 +16,13 @@ function mount(el: React.ReactElement) {
   mounted.push({ root, container });
   return container;
 }
+/** UI 第 2 刀：高级明细默认折叠，考卷模拟用户先展开「价格明细与更多约定」再操作。 */
+function expandAdvanced(c: HTMLElement) {
+  const t = c.querySelector('[data-testid="ppc-advanced-toggle"]') as HTMLButtonElement | null;
+  if (t && t.getAttribute("aria-expanded") !== "true") {
+    act(() => { t.click(); });
+  }
+}
 afterEach(() => {
   for (const m of mounted.splice(0)) {
     act(() => m.root.unmount());
@@ -49,6 +56,7 @@ const props = {
 describe("ProtocolPreviewCard 80/20", () => {
   it("四块人话卡片齐全 + 分期金额折算 + 照片提示", () => {
     const c = mount(<ProtocolPreviewCard {...props} />);
+    expandAdvanced(c);
     const t = c.textContent ?? "";
     expect(t).toContain("交付清单与核心要求");
     expect(t).toContain("时间与地点约定");
@@ -65,6 +73,7 @@ describe("ProtocolPreviewCard 80/20", () => {
     const c = mount(<ProtocolPreviewCard {...props} />);
     expect(c.querySelector('[data-testid="preview-full-text"]')).toBeNull();
     expect(c.textContent).not.toContain("专属验收规则XYZ");
+    expandAdvanced(c);
     const btn = [...c.querySelectorAll("button")].find((b) => b.textContent?.includes("查看完整协议草案全文"))!;
     expect(btn.getAttribute("aria-expanded")).toBe("false");
     act(() => {
@@ -107,6 +116,9 @@ describe("ProtocolPreviewCard 80/20", () => {
         }}
       />,
     );
+    // 默认折叠：未展开时编辑器不在 DOM；展开后可编辑且值不截断
+    expect(c.querySelector('textarea[aria-label="交付要求1"]')).toBeNull();
+    expandAdvanced(c);
     const resp = c.querySelector('textarea[aria-label="交付要求1"]') as HTMLTextAreaElement | null;
     const breach = c.querySelector('textarea[aria-label="违约说明1"]') as HTMLTextAreaElement | null;
     expect(resp?.value).toContain("垃圾袋装下楼");
@@ -155,5 +167,37 @@ describe("ProtocolPreviewCard 80/20", () => {
     const confirm = [...c.querySelectorAll("button")].find((b) => b.textContent?.includes("确认协议草案并发布匹配"))!;
     expect((confirm as HTMLButtonElement).disabled).toBe(true);
     expect(c.textContent).toContain("还差：预算");
+  });
+
+  it("UI 第 2 刀：默认折叠高级抽屉，分期编辑器展开后可达", () => {
+    const c = mount(<ProtocolPreviewCard {...props} onToggleStaged={vi.fn()} />);
+    const toggle = c.querySelector('[data-testid="ppc-advanced-toggle"]') as HTMLButtonElement | null;
+    expect(toggle?.getAttribute("aria-expanded")).toBe("false");
+    expect(c.querySelector('[data-testid="stage-row"]')).toBeNull();
+    expandAdvanced(c);
+    expect(toggle?.getAttribute("aria-expanded")).toBe("true");
+    expect(c.querySelector('[data-testid="stage-row"]')).not.toBeNull();
+    expect(c.querySelector("input[aria-label='隐蔽验收权重']")).not.toBeNull();
+  });
+
+  it("UI 第 2 刀：纯线上场景隐藏服务地点行与对比照开关", () => {
+    const c = mount(
+      <ProtocolPreviewCard
+        {...props}
+        sceneKind="online"
+        onDraftChange={vi.fn()}
+        onToggleComparisonPhoto={vi.fn()}
+      />,
+    );
+    expect([...c.querySelectorAll("button")].some((b) => b.getAttribute("aria-label") === "修改服务地点")).toBe(false);
+    expect([...c.querySelectorAll("button")].some((b) => b.textContent?.includes("完工对比照片"))).toBe(false);
+    expect([...c.querySelectorAll("button")].some((b) => b.getAttribute("aria-label") === "修改期望时间")).toBe(true);
+  });
+
+  it("UI 第 2 刀：搭子场景隐藏分期开关与分期编辑器", () => {
+    const c = mount(<ProtocolPreviewCard {...props} sceneKind="buddy" onToggleStaged={vi.fn()} />);
+    expect(c.querySelector('[data-testid="staged-toggle"]')).toBeNull();
+    expandAdvanced(c);
+    expect(c.querySelector('[data-testid="stage-row"]')).toBeNull();
   });
 });
