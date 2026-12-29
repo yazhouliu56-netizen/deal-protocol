@@ -62,6 +62,20 @@ describe("classifyDemand 开放类目", () => {
     expect(info.dbCategory).toBe("家政");
   });
 
+  it("LLM 返回历史别名类目 → category 经 Canonical 真源归一", async () => {
+    holder.ret = JSON.stringify({
+      title: "海报设计",
+      category: "平面设计",
+      description: "帮我设计一张活动海报",
+      budgetMin: null,
+      budgetMax: null,
+      urgency: "medium",
+      address: null,
+    });
+    const info = await classifyDemand("帮我设计一张活动海报");
+    expect(info.category).toBe("设计服务");
+  });
+
   it("LLM 输出垃圾 → 兜底其他类目不抛错", async () => {
     holder.ret = "not json at all";
     const info = await classifyDemand("帮我看看");

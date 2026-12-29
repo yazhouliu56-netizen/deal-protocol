@@ -83,15 +83,15 @@ interface ChatMsg {
 const EXAMPLES: SceneCapsule[] = [
   {
     icon: Truck, label: "同城急件跑腿", sentence: "明天下午帮我跑腿取一份文件送到国贸，文件比较贵重，预算40元",
-    preset: { category: "跑腿代办", time: "明天下午", area: "国贸", budgetYuan: 40, note: "明天下午帮我跑腿取一份文件送到国贸，文件比较贵重，预算40元" },
+    preset: { category: "同城跑腿", time: "明天下午", area: "国贸", budgetYuan: 40, note: "明天下午帮我跑腿取一份文件送到国贸，文件比较贵重，预算40元" },
   },
   {
     icon: HeartPulse, label: "医院陪护看护", sentence: "明天下午陪我妈去协和复查，需要护工陪同，腿脚不便，预算300元",
-    preset: { category: "陪护看护", time: "明天下午", area: "协和医院", budgetYuan: 300, note: "明天下午陪我妈去协和复查，需要护工陪同，腿脚不便，预算300元" },
+    preset: { category: "看护陪诊", time: "明天下午", area: "协和医院", budgetYuan: 300, note: "明天下午陪我妈去协和复查，需要护工陪同，腿脚不便，预算300元" },
   },
   {
     icon: Wrench, label: "卫生间/厨房装修", sentence: "家里厨房水电改造加刷墙，十平米左右，需要包工包料，预算5000元",
-    preset: { category: "装修施工", time: "", area: "", budgetYuan: 5000, note: "家里厨房水电改造加刷墙，十平米左右，需要包工包料，预算5000元" },
+    preset: { category: "装修维修", time: "", area: "", budgetYuan: 5000, note: "家里厨房水电改造加刷墙，十平米左右，需要包工包料，预算5000元" },
   },
   {
     icon: Hand, label: "90分钟上门按摩", sentence: "上门按摩做全身推拿90分钟，女性技师优先，预算150元",
@@ -165,7 +165,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
   const [addrLabel, setAddrLabel] = useState("");
   const [addrMsg, setAddrMsg] = useState("");
   const [mapOpen, setMapOpen] = useState(false);
-  /** 批17A 胶囊起价查价：精确类目优先，其次预设类目包含别名键（如「跑腿代办」命中「跑腿」）。 */
+  /** 批17A 胶囊起价查价：精确类目优先，其次预设类目（Canonical 标准名）包含起价表键时命中。 */
   const capsulePriceFor = (category: string): number | null => {
     if (!capsuleStartPrices) return null;
     if (capsuleStartPrices[category] != null) return capsuleStartPrices[category];

@@ -27,7 +27,7 @@ export interface SceneCapsule {
 
 /** 纯线上大类精选胶囊（游客预填类目按 preset 派生场景，onlineOnly 由大卡选中时绑定）。 */
 const ONLINE_CAPSULES: SceneCapsule[] = [
-  { icon: PenTool, label: "设计活动海报", sentence: "帮我设计一张活动促销海报，预算200元，线上交付源文件", preset: { category: "平面设计", time: "本周内", area: "", budgetYuan: 200, note: "帮我设计一张活动促销海报，预算200元，线上交付源文件" } },
+  { icon: PenTool, label: "设计活动海报", sentence: "帮我设计一张活动促销海报，预算200元，线上交付源文件", preset: { category: "设计服务", time: "本周内", area: "", budgetYuan: 200, note: "帮我设计一张活动促销海报，预算200元，线上交付源文件" } },
   { icon: Clapperboard, label: "剪辑短视频", sentence: "帮我把素材剪成一条30秒短视频，预算300元，线上交付成片", preset: { category: "视频剪辑", time: "本周内", area: "", budgetYuan: 300, note: "帮我把素材剪成一条30秒短视频，预算300元，线上交付成片" } },
   { icon: PenLine, label: "写品牌文案", sentence: "帮我写一篇品牌介绍文案，预算150元，线上交付文档", preset: { category: "文案写作", time: "本周内", area: "", budgetYuan: 150, note: "帮我写一篇品牌介绍文案，预算150元，线上交付文档" } },
 ];

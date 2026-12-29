@@ -1,5 +1,6 @@
 import { callLLM } from "@/lib/llm"
 import { resolveDynamicAmmoByInput } from "@/ammo/registry"
+import { resolveCanonicalCategory } from "@/base/order/canonical-categories"
 
 export interface DemandInfo {
   title: string
@@ -84,7 +85,8 @@ export async function classifyDemand(input: string): Promise<DemandInfo> {
     return {
       title: result.title ?? "服务需求",
       description: result.description ?? input,
-      category: rawCategory,
+      // Canonical 真源对齐：历史别名/自由短类目命中标准类目则用标准名，未命中原样透传；dbCategory 仍走 L1 库口径不变
+      category: resolveCanonicalCategory(rawCategory)?.name ?? rawCategory,
       dbCategory: resolveDbCategory(rawCategory),
       budgetMin: typeof result.budgetMin === "number" ? result.budgetMin : null,
       budgetMax: typeof result.budgetMax === "number" ? result.budgetMax : null,
