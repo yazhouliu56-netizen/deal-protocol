@@ -8,17 +8,16 @@ import {
   interpretSystemPrompt,
 } from "@/base/ai/publish-interpret";
 import {
-  dedupeGuidedFields,
   detectIntentSwitch,
   emptyDraft,
-  extractGuidedValue,
   matchIndustryInText,
   MAX_PHOTO_FACTS,
   normalizeDraft,
   normalizeGuidedFields,
-  normalizeGuidedWidget,
   type GuidedField,
 } from "@/base/order/publish-draft";
+import { resolveCanonicalCategory } from "@/base/order/canonical-categories";
+import { getCategorySchema, mergeDbGuideQuestions } from "@/base/order/category-schemas/index";
 import { getServiceClient } from "@/lib/supabase-client";
 import { findTemplateConfigByText } from "@/lib/ammo/template-config";
 import { loadComplianceContext } from "@/lib/compliance/context";
@@ -133,8 +132,9 @@ async function resolveOptionalUser(): Promise<string | null> {
 }
 
 /**
- * 模块9 模板引导注入：命中数据库模板时以其 guide_questions 为准（值从已答状态/语料提取），
- * 与静态引导结果按槽位归一合并（模板优先、已答值保留）；无模板/读失败回原结果（静态兜底）。
+ * 模块9 模板引导注入（根治第 2 刀降级）：Canonical Schema 为唯一结构源，
+ * DB guide_questions 仅补充独有键（同键整条丢弃、companionTime→duration 别名、宠物旧选项不覆盖冻结中文）；
+ * 无模板/读失败回原结果（静态兜底）。
  */
 async function applyTemplateGuides<T extends { draft: { category?: string }; guidedFields?: GuidedField[] }>(
   result: T,
@@ -144,29 +144,9 @@ async function applyTemplateGuides<T extends { draft: { category?: string }; gui
     const svc = getServiceClient();
     const tpl = await findTemplateConfigByText(svc, result.draft?.category || corpus).catch(() => null);
     if (!tpl || tpl.guideQuestions.length === 0) return result;
-    const byKey = new Map((result.guidedFields ?? []).map((g) => [g.key, g] as const));
-    const tplFields: GuidedField[] = [];
-    for (const raw of tpl.guideQuestions.slice(0, 8)) {
-      const key = typeof raw.key === "string" ? raw.key.trim().slice(0, 32) : "";
-      const question = typeof raw.question === "string" ? raw.question.trim().slice(0, 120) : "";
-      if (!key || !question) continue;
-      const options = Array.isArray(raw.options)
-        ? (raw.options as unknown[]).filter((o): o is string => typeof o === "string").map((o) => o.slice(0, 40)).slice(0, 8)
-        : [];
-      const existing = byKey.get(key);
-      const value = existing?.value || extractGuidedValue(options, corpus);
-      tplFields.push({
-        key,
-        question,
-        options,
-        required: raw.required === true || existing?.required === true,
-        value,
-        widget: normalizeGuidedWidget(raw.widget) ?? existing?.widget,
-        ...(typeof raw.step === "number" ? { step: raw.step } : {}),
-      });
-    }
-    if (tplFields.length === 0) return result;
-    return { ...result, guidedFields: dedupeGuidedFields([...tplFields, ...(result.guidedFields ?? [])]) };
+    const merged = mergeDbGuideQuestions(result.guidedFields ?? [], tpl.guideQuestions, corpus);
+    if (merged.length === 0 || merged.length === (result.guidedFields?.length ?? 0)) return result;
+    return { ...result, guidedFields: merged };
   } catch {
     return result;
   }
@@ -252,11 +232,14 @@ export async function POST(req: Request) {
     }
   }
 
+  // 根治第 2 刀：调 LLM 前确定性预解析类目，冻结 Schema 清单注入提示词（LLM 只准按 key 填值）
+  const preCanonical = resolveCanonicalCategory(prev.category || text);
+  const preSlots = preCanonical ? getCategorySchema(preCanonical.id)?.slots : null;
   const [patchPack, factLists] = await Promise.all([
     (async () => {
       if (!text) return { patch: null, json: null as unknown };
       const outcome = await jsonChat([
-        { role: "system", content: interpretSystemPrompt() },
+        { role: "system", content: interpretSystemPrompt(preSlots) },
         { role: "user", content: buildUserText(history, text) },
       ]);
       if (outcome.status !== 200 || outcome.json === null) return { patch: null, json: null as unknown };

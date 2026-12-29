@@ -93,8 +93,8 @@ const AREA_Q = "服务地址在哪里？比如：幸福家园小区";
 function guided(vals = {}) {
   return [
     { key: "itemInfo", question: "是什么物品？", options: ["普通物品", "贵重物品", "其他"], required: true, value: vals.itemInfo ?? "", widget: "chips" },
-    { key: "weight", question: "物品多重？", options: ["1kg以内", "5kg以内", "5kg以上"], required: true, value: vals.weight ?? "", widget: "chips" },
-    { key: "fragileConfirm", question: "易碎吗？", options: ["不易碎", "易碎品"], required: false, value: vals.fragile ?? "", widget: "toggle" },
+    { key: "weight", question: "物品多重？", options: ["5kg以内", "5-15kg", "15kg以上"], required: true, value: vals.weight ?? "", widget: "chips" },
+    { key: "fragileConfirm", question: "易碎吗？", options: ["易碎轻拿轻放", "不怕磕碰"], required: false, value: vals.fragile ?? "", widget: "toggle" },
     { key: "contactMethod", question: "取件联系谁、怎么交接？", options: ["当面交接", "放驿站/前台", "电话联系我"], required: true, value: vals.contact ?? "", widget: "chips" },
     { key: "pickupAddress", question: "从哪里取件？", options: [], required: true, value: vals.pickup ?? "", widget: "text" },
   ];
@@ -126,13 +126,13 @@ function mockBody(text) {
   if (text.includes("公司前台")) {
     return { ...common, draft: scrambled, missing: [], question: "易碎吗？请确认一下", guidedFields: guided() };
   }
-  if (text.includes("易碎品")) {
+  if (text.includes("易碎品") || text.includes("易碎轻拿轻放")) {
     return {
       ...common,
       draft: scrambled,
       missing: [],
       question: null,
-      guidedFields: guided({ itemInfo: "其他", weight: "5kg以内", fragile: "易碎品", pickup: "公司前台" }),
+      guidedFields: guided({ itemInfo: "其他", weight: "5kg以内", fragile: "易碎轻拿轻放", pickup: "公司前台" }),
     };
   }
   if (text.includes("上门按摩做全身推拿") || text.includes("对技师有什么偏好") || text.includes("需要多长时间") || text.includes("技师：女性技师优先") || text.includes("技师：男性技师优先") || text.includes("多长时间：")) {
@@ -259,9 +259,8 @@ try {
     const gText = async () => gp.evaluate(() => document.body.innerText).catch(() => "");
     await gp.goto(BASE + "/", { waitUntil: "domcontentloaded", timeout: 90000 });
     await gp.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w2", { timeout: 5000 }).catch(() => {});
-    const guestBtn = await gp.getByTestId("guest-login-btn").isVisible().catch(() => false);
-    const cabinVisible = await gp.getByLabel("需求输入").isVisible().catch(() => false);
-    step("模块1 游客首页见登录钮且对话舱不再被登录墙吞掉", guestBtn && cabinVisible, `btn=${guestBtn} cabin=${cabinVisible}`);
+    const guestHomeOk = await gWait(async () => (await gp.getByTestId("guest-login-btn").isVisible().catch(() => false)) && (await gp.getByLabel("需求输入").isVisible().catch(() => false)), "guest-home-visible");
+    step("模块1 游客首页见登录钮且对话舱不再被登录墙吞掉", guestHomeOk);
     await gp.getByRole("button", { name: /同城急件跑腿/ }).first().click().catch(() => {});
     const presetOk = await gWait(async () => (await gText()).includes("跑腿"), "guest-preset-draft", 30000);
     step("模块1 游客点情境胶囊本地预设出草案（0 Token 冷启动）", presetOk);
@@ -538,11 +537,16 @@ try {
     [...document.querySelectorAll("input[aria-label^='阶段'][aria-label$='名称']")].map((i) => i.value),
   ).catch(() => []);
   step("旧分期「技师上门」已清除", !stageTitles.some((t) => t.includes("技师")));
-  const guidedAfterSwitch = await page.evaluate(() => {
-    const box = document.querySelector("[data-testid='guided-fields']");
-    return box ? box.textContent || "" : "";
-  }).catch(() => "");
-  step("旧引导「请提供详细地址」已清除（切换后为跑腿引导）", !guidedAfterSwitch.includes("请提供详细地址（小区/门牌号）") && guidedAfterSwitch.includes("取件"));
+  // 根治第2刀：取件地址槽在聚焦外（步序3），断言改读「聚焦区 + 草案卡交付清单」组合口径并等待渲染落位
+  const guidedAfterSwitch = await waitFor(async () => {
+    const t = await page.evaluate(() => {
+      const a = document.querySelector("[data-testid='guided-fields']")?.textContent ?? "";
+      const b = document.querySelector("[data-testid='protocol-preview']")?.textContent ?? "";
+      return a + "\n" + b;
+    }).catch(() => "");
+    return !t.includes("请提供详细地址（小区/门牌号）") && t.includes("取件地址") ? t : "";
+  }, "切换后跑腿引导", 30000);
+  step("旧引导「请提供详细地址」已清除（切换后为跑腿引导）", !!guidedAfterSwitch);
   // 一键新建重置
   await page.getByRole("button", { name: /新建需求/ }).first().click();
   await page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w18", { timeout: 5000 }).catch(() => {});
@@ -679,8 +683,8 @@ try {
   step("text 题回车写入草案", c3);
 
   // 5) toggle 点选
-  await page.getByRole("button", { name: "易碎品", exact: true }).click();
-  const c4 = await waitFor(async () => (await page.evaluate(() => document.querySelector("[data-testid='confirmed-bar']")?.textContent ?? "").catch(() => "")).includes("易碎品"), "toggle 确认");
+  await page.getByRole("button", { name: "易碎轻拿轻放", exact: true }).click();
+  const c4 = await waitFor(async () => (await page.evaluate(() => document.querySelector("[data-testid='confirmed-bar']")?.textContent ?? "").catch(() => "")).includes("易碎轻拿轻放"), "toggle 确认");
   step("toggle 确认", c4);
   t = await bodyText();
   step("全程手改未被覆盖", t.includes("明天下午三点") && t.includes("国贸A座") && t.includes("¥45"), `time=${t.includes("明天下午三点")} area=${t.includes("国贸A座")} budget45=${t.includes("¥45")}`);

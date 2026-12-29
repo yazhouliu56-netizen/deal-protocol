@@ -6,8 +6,8 @@
  *   供第 2 刀 interpret 装配接管时一键调用，本刀不改现有装配控制权；
  * - petType 前台中文选项与旧弹药 dog/cat 的边界映射收口于此（纯函数双向）。
  */
-import { resolveCanonicalCategory, type CanonicalCategoryId } from "../canonical-categories";
-import { formatDurationMinutes, parseDurationMinutes, type GuidedField } from "../publish-draft";
+import { normalizeCategoryKey, resolveCanonicalCategory, type CanonicalCategoryId } from "../canonical-categories";
+import { extractGuidedValue, formatDurationMinutes, normalizeGuidedWidget, parseDurationMinutes, type GuidedField } from "../publish-draft";
 import { ELDER_COMPANION_SCHEMA, ERRAND_SCHEMA, HOME_ORGANIZING_SCHEMA, HOUSEKEEPING_SCHEMA, PET_CARE_SCHEMA } from "./home";
 import { AGING_RETROFIT_SCHEMA, APPLIANCE_REPAIR_SCHEMA, PC_ASSEMBLY_SCHEMA, RENOVATION_SCHEMA } from "./repair";
 import { CARE_COMPANION_SCHEMA, COMPANION_SCHEMA, MASSAGE_SCHEMA, MEETUP_SCHEMA } from "./people";
@@ -62,12 +62,14 @@ export function projectCategoryToGuidedFields(
   if (!schema) return [];
   return schema.slots.map((slot) => {
     const raw = values[slot.key] ?? "";
+    // 宠物边界：旧值 dog/cat（或中文短名）在投影出口统一译为冻结中文展示值
+    const translated = categoryId === "pet_care" && slot.key === "petType" && raw ? (petTypeFromAmmoValue(raw) ?? raw) : raw;
     return {
       key: slot.key,
       question: slot.label,
       options: [...slot.options],
       required: slot.required,
-      value: slot.key === "duration" && raw ? normalizeDurationValue(raw) : raw,
+      value: slot.key === "duration" && translated ? normalizeDurationValue(translated) : translated,
       widget: slot.widget,
       ...(slot.step != null ? { step: slot.step } : {}),
     };
@@ -103,4 +105,51 @@ export function petTypeFromAmmoValue(ammoValue: string | null | undefined): "猫
   if (mapped === "dog") return "狗狗";
   if (mapped === "other") return "其他小宠";
   return null;
+}
+
+/** DB guide_questions 历史键别名（归一键 → Canonical 冻结键）。 */
+const DB_GUIDE_KEY_ALIASES: Readonly<Record<string, string>> = { companiontime: "duration" };
+
+/**
+ * DB 模板引导合并（根治第 2 刀 route 降级语义，纯函数可测）：
+ * Canonical/已有字段为唯一结构源——同键 DB 行整条丢弃（不并集选项、不覆盖值，宠物旧选项随之失效）；
+ * DB 独有键才追加（历史键先经别名映射，如 companionTime→duration）；已有值优先，空缺再从语料抽取。
+ */
+export function mergeDbGuideQuestions(
+  current: readonly GuidedField[],
+  dbQuestions: readonly Record<string, unknown>[],
+  corpus = "",
+): GuidedField[] {
+  const out: GuidedField[] = [];
+  const seen = new Set<string>();
+  for (const f of current) {
+    if (!seen.has(f.key)) {
+      seen.add(f.key);
+      out.push(f);
+    }
+  }
+  for (const raw of dbQuestions.slice(0, 8)) {
+    if (!raw || typeof raw !== "object") continue;
+    const rawKey = typeof raw.key === "string" ? raw.key.trim().slice(0, 32) : "";
+    if (!rawKey) continue;
+    const key = DB_GUIDE_KEY_ALIASES[normalizeCategoryKey(rawKey)] ?? rawKey;
+    if (seen.has(key)) continue;
+    const question = typeof raw.question === "string" ? raw.question.trim().slice(0, 120) : "";
+    if (!question) continue;
+    const options = Array.isArray(raw.options)
+      ? (raw.options as unknown[]).filter((o): o is string => typeof o === "string").map((o) => o.slice(0, 40)).slice(0, 8)
+      : [];
+    seen.add(key);
+    const widget = normalizeGuidedWidget(raw.widget);
+    out.push({
+      key,
+      question,
+      options,
+      required: raw.required === true,
+      value: extractGuidedValue(options, corpus) || "",
+      ...(widget ? { widget } : {}),
+      ...(typeof raw.step === "number" ? { step: raw.step } : {}),
+    });
+  }
+  return out;
 }

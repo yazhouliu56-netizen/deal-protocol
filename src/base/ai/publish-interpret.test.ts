@@ -26,7 +26,7 @@ test("assembleInterpret: 合并+追问+来源标记", () => {
   const r = assembleInterpret(emptyDraft(), { category: "维修", time: "", area: "", budgetYuan: 0, note: "" }, ["挂机空调"]);
   assert.equal(r.source, "llm");
   assert.deepEqual(r.missing, ["time", "area", "budget"]);
-  // 10 批五步节奏：维修先定性（故障现象 step1）在时间（step3）之前
+  // 10 批五步节奏：维修先定性（step1）在时间（step3）之前；照片事实含「空调」已回填故障设备槽，故首问为故障现象
   assert.ok(r.question && r.question.includes("故障现象"));
   assert.ok(r.draft.note.includes("挂机空调"));
   const r2 = assembleInterpret(emptyDraft(), null, []);
@@ -52,7 +52,7 @@ test("5A 行业分化：四行业引导/阶段/预览侧重点互不相同（规
     assert.equal(r.domainProfile.scene, c.scene, c.cat);
     assert.ok(r.domainProfile.focusTags.length >= 2, c.cat);
     assert.ok(r.guidedFields.some((g) => g.key === c.guidedKey), `${c.cat} guided`);
-    assert.ok(r.guidedFields.length >= 2 && r.guidedFields.length <= 6, c.cat);
+    assert.ok(r.guidedFields.length >= 2 && r.guidedFields.length <= 8, c.cat);
     assert.ok(r.suggestedStages.some((s) => s.title === c.stageTitle), `${c.cat} stages`);
     assert.equal(r.suggestedStages.reduce((s, x) => s + x.weightPct, 0), 100, c.cat);
     assert.ok(r.liveProtocolPreview.title.includes("智能协议"), c.cat);
@@ -63,7 +63,7 @@ test("5A 行业分化：四行业引导/阶段/预览侧重点互不相同（规
   assert.equal(seenGuided.size, 4, "四行业引导问题集合必须互不相同");
 });
 
-test("5A LLM 升维字段优先且经围栏收口；毒丸回落行业规则", () => {
+test("根治第2刀：LLM 值按 Canonical key 回填（结构与标签来自 Schema）；毒丸回落行业规则", () => {
   const good = assembleInterpret(
     emptyDraft(),
     { category: "同城跑腿", time: "", area: "", budgetYuan: 0, note: "易碎品" },
@@ -77,6 +77,9 @@ test("5A LLM 升维字段优先且经围栏收口；毒丸回落行业规则", (
   );
   assert.deepEqual(good.domainProfile.focusTags, ["超时赔付"]);
   assert.equal(good.guidedFields[0].value, "易碎品");
+  // 结构翻转：LLM 自编 question「物品贵重吗？」被丢弃，标签恒为 Canonical「物品情况」
+  assert.equal(good.guidedFields[0].key, "itemInfo");
+  assert.equal(good.guidedFields[0].question, "物品情况");
   assert.equal(good.liveProtocolPreview.title, "跑腿单");
 
   const poison = assembleInterpret(
@@ -116,9 +119,14 @@ test("6 声明式微件白名单：合法保留、非法/注入丢弃、规则�
     },
   );
   const byKey = Object.fromEntries(r.guidedFields.map((g) => [g.key, g.widget]));
-  assert.equal(byKey.a, "toggle");
-  assert.equal(byKey.b, undefined, "非法微件类型必须丢弃（回落推导）");
-  assert.equal(byKey.c, "number_step", "component 别名应被接受");
+  // 根治第2刀：LLM 自编键 a/b/c 不在 Canonical 键集，整条结构丢弃（空值也不落 supplement）；
+  // 输出微件全部来自 Schema 冻结声明，注入串永不出现在结果中。
+  assert.equal(byKey.a, undefined);
+  assert.equal(byKey.b, undefined);
+  assert.equal(byKey.c, undefined);
+  assert.equal(byKey.materials, "chips");
+  assert.equal(byKey.warranty, "time_slot");
+  assert.equal(r.guidedFields.some((g) => String(g.widget ?? "").includes("script")), false);
   assert.equal(resolveGuidedWidget({ widget: "toggle", options: [] }), "toggle");
   assert.equal(resolveGuidedWidget({ widget: undefined, options: ["x"] }), "chips");
   assert.equal(resolveGuidedWidget({ widget: undefined, options: [] }), "text");
@@ -174,16 +182,16 @@ test("8A 鬼打墙防重：队列轮换，上一轮刚问过的题不连播（�
     [],
     { guidedFields: guided },
   );
-  assert.equal(first.question, "是什么故障现象？");
+  assert.equal(first.question, "故障设备");
   const rotated = assembleInterpret(
     emptyDraft(),
     { category: "家电维修", time: "", area: "海淀区", budgetYuan: 200, note: "" },
     [],
     { guidedFields: guided },
     null,
-    "是什么故障现象？",
+    "故障设备",
   );
-  assert.equal(rotated.question, "希望什么时候上门检修？", "上一轮问过定性题，本轮必须换到下一项，不许连播原句");
+  assert.equal(rotated.question, "故障现象", "上一轮问过定性题，本轮必须换到下一项，不许连播原句");
 });
 
 test("8C 意图切换：整句品类词触发 switch_demand，整单重置且新品类名绝不进 area", async () => {
@@ -252,4 +260,59 @@ test("8A 单一数据源：客户端已确认值按 key 保留（LLM 整表重�
   assert.equal(byKey.itemInfo, "易碎品", "用户已确认值优先于 LLM 空值");
   // 语料兜底：note 含「易碎品」时 deadline 无命中保持空（不误填）
   assert.equal(byKey.deadline, "");
+});
+
+test("根治第2刀核心：线上交付源文件落交付方式槽，尺寸槽与预设选项稳定不丢不重复", () => {
+  const r = assembleInterpret(
+    emptyDraft(),
+    { category: "设计服务", time: "本周内", area: "", budgetYuan: 200, note: "帮我设计一张活动促销海报，预算200元，线上交付源文件" },
+    [],
+    {
+      guidedFields: [
+        { key: "delivery_format", question: "交付方式", options: ["源文件交付"], required: true, value: "线上交付源文件", widget: "chips" },
+        { key: "尺寸与交付（源文件）", question: "请问海报的尺寸比例或使用场景是怎样的？", options: [], required: false, value: "源文件不会做尺寸", widget: "text" },
+      ],
+    },
+  );
+  const byKey = Object.fromEntries(r.guidedFields.map((g) => [g.key, g]));
+  assert.equal(byKey.delivery_format?.value, "线上交付源文件");
+  assert.deepEqual(byKey.delivery_format?.options, ["源文件交付", "在线预览交付", "源文件加预览"]);
+  const poster = r.guidedFields.filter((g) => g.key === "poster_size");
+  assert.equal(poster.length, 1, "尺寸要求槽不得重复");
+  assert.equal(poster[0].question, "尺寸要求");
+  assert.deepEqual(poster[0].options, ["A4竖版", "A3竖版", "横版海报", "正方形"]);
+  assert.equal(poster[0].value, "", "源文件值绝不误吞进尺寸槽");
+  assert.equal(new Set(r.guidedFields.map((g) => g.key)).size, r.guidedFields.length, "key 不得重复");
+  assert.ok(byKey.specialReq?.value.includes("源文件不会做尺寸"), "未知键补充统一落 specialReq");
+  assert.ok(interpretSystemPrompt([{ key: "delivery_format", label: "交付方式", options: ["源文件交付"] }]).includes("冻结槽位清单"));
+  assert.ok(interpretSystemPrompt([{ key: "delivery_format", label: "交付方式", options: ["源文件交付"] }]).includes("budgetYuan"));
+});
+
+test("根治第2刀：轻养老/适老/跑腿/宠物新结构生效，未命中类目走原 LLM 链兜底", () => {
+  const base = { time: "明天下午", area: "海淀区", budgetYuan: 200, note: "" };
+  const elder = assembleInterpret(emptyDraft(), { category: "居家轻养老陪伴", ...base }, []);
+  for (const k of ["duration", "elder_mobility", "care_focus", "home_rules"]) {
+    assert.ok(elder.guidedFields.some((g) => g.key === k), `elder 缺 ${k}`);
+  }
+  const aging = assembleInterpret(emptyDraft(), { category: "适老维修", ...base }, []);
+  for (const k of ["renovation_area", "safety_needs", "door_circuit"]) {
+    assert.ok(aging.guidedFields.some((g) => g.key === k), `aging 缺 ${k}`);
+  }
+  const errand = assembleInterpret(emptyDraft(), { category: "同城跑腿", ...base }, []);
+  for (const k of ["weight", "fragileConfirm"]) {
+    assert.ok(errand.guidedFields.some((g) => g.key === k), `errand 缺 ${k}`);
+  }
+  const pet = assembleInterpret(emptyDraft(), { category: "宠物寄养喂养", ...base }, [], {
+    guidedFields: [{ key: "petType", question: "是哪种宠物？", options: ["dog", "cat"], value: "dog" }],
+  });
+  const petType = pet.guidedFields.find((g) => g.key === "petType");
+  assert.equal(petType?.value, "狗狗");
+  assert.deepEqual(petType?.options, ["猫咪", "狗狗", "其他小宠"]);
+  // null 兜底：非标类目沿用原 LLM 整表链（问题/选项原样保留）
+  const unknown = assembleInterpret(emptyDraft(), { category: "上门美甲", ...base }, [], {
+    guidedFields: [{ key: "nailStyle", question: "做什么款式？", options: ["法式"], required: true, value: "法式美甲" }],
+  });
+  const nail = unknown.guidedFields.find((g) => g.key === "nailStyle");
+  assert.equal(nail?.question, "做什么款式？");
+  assert.equal(nail?.value, "法式美甲");
 });

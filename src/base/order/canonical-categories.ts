@@ -14,6 +14,11 @@
  * #2 接口保守（旧字符串只增别名入口不改义）、#10 降级（无命中回 null 由调用方透传）。
  */
 
+import { ELDER_COMPANION_SCHEMA, ERRAND_SCHEMA, HOME_ORGANIZING_SCHEMA, HOUSEKEEPING_SCHEMA, PET_CARE_SCHEMA } from "./category-schemas/home";
+import { AGING_RETROFIT_SCHEMA, APPLIANCE_REPAIR_SCHEMA, PC_ASSEMBLY_SCHEMA, RENOVATION_SCHEMA } from "./category-schemas/repair";
+import { CARE_COMPANION_SCHEMA, COMPANION_SCHEMA, MASSAGE_SCHEMA, MEETUP_SCHEMA } from "./category-schemas/people";
+import { COPYWRITING_SCHEMA, DESIGN_SERVICE_SCHEMA, VIDEO_EDITING_SCHEMA } from "./category-schemas/online";
+
 export type CanonicalCategoryId =
   | "elder_companion"
   | "housekeeping"
@@ -151,6 +156,54 @@ const BY_ID: ReadonlyMap<string, CanonicalCategory> = new Map(CANONICAL_CATEGORI
 /** 归一化：小写 + 去空白/分隔标点，让 housekeeping-v1 / housekeeping_v1 / PET_BOARDING 同键。 */
 export function normalizeCategoryKey(raw: string | null | undefined): string {
   return String(raw ?? "").trim().toLowerCase().replace(/[\s·\-_\/,，、.。:：;；()（）【】[\]]/g, "");
+}
+
+const ALL_SLOT_SCHEMAS = [
+  HOUSEKEEPING_SCHEMA, ELDER_COMPANION_SCHEMA, ERRAND_SCHEMA, HOME_ORGANIZING_SCHEMA, PET_CARE_SCHEMA,
+  AGING_RETROFIT_SCHEMA, APPLIANCE_REPAIR_SCHEMA, RENOVATION_SCHEMA, PC_ASSEMBLY_SCHEMA,
+  CARE_COMPANION_SCHEMA, MASSAGE_SCHEMA, MEETUP_SCHEMA, COMPANION_SCHEMA,
+  DESIGN_SERVICE_SCHEMA, VIDEO_EDITING_SCHEMA, COPYWRITING_SCHEMA,
+];
+
+/** Canonical 标准槽位键索引（归一键 → 标准 key）；供精确 key 短路判定（第 2 刀）。 */
+const CANONICAL_SLOT_KEY_INDEX: ReadonlyMap<string, string> = (() => {
+  const m = new Map<string, string>();
+  for (const s of ALL_SLOT_SCHEMAS) {
+    for (const slot of s.slots) {
+      const n = normalizeCategoryKey(slot.key);
+      if (!m.has(n)) m.set(n, slot.key);
+    }
+  }
+  return m;
+})();
+
+/** 命中 Canonical 标准槽位键则返回标准 key，否则 null（自由键继续走旧语义猜词）。 */
+export function canonicalSlotKeyOf(rawKey: string | null | undefined): string | null {
+  const k = String(rawKey ?? "").trim();
+  if (!k) return null;
+  return CANONICAL_SLOT_KEY_INDEX.get(normalizeCategoryKey(k)) ?? null;
+}
+
+/**
+ * 历史语义槽名别名：标准键在旧去重口径中的组名——保住「同槽永只一条」的既有合并语义
+ * （如 serviceItem 与旧 projectName 同属 service_item），同时让标准键不再被猜词误分。
+ */
+const CANONICAL_SLOT_LEGACY_ALIAS: Readonly<Record<string, string>> = {
+  serviceitem: "service_item",
+  scope: "service_item",
+  caretype: "service_item",
+  pickupaddress: "address_pickup",
+  deliveryaddress: "address_delivery",
+  hospital: "address",
+  therapistpref: "gender_pref",
+  deadline: "schedule_time",
+};
+
+/** Canonical 精确 key 短路槽名：标准键直落其去重组名；非标准键回 null 交旧链（hint 保留不动）。 */
+export function canonicalSemanticSlotOf(rawKey: string | null | undefined): string | null {
+  const key = canonicalSlotKeyOf(rawKey);
+  if (!key) return null;
+  return CANONICAL_SLOT_LEGACY_ALIAS[normalizeCategoryKey(key)] ?? key;
 }
 
 function categoryById(id: string): CanonicalCategory | null {

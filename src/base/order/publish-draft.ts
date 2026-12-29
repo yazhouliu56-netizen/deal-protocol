@@ -7,7 +7,7 @@
  *
  * Pure + unit-testable; 唯一依赖同为纯函数的 slot-normalize（追问文本归一）。
  */
-import { cleanGuidedLabel, guidedSlotHint } from "../contracts/slot-normalize"; export { cleanGuidedLabel, formatGuidedAnswer, guidedSlotHint, guidedSlotKey, sameGuidedLabel } from "../contracts/slot-normalize";
+import { cleanGuidedLabel, guidedSlotHint } from "../contracts/slot-normalize"; export { cleanGuidedLabel, formatGuidedAnswer, guidedSlotHint, guidedSlotKey, sameGuidedLabel } from "../contracts/slot-normalize"; import { canonicalSemanticSlotOf } from "./canonical-categories";
 /** 会话拼出的发单草稿（与 WaveBasics 对齐的子集 + 预算/备注）。 */
 export interface TalkDraft {
   category: string;
@@ -213,7 +213,7 @@ export function guidedStepOf(g: GuidedField): number {
 
 /** 把不同问法的同类引导项归一到标准语义槽位（key/问法/选项三路判定）。 */
 export function semanticSlotOf(field: Pick<GuidedField, "key" | "question" | "options">): string {
-  const k = field.key.toLowerCase();
+  const canonSlot = canonicalSemanticSlotOf(field.key); if (canonSlot) return canonSlot; const k = field.key.toLowerCase();
   const q = field.question;
   const opts = (field.options ?? []).join("、");
   if (/gender|sex|性别/.test(k) || /性别|男技师|女技师|男女师傅/.test(q) || /(男|女)性[^、]{0,6}优先/.test(opts)) return "gender_pref";
@@ -689,7 +689,7 @@ export function normalizeDomainProfile(raw: unknown): DomainProfile | null {
 export function normalizeGuidedFields(raw: unknown): GuidedField[] | null {
   if (!Array.isArray(raw)) return null;
   const out: GuidedField[] = [];
-  for (let i = 0; i < raw.length && out.length < 4; i++) {
+  for (let i = 0; i < raw.length && out.length < 8; i++) {
     const item = raw[i] as Record<string, unknown> | null;
     if (!item || typeof item !== "object") continue;
     const question = typeof item.question === "string" ? item.question.trim().slice(0, 80) : "";

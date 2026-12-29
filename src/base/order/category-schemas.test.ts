@@ -4,6 +4,7 @@ import { CANONICAL_CATEGORIES } from "./canonical-categories.ts";
 import {
   CATEGORY_SCHEMAS,
   getCategorySchema,
+  mergeDbGuideQuestions,
   petTypeFromAmmoValue,
   petTypeToAmmoValue,
   projectCategoryToGuidedFields,
@@ -93,6 +94,32 @@ test("投影为 GuidedField[] 形状且 duration 归一出口不变（360→360 
   assert.equal(dur?.value, "360 分钟（6 小时）");
   assert.equal(fields.find((f) => f.key === "serviceItem")?.value, "全身SPA");
   assert.equal(fields.some((f) => /请问|哪种/.test(f.question)), false);
+});
+
+test("投影宠物旧值翻译：dog→狗狗（冻结中文），选项恒为中文冻结集", () => {
+  const fields = projectCategoryToGuidedFields("pet_care", { petType: "dog" });
+  assert.equal(fields.find((f) => f.key === "petType")?.value, "狗狗");
+  assert.deepEqual(fields.find((f) => f.key === "petType")?.options, ["猫咪", "狗狗", "其他小宠"]);
+});
+
+test("DB 合并降级：同键整条丢弃、companionTime→duration 别名、独有键才追加", () => {
+  const current = projectCategoryToGuidedFields("care_companion", { duration: "360" });
+  const merged = mergeDbGuideQuestions(current, [
+    { key: "companionTime", question: "陪护时长", options: ["半天"], required: true },
+    { key: "hospital", question: "旧医院问法", options: [], required: true },
+    { key: "dbOnly", question: "数据库独有题", options: ["甲", "乙"], required: false },
+  ], "");
+  assert.equal(merged.filter((f) => f.key === "duration").length, 1);
+  assert.equal(merged.find((f) => f.key === "duration")?.value, "360 分钟（6 小时）");
+  assert.equal(merged.some((f) => f.key === "companionTime"), false);
+  assert.equal(merged.find((f) => f.key === "hospital")?.question, "就诊医院");
+  assert.ok(merged.some((f) => f.key === "dbOnly"));
+  // 宠物 DB 旧选项同键丢弃：冻结中文不被覆盖
+  const petCurrent = projectCategoryToGuidedFields("pet_care");
+  const petMerged = mergeDbGuideQuestions(petCurrent, [
+    { key: "petType", question: "是哪种宠物？", options: ["dog", "cat"], required: true },
+  ], "");
+  assert.deepEqual(petMerged.find((f) => f.key === "petType")?.options, ["猫咪", "狗狗", "其他小宠"]);
 });
 
 test("自由文本投影入口：海报类输入稳定落到设计服务 Schema；未知类目回 null", () => {
