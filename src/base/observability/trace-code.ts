@@ -111,6 +111,19 @@ export function sanitizeDigest(raw: unknown): string | null {
   return /^[A-Za-z0-9_-]{4,64}$/.test(t) ? t : null;
 }
 
+/** chunk/模块工厂/缓存类错误特征（旧资源版本与 SW 脏缓存的典型形态）。 */
+const CACHE_CHUNK_ERROR_RE =
+  /ChunkLoadError|Loading chunk|dynamically imported module|module factory is not available|Failed to fetch dynamically|service.?worker|cache/i;
+
+/** 判断错误是否属缓存/分片类（决定错误页提示口径与一键清缓存引导；只看类名+原文形态，不外发）。 */
+export function isCacheOrChunkError(input: { name?: string | null; message?: string | null }): boolean {
+  if (input.name === "ChunkLoadError") return true;
+  return CACHE_CHUNK_ERROR_RE.test(`${input.name ?? ""} ${input.message ?? ""}`);
+}
+
+/** 一键清缓存防死循环标记键（sessionStorage，同一会话只自动引导一次清理）。 */
+export const CACHE_CLEAR_RELOAD_GUARD_KEY = "oto:cache-clear-reload";
+
 export type ClientErrorSource = "root" | "admin" | "global";
 
 export interface SanitizedClientError {

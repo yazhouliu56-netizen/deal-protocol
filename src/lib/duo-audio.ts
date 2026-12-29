@@ -38,6 +38,7 @@ function ensureUnlocked(): void {
 if (typeof window !== "undefined") ensureUnlocked();
 
 function tone(freq: number, durationMs: number, type: OscillatorType = "sine", gain = 0.22): void {
+  if (!unlocked) return; // 无用户手势不建 ctx/resume，免 AudioContext 黄牌警告
   const c = getCtx();
   if (!c) return;
   try {
@@ -60,6 +61,7 @@ function tone(freq: number, durationMs: number, type: OscillatorType = "sine", g
 
 export function playClick(): void {
   try {
+    if (!unlocked) return;
     // 400 → 800 快速扫频点击
     const c = getCtx();
     if (!c) return;
@@ -83,7 +85,7 @@ export function playClick(): void {
 export function playCorrect(): void {
   try {
     // 经典 Ding 三和弦 523/659/783 + 1046 尾音
-    tone(523, 120, "sine", 0.2);
+    tone(523, 120, "sine", 0.2); // 后续续跳各自经 tone() 入口复判 unlocked，已脱离手势者静默跳过
     setTimeout(() => tone(659, 120, "sine", 0.2), 90);
     setTimeout(() => tone(783, 140, "sine", 0.2), 180);
     setTimeout(() => tone(1046, 220, "sine", 0.18), 300);

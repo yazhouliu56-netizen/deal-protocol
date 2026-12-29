@@ -2,7 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   buildTraceTags,
+  CACHE_CLEAR_RELOAD_GUARD_KEY,
   classifyErrorName,
+  isCacheOrChunkError,
   generateTraceCode,
   isValidTraceCode,
   parseTraceRefParam,
@@ -88,4 +90,13 @@ test("后台行映射只透出白名单标签（未知标签不外泄）", () =>
     digest: null,
     at: "2026-12-28T10:00:00Z",
   });
+});
+
+test("缓存/chunk 类错误识别：factory/chunk/动态导入命中，普通错误不误判", () => {
+  assert.equal(isCacheOrChunkError({ name: "Error", message: "Module factory is not available because of an HMR update" }), true);
+  assert.equal(isCacheOrChunkError({ name: "ChunkLoadError", message: "Loading chunk 123 failed" }), true);
+  assert.equal(isCacheOrChunkError({ message: "Failed to fetch dynamically imported module: /_next/static/chunk.js" }), true);
+  assert.equal(isCacheOrChunkError({ name: "TypeError", message: "Cannot read properties of undefined" }), false);
+  assert.equal(isCacheOrChunkError({}), false);
+  assert.equal(CACHE_CLEAR_RELOAD_GUARD_KEY, "oto:cache-clear-reload");
 });

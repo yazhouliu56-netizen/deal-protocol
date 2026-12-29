@@ -133,7 +133,9 @@ export default function RootLayout({
             </UXProvider>
             </NotificationProvider>
           <Script id="register-sw" strategy="afterInteractive">
-            {`if ('serviceWorker' in navigator) { navigator.serviceWorker.register('/sw.js', { scope: '/' }); }`}
+            {process.env.NODE_ENV === "production"
+              ? `if ('serviceWorker' in navigator) { navigator.serviceWorker.register('/sw.js', { scope: '/' }); }`
+              : `(async () => { try { if (!('serviceWorker' in navigator)) return; for (let i = 0; i < 10; i++) { const regs = await navigator.serviceWorker.getRegistrations(); const mine = regs.filter((r) => r.scope && r.scope.startsWith(location.origin)); if (!mine.length) break; const rs = await Promise.all(mine.map((r) => r.unregister())); if (rs.every(Boolean)) break; await new Promise((r) => setTimeout(r, 500)); } await new Promise((r) => setTimeout(r, 800)); if (window.caches) { for (let pass = 0; pass < 2; pass++) { const keys = await caches.keys(); await Promise.all(keys.filter((k) => k.startsWith('offline-precache') || k.startsWith('serwist-precache')).map((k) => caches.delete(k))); if (pass === 0) await new Promise((r) => setTimeout(r, 500)); } } } catch (e) {} })();`}
           </Script>
         </SessionProvider>
       </body>

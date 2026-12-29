@@ -1,6 +1,7 @@
 /// <reference lib="webworker" />
 
 import { Serwist, CacheFirst } from "serwist";
+import { precacheCacheName, selectStaleCacheKeys } from "@/lib/sw-cache-policy";
 
 // @serwist/next 构建时校验：swSrc 必须引用 self.__SW_MANIFEST（否则构建失败）。
 // 但 serwist 自己的 install 用 addAll 预缓存 manifest **任意一项失败/挂起就整体
@@ -9,8 +10,9 @@ import { Serwist, CacheFirst } from "serwist";
 // runtimeCaching（外域字体/图片）。
 const MANIFEST: { url: string; revision?: string }[] = self.__SW_MANIFEST ?? [];
 
-// 预缓存名与 serwist 托管缓存隔离（offline-precache 自管，世代清理在 activate）
-const PRECACHE = "offline-precache";
+// 预缓存名版本化：由 manifest（含每项 revision）派生世代，任一资源变化即换代；
+// activate 整代淘汰历史固定名/旧世代/serwist 托管预缓存（见 sw-cache-policy 同源纯函数）
+const PRECACHE = precacheCacheName(MANIFEST);
 const OTO_RUNTIME_CACHE = "spatial-oto-runtime";
 const OTO_VERSION_RE = /^spatial-oto-v(\d+)/;
 const otoGeneration = 1;
@@ -65,22 +67,22 @@ self.addEventListener("install", (event) => {
   );
 });
 
-// activate：清理旧世代（自管预缓存 install 新建、activate 保留；仅清
-// spatial-oto-v* 运行时缓存旧世代）
+// activate：清理旧世代——自管预缓存按当前世代保留，历史固定名/旧世代/
+// serwist-precache* 整代淘汰；运行时缓存仍仅清 spatial-oto-v* 旧世代
 self.addEventListener("activate", (event) => {
   event.waitUntil(
-    caches
-      .keys()
-      .then((keys) =>
-        Promise.all(
-          keys
-            .filter(
-              (key) =>
-                OTO_VERSION_RE.test(key) && !key.includes(`v${otoGeneration}-`)
-            )
-            .map((key) => caches.delete(key))
-        )
-      )
+    caches.keys().then((keys) => {
+      const stale = new Set(selectStaleCacheKeys(keys, PRECACHE));
+      return Promise.all(
+        keys
+          .filter(
+            (key) =>
+              stale.has(key) ||
+              (OTO_VERSION_RE.test(key) && !key.includes(`v${otoGeneration}-`))
+          )
+          .map((key) => caches.delete(key))
+      );
+    })
   );
 });
 
@@ -155,12 +157,12 @@ self.addEventListener("fetch", (event) => {
         if (self.navigator.onLine === false) {
           const cache = await caches.open(PRECACHE);
           const hit = (await cache.match(event.request.url)) ?? (await cache.match("/offline"));
-          return hit ?? new Response("Offline", { status: 503 });
+          return hit ?? new Response("Offline", { status: 503, headers: { "Cache-Control": "no-store" } });
         }
         // 在线：网络优先；请求失败（5xx/网关）落缓存兜底
         try {
           const resp = await fetch(event.request);
-          if (resp.ok) {
+          if (resp.status === 200) {
             const cache = await caches.open(PRECACHE);
             cache.put(event.request, resp.clone()).catch(() => {});
           }
@@ -168,7 +170,7 @@ self.addEventListener("fetch", (event) => {
         } catch {
           const cache = await caches.open(PRECACHE);
           const hit = (await cache.match(event.request.url)) ?? (await cache.match("/offline"));
-          return hit ?? new Response("Offline", { status: 503 });
+          return hit ?? new Response("Offline", { status: 503, headers: { "Cache-Control": "no-store" } });
         }
       })(),
     );
@@ -182,12 +184,13 @@ self.addEventListener("fetch", (event) => {
       if (hit) return hit;
       try {
         const resp = await fetch(event.request);
-        if (resp.ok) {
+        if (resp.status === 200) {
           cache.put(event.request, resp.clone()).catch(() => {});
         }
         return resp;
       } catch {
-        return new Response("", { status: 503 });
+        // 合成失败响应禁存：不回填缓存、no-store 防被浏览器/CDN 当正常响应钉住
+        return new Response("", { status: 503, headers: { "Cache-Control": "no-store" } });
       }
     })(),
   );

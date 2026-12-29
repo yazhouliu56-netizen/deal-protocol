@@ -2,6 +2,7 @@
 
 import DuoButton from "@/components/ui/DuoButton";
 import TraceCodePanel from "@/components/error/TraceCodePanel";
+import { isCacheOrChunkError } from "@/base/observability/trace-code";
 
 /** 管理后台错误边界（Batch②-2 admin 轨 Duo 化 · Next 16.2 契约：unstable_retry）。 */
 export default function AdminError({
@@ -20,9 +21,16 @@ export default function AdminError({
         <span className="text-4xl" aria-hidden="true"></span>
         <h2 className="text-lg font-extrabold text-[var(--color-duo-eel)]">管理后台加载异常</h2>
         <p className="text-xs text-[var(--color-duo-wolf)]">
-          {error.message || "管理后台数据加载失败，请稍后重试"}
+          {isCacheOrChunkError(error)
+            ? "页面刚刚完成更新或资源版本较旧，请点击下方按钮清除旧缓存后重试"
+            : "管理后台数据加载失败，请稍后重试"}
         </p>
-        <TraceCodePanel source="admin" digest={error.digest} errorName={error.name} />
+        <TraceCodePanel
+          source="admin"
+          digest={error.digest}
+          errorName={error.name}
+          detailText={`${error.name}: ${error.message}${error.digest ? `\ndigest: ${error.digest}` : ""}`}
+        />
         <DuoButton variant="primary" size="md" sound="click" onClick={() => unstable_retry()}>
           重新加载
         </DuoButton>

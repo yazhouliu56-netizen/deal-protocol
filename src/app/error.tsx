@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import DuoButton from "@/components/ui/DuoButton";
 import TraceCodePanel from "@/components/error/TraceCodePanel";
+import { isCacheOrChunkError } from "@/base/observability/trace-code";
 
 /**
  * 根级错误边界（Batch② loading/error 矩阵 · Next 16.2 契约：unstable_retry）。
@@ -28,12 +29,16 @@ export default function RootError({
         <span className="text-4xl" aria-hidden="true"></span>
         <p className="text-lg font-extrabold text-[var(--color-duo-eel)]">页面开小差了</p>
         <p className="text-xs text-[var(--color-duo-wolf)]">
-          {error.message || "加载遇到意外问题，重试即可恢复"}
+          {isCacheOrChunkError(error)
+            ? "页面刚刚完成更新或资源版本较旧，请点击下方按钮清除旧缓存后重试"
+            : "加载遇到意外问题，重试即可恢复"}
         </p>
-        {error.digest && (
-          <p className="text-[10px] text-[var(--color-duo-hare)]">digest: {error.digest}</p>
-        )}
-        <TraceCodePanel source="root" digest={error.digest} errorName={error.name} />
+        <TraceCodePanel
+          source="root"
+          digest={error.digest}
+          errorName={error.name}
+          detailText={`${error.name}: ${error.message}${error.digest ? `\ndigest: ${error.digest}` : ""}`}
+        />
         <DuoButton
           variant="primary"
           size="md"

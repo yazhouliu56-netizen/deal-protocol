@@ -4,7 +4,10 @@ import withSerwistInit from "@serwist/next";
 const withSerwist = withSerwistInit({
   swSrc: "src/app/sw.ts",
   swDest: "public/sw.js",
-  disable: false,
+  // 仅生产生效：dev 走 Turbopack 时插件不接管，残留旧 sw.js 会预缓存旧 chunk 致 404/工厂报错
+  disable: process.env.NODE_ENV !== "production",
+  // 注册统一由 layout.tsx 受控（生产注册/开发清理），关插件自动注册避免双入口
+  register: false,
 });
 
 const nextConfig: NextConfig = {
@@ -27,6 +30,15 @@ const nextConfig: NextConfig = {
       { protocol: "http", hostname: "127.0.0.1", port: "54321" },
       { protocol: "http", hostname: "localhost", port: "54321" },
     ],
+  },
+  async headers() {
+    return [
+      {
+        // SW 脚本本身禁缓存：每次校验更新，避免浏览器/CDN 钉住旧版 sw.js
+        source: "/sw.js",
+        headers: [{ key: "Cache-Control", value: "no-cache, no-store, must-revalidate" }],
+      },
+    ];
   },
   async redirects() {
     return [

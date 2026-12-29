@@ -5,9 +5,9 @@
  * 宪法对照：#10 失败降级（interpret 不可用时 nextQuestion 规则追问永不裸奔）；
  * 红线零品类硬编码（category 自由文本，归一化复用 resolveAmmoIdForPublish）。
  *
- * Pure + unit-testable; no runtime imports.
+ * Pure + unit-testable; 唯一依赖同为纯函数的 slot-normalize（追问文本归一）。
  */
-import { cleanGuidedLabel, guidedSlotHint } from "../contracts/slot-normalize.ts"; export { cleanGuidedLabel, formatGuidedAnswer, guidedSlotHint, guidedSlotKey, sameGuidedLabel } from "../contracts/slot-normalize.ts";
+import { cleanGuidedLabel, guidedSlotHint } from "../contracts/slot-normalize"; export { cleanGuidedLabel, formatGuidedAnswer, guidedSlotHint, guidedSlotKey, sameGuidedLabel } from "../contracts/slot-normalize";
 /** 会话拼出的发单草稿（与 WaveBasics 对齐的子集 + 预算/备注）。 */
 export interface TalkDraft {
   category: string;
