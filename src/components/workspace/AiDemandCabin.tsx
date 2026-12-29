@@ -146,8 +146,8 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
   const [topologyMode, setTopologyMode] = useState<"one_to_one" | "one_to_many" | "buddy_meetup">("one_to_one");
   const [topologyOpen, setTopologyOpen] = useState(false);
   // UI 第 2 刀大类场景分流：选中即绑定场景参数（纯线上 onlineOnly / 搭子团队拓扑），居家为纯线下默认
-  const [sceneKind, setSceneKind] = useState<SceneKind>("home");
-  const handleSceneChange = (next: SceneKind) => { setSceneKind(next); setOnlineOnly(next === "online"); setTopologyMode(next === "buddy" ? "buddy_meetup" : next === "team" ? "one_to_many" : "one_to_one"); };
+  const [sceneKind, setSceneKind] = useState<SceneKind>("home"); const [ppcAdvancedOpen, setPpcAdvancedOpen] = useState(false); const [ppcBasisOpen, setPpcBasisOpen] = useState(false);
+  const handleSceneChange = (next: SceneKind) => { setSceneKind(next); setOnlineOnly(next === "online"); setTopologyMode(next === "buddy" ? "buddy_meetup" : next === "team" ? "one_to_many" : "one_to_one"); setPpcAdvancedOpen(false); setPpcBasisOpen(false); };
   // 22A：草案卡高级约定抽屉（默认收起；识别到对应意图/已定制非默认项时自动亮出）
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [providerSlotsDraft, setProviderSlotsDraft] = useState("2");
@@ -585,7 +585,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
     setLiveLastLine(null);
     setPublishMsg(null);
     setInput(""); setSceneKind("home"); setOnlineOnly(false); setTopologyMode("one_to_one");
-    setPreviewVersion(0);
+    setPreviewVersion(0); setPpcAdvancedOpen(false); setPpcBasisOpen(false);
     setHasInteracted(false);
     try {
       window.sessionStorage.removeItem("oto:cabin:v1");
@@ -1214,7 +1214,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
         // 9 批成功即清草稿：清空草案与暂存，只留成功状态卡，避免原样草案诱发重复发布。
         manualDirtyRef.current.clear();
         publishReqIdRef.current = null;
-        setPreviewVersion(0);
+        setPreviewVersion(0); setPpcAdvancedOpen(false); setPpcBasisOpen(false);
         setHasInteracted(false);
         setDraft(emptyDraft());
         setResult(null);
@@ -1675,7 +1675,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
 
       {/* 右：唯一合体草案卡（22A：地点操作与高级约定全部收进同一张卡，不再多框堆叠） */}
       {started && (
-      <div key={previewVersion} className="min-w-0 duo-grow">
+      <div className="relative min-w-0"><div key={previewVersion} aria-hidden="true" className="duo-grow pointer-events-none absolute inset-0 z-10 rounded-3xl" />
         <ProtocolPreviewCard
           draft={draft}
           domainProfile={result?.domainProfile ?? null}
@@ -1704,7 +1704,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
             if (v && quoteMode === "A1") setQuoteMode("A2");
             if (!v && quoteMode === "A2") setQuoteMode("A1");
           }}
-          quoteMode={quoteMode} showProfessionalQuoteModes={features.advancedQuoteModes} sceneKind={sceneKind}
+          quoteMode={quoteMode} showProfessionalQuoteModes={features.advancedQuoteModes} sceneKind={sceneKind} ppcAdvancedOpen={ppcAdvancedOpen} onPpcAdvancedOpenChange={setPpcAdvancedOpen} priceBasisOpen={ppcBasisOpen} onPriceBasisOpenChange={setPpcBasisOpen}
           onQuoteModeChange={(m) => {
             manualDirtyRef.current.add("quoteMode");
             setQuoteMode(m);

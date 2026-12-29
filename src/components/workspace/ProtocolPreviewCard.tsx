@@ -60,7 +60,7 @@ export interface ProtocolPreviewCardProps {
   onToggleAllowProviderQuote?: (v: boolean) => void;
   /** 模块2 接单模式：A1 快接直签 / A2 单接可带报价 / B 多人报价比选。 */
   quoteMode?: "A1" | "A2" | "B";
-  onQuoteModeChange?: (m: "A1" | "A2" | "B") => void; /** 首月开关：false 时隐藏专业模式切牌与报价开关（缺省undefined兼容直挂载）。 */ showProfessionalQuoteModes?: boolean; /** UI 第 2 刀场景大类：纯线上隐藏地址/对比照，搭子隐藏分期；缺省由 privacyOnlineOnly 推导。 */ sceneKind?: SceneKind;
+  onQuoteModeChange?: (m: "A1" | "A2" | "B") => void; /** 首月开关：false 时隐藏专业模式切牌与报价开关（缺省undefined兼容直挂载）。 */ showProfessionalQuoteModes?: boolean; /** UI 第 2 刀场景大类：纯线上隐藏地址/对比照，搭子隐藏分期；缺省由 privacyOnlineOnly 推导。 */ sceneKind?: SceneKind; /** UI 第 4 刀方案 A：高级抽屉开合 + 参考价依据展开受控透传（Cabin 在 previewVersion 边界之上持有）；缺省退回卡内本地状态。 */ ppcAdvancedOpen?: boolean; onPpcAdvancedOpenChange?: (v: boolean) => void; priceBasisOpen?: boolean; onPriceBasisOpenChange?: (v: boolean) => void;
   /** 缺失芯片点击定位信号（卡片据此打开对应内联编辑并高亮 2 秒）。 */
   focusSignal?: FocusSignal | null;
   /** 批17A：纯线上单标志（发布确认上方隐私明示双文案；缺省按线下口径）。 */
@@ -207,17 +207,17 @@ export default function ProtocolPreviewCard({
   allowProviderQuote,
   onToggleAllowProviderQuote,
   quoteMode = "A1",
-  onQuoteModeChange, showProfessionalQuoteModes, sceneKind,
+  onQuoteModeChange, showProfessionalQuoteModes, sceneKind, ppcAdvancedOpen, onPpcAdvancedOpenChange, priceBasisOpen, onPriceBasisOpenChange,
   focusSignal,
   privacyOnlineOnly,
   batch20Summary,
   locationSlot,
   advancedSlot,
 }: ProtocolPreviewCardProps) {
-  const [budgetHighlight, setBudgetHighlight] = useState(false);
+  const [budgetHighlight, setBudgetHighlight] = useState(false); const [drawerOpenLocal, setDrawerOpenLocal] = useState(false);
   const [pulse, setPulse] = useState<DeltaBlock | null>(null);
   const [editingBudget, setEditingBudget] = useState(false);
-  const [budgetText, setBudgetText] = useState("");
+  const [budgetText, setBudgetText] = useState(""); const setDrawerOpen = (v: boolean) => { setDrawerOpenLocal(v); onPpcAdvancedOpenChange?.(v); };
   const ready = missingLabels.length === 0;
   const stageSum = stages.reduce((s, x) => s + (Number(x.weightPct) || 0), 0);
   const stagesValid = stages.length > 0 && stageSum === 100;
@@ -283,13 +283,13 @@ export default function ProtocolPreviewCard({
   const budgetGap = priceSuggestion ? classifyBudget(draft.budgetYuan, priceSuggestion) : null;
   const resolvedSceneKind: SceneKind = sceneKind ?? (privacyOnlineOnly ? "online" : "home");
   // UI 第 2 刀：分期开关开启/低预算预警时自动展开高级抽屉（明确用户动作才展开，默认仍折叠）
-  const [advancedSignal, setAdvancedSignal] = useState(0);
+  const [advancedSignal, setAdvancedSignal] = useState(0); const [prevAdvancedSignal, setPrevAdvancedSignal] = useState(0);
   const prevGapKindRef = useRef<string | null>(null);
   useEffect(() => {
     const k = budgetGap?.kind ?? null;
     if ((k === "belowRange" || k === "belowFloor") && prevGapKindRef.current !== k) setAdvancedSignal((s) => s + 1);
     prevGapKindRef.current = k;
-  }, [budgetGap?.kind]);
+  }, [budgetGap?.kind]); if (advancedSignal !== prevAdvancedSignal) { setPrevAdvancedSignal(advancedSignal); if (advancedSignal > 0) setDrawerOpenLocal(true); } useEffect(() => { if (drawerOpenLocal) onPpcAdvancedOpenChange?.(true); }, [drawerOpenLocal]);
 
   const commitBudget = () => {
     setEditingBudget(false);
@@ -468,44 +468,6 @@ export default function ProtocolPreviewCard({
                 </span>
               </button>
             )}
-            {showProfessionalQuoteModes !== false && onQuoteModeChange && (
-              <div className="mt-3" data-testid="quote-mode-control">
-                <p className="text-xs font-bold text-[var(--color-duo-eel)]">
-                  接单模式
-                  {(staged || budgetGap?.kind === "belowRange") && (
-                    <span className="ml-2 rounded-full bg-[var(--color-duo-blue-mist)] px-2 py-0.5 text-[11px] font-bold text-[var(--color-duo-blue-ink)]">
-                      AI 建议：多人报价优选
-                    </span>
-                  )}
-                </p>
-                <div className="mt-1.5 flex flex-wrap gap-1.5" role="radiogroup" aria-label="接单模式">
-                  {(
-                    [
-                      { key: "A1", label: "快接直签", desc: "首位合规师傅一键接单" },
-                      { key: "A2", label: "单接可带报价", desc: "师傅可报价后您确认" },
-                      { key: "B", label: "多人报价比选", desc: "多份报价择优选定" },
-                    ] as const
-                  ).map((o) => (
-                    <button
-                      key={o.key}
-                      type="button"
-                      role="radio"
-                      aria-checked={quoteMode === o.key}
-                      data-testid={`quote-mode-${o.key.toLowerCase()}`}
-                      onClick={() => onQuoteModeChange(o.key)}
-                      className={`min-h-[44px] rounded-2xl border px-3 py-1.5 text-left shadow-sm ${
-                        quoteMode === o.key
-                          ? "border-[var(--color-duo-green)] bg-[var(--color-duo-green)]/10"
-                          : "border-[var(--color-duo-swan)] bg-white hover:border-[var(--color-duo-blue)]"
-                      }`}
-                    >
-                      <span className="block text-xs font-bold text-[var(--color-duo-eel)]">{o.label}</span>
-                      <span className="block text-[11px] text-[var(--color-duo-wolf)]">{o.desc}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
             {!staged && resolvedSceneKind !== "buddy" && (
               <p className="mt-2 rounded-2xl bg-[var(--color-duo-polar)] px-3 py-2.5 text-sm leading-6 text-[var(--color-duo-wolf)]" data-testid="single-stage-summary">
                 整单完工一次验收放款 ¥{draft.budgetYuan > 0 ? draft.budgetYuan : "—"}（服务方按「到达现场 →
@@ -540,7 +502,7 @@ export default function ProtocolPreviewCard({
             </p>
           </section>
 
-          <ProtocolAdvancedDrawer sceneKind={resolvedSceneKind} autoOpenSignal={advancedSignal} liveProtocolPreview={liveProtocolPreview} onPreviewChange={onPreviewChange} priceSuggestion={priceSuggestion} budgetGap={budgetGap} budgetYuan={draft.budgetYuan} onBudgetChange={(v) => onDraftChange?.({ budgetYuan: v })} allowProviderQuote={allowProviderQuote} onToggleAllowProviderQuote={onToggleAllowProviderQuote} showProfessionalQuoteModes={showProfessionalQuoteModes} staged={staged} stages={stages} stageSum={stageSum} stagesValid={stagesValid} onStagesChange={onStagesChange} quoteMode={quoteMode} onQuoteModeChange={onQuoteModeChange} />
+          <ProtocolAdvancedDrawer sceneKind={resolvedSceneKind} open={ppcAdvancedOpen ?? drawerOpenLocal} onOpenChange={setDrawerOpen} showBasis={priceBasisOpen} onShowBasisChange={onPriceBasisOpenChange} liveProtocolPreview={liveProtocolPreview} onPreviewChange={onPreviewChange} priceSuggestion={priceSuggestion} budgetGap={budgetGap} budgetYuan={draft.budgetYuan} onBudgetChange={(v) => onDraftChange?.({ budgetYuan: v })} allowProviderQuote={allowProviderQuote} onToggleAllowProviderQuote={onToggleAllowProviderQuote} showProfessionalQuoteModes={showProfessionalQuoteModes} staged={staged} stages={stages} stageSum={stageSum} stagesValid={stagesValid} onStagesChange={onStagesChange} quoteMode={quoteMode} onQuoteModeChange={onQuoteModeChange} />
         </div>
       )}
 

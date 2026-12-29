@@ -2214,7 +2214,7 @@ if (runModule("m10")) {
       .evaluate(() => {
         const cards = [...document.querySelectorAll('[id^="hall-card-"]')];
         const prices = cards.map((c) => {
-          const m = (c.textContent ?? "").match(/¥\s*(\d+(?:\.\d+)?)/);
+          const m = (c.textContent ?? "").match(/下单人预算 ¥\s*(\d+(?:\.\d+)?)/);
           return m ? Number(m[1]) : null;
         }).filter((n) => n != null);
         const sel = document.querySelector('select[aria-label="按类目筛选"]');

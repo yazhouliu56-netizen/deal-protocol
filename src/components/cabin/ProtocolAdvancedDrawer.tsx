@@ -4,7 +4,7 @@
  * UI 第 2 刀抽离：草案卡低频高级能力抽屉——「价格明细与更多约定（可按需调整）」，默认折叠。
  * 收纳：交付要求条目编辑 / 参考价依据与底线、三档体验价 / 分期百分比编辑器 / 接单模式三选 /
  * 违约说明条目编辑 / 完整全文。状态仍由 ProtocolPreviewCard 持有（stages/preview/budget 回调透传），
- * 本组件仅持有抽屉开合与内部小状态（showBasis/showFull）；data-testid 与文案锚点逐字保留。
+ * 抽屉开合与参考价依据（showBasis）经受控 props 由 AiDemandCabin 持有（方案 A，缺省退回内态）；data-testid 与文案锚点逐字保留。
  * 场景门控：搭子场景隐藏分期编辑与接单模式（严肃商业分期不露面）。
  */
 import { useState } from "react";
@@ -33,6 +33,12 @@ export interface ProtocolAdvancedDrawerProps {
   onStagesChange: (s: SuggestedStage[]) => void;
   quoteMode?: "A1" | "A2" | "B";
   onQuoteModeChange?: (m: "A1" | "A2" | "B") => void;
+  /** UI 第 4 刀方案 A：开合受控（由 AiDemandCabin 在 previewVersion key 边界之上持有，防重挂载丢失）；缺省退回组件内态。 */
+  open?: boolean;
+  onOpenChange?: (v: boolean) => void;
+  /** 参考价依据展开受控（同上口径，缺省退回内态）。 */
+  showBasis?: boolean;
+  onShowBasisChange?: (v: boolean) => void;
 }
 
 function AdvTitle({ children }: { children: string }) {
@@ -40,16 +46,15 @@ function AdvTitle({ children }: { children: string }) {
 }
 
 export default function ProtocolAdvancedDrawer(props: ProtocolAdvancedDrawerProps) {
-  const { sceneKind, autoOpenSignal = 0, liveProtocolPreview, onPreviewChange, priceSuggestion, budgetGap, budgetYuan, onBudgetChange, allowProviderQuote, onToggleAllowProviderQuote, showProfessionalQuoteModes, staged, stages, stageSum, stagesValid, onStagesChange, quoteMode = "A1", onQuoteModeChange } = props;
-  const [open, setOpen] = useState(false);
-  const [showBasis, setShowBasis] = useState(false);
+  const { sceneKind, liveProtocolPreview, onPreviewChange, priceSuggestion, budgetGap, budgetYuan, onBudgetChange, allowProviderQuote, onToggleAllowProviderQuote, showProfessionalQuoteModes, staged, stages, stageSum, stagesValid, onStagesChange, quoteMode = "A1", onQuoteModeChange, open: openProp, onOpenChange, showBasis: showBasisProp, onShowBasisChange } = props;
+  // 受控优先、内态兜底：信号展开由 PPC 在 effect 内回调 onOpenChange（不在子组件渲染期回写父级）
+  const [internalOpen, setInternalOpen] = useState(false);
+  const [internalShowBasis, setInternalShowBasis] = useState(false);
+  const open = openProp ?? internalOpen;
+  const showBasis = showBasisProp ?? internalShowBasis;
+  const setOpen = (u: boolean | ((p: boolean) => boolean)) => { const next = typeof u === "function" ? u(open) : u; setInternalOpen(next); onOpenChange?.(next); };
+  const setShowBasis = (u: boolean | ((p: boolean) => boolean)) => { const next = typeof u === "function" ? u(showBasis) : u; setInternalShowBasis(next); onShowBasisChange?.(next); };
   const [showFull, setShowFull] = useState(false);
-  // 信号递增时展开（渲染期调整状态惯用模式，避免 effect 内 setState）
-  const [prevAutoOpenSignal, setPrevAutoOpenSignal] = useState(0);
-  if (autoOpenSignal !== prevAutoOpenSignal) {
-    setPrevAutoOpenSignal(autoOpenSignal);
-    if (autoOpenSignal > 0) setOpen(true);
-  }
 
   const setStage = (idx: number, patch: Partial<SuggestedStage>) =>
     onStagesChange(stages.map((s, i) => (i === idx ? { ...s, ...patch } : s)));
@@ -87,7 +92,7 @@ export default function ProtocolAdvancedDrawer(props: ProtocolAdvancedDrawerProp
         data-testid="ppc-advanced-toggle"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className="inline-flex min-h-[44px] w-full items-center justify-between rounded-full border border-[var(--color-duo-swan)] bg-white px-4 text-sm font-bold text-[var(--color-duo-blue-ink)] shadow-sm hover:bg-[var(--color-duo-blue-mist)]"
+        className="inline-flex min-h-[44px] w-full scroll-mt-24 items-center justify-between rounded-full border border-[var(--color-duo-swan)] bg-white px-4 text-sm font-bold text-[var(--color-duo-blue-ink)] shadow-sm hover:bg-[var(--color-duo-blue-mist)]"
       >
         <span>价格明细与更多约定（可按需调整）</span>
         <span aria-hidden="true">{open ? "▴" : "▾"}</span>
@@ -336,7 +341,7 @@ export default function ProtocolAdvancedDrawer(props: ProtocolAdvancedDrawerProp
                       aria-checked={quoteMode === o.key}
                       data-testid={`quote-mode-${o.key.toLowerCase()}`}
                       onClick={() => onQuoteModeChange(o.key)}
-                      className={`min-h-[44px] rounded-2xl border px-3 py-1.5 text-left shadow-sm ${
+                      className={`min-h-[44px] scroll-mt-24 rounded-2xl border px-3 py-1.5 text-left shadow-sm ${
                         quoteMode === o.key
                           ? "border-[var(--color-duo-green)] bg-[var(--color-duo-green)]/10"
                           : "border-[var(--color-duo-swan)] bg-white hover:border-[var(--color-duo-blue)]"

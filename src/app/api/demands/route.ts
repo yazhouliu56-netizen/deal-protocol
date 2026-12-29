@@ -293,7 +293,7 @@ async function autoMatchProtocol(supabase: SupabaseClient, protocolId: string, c
           await svc0.from("notifications").insert({
             user_id: targetId,
             title: `定向邀约：${title0}`,
-            content: `需求方定向邀约您处理「${title0}」，保护期内优先等您接单，去需求大厅查看。`,
+            content: `下单人定向邀约您处理「${title0}」，保护期内优先等您接单，去需求大厅查看。`,
             type: "demand_match",
             link_url: "/?view=provider",
             metadata: { category: "order", protocolId, demandId: tRow?.id ?? null, targeted: true, matchReason: "定向邀约" },
