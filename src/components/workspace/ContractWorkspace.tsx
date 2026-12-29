@@ -1482,19 +1482,11 @@ export default function ContractWorkspace() {
         <span className="font-medium text-[var(--color-duo-eel)]">智能协议详情</span>
       </nav>
 
-      {/* 22B 紧凑吸顶状态条：状态徽 + 金额 + 下一步指引 + 唯一主操作 + 聊天未读快速切 Tab */}
+      {/* 22B 紧凑吸顶状态条：状态徽 + 金额 + 下一步指引 + 聊天未读快速切 Tab（主引导已收敛至情境主卡，UI 第 3 刀删重复跳转钮） */}
       <div className="sticky top-16 z-40 flex flex-wrap items-center gap-2 rounded-2xl border border-[var(--color-duo-swan)] bg-white/90 px-4 py-2.5 shadow-sm backdrop-blur-xl" data-testid="contract-sticky-bar">
         <span className="rounded-full bg-[var(--color-duo-blue-mist)] px-3 py-1 text-xs font-bold text-[var(--color-duo-blue-ink)]">{FUND_STATUS_LABELS[fund] ?? UNKNOWN_STATUS_LABEL}</span>
         <span className="text-sm font-black text-[var(--color-duo-eel)]">¥{terms.amountYuan ?? contract.amount ?? "—"}</span>
         <span className="min-w-0 flex-1 truncate text-sm text-[var(--color-duo-wolf)]">{nextHint}</span>
-        <button
-          type="button"
-          data-testid="contract-primary-action"
-          onClick={() => setActiveTab(primarySituation.tab)}
-          className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-green)] px-4 text-sm font-bold text-neutral-900 shadow-sm active:scale-[0.98]"
-        >
-          {primarySituation.cta}
-        </button>
         <button
           type="button"
           data-testid="contract-sticky-chat"
@@ -1511,7 +1503,7 @@ export default function ContractWorkspace() {
         </button>
       </div>
 
-      {/* 22B 当前情境主卡：唯一最焦点下一步（与吸顶条主钮同目标页签） */}
+      {/* 22B 当前情境主卡：唯一最焦点下一步（UI 第 3 刀起为全屏唯一主引导钮） */}
       <section className="rounded-2xl border border-[var(--color-duo-green)]/40 bg-[var(--color-duo-polar)] p-4" data-testid="contract-primary-card">
         <h2 className="flex items-center gap-1.5 text-base font-bold text-[var(--color-duo-green-ink)]"><ShieldCheck className="size-5" aria-hidden="true" />{primarySituation.title}</h2>
         <p className="mt-1 text-sm leading-6 text-[var(--color-duo-wolf)]">{primarySituation.desc}</p>
@@ -1526,7 +1518,7 @@ export default function ContractWorkspace() {
       </section>
 
       {/* 22B 四 Tab 分流主内容 */}
-      <div className="flex flex-wrap gap-1.5 rounded-2xl border border-[var(--color-duo-swan)] bg-white p-1.5 shadow-sm" role="tablist" aria-label="合同内容分区">
+      <div className="grid grid-cols-2 gap-1.5 rounded-2xl border border-[var(--color-duo-swan)] bg-white p-1.5 shadow-sm sm:flex sm:flex-wrap" role="tablist" aria-label="合同内容分区">
         {([["fulfill", "服务与验收"], ["protocol", "协议与补充项目质保"], ["chat", "双方沟通"], ["safety", "安全与售后"]] as const).map(([key, label]) => (
           <button
             key={key}
@@ -1535,7 +1527,7 @@ export default function ContractWorkspace() {
             aria-selected={activeTab === key}
             data-testid={`contract-tab-${key}`}
             onClick={() => setActiveTab(key)}
-            className={`inline-flex min-h-[44px] items-center rounded-full px-4 text-sm transition-colors ${
+            className={`inline-flex min-h-[44px] w-full items-center justify-center rounded-full px-2 text-center text-sm transition-colors sm:w-auto sm:px-4 ${
               activeTab === key
                 ? "bg-[var(--color-duo-eel)] font-bold text-white shadow-sm"
                 : "text-[var(--color-duo-wolf)] hover:bg-[var(--color-duo-polar)]"

@@ -28,7 +28,7 @@ import RecurringPlans from "./RecurringPlans";
 import ScheduleWeek from "./ScheduleWeek";
 import OnboardingChecklist from "./OnboardingChecklist";
 import { Bot, CalendarDays, LayoutGrid, Map as MapIcon, MapPin, MessageCircle, Mic, Monitor, ShieldCheck, SlidersHorizontal, Sparkles, Square, Target, TriangleAlert, Volume2 } from "lucide-react";
-import { computeCommission, type CommissionPolicy, type CommissionValueType } from "@/base/pricing/commission";
+import { type CommissionPolicy, type CommissionValueType } from "@/base/pricing/commission"; import HallPerfSprintStrip from "./HallPerfSprintStrip"; import { hallCardArea, hallNetPreviewFor } from "@/lib/hall/net-preview";
 
 const MapViewLazy = dynamic(() => import("@/components/shared/MapView"), {
   ssr: false,
@@ -202,23 +202,9 @@ export default function ProviderView({ ordersOnly = false }: { ordersOnly?: bool
     };
   }, [quoteForId, hall]);
   const [myQuoteStatus, setMyQuoteStatus] = useState<string | null>(null);
-  // 批11 三维抽佣试算：大厅下发策略后报价窗/接单确认用同一纯函数试算（与结算快照分毫不差）
+  // 批11 三维抽佣试算：大厅下发策略后报价窗/接单确认/卡面预计到手用同一纯函数试算（与结算快照分毫不差）
   const [commissionPolicy, setCommissionPolicy] = useState<CommissionPolicy | null>(null);
-  const netPreviewFor = (d: DemandRow, amount: number): { fee: number; net: number; rate: number } => {
-    if (commissionPolicy && amount > 0) {
-      const bd = computeCommission(amount, {
-        valueType: d.valueType,
-        category: d.focus?.scene ?? d.title,
-        riskTier: d.riskHigh ? "high" : null,
-        policy: commissionPolicy,
-        overrideRate: d.commissionOverrideRate ?? null,
-      });
-      return { fee: bd.commissionYuan, net: amount - bd.commissionYuan, rate: bd.effectiveRate };
-    }
-    const rate = d.commissionRate ?? 0;
-    const fee = Math.round(amount * rate * 100) / 100;
-    return { fee, net: amount - fee, rate };
-  };
+  const netPreviewFor = (d: DemandRow, amount: number) => hallNetPreviewFor(d, amount, commissionPolicy);
   const [locMsg, setLocMsg] = useState("");
   // 批11 接单雷达偏好（radius 0=全城；quiet 空=无免打扰）
   const [prefOpen, setPrefOpen] = useState(false);
@@ -715,6 +701,7 @@ export default function ProviderView({ ordersOnly = false }: { ordersOnly?: bool
       <section>
         <h2 className="text-lg font-bold text-[var(--color-duo-eel)]">需求大厅（可接单）</h2>
         <p className="mt-1 text-sm text-[var(--color-duo-wolf)]">点【立即接单】即确认接下这单；接单要点源自下单人要约，AI 只是辅助整理成协议，跳到协议页与下单人确认后付款到平台暂存。</p>
+        <HallPerfSprintStrip />
         {/* 22A 一条吸顶筛选栏：定位状态 + 搜索/语音 + 筛选与雷达抽屉 + 列表/地图切换 */}
         <div className="sticky top-16 z-30 mt-3 rounded-2xl border border-[var(--color-duo-swan)] bg-white/85 p-2 shadow-sm backdrop-blur-xl" data-testid="hall-filter-bar">
           <div className="flex flex-wrap items-center gap-2">
@@ -985,6 +972,7 @@ export default function ProviderView({ ordersOnly = false }: { ordersOnly?: bool
             const mine = d.demander_id === user?.id;
             const focus = d.protocol_id ? focusByProtocol[d.protocol_id] : null;
             const blocked = mine ? null : blockedReason(d);
+            const cardArea = hallCardArea(d, areaByProtocol);
             return (
               <div key={d.id} id={`hall-card-${d.id}`} className="duo-rise flex flex-wrap items-center gap-3 rounded-3xl border border-[var(--color-duo-swan)]/70 bg-white px-4 py-3 shadow-[0_2px_16px_rgba(15,23,42,0.04)]">
                 <div className="min-w-0 flex-1">
@@ -1014,22 +1002,13 @@ export default function ProviderView({ ordersOnly = false }: { ordersOnly?: bool
                       )}
                     </div>
                   )}
-                  <div className="mt-1 text-xs text-[var(--color-duo-wolf)]">
-                    {DEMAND_STATUS_LABELS[d.status] ?? UNKNOWN_STATUS_LABEL}
-                    {(d.price ?? d.budget) != null && <> · 下单人预算 ¥{d.price ?? d.budget}</>}
-                    {d.timeslot_start && <> · 约定 {friendlyTime(d.timeslot_start)}</>}
-                    <> · 地点：{d.protocol_id ? (areaByProtocol[d.protocol_id] ?? "见详情") : "见详情"}</>
-                    {(d as { allowProviderQuote?: boolean }).allowProviderQuote && (
-                      <span className="ml-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800">
-                        支持师傅报价
-                      </span>
-                    )}
-                    {d.onlineOnly ? (
-                      <span className="ml-1 inline-flex items-center gap-1 font-bold text-[var(--color-duo-blue-ink)]"><Monitor className="size-3.5" aria-hidden="true" />纯线上 · 不限距离</span>
-                    ) : d.distanceKm != null ? (
-                      <span className="ml-1 font-bold text-[var(--color-duo-blue-ink)]"> · 距您 {d.distanceKm} km</span>
-                    ) : null}
-                    {/* 22A：匹配标签与顺路徽移出元信息行（顺路已入 L1 单徽，匹配标签进展开区） */}
+                  <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+                    {(d.price ?? d.budget) != null && (<span className="text-base font-black text-[var(--color-duo-green-ink)]" data-testid="hall-net-preview">{(d as { allowProviderQuote?: boolean }).allowProviderQuote ? "预计到手（按预算试算）" : "预计到手"} ¥{netPreviewFor(d, Number(d.price ?? d.budget ?? 0)).net}</span>)}
+                    <span className="text-xs text-[var(--color-duo-wolf)]">{DEMAND_STATUS_LABELS[d.status] ?? UNKNOWN_STATUS_LABEL}{(d.price ?? d.budget) != null && <> · 下单人预算 ¥{d.price ?? d.budget}（参考）</>}{d.timeslot_start && <> · 约定 {friendlyTime(d.timeslot_start)}</>}</span>
+                  </div>
+                  <div className="mt-0.5 text-xs text-[var(--color-duo-wolf)]">
+                    {d.onlineOnly ? (<span className="inline-flex items-center gap-1 font-bold text-[var(--color-duo-blue-ink)]"><Monitor className="size-3.5" aria-hidden="true" />纯线上 · 不限距离</span>) : d.distanceKm != null ? (<span className="font-bold text-[var(--color-duo-blue-ink)]">距您 {d.distanceKm} km · {cardArea}</span>) : (<span className="font-bold text-[var(--color-duo-blue-ink)]">{cardArea}</span>)}
+                    {(d as { allowProviderQuote?: boolean }).allowProviderQuote && (<span className="ml-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800">支持师傅报价</span>)}
                   </div>
                   {/* 模块2 事前防呆：实名/持证/撞时段在点单前直观预亮 */}
                   {(viewerGate || d.riskHigh || slotConflict(d)) && (

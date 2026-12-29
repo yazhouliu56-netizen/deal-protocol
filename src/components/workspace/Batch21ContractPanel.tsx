@@ -287,28 +287,38 @@ export default function Batch21ContractPanel(props: {
               不会优先再约
             </button>
           </div>
-          {features.boost72hEntry && (<div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              className="rounded-full bg-emerald-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-60"
-              data-testid="boost-create-btn"
-              disabled={busy}
-              onClick={async () => {
-                const j = await post(`/api/contracts/${contractId}/boost-session`, { action: "create" });
-                const session = (j?.session ?? null) as { token?: string } | null;
-                if (session?.token) {
-                  setBoostToken(session.token);
-                  setMsg("72 小时助力已开启，分享给亲友为本单助力立减");
-                }
-              }}
-            >
-              开启 72 小时助力
-            </button>
-            {boostToken && (
-              <a className="text-sm font-bold text-[var(--color-duo-blue-ink)] underline" data-testid="boost-share-link" href={`/boost/${boostToken}`}>
-                查看助力页 /boost/{boostToken.slice(0, 6)}…
-              </a>
-            )}
+          {features.boost72hEntry && (
+          <div className="rounded-2xl border border-[var(--color-duo-green)]/40 bg-[var(--color-duo-polar)] p-3" data-testid="boost-joy-card">
+            <p className="text-sm font-bold text-[var(--color-duo-eel)]">服务满意 · 分享喜悦领平台回馈</p>
+            <p className="mt-1 text-xs leading-5 text-[var(--color-duo-wolf)]">
+              把这次好体验分享给亲友：TA 在 72 小时内下单，可享平台回馈助力立减。开启前会帮您核对四步——已结算付款到平台暂存、已过 2 小时冷静窗、您已完成本单评价、师傅已确认守信；还差哪一步，点了就会直接告诉您。
+            </p>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                className="rounded-full bg-emerald-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-60"
+                data-testid="boost-create-btn"
+                disabled={busy}
+                onClick={async () => {
+                  const j = await post(`/api/contracts/${contractId}/boost-session`, { action: "create" });
+                  const session = (j?.session ?? null) as { token?: string } | null;
+                  if (session?.token) {
+                    setBoostToken(session.token);
+                    setMsg("72 小时助力已开启，分享给亲友为本单助力立减");
+                  }
+                }}
+              >
+                一键开启 · 分享喜悦
+              </button>
+              {boostToken && (
+                <>
+                  <a className="text-sm font-bold text-[var(--color-duo-blue-ink)] underline" data-testid="boost-share-link" href={`/boost/${boostToken}`}>
+                    查看助力页 /boost/{boostToken.slice(0, 6)}…
+                  </a>
+                  <span className="text-xs text-[var(--color-duo-wolf)]">把链接发给亲友即可为本单助力</span>
+                </>
+              )}
+            </div>
           </div>)}
         </div>
       )}
