@@ -366,7 +366,7 @@ export const POST = withAuth(async (req, user) => {
     }
     try {
       const { writeSystemEvent } = await import("@/lib/chat/system-event");
-      await writeSystemEvent(contract.id, "全款已由平台担保托管，合同进入履约。", svc);
+      await writeSystemEvent(contract.id, "全款已到平台暂存，服务方干完活、您确认后才扣款放款，可以开始服务了。", svc);
     } catch {
       /* 系统事件失败不阻塞托管结论 */
     }
@@ -385,8 +385,8 @@ export const POST = withAuth(async (req, user) => {
         .from("notifications")
         .insert({
           user_id: contract.provider_id,
-          title: "合同已托管付款",
-          content: isProxyPay ? "家人已代付并完成全款托管，请按协议开始履约。" : "需求方已完成全款托管，请按协议开始履约。",
+          title: "付款已到平台暂存",
+          content: isProxyPay ? "家人已帮您付好全款到平台暂存，请按约定开始服务。" : "下单人已付全款到平台暂存，请按约定开始服务。",
           type: "payment",
         })
         .then(() => {}, () => {});

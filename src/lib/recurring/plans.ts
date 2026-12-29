@@ -182,13 +182,13 @@ async function generateNextCycleContract(
     .then(() => {}, () => {});
   try {
     const { writeSystemEvent } = await import("@/lib/chat/system-event");
-    await writeSystemEvent(created.contractId, `📅 周期契约第${nextCycleNo}期已由系统生成，等待买家确认托管付款。`, svc);
+    await writeSystemEvent(created.contractId, `📅 周期服务第${nextCycleNo}期已生成，等下单人确认并付款到平台暂存。`, svc);
   } catch { /* 系统气泡失败不阻断生成 */ }
   await svc.from("notifications").insert([
     {
       user_id: plan.customer_id,
-      title: `📅 周期第${nextCycleNo}期：请确认托管`,
-      content: `「${plan.title}」第${nextCycleNo}期合同已生成，请确认协议并完成托管付款后开始履约。`,
+      title: `📅 周期服务第${nextCycleNo}期：请确认付款`,
+      content: `「${plan.title}」第${nextCycleNo}期已生成，请确认约定并把款付到平台暂存后开始服务。`,
       type: "order",
       link_url: `/workspace/contracts/${created.contractId}`,
       metadata: { contractId: created.contractId, category: "order", recurringPlanId: plan.id },
@@ -196,7 +196,7 @@ async function generateNextCycleContract(
     {
       user_id: plan.provider_id,
       title: `📅 周期第${nextCycleNo}期已生成`,
-      content: `「${plan.title}」第${nextCycleNo}期定向给您，待买家托管付款后即可履约。`,
+      content: `「${plan.title}」第${nextCycleNo}期已定向发给您，等下单人把款付到平台暂存后即可开始服务。`,
       type: "order",
       link_url: `/workspace/contracts/${created.contractId}`,
       metadata: { contractId: created.contractId, category: "order", recurringPlanId: plan.id },

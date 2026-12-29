@@ -2904,7 +2904,7 @@ if (runModule("m12")) {
     step(
       "模块12 A1 预授权接单瞬间进 HELD + 托管流水 + 直签气泡",
       prePub.status === 201 && preContract?.fund_status === "HELD" && (prePayments ?? []).length >= 1 &&
-        (preMsgs ?? []).some((m) => String(m.content ?? "").includes("极速预授权直签")),
+        (preMsgs ?? []).some((m) => String(m.content ?? "").includes("极速直签已生效")),
       `fund=${preContract?.fund_status ?? ""} pay=${(prePayments ?? []).length} msgs=${(preMsgs ?? []).length}`,
     );
 

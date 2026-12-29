@@ -133,5 +133,5 @@ export async function findProxyPayerForContract(svc: Svc, contractId: string): P
 export const PROXY_PAY_DONE_TITLE = "家人已代付完成";
 export function proxyPayDoneContent(amountYuan?: number | null): string {
   const amt = typeof amountYuan === "number" && Number.isFinite(amountYuan) && amountYuan > 0 ? ` ¥${amountYuan}` : "";
-  return `您的家庭成员已代付本单托管款${amt}，合同已进入履约，服务方将按协议开始履约。`;
+  return `家人已帮您把这单的款${amt}付到平台暂存，服务方将按约定开始服务。`;
 }

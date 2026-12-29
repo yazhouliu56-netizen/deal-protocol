@@ -78,7 +78,7 @@ export async function sweepRideChecks(svc: Svc, now: Date = new Date()): Promise
           .map((user_id) => ({
             user_id,
             title: "🛡️ 安全探询：请问目前一切平安吗？",
-            content: "检测到本次履约已超过预计结束时间且无新的报平安记录。若一切平安，请打开合同页点「报平安复位」；如遇险情可一键 SOS。",
+            content: "检测到这次服务已超过预计结束时间，还没有新的报平安记录。若一切平安，请打开订单页点「报平安」；如遇危险可一键 SOS。",
             type: "order",
             link_url: `/workspace/contracts/${c.id}`,
             metadata: { contractId: c.id, category: "safety", ridecheck: true, ridecheck_contract: c.id },
@@ -107,7 +107,7 @@ export async function sweepRideChecks(svc: Svc, now: Date = new Date()): Promise
             // 第2刀：同合同同号码 2h 冷却，防逐小时扫描重复轰炸紧急联系人
             await sendRideCheckSmsOnce(
               ct.phone, c.id,
-              "【OTO安全探询升级】您的亲友在平台的一次履约已超时未报平安，请立即电话联系确认安全；如无法联系请报警。",
+              "【OTO安全探询升级】您的亲友在平台的一次服务已超时没报平安，请立即电话联系确认平安；如联系不上请报警。",
             ).catch(() => false);
           }
           await dispatchRideCheckWakeup(svc, { contractId: c.id, level: "escalated", userIds: partyIds }).catch(() => {});

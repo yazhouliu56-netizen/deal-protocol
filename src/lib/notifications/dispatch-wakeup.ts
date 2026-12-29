@@ -301,7 +301,7 @@ export async function dispatchRideCheckWakeup(
     try {
       const r = await pushSender(svc, pushTargets, {
         title: input.level === "escalated" ? "安全探询升级：请立即确认平安" : "安全探询：请确认目前平安",
-        body: "检测到本次履约超时且无新的报平安记录，请打开合同页报平安或一键 SOS。",
+        body: "检测到这次服务超时还没报平安，请打开订单页点「报平安」或一键 SOS。",
         tag: `ridecheck-${input.contractId}`,
         url: `/workspace/contracts/${input.contractId}`,
       });
@@ -310,7 +310,7 @@ export async function dispatchRideCheckWakeup(
       logWakeup("ridecheck_push_failed", { contractId: input.contractId, error: e instanceof Error ? e.message.slice(0, 80) : String(e).slice(0, 80) });
     }
   }
-  const smsText = "【OTO安全探询】检测到本次履约已超时未报平安，请打开平台点「报平安」确认平安；如遇险情可一键 SOS。";
+  const smsText = "【OTO安全探询】检测到这次服务已超时未报平安，请打开平台点「报平安」确认平安；如遇危险可一键 SOS。";
   for (const job of smsJobs) {
     try {
       if (await smsSender(job.phone, smsText)) summary.smsSent += 1;

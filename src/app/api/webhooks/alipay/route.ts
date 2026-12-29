@@ -75,7 +75,7 @@ export async function POST(request: Request) {
     console.warn(`[webhooks/alipay] CAS lost for ${outTradeNo} (fund=${aliC.fund_status}), ack without resurrect`);
     return new Response("success", { status: 200 });
   }
-  await writeSystemEvent(outTradeNo, "全款已由平台担保托管，合同进入履约。", svc);
+  await writeSystemEvent(outTradeNo, "全款已到平台暂存，服务方干完活、您确认后才扣款放款，可以开始服务了。", svc);
 
   const { data: aliPendingUpdated } = await svc
     .from("payments")
@@ -145,7 +145,7 @@ export async function POST(request: Request) {
       {
         user_id: contract.customer_id,
         title: "支付成功",
-        content: `订单 ${outTradeNo.slice(0, 8)}... 支付宝支付已完成，资金已托管`,
+        content: `订单 ${outTradeNo.slice(0, 8)}... 支付宝支付已完成，款项已到平台暂存`,
         type: "pay",
       },
       {

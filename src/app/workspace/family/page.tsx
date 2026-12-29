@@ -405,11 +405,11 @@ export default function FamilyPage() {
                     <span className="min-w-0 flex-1 truncate">{d.title}</span>
                     {(d.price ?? d.budget) != null && <span>¥{d.price ?? d.budget}</span>}
                     {contractByDemand[d.id] ? (
-                      <Link href={`/workspace/contracts/${contractByDemand[d.id]}`} className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-green)] px-3 text-xs font-bold text-neutral-900" data-testid={`family-pay-link-${d.id}`}>
+                      <Link href={`/workspace/contracts/${contractByDemand[d.id]}`} className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-green)] px-3.5 text-sm font-bold text-neutral-900" data-testid={`family-pay-link-${d.id}`}>
                         一键帮家人完成付款
                       </Link>
                     ) : (
-                      <Link href="/" className="inline-flex min-h-[44px] items-center rounded-full bg-white px-3 text-xs font-bold text-[var(--color-duo-blue-ink)]">
+                      <Link href="/" className="inline-flex min-h-[44px] items-center rounded-full bg-white px-3.5 text-sm font-bold text-[var(--color-duo-blue-ink)]">
                         查看需求
                       </Link>
                     )}
@@ -424,10 +424,10 @@ export default function FamilyPage() {
                 {orders.map((d) => (
                   <li key={d.id} className="flex flex-wrap items-center gap-2 rounded-2xl bg-[var(--color-duo-polar)] px-3 py-2 text-sm text-[var(--color-duo-eel)]" data-testid={`family-order-${d.id}`}>
                     <span className="min-w-0 flex-1 truncate">{d.title}</span>
-                    <span className="text-xs text-[var(--color-duo-wolf)]">{d.status}</span>
-                    {d.timeslot_start && <span className="text-xs text-[var(--color-duo-wolf)]">约定 {new Date(d.timeslot_start).toLocaleString("zh-CN", { hour12: false })}</span>}
+                    <span className="text-sm text-[var(--color-duo-wolf)]">{d.status}</span>
+                    {d.timeslot_start && <span className="text-sm text-[var(--color-duo-wolf)]">约定 {new Date(d.timeslot_start).toLocaleString("zh-CN", { hour12: false })}</span>}
                     {contractByDemand[d.id] && (
-                      <Link href={`/workspace/contracts/${contractByDemand[d.id]}`} className="text-xs font-bold text-[var(--color-duo-blue-ink)] underline">查看合同与保障</Link>
+                      <Link href={`/workspace/contracts/${contractByDemand[d.id]}`} className="inline-flex min-h-[44px] items-center rounded-full bg-white px-3.5 text-sm font-bold text-[var(--color-duo-blue-ink)] shadow-sm hover:bg-[var(--color-duo-blue-mist)]">查看合同与保障</Link>
                     )}
                   </li>
                 ))}
@@ -437,7 +437,7 @@ export default function FamilyPage() {
 
           <section className="rounded-3xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm" data-testid="family-shared-card">
             <h2 className="text-base font-bold text-[var(--color-duo-eel)]">家庭共享常备信息</h2>
-            <p className="mt-1 text-xs leading-5 text-[var(--color-duo-hare)]">发单时自动注入对话背景，帮助师傅提前了解；证件、卡号、密码类信息不会保存。</p>
+            <p className="mt-1 text-sm leading-6 text-[var(--color-duo-wolf)]">发单时自动注入对话背景，帮助师傅提前了解；证件、卡号、密码类信息不会保存。</p>
             <div className="mt-3 space-y-2">
               {SHARED_ASSET_KEYS.map((k) => (
                 <div key={k}>

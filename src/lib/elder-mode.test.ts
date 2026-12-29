@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyElderModeClass, ELDER_MODE_STORAGE_KEY, readElderModePref, writeElderModePref } from "./elder-mode";
+import { applyElderModeClass, ELDER_MODE_COOKIE_KEY, ELDER_MODE_STORAGE_KEY, parseElderModeCookie, readElderModePref, writeElderModePref } from "./elder-mode";
 
 function memoryStorage(seed: Record<string, string> = {}) {
   const m = new Map(Object.entries(seed));
@@ -42,5 +42,14 @@ describe("批19A 长辈大字模式偏好", () => {
         setItem: () => {},
       }),
     ).not.toThrow();
+  });
+
+  it("UI 第 4 刀 cookie 解析：1 开 / 0 关 / 缺键 null（回落 localStorage）", () => {
+    expect(parseElderModeCookie(`${ELDER_MODE_COOKIE_KEY}=1`)).toBe(true);
+    expect(parseElderModeCookie(`foo=bar; ${ELDER_MODE_COOKIE_KEY}=0; x=1`)).toBe(false);
+    expect(parseElderModeCookie("foo=bar")).toBeNull();
+    expect(parseElderModeCookie("")).toBeNull();
+    expect(parseElderModeCookie(null)).toBeNull();
+    expect(ELDER_MODE_COOKIE_KEY).toBe("oto-elder-mode");
   });
 });

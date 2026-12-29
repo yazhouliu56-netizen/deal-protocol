@@ -102,11 +102,17 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="zh" className={`h-full antialiased ${nunito.variable}`}>
+    <html lang="zh" className={`h-full antialiased ${nunito.variable}`} suppressHydrationWarning>
       <body
         className="min-h-full flex flex-col antialiased"
         style={{ WebkitTapHighlightColor: "transparent" }}
       >
+        {/* UI 第 4 刀长辈大字零闪烁启动：beforeInteractive 注入 head，首帧前按 cookie（优先）/
+            localStorage(oto:elder-mode-v1) 给 <html> 落 elder-mode class；键名字面量与
+            src/lib/elder-mode.ts 同源。纯静态脚本不读服务端数据，根布局保持静态（含 /services*）。 */}
+        <Script id="elder-mode-boot" strategy="beforeInteractive">
+          {`try{var v=null;var m=document.cookie.match(/(?:^|;\\s*)oto-elder-mode=([01])/);if(m){v=m[1]==="1";}else{v=localStorage.getItem("oto:elder-mode-v1")==="1";}document.documentElement.classList.toggle("elder-mode",v);}catch(e){}`}
+        </Script>
         <SessionProvider>
             <NotificationProvider>
             <UXProvider>

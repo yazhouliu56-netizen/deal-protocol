@@ -65,21 +65,21 @@ export default async function PublicTrustPage({ params }: { params: Promise<{ id
         <div className="flex items-start gap-4">
           <AvatarPreset preset={dto.avatarPreset} label={dto.displayName} size={64} />
           <div className="min-w-0 flex-1">
-            <h1 className="truncate text-xl font-black text-[var(--color-duo-eel)]">{dto.displayName}</h1>
+            <h1 className="truncate text-2xl font-black text-[var(--color-duo-eel)]">{dto.displayName}</h1>
             <p className="mt-0.5 text-sm text-[var(--color-duo-wolf)]">加入平台 {dto.memberDays} 天</p>
             <div className="mt-2 flex flex-wrap gap-1.5">
-              <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold ${dto.verified ? "bg-[var(--color-duo-green)]/20 text-[var(--color-duo-green-ink)]" : "bg-[var(--color-duo-polar)] text-[var(--color-duo-wolf)]"}`}>
+              <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-black ${dto.verified ? "bg-[var(--color-duo-green)]/20 text-[var(--color-duo-green-ink)]" : "bg-[var(--color-duo-polar)] text-[var(--color-duo-wolf)]"}`}>
                 <ShieldCheck className="size-3.5" aria-hidden="true" />
                 {dto.verified ? "实名已核验" : "未实名核验"}
               </span>
               {dto.skillBadges.map((b) => (
-                <span key={b} className="inline-flex items-center gap-1 rounded-full bg-[var(--color-duo-blue-mist)] px-2 py-0.5 text-[11px] font-bold text-[var(--color-duo-blue-ink)]">
+                <span key={b} className="inline-flex items-center gap-1 rounded-full bg-[var(--color-duo-blue-mist)] px-2.5 py-1 text-xs font-bold text-[var(--color-duo-blue-ink)]">
                   <BadgeCheck className="size-3.5" aria-hidden="true" />
                   {b}
                 </span>
               ))}
               {dto.badge && (
-                <span data-testid="public-badge" className="inline-flex items-center gap-1 rounded-full bg-amber-400 px-2.5 py-0.5 text-[11px] font-black text-neutral-900">
+                <span data-testid="public-badge" className="inline-flex items-center gap-1 rounded-full bg-amber-400 px-3 py-1 text-xs font-black text-neutral-900">
                   <ShieldCheck className="size-3.5" aria-hidden="true" />
                   {dto.badge.label}
                 </span>
@@ -93,12 +93,12 @@ export default async function PublicTrustPage({ params }: { params: Promise<{ id
         <div className="mt-4 grid grid-cols-3 gap-2 text-center">
           {stats.map((s) => (
             <div key={s.label} className="rounded-2xl border border-[var(--color-duo-swan)] px-2 py-3">
-              <p className="text-lg font-black text-[var(--color-duo-eel)]">{s.value}</p>
-              <p className="mt-0.5 text-[11px] text-[var(--color-duo-wolf)]">{s.label}</p>
+              <p className="text-2xl font-black text-[var(--color-duo-eel)]">{s.value}</p>
+              <p className="mt-0.5 text-xs text-[var(--color-duo-wolf)]">{s.label}</p>
             </div>
           ))}
         </div>
-        <div className="mt-4 space-y-1.5 text-sm text-[var(--color-duo-eel)]">
+        <div className="mt-4 space-y-1.5 text-base leading-7 text-[var(--color-duo-eel)]">
           <p>作为服务方完成 <b>{dto.completedAsProvider}</b> 单 · 作为下单人完成 <b>{dto.completedAsCustomer}</b> 单</p>
           <p className="flex flex-wrap items-center gap-1">
             <Star className="size-4 text-amber-500" aria-hidden="true" />
@@ -169,7 +169,7 @@ export default async function PublicTrustPage({ params }: { params: Promise<{ id
             {dto.details.map((r, i) => (
               <li key={i} className="rounded-xl bg-[var(--color-duo-polar)] px-3 py-2 text-xs leading-5 text-[var(--color-duo-eel)]">
                 <span className="font-bold">{r.alias}</span>
-                <span className="text-[var(--color-duo-hare)]"> · {r.when}</span>
+                <span className="text-[var(--color-duo-wolf)]"> · {r.when}</span>
                 {r.rating != null && <span className="ml-1 font-bold text-amber-600">{"★".repeat(Math.max(0, Math.min(5, r.rating)))}</span>}
                 {r.comment && <span className="block">{r.comment}</span>}
                 {r.revieweeReply && (
@@ -197,7 +197,7 @@ export default async function PublicTrustPage({ params }: { params: Promise<{ id
           登录 / 注册，去发布需求
         </Link>
       </div>
-      <p className="mt-3 text-[11px] leading-4 text-[var(--color-duo-hare)]">
+      <p className="mt-3 text-xs leading-4 text-[var(--color-duo-wolf)]">
         本页只展示平台公开服务信息（昵称、信用、单数、匿名评价），不含任何联系方式与证件信息。
       </p>
     </PublicShell>

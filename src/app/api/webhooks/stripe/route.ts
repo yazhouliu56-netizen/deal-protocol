@@ -49,7 +49,7 @@ async function handlePaymentSuccess(
     console.warn(`[webhooks/stripe] CAS lost for ${contractId} (fund=${contract.fund_status}), ack without resurrect`)
     return
   }
-  await writeSystemEvent(contractId, "全款已由平台担保托管，合同进入履约。", svc);
+  await writeSystemEvent(contractId, "全款已到平台暂存，服务方干完活、您确认后才扣款放款，可以开始服务了。", svc);
 
   // 最初 PENDING 台账原子置成功（无预建行才补插，唯一索引防双写）
   const { data: pendingUpdated } = await svc
@@ -103,7 +103,7 @@ async function handlePaymentSuccess(
     {
       user_id: contract.customer_id,
       title: "支付成功",
-      content: `订单 ${contractId.slice(0, 8)}... 支付已完成，资金已托管`,
+      content: `订单 ${contractId.slice(0, 8)}... 支付已完成，款项已到平台暂存`,
       type: "pay",
     },
     {

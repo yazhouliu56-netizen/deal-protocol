@@ -249,7 +249,7 @@ export async function handleOrderPatch(
     updates.fund_status = "HELD";
 
     await Promise.all([
-      notify({ userId: contract.customer_id, title: "支付成功", body: `订单 ${id.slice(0, 8)}... 支付已完成，资金已托管`, type: "pay" }),
+      notify({ userId: contract.customer_id, title: "支付成功", body: `订单 ${id.slice(0, 8)}... 支付已完成，款项已到平台暂存`, type: "pay" }),
       notify({ userId: contract.provider_id, title: "支付成功", body: `订单 ${id.slice(0, 8)}... 客户已付款，请开始服务`, type: "pay" }),
     ]);
   }

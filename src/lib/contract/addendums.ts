@@ -213,13 +213,13 @@ export async function createAddendum(
   if (error || !inserted) throw new AddendumError("INSERT_FAILED", 500, error?.message ?? "增项单创建失败");
   const addendumId = (inserted as { id: string }).id;
 
-  await notifyParties(svc, c, "服务方发起了现场增项申请", (isCustomer) =>
+  await notifyParties(svc, c, "服务方申请了一笔补充费用", (isCustomer) =>
     isCustomer
-      ? `服务方发起增项 ¥${total}（工时 ¥${labor} + 材料 ¥${material}）：${reason}。请在合同页查看故障照片并确认。`
-      : `您发起的增项 ¥${total} 已提交，等待买家确认。`,
+      ? `服务方申请补充费用 ¥${total}（人工费 ¥${labor} + 材料费 ¥${material}）：${reason}。请在合同页查看现场照片后确认。`
+      : `您申请的补充费用 ¥${total} 已提交，等下单人确认。`,
   );
   try {
-    await writeSystemEvent(contractId, `🔧 服务方发起现场增项：+¥${total}（工时 ¥${labor} + 材料 ¥${material}）——${reason}`, svc);
+    await writeSystemEvent(contractId, `🔧 服务方申请补充费用：+¥${total}（人工费 ¥${labor} + 材料费 ¥${material}）——${reason}`, svc);
   } catch {
     /* 系统气泡 best-effort */
   }
@@ -266,9 +266,9 @@ export async function respondAddendum(
       .eq("status", "pending")
       .select("id");
     if (!flipped || (flipped as unknown[]).length === 0) throw new AddendumError("ALREADY_RESOLVED", 409, "该增项已处置");
-    await notifyParties(svc, c, "买家拒绝了本次增项", (isCustomer) => (isCustomer ? "您已拒绝本次增项，可继续按原约沟通。" : "买家已拒绝本次增项，合同按原约继续履约；如有异议可凭照片与小票发起争议。"));
+    await notifyParties(svc, c, "下单人拒绝了这笔补充费用", (isCustomer) => (isCustomer ? "您已拒绝这笔补充费用，可继续按原约定沟通。" : "下单人已拒绝这笔补充费用，按原约定继续服务；如有异议可凭照片与小票发起争议。"));
     try {
-      await writeSystemEvent(contractId, "买家拒绝了本次增项，合同按原约继续。", svc);
+      await writeSystemEvent(contractId, "下单人拒绝了这笔补充费用，按原约定继续服务。", svc);
     } catch {
       /* best-effort */
     }
@@ -337,17 +337,17 @@ export async function respondAddendum(
     await notifyParties(svc, c, "已仅结清上门检测费，余款原路退回", (isCustomer) =>
       isCustomer
         ? `已放款检测费 ¥${fee}，剩余 ¥${refundYuan} ${refundRef ? `已原路退回（${refundRef}）` : "按原支付渠道退回"}，本合同体面结案。`
-        : `检测费 ¥${fee} 已入钱包，剩余托管款已原路退回买家，本合同已结案。`,
+        : `检测费 ¥${fee} 已到您的钱包，剩余款项已退回下单人，这单已结束。`,
     );
     try {
-      await writeSystemEvent(contractId, `买家选择不修：仅结清上门检测费 ¥${fee}，余款 ¥${refundYuan} 原路退回，合同结案。`, svc);
+      await writeSystemEvent(contractId, `下单人选择不修了：仅结清上门检测费 ¥${fee}，余款 ¥${refundYuan} 已退回，这单已结束。`, svc);
     } catch {
       /* best-effort */
     }
     return { status: "declined_inspection_settled", totalExtraYuan: round2(Number(a.total_extra_yuan)), inspectionFeeYuan: fee, refundYuan };
   }
 
-  // accept：同意增项并补足托管差额
+  // accept：同意补充费用并付到平台暂存差额
   const total = round2(Number(a.total_extra_yuan));
   const { data: flipped } = await svc
     .from("contract_addendums")
@@ -412,13 +412,13 @@ export async function respondAddendum(
     .update(markdown ? { amount: newAmount, terms: JSON.stringify(newTerms), contract_doc_markdown: markdown } : { amount: newAmount, terms: JSON.stringify(newTerms) })
     .eq("id", contractId);
 
-  await notifyParties(svc, c, "买家已同意增项并补足托管", (isCustomer) =>
+  await notifyParties(svc, c, "下单人已确认补充费用", (isCustomer) =>
     isCustomer
-      ? `增项 ¥${total} 已补足托管，合同金额更新为 ¥${newAmount}，服务方继续履约。`
-      : `买家已同意增项 ¥${total} 并补足托管，请继续履约。`,
+      ? `补充费用 ¥${total} 已确认并付到平台暂存，合同金额更新为 ¥${newAmount}，服务方继续服务。`
+      : `下单人已确认补充费用 ¥${total} 并付到平台暂存，请继续服务。`,
   );
   try {
-    await writeSystemEvent(contractId, `✓ 买家同意增项 ¥${total} 并补足托管，合同金额更新为 ¥${newAmount}。`, svc);
+    await writeSystemEvent(contractId, `✓ 下单人已确认补充费用 ¥${total} 并付到平台暂存，合同金额更新为 ¥${newAmount}。`, svc);
   } catch {
     /* best-effort */
   }

@@ -315,27 +315,27 @@ export default function WalletView() {
         <>
       <section className="grid gap-3 sm:grid-cols-3" data-testid="wallet-cards">
         <div className={cardCls}>
-          <p className="text-xs text-[var(--color-duo-wolf)]">平台保障暂存中</p>
-          <p className="mt-1 text-2xl font-bold text-[var(--color-duo-eel)]" data-testid="wallet-escrow">
+          <p className="text-sm font-medium text-[var(--color-duo-wolf)]">平台保障暂存中</p>
+          <p className="mt-1 text-3xl font-black text-[var(--color-duo-eel)]" data-testid="wallet-escrow">
             ¥{overview ? overview.inEscrowAmount.toFixed(2) : "—"}
           </p>
-          <p className="mt-0.5 text-[11px] text-[var(--color-duo-hare)]">合同平台暂存中、待验收放款的金额合计</p>
+          <p className="mt-0.5 text-xs text-[var(--color-duo-wolf)]">合同平台暂存中、待验收放款的金额合计</p>
         </div>
         <div className={cardCls}>
-          <p className="text-xs text-[var(--color-duo-wolf)]">可提现余额</p>
-          <p className="mt-1 text-2xl font-bold text-[var(--color-duo-green-ink)]" data-testid="wallet-available">
+          <p className="text-sm font-medium text-[var(--color-duo-wolf)]">可提现余额</p>
+          <p className="mt-1 text-3xl font-black text-[var(--color-duo-green-ink)]" data-testid="wallet-available">
             ¥{overview ? overview.availableBalance.toFixed(2) : "—"}
           </p>
-          <p className="mt-0.5 text-[11px] text-[var(--color-duo-hare)]">
+          <p className="mt-0.5 text-xs text-[var(--color-duo-wolf)]">
             累计实得 ¥{overview ? overview.totalEarned.toFixed(2) : "—"}
           </p>
         </div>
         <div className={cardCls}>
-          <p className="text-xs text-[var(--color-duo-wolf)]">提现处理中</p>
-          <p className="mt-1 text-2xl font-bold text-[var(--color-duo-eel)]" data-testid="wallet-pending">
+          <p className="text-sm font-medium text-[var(--color-duo-wolf)]">提现处理中</p>
+          <p className="mt-1 text-3xl font-black text-[var(--color-duo-eel)]" data-testid="wallet-pending">
             ¥{overview ? overview.pendingWithdrawAmount.toFixed(2) : "—"}
           </p>
-          <p className="mt-0.5 text-[11px] text-[var(--color-duo-hare)]">已提交、等待审核打款的金额</p>
+          <p className="mt-0.5 text-xs text-[var(--color-duo-wolf)]">已提交、等待审核打款的金额</p>
         </div>
       </section>
 
@@ -427,7 +427,7 @@ export default function WalletView() {
                 className={inputCls + " mt-1"}
               />
             </label>
-            <p className="text-[11px] text-[var(--color-duo-hare)]">单笔最低 ¥10、上限 ¥50,000；需选择已绑定的收款账号。</p>
+            <p className="text-xs text-[var(--color-duo-wolf)]">单笔最低 ¥10、上限 ¥50,000；需选择已绑定的收款账号。</p>
             {fee && amount > 0 && (
               <p className="rounded-2xl bg-[var(--color-duo-polar)] px-3 py-2 text-xs leading-5 text-[var(--color-duo-wolf)]" data-testid="fee-preview" role="status">
                 提现 {formatYuan(amount)} − 手续费 {formatYuan(fee.fee)}（{fee.desc}）= 预计到账{" "}
@@ -459,7 +459,7 @@ export default function WalletView() {
                   {a.bankName ? `（${a.bankName}）` : ""}
                 </span>
                 {a.isDefault && (
-                  <span className="rounded-full bg-[var(--color-duo-green)] px-2 py-0.5 text-[11px] font-bold text-neutral-900">默认</span>
+                  <span className="rounded-full bg-[var(--color-duo-green)] px-2 py-0.5 text-xs font-bold text-neutral-900">默认</span>
                 )}
                 {!a.isDefault && (
                   <button type="button" onClick={() => void setDefault(a.id)} className="min-h-[44px] rounded-full px-2 text-xs text-[var(--color-duo-blue-ink)] underline">
@@ -506,25 +506,25 @@ export default function WalletView() {
         >
           绑定收款账号
         </button>
-        <p className="mt-1.5 text-[11px] text-[var(--color-duo-hare)]">完整账号仅保存在服务端，页面只展示尾号。</p>
+        <p className="mt-1.5 text-xs text-[var(--color-duo-wolf)]">完整账号仅保存在服务端，页面只展示尾号。</p>
       </section>
 
       <section className={cardCls} data-testid="wallet-flows">
         <h3 className="text-base font-bold text-[var(--color-duo-eel)]">收支与提现历史</h3>
         <ul className="mt-2 space-y-1.5 text-sm leading-6 text-[var(--color-duo-wolf)]">
           {(overview?.flows ?? []).map((f) => (
-            <li key={f.id} className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--color-duo-polar)] pb-1.5">
+            <li key={f.id} className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--color-duo-polar)] pb-2.5">
               <span>
                 <b className={f.amount >= 0 ? "text-[var(--color-duo-green-ink)]" : "text-red-600"}>
                   {f.amount >= 0 ? "+" : ""}{formatYuan(f.amount)}
                 </b>{" "}
                 {f.contractTitle ? `· ${f.contractTitle}` : ""} {f.description ?? f.type}
               </span>
-              <span className="text-[11px] text-[var(--color-duo-hare)]">{f.created_at.slice(0, 16).replace("T", " ")}</span>
+              <span className="text-xs text-[var(--color-duo-wolf)]">{f.created_at.slice(0, 16).replace("T", " ")}</span>
             </li>
           ))}
           {(overview?.withdrawals ?? []).map((w) => (
-            <li key={w.id} className="border-b border-[var(--color-duo-polar)] pb-2" data-testid="withdrawal-row">
+            <li key={w.id} className="border-b border-[var(--color-duo-polar)] pb-3" data-testid="withdrawal-row">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <span>
                   提现 {formatYuan(w.amount)} · {CHANNEL_LABEL[w.channel] ?? w.channel} {w.account} ·
@@ -532,10 +532,10 @@ export default function WalletView() {
                     {w.status === "approved" ? "已打款" : w.status === "rejected" ? "已驳回" : "审核中"}
                   </span>
                 </span>
-                <span className="text-[11px] text-[var(--color-duo-hare)]">申请 {w.created_at.slice(0, 16).replace("T", " ")}</span>
+                <span className="text-xs text-[var(--color-duo-wolf)]">申请 {w.created_at.slice(0, 16).replace("T", " ")}</span>
               </div>
               {/* 模块7 提现时间线：申请 → 审核 → 打款流水号/驳回理由（精确到分） */}
-              <p className="mt-0.5 text-[11px] leading-4 text-[var(--color-duo-wolf)]">
+              <p className="mt-0.5 text-xs leading-4 text-[var(--color-duo-wolf)]">
                 {w.status === "approved" && (
                   <>
                     已于 {w.decidedAt ? w.decidedAt.slice(0, 16).replace("T", " ") : "—"} 打款
@@ -568,27 +568,27 @@ export default function WalletView() {
         <h3 className="text-base font-bold text-[var(--color-duo-eel)]">消费与退款账单（下单人视角）</h3>
         <div className="mt-2 grid gap-2 sm:grid-cols-3">
           <div className="rounded-2xl bg-[var(--color-duo-polar)] px-3 py-2.5">
-            <p className="text-[11px] text-[var(--color-duo-wolf)]">累计平台暂存支出</p>
-            <p className="mt-0.5 text-lg font-bold text-[var(--color-duo-eel)]" data-testid="buyer-paid-total">
+            <p className="text-xs text-[var(--color-duo-wolf)]">累计平台暂存支出</p>
+            <p className="mt-0.5 text-xl font-black text-[var(--color-duo-eel)]" data-testid="buyer-paid-total">
               ¥{overview?.buyer ? overview.buyer.escrowPaidTotal.toFixed(2) : "—"}
             </p>
           </div>
           <div className="rounded-2xl bg-[var(--color-duo-polar)] px-3 py-2.5">
-            <p className="text-[11px] text-[var(--color-duo-wolf)]">当前平台保障暂存中</p>
-            <p className="mt-0.5 text-lg font-bold text-[var(--color-duo-eel)]" data-testid="buyer-locked">
+            <p className="text-xs text-[var(--color-duo-wolf)]">当前平台保障暂存中</p>
+            <p className="mt-0.5 text-xl font-black text-[var(--color-duo-eel)]" data-testid="buyer-locked">
               ¥{overview?.buyer ? overview.buyer.escrowLockedAmount.toFixed(2) : "—"}
             </p>
           </div>
           <div className="rounded-2xl bg-[var(--color-duo-polar)] px-3 py-2.5">
-            <p className="text-[11px] text-[var(--color-duo-wolf)]">累计已收到退款</p>
-            <p className="mt-0.5 text-lg font-bold text-[var(--color-duo-green-ink)]" data-testid="buyer-refunded">
+            <p className="text-xs text-[var(--color-duo-wolf)]">累计已收到退款</p>
+            <p className="mt-0.5 text-xl font-black text-[var(--color-duo-green-ink)]" data-testid="buyer-refunded">
               ¥{overview?.buyer ? overview.buyer.refundedTotal.toFixed(2) : "—"}
             </p>
           </div>
         </div>
         <ul className="mt-3 space-y-1.5 text-sm leading-6 text-[var(--color-duo-wolf)]" data-testid="buyer-flows">
           {(overview?.buyer?.flows ?? []).map((f) => (
-            <li key={f.id} className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--color-duo-polar)] pb-1.5">
+            <li key={f.id} className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--color-duo-polar)] pb-2.5">
               <span>
                 <b className={f.signedAmount >= 0 ? "text-[var(--color-duo-green-ink)]" : "text-red-600"}>
                   {f.signedAmount >= 0 ? "+" : ""}{formatYuan(f.signedAmount)}
@@ -598,7 +598,7 @@ export default function WalletView() {
                 {f.channel ? ` · ${CHANNEL_LABEL[f.channel.toUpperCase()] ?? f.channel}` : ""}
                 {f.ref ? ` · 流水 ${f.ref}` : ""}
               </span>
-              <span className="text-[11px] text-[var(--color-duo-hare)]">{f.created_at.slice(0, 16).replace("T", " ")}</span>
+              <span className="text-xs text-[var(--color-duo-wolf)]">{f.created_at.slice(0, 16).replace("T", " ")}</span>
             </li>
           ))}
           {overview && (overview.buyer?.flows.length ?? 0) === 0 && (

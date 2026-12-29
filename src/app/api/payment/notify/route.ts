@@ -206,14 +206,14 @@ export async function POST(request: Request) {
         : {
             user_id: contractData.customer_id,
             title: "支付成功",
-            content: `订单 ${notifyOrderId.slice(0, 8)}... 支付已完成，资金已托管`,
+            content: `订单 ${notifyOrderId.slice(0, 8)}... 支付已完成，款项已到平台暂存`,
             type: "pay",
           },
       {
         user_id: contractData.provider_id,
         title: "支付成功",
         content: proxyAudit
-          ? `订单 ${notifyOrderId.slice(0, 8)}... 家人已代付并完成托管，请开始服务`
+          ? `订单 ${notifyOrderId.slice(0, 8)}... 家人已帮您付好，款项已到平台暂存，请开始服务`
           : `订单 ${notifyOrderId.slice(0, 8)}... 客户已付款，请开始服务`,
         type: "pay",
       },

@@ -91,7 +91,7 @@ export async function applyPreauthorizedHeld(
   } catch { /* 事件留痕失败不阻断托管结论 */ }
   try {
     const { writeSystemEvent } = await import("@/lib/chat/system-event");
-    await writeSystemEvent(input.contractId, "⚡ 极速预授权直签已自动托管生效，双方可直接开始履约。", svc);
+    await writeSystemEvent(input.contractId, "⚡ 极速直签已生效：款项已到平台暂存，服务方干完活、您确认后才扣款放款，可以开始服务了。", svc);
   } catch { /* 系统气泡失败不阻断 */ }
   try {
     const { appendEvidence } = await import("@/modules/m11-evidence-log/evidence-chain");
@@ -110,8 +110,8 @@ export async function applyPreauthorizedHeld(
     } catch { /* 诚意金退还失败不影响托管成立 */ }
   }
   const notes: Array<Record<string, unknown>> = [];
-  if (input.providerId) notes.push({ user_id: input.providerId, title: "合同已托管付款（预授权直签）", content: "买家已预授权担保，接单瞬间自动托管生效，请按协议开始履约。", type: "payment", link_url: `/workspace/contracts/${input.contractId}`, metadata: { contractId: input.contractId, category: "order", preAuthorized: true } });
-  if (input.customerId) notes.push({ user_id: input.customerId, title: "预授权托管已生效", content: "极速预授权直签完成，全款已由平台担保托管。", type: "payment", link_url: `/workspace/contracts/${input.contractId}`, metadata: { contractId: input.contractId, category: "order", preAuthorized: true } });
+  if (input.providerId) notes.push({ user_id: input.providerId, title: "已付到平台暂存（极速直签）", content: "下单人已开通极速直签：接单后款项自动到平台暂存，服务完成、确认后才放款，请按约定开始服务。", type: "payment", link_url: `/workspace/contracts/${input.contractId}`, metadata: { contractId: input.contractId, category: "order", preAuthorized: true } });
+  if (input.customerId) notes.push({ user_id: input.customerId, title: "极速直签已生效", content: "极速直签已完成，全款已到平台暂存，服务方干完活、您确认后才扣款。", type: "payment", link_url: `/workspace/contracts/${input.contractId}`, metadata: { contractId: input.contractId, category: "order", preAuthorized: true } });
   if (notes.length > 0) await svc.from("notifications").insert(notes).then(() => {}, () => {});
   return { held: true };
 }
