@@ -3582,7 +3582,7 @@ if (runModule("m17")) {
     step(
       "模块17 首页信任条四承诺齐且无歧义词、胶囊起价锚服务端注入可见",
       (trustText || "").includes("全款付款到平台暂存") &&
-        (trustText || "").includes("实名 AES 加密") &&
+        (trustText || "").includes("实名隐私严格保密") && !(trustText || "").includes("AES") &&
         (trustText || "").includes("结案 24h 自动隐门牌") &&
         (trustText || "").includes("线下服务行程守护") &&
         !(trustText || "").includes("平台担保") &&

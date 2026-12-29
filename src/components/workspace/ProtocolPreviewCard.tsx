@@ -8,7 +8,7 @@ import type {
   SuggestedStage,
   TalkDraft,
 } from "@/base/order/publish-draft";
-import { classifyBudget, type PriceSuggestion } from "@/base/pricing/suggest-price";
+import { classifyBudget, type PriceSuggestion } from "@/base/pricing/suggest-price"; import { cleanGuidedLabel } from "@/base/contracts/slot-normalize";
 import { Camera } from "lucide-react"; import ProtocolAdvancedDrawer from "@/components/cabin/ProtocolAdvancedDrawer"; import type { SceneKind } from "@/components/cabin/SceneCategoryCards";
 import {
   checkTextsCompliance,
@@ -283,13 +283,13 @@ export default function ProtocolPreviewCard({
   const budgetGap = priceSuggestion ? classifyBudget(draft.budgetYuan, priceSuggestion) : null;
   const resolvedSceneKind: SceneKind = sceneKind ?? (privacyOnlineOnly ? "online" : "home");
   // UI 第 2 刀：分期开关开启/低预算预警时自动展开高级抽屉（明确用户动作才展开，默认仍折叠）
-  const [advancedSignal, setAdvancedSignal] = useState(0); const [prevAdvancedSignal, setPrevAdvancedSignal] = useState(0);
+  const [advancedSignal, setAdvancedSignal] = useState(0); const [prevAdvancedSignal, setPrevAdvancedSignal] = useState(0); const [prevStagedForDrawer, setPrevStagedForDrawer] = useState(false);
   const prevGapKindRef = useRef<string | null>(null);
   useEffect(() => {
     const k = budgetGap?.kind ?? null;
     if ((k === "belowRange" || k === "belowFloor") && prevGapKindRef.current !== k) setAdvancedSignal((s) => s + 1);
     prevGapKindRef.current = k;
-  }, [budgetGap?.kind]); if (advancedSignal !== prevAdvancedSignal) { setPrevAdvancedSignal(advancedSignal); if (advancedSignal > 0) setDrawerOpenLocal(true); } useEffect(() => { if (drawerOpenLocal) onPpcAdvancedOpenChange?.(true); }, [drawerOpenLocal]);
+  }, [budgetGap?.kind]); if (advancedSignal !== prevAdvancedSignal) { setPrevAdvancedSignal(advancedSignal); if (advancedSignal > 0) setDrawerOpenLocal(true); } useEffect(() => { if (drawerOpenLocal) onPpcAdvancedOpenChange?.(true); }, [drawerOpenLocal]); if (onToggleStaged && staged && !prevStagedForDrawer) { setPrevStagedForDrawer(true); setDrawerOpenLocal(true); } else if (!staged && prevStagedForDrawer) { setPrevStagedForDrawer(false); }
 
   const commitBudget = () => {
     setEditingBudget(false);
@@ -336,7 +336,7 @@ export default function ProtocolPreviewCard({
               {gathered.map((g) => (
                 <EditableRow
                   key={g.key}
-                  label={g.question.replace(/[？?]+$/, "")}
+                  label={cleanGuidedLabel(g.question)}
                   value={g.value}
                   done
                   onCommit={onGuidedChange ? (v) => onGuidedChange(g.key, v) : undefined}
@@ -445,34 +445,11 @@ export default function ProtocolPreviewCard({
             <p className="mt-0.5 text-xs text-[var(--color-duo-wolf)]">
               全款由平台保障 · 验收后逐期放款（金额按占比自动折算）
             </p>
-            {resolvedSceneKind !== "buddy" && onToggleStaged && (
-              <button
-                type="button"
-                role="switch"
-                aria-checked={staged}
-                aria-label="分期验收付款"
-                onClick={() => { onToggleStaged(!staged); if (!staged) setAdvancedSignal((s) => s + 1); }}
-                className="mt-2 flex min-h-[44px] w-full items-center justify-between rounded-2xl border border-[var(--color-duo-swan)] bg-white px-3 text-sm text-[var(--color-duo-eel)] shadow-sm"
-                data-testid="staged-toggle"
-              >
-                <span>
-                  分期验收付款
-                  {aiRecommendedStaged && (
-                    <span className="ml-2 rounded-full bg-[var(--color-duo-blue-mist)] px-2 py-0.5 text-[11px] font-medium text-[var(--color-duo-blue-ink)]">
-                      AI 建议分期
-                    </span>
-                  )}
-                </span>
-                <span className={`font-bold ${staged ? "text-[var(--color-duo-green-ink)]" : "text-[var(--color-duo-hare)]"}`}>
-                  {staged ? "已开启 ●" : "已关闭 ○"}
-                </span>
-              </button>
-            )}
             {!staged && resolvedSceneKind !== "buddy" && (
               <p className="mt-2 rounded-2xl bg-[var(--color-duo-polar)] px-3 py-2.5 text-sm leading-6 text-[var(--color-duo-wolf)]" data-testid="single-stage-summary">
-                整单完工一次验收放款 ¥{draft.budgetYuan > 0 ? draft.budgetYuan : "—"}（服务方按「到达现场 →
-                开始服务 → 结束离开」完成后，由您确认一次放款 100%）
-                {stages[0]?.acceptance ? ` · 验收凭证：${stages[0].acceptance}` : ""}
+                {resolvedSceneKind === "online"
+                  ? <>整单完工一次验收放款 ¥{draft.budgetYuan > 0 ? draft.budgetYuan : "—"}（服务方在线交付成果并经您验收确认后，放款 100%，含 3 次免费修改权益）。验收凭证：在线成果验收确认</>
+                  : <>整单完工一次验收放款 ¥{draft.budgetYuan > 0 ? draft.budgetYuan : "—"}（服务方按「到达现场 → 开始服务 → 结束离开」完成后，由您确认一次放款 100%）{stages[0]?.acceptance ? ` · 验收凭证：${stages[0].acceptance}` : ""}</>}
               </p>
             )}
           </section>
@@ -502,7 +479,7 @@ export default function ProtocolPreviewCard({
             </p>
           </section>
 
-          <ProtocolAdvancedDrawer sceneKind={resolvedSceneKind} open={ppcAdvancedOpen ?? drawerOpenLocal} onOpenChange={setDrawerOpen} showBasis={priceBasisOpen} onShowBasisChange={onPriceBasisOpenChange} liveProtocolPreview={liveProtocolPreview} onPreviewChange={onPreviewChange} priceSuggestion={priceSuggestion} budgetGap={budgetGap} budgetYuan={draft.budgetYuan} onBudgetChange={(v) => onDraftChange?.({ budgetYuan: v })} allowProviderQuote={allowProviderQuote} onToggleAllowProviderQuote={onToggleAllowProviderQuote} showProfessionalQuoteModes={showProfessionalQuoteModes} staged={staged} stages={stages} stageSum={stageSum} stagesValid={stagesValid} onStagesChange={onStagesChange} quoteMode={quoteMode} onQuoteModeChange={onQuoteModeChange} />
+          <ProtocolAdvancedDrawer sceneKind={resolvedSceneKind} open={ppcAdvancedOpen ?? drawerOpenLocal} onOpenChange={setDrawerOpen} showBasis={priceBasisOpen} onShowBasisChange={onPriceBasisOpenChange} liveProtocolPreview={liveProtocolPreview} onPreviewChange={onPreviewChange} priceSuggestion={priceSuggestion} budgetGap={budgetGap} budgetYuan={draft.budgetYuan} onBudgetChange={(v) => onDraftChange?.({ budgetYuan: v })} allowProviderQuote={allowProviderQuote} onToggleAllowProviderQuote={onToggleAllowProviderQuote} showProfessionalQuoteModes={showProfessionalQuoteModes} staged={staged} stages={stages} stageSum={stageSum} stagesValid={stagesValid} onStagesChange={onStagesChange} onToggleStaged={onToggleStaged} aiRecommendedStaged={aiRecommendedStaged} quoteMode={quoteMode} onQuoteModeChange={onQuoteModeChange} />
         </div>
       )}
 

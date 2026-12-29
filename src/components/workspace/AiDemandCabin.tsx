@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import {
-  emptyDraft,
+  cleanGuidedLabel, emptyDraft, formatGuidedAnswer,
   guidedStepOf,
   missingOf,
   parseDurationMinutes,
@@ -36,7 +36,7 @@ import { readVoiceBroadcastPref } from "@/lib/voice-pref";
 import { stopSpeaking } from "@/lib/speak";
 import { useVoiceConversation } from "@/adapters/ai/voice/useVoiceConversation";
 import { applyLivePatchToCabinState, mergeManualProtectedResult, toInterpretResult } from "@/lib/live/apply-patch";
-import type { GuidedField } from "@/base/order/publish-draft";
+import type { GuidedField } from "@/base/order/publish-draft"; import { cabinTrustLineFor } from "./cabinTrustLine";
 import { sanitizeLiveToolCall, type PatchContractDraftDelta } from "@/base/live/tools";
 
 /** 模块8 文字模式三态等待文案（轮换呈现，避免单一脉冲的漫长感）。 */
@@ -796,7 +796,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
     (field: GuidedField) => {
       voice.stopSpeaking();
       void voice.startListening({
-        onText: (t) => answerGuided(field, `关于「${field.question}」：${t}`),
+        onText: (t) => answerGuided(field, formatGuidedAnswer(field, t)),
         onError: (m) => appendMsg("assistant", m),
       });
     },
@@ -1463,7 +1463,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
                       }}
                       className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-green)] px-3 text-xs font-medium text-neutral-900 shadow-sm"
                     >
-                      ✓ {f.question.replace(/[？?]+$/, "")}：{f.value}
+                      ✓ {cleanGuidedLabel(f.question)}：{f.value}
                     </button>
                   ),
                 )}
@@ -1669,7 +1669,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
         </div>
 
         <p className="pt-3 text-center text-[11px] leading-4 text-[var(--color-duo-hare)]" data-testid="cabin-trust-line">
-          全款付款到平台暂存 · 平台保障 · 验收后放款 · 实名 AES 加密 · 结案 24h 自动隐门牌 · 线下服务行程守护
+          {cabinTrustLineFor(sceneKind, onlineOnly)}
         </p>
       </div>
 

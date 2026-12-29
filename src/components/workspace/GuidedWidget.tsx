@@ -2,13 +2,14 @@
 
 /**
  * 声明式 GenUI 微件渲染器（6 批白名单 + 8A 真控件化）：只映射预注册组件，绝不注入未校验 HTML。
- * - chips / time_slot：快捷选项芯片（点击即以「关于『问题』：选项」回送 interpret）
+ * - chips / time_slot：快捷选项芯片（点击即以「短标签：选项」回送 interpret）
  * - toggle：双态开关（真实选中态 + aria-pressed）
  * - number_step / stage_ratio：步进数字（busy 时整组禁用，含输入框）
  * - text / 非法类型回落：卡内真实输入框（回车提交），可选语音小钮——不再有假提示
  */
 import { useState } from "react";
 import {
+  formatGuidedAnswer,
   resolveGuidedWidget,
   type GuidedField,
 } from "@/base/order/publish-draft";
@@ -25,7 +26,7 @@ const chipBtn =
   "inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-blue)] bg-white px-3.5 py-1.5 text-sm text-[var(--color-duo-blue-ink)] shadow-sm transition hover:bg-[var(--color-duo-blue-mist)] disabled:opacity-50";
 
 function answerText(field: GuidedField, value: string): string {
-  return `关于「${field.question}」：${value}`;
+  return formatGuidedAnswer(field, value);
 }
 
 export default function GuidedWidget({ field, disabled, onAnswer, onVoiceAnswer }: GuidedWidgetProps) {

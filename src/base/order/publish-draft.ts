@@ -7,7 +7,7 @@
  *
  * Pure + unit-testable; no runtime imports.
  */
-
+import { cleanGuidedLabel, guidedSlotHint } from "../contracts/slot-normalize.ts"; export { cleanGuidedLabel, formatGuidedAnswer, guidedSlotHint, guidedSlotKey, sameGuidedLabel } from "../contracts/slot-normalize.ts";
 /** 会话拼出的发单草稿（与 WaveBasics 对齐的子集 + 预算/备注）。 */
 export interface TalkDraft {
   category: string;
@@ -223,7 +223,7 @@ export function semanticSlotOf(field: Pick<GuidedField, "key" | "question" | "op
   if (/schedule|companiontime|deadline|appointment|visittime/.test(k) || /什么时候|上门时间|开始时间|预约时间|服务时间|哪天开始|陪护几天|需要陪同的时段/.test(q)) return "schedule_time";
   if (/address|hospital|location|^area$/.test(k) || /详细地址|服务地点|去哪家医院|哪个小区|地址在哪里|施工地址|服务地址/.test(q)) return "address";
   if (/service(item|type|project)?|project|servicename|^type$|scope|caretype/.test(k) || /想做哪个项目|具体.{0,4}项目|服务项目|保洁范围|哪类服务|日常照护.*病人陪护/.test(q)) return "service_item";
-  return `key:${k.replace(/[^a-z0-9]/g, "")}`;
+  const hint = guidedSlotHint(field); if (hint) return hint.slot; return `label:${cleanGuidedLabel(q) || k.replace(/[^a-z0-9]/g, "")}`;
 }
 
 /** 时长解析：'360'（纯数字≥20 记分钟、<20 记小时）/'360分钟'/'6小时'/'90 min'/'半天'/'一天' → 分钟数。 */
@@ -289,7 +289,7 @@ export function scrubStaleDurationFromNote(note: string, minutes: number | null)
  */
 export function dedupeGuidedFields(fields: GuidedField[]): GuidedField[] {
   const groups: Array<{ slot: string; questionNorm: string; rep: GuidedField }> = [];
-  const normQ = (s: string) => s.replace(/\s/g, "").replace(/[？?。]+$/, "");
+  const normQ = (s: string) => cleanGuidedLabel(s).replace(/\s/g, "");
   for (const f of fields) {
     const slot = semanticSlotOf(f);
     const qn = normQ(f.question);

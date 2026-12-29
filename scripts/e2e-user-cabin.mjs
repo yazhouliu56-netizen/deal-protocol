@@ -135,11 +135,11 @@ function mockBody(text) {
       guidedFields: guided({ itemInfo: "其他", weight: "5kg以内", fragile: "易碎品", pickup: "公司前台" }),
     };
   }
-  if (text.includes("上门按摩做全身推拿") || text.includes("对技师有什么偏好") || text.includes("需要多长时间")) {
+  if (text.includes("上门按摩做全身推拿") || text.includes("对技师有什么偏好") || text.includes("需要多长时间") || text.includes("技师：女性技师优先") || text.includes("技师：男性技师优先") || text.includes("多长时间：")) {
     // 8C Problem2 锁：address 题声明 chips 但 options 为空 —— 必须强制渲染真输入框（绝不空白卡）。
     // 11 批：故意混入三条同槽位重复项（全身spa×3）与可改时长/性别偏好，验证归一去重与保留。
     const durVal = text.includes("：360") ? "360" : "90分钟";
-    const genderVal = text.includes("关于「对技师有什么偏好」：女性技师优先") ? "女性技师优先" : text.includes("关于「对技师有什么偏好」：男性技师优先") ? "男性技师优先" : "";
+    const genderVal = text.includes("技师：女性技师优先") || text.includes("关于「对技师有什么偏好」：女性技师优先") ? "女性技师优先" : text.includes("技师：男性技师优先") || text.includes("关于「对技师有什么偏好」：男性技师优先") ? "男性技师优先" : "";
     return {
       draft: { category: "上门按摩", time: "今天", area: "", budgetYuan: 150, note: "全身推拿90分钟，女性技师优先" },
       missing: ["area"],
@@ -511,6 +511,7 @@ try {
   step("12批 对话输入违法红线被拦截提示", chatBlocked);
   await chatIn2.fill("").catch(() => {});
   // 9 批：分期默认关，先拨开开关展开编辑器再测布局，测完拨回关（不影响后续 R1 默认关断言）
+  await expandPpcAdvanced(page);
   await page.getByTestId("staged-toggle").click().catch(() => {});
   await page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w16", { timeout: 5000 }).catch(() => {});
   const stageLayout = await page.evaluate(() => {
@@ -565,6 +566,7 @@ try {
   step("R1 发布禁用+缺项清单", (await confirmBtn.isDisabled().catch(() => true)) && t.includes("什么物品") && t.includes("期望时间"));
 
   // 9 批分期默认关闭：单期摘要在场、无百分比输入框；拨开才展开编辑面板，拨回再收起
+  await expandPpcAdvanced(page);
   const stagedSwitch = page.getByTestId("staged-toggle");
   step("分期开关默认关(单期摘要)", (await stagedSwitch.getAttribute("aria-checked").catch(() => "?")) === "false" && (await bodyText()).includes("整单完工一次验收放款"));
   step("关分期时无占比输入框", (await page.locator("[data-testid='stage-row'] input[type='number']").count().catch(() => 0)) === 0);

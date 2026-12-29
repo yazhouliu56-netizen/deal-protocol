@@ -1,7 +1,7 @@
 # 项目状态档案 — deal-protocol（单一真相源 · 快照卡）
 
 <!-- STATUS-AUTO:BEGIN -->
-> 自动刷新头（sync-status-header.mjs 生成，勿手改）：日期 2026-12-29 ｜ HEAD `2cf0516`（feat(ui): 长辈大字全站贯通 + 家庭/名片/钱包适老清晰度升级 + 后端 5 组通知大白话扫尾）｜ 分支 feat/core-realignment ｜ 声明用例 vitest 1279 条（246 文件）+ node:test 1521 条（165 文件）
+> 自动刷新头（sync-status-header.mjs 生成，勿手改）：日期 2026-12-29 ｜ HEAD `791ad47`（fix(ui): 草案卡抽屉状态治本防丢 + 切除主卡重复接单模式副本 + 定向邀约文案扫尾）｜ 分支 feat/core-realignment ｜ 声明用例 vitest 1284 条（247 文件）+ node:test 1525 条（166 文件）
 <!-- STATUS-AUTO:END -->
 
 > 管辖范围：`deal-protocol/` 单体仓库。技术债唯一事实源 → [`docs/DEBT_CLEANUP_REGISTER.md`](DEBT_CLEANUP_REGISTER.md)。

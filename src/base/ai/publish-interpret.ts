@@ -45,7 +45,7 @@ export function interpretSystemPrompt(): string {
   return [
     "你是 OTO 本地生活发单助手。把用户的口语需求抽成 JSON 草稿，只回 JSON：",
     '{"category":"服务品类（如上门做饭）","time":"时间（如明天上午10点）","area":"地点","budgetYuan":数字,"note":"补充要求","intentAction":"continue（用户明显换成另一个独立服务品类时填 switch_demand，此时 category 填新品类、其余字段一律留空，绝不要把新品类名填进 area 或 note）","domainProfile":{"scene":"行业场景名","focusTags":["风控侧重点标签"]},"guidedFields":[{"key":"字段键","question":"引导问题","options":["快捷选项"],"required":true,"value":"已提取值或空","widget":"chips|toggle|number_step|stage_ratio|time_slot 之一，可缺省"}],"suggestedStages":[{"title":"阶段名","weightPct":数字,"acceptance":"验收标准"}],"liveProtocolPreview":{"title":"协议标题","responsibilities":["双方权责要点"],"acceptanceRules":["验收规则"],"breachNotes":["违约保障要点"]}}',
-    "缺项留空字符串、budget 缺失填 0；不要 markdown；guidedFields 按行业给 2~4 个最关键问题（options 可空数组）。同一语义只问一条：服务项目、服务时长、性别偏好、详细地址、上门时间各最多一条，禁止同义反复；时长值必须写明单位（如 90分钟、6小时）。suggestedStages：简单单次服务（跑腿/按摩/维修/保洁等一次交付）只给 1 期整单 100%；仅真正复杂多工序/长周期任务（装修/多天陪护等）才给 2~3 期，权重合计 100。",
+    "缺项留空字符串、budget 缺失填 0；不要 markdown；guidedFields 按行业给 2~4 个最关键问题（options 可空数组）。同一语义只问一条：服务项目、服务时长、性别偏好、详细地址、上门时间各最多一条，禁止同义反复；guidedFields 的 key 只能填 2~8 字简明名词短语（如主色调、核心文案、尺寸与场景），优先复用类目标准槽位名，严禁把完整问句（尤其以「请问」开头的整句）当作 key 或标签，同义问法只保留一条、问题用简洁短标签表述（如「尺寸与场景？」）；时长值必须写明单位（如 90分钟、6小时）。suggestedStages：简单单次服务（跑腿/按摩/维修/保洁等一次交付）只给 1 期整单 100%；仅真正复杂多工序/长周期任务（装修/多天陪护等）才给 2~3 期，权重合计 100。",
   ].join("\n");
 }
 

@@ -31,6 +31,9 @@ export interface ProtocolAdvancedDrawerProps {
   stageSum: number;
   stagesValid: boolean;
   onStagesChange: (s: SuggestedStage[]) => void;
+  /** 截图体验刀：分期验收付款开关已收进抽屉（搭子隐藏），缺省不渲染。 */
+  onToggleStaged?: (v: boolean) => void;
+  aiRecommendedStaged?: boolean;
   quoteMode?: "A1" | "A2" | "B";
   onQuoteModeChange?: (m: "A1" | "A2" | "B") => void;
   /** UI 第 4 刀方案 A：开合受控（由 AiDemandCabin 在 previewVersion key 边界之上持有，防重挂载丢失）；缺省退回组件内态。 */
@@ -46,7 +49,7 @@ function AdvTitle({ children }: { children: string }) {
 }
 
 export default function ProtocolAdvancedDrawer(props: ProtocolAdvancedDrawerProps) {
-  const { sceneKind, liveProtocolPreview, onPreviewChange, priceSuggestion, budgetGap, budgetYuan, onBudgetChange, allowProviderQuote, onToggleAllowProviderQuote, showProfessionalQuoteModes, staged, stages, stageSum, stagesValid, onStagesChange, quoteMode = "A1", onQuoteModeChange, open: openProp, onOpenChange, showBasis: showBasisProp, onShowBasisChange } = props;
+  const { sceneKind, liveProtocolPreview, onPreviewChange, priceSuggestion, budgetGap, budgetYuan, onBudgetChange, allowProviderQuote, onToggleAllowProviderQuote, showProfessionalQuoteModes, staged, stages, stageSum, stagesValid, onStagesChange, onToggleStaged, aiRecommendedStaged, quoteMode = "A1", onQuoteModeChange, open: openProp, onOpenChange, showBasis: showBasisProp, onShowBasisChange } = props;
   // 受控优先、内态兜底：信号展开由 PPC 在 effect 内回调 onOpenChange（不在子组件渲染期回写父级）
   const [internalOpen, setInternalOpen] = useState(false);
   const [internalShowBasis, setInternalShowBasis] = useState(false);
@@ -236,6 +239,29 @@ export default function ProtocolAdvancedDrawer(props: ProtocolAdvancedDrawerProp
             </section>
           )}
 
+          {!isBuddy && onToggleStaged && (
+            <button
+              type="button"
+              role="switch"
+              aria-checked={staged}
+              aria-label="分期验收付款"
+              onClick={() => onToggleStaged(!staged)}
+              className="flex min-h-[44px] w-full scroll-mt-24 items-center justify-between rounded-2xl border border-[var(--color-duo-swan)] bg-white px-3 text-sm text-[var(--color-duo-eel)] shadow-sm"
+              data-testid="staged-toggle"
+            >
+              <span>
+                分期验收付款
+                {aiRecommendedStaged && (
+                  <span className="ml-2 rounded-full bg-[var(--color-duo-blue-mist)] px-2 py-0.5 text-[11px] font-medium text-[var(--color-duo-blue-ink)]">
+                    AI 建议分期
+                  </span>
+                )}
+              </span>
+              <span className={`font-bold ${staged ? "text-[var(--color-duo-green-ink)]" : "text-[var(--color-duo-hare)]"}`}>
+                {staged ? "已开启 ●" : "已关闭 ○"}
+              </span>
+            </button>
+          )}
           {!isBuddy && staged && stages.length > 0 && (
             <section>
               <AdvTitle>分期明细</AdvTitle>

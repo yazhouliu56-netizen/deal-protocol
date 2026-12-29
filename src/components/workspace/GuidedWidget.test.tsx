@@ -45,7 +45,7 @@ describe("GuidedWidget", () => {
     const onAnswer = vi.fn();
     const c = mount(<GuidedWidget field={{ ...base, widget: "chips" }} onAnswer={onAnswer} />);
     clickBtn(c, "易碎品");
-    expect(onAnswer).toHaveBeenCalledWith("关于「是什么物品？」：易碎品");
+    expect(onAnswer).toHaveBeenCalledWith("物品：易碎品");
   });
 
   it("toggle：双态分段（包工包料示例）", () => {
@@ -57,7 +57,7 @@ describe("GuidedWidget", () => {
       />,
     );
     clickBtn(c, "自己准备");
-    expect(onAnswer).toHaveBeenCalledWith("关于「耗材谁准备？」：自己准备");
+    expect(onAnswer).toHaveBeenCalledWith("耗材：自己准备");
   });
 
   it("8A 非法微件类型回落为卡内真输入框（不渲染注入内容；回车即答）", () => {
@@ -78,7 +78,7 @@ describe("GuidedWidget", () => {
     act(() => {
       input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     });
-    expect(onAnswer).toHaveBeenCalledWith("关于「是什么物品？」：手工填写的地址");
+    expect(onAnswer).toHaveBeenCalledWith("物品：手工填写的地址");
   });
 
   it("8C chips 声明但选项为空 → 强制真输入框（绝不空白卡）", () => {
@@ -115,7 +115,7 @@ describe("GuidedWidget", () => {
     clickBtn(c, "＋");
     clickBtn(c, "＋");
     clickBtn(c, "确认");
-    expect(onAnswer).toHaveBeenCalledWith("关于「面积多大？」：2");
+    expect(onAnswer).toHaveBeenCalledWith("面积：2");
   });
 
   it("已有值时只显示已确认、无可点按钮", () => {

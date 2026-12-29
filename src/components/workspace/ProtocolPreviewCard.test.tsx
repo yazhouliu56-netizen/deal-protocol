@@ -169,15 +169,36 @@ describe("ProtocolPreviewCard 80/20", () => {
     expect(c.textContent).toContain("还差：预算");
   });
 
-  it("UI 第 2 刀：默认折叠高级抽屉，分期编辑器展开后可达", () => {
+  it("截图刀：分期已开启时自动展开抽屉提示，分期编辑器可达", () => {
     const c = mount(<ProtocolPreviewCard {...props} onToggleStaged={vi.fn()} />);
     const toggle = c.querySelector('[data-testid="ppc-advanced-toggle"]') as HTMLButtonElement | null;
-    expect(toggle?.getAttribute("aria-expanded")).toBe("false");
-    expect(c.querySelector('[data-testid="stage-row"]')).toBeNull();
-    expandAdvanced(c);
     expect(toggle?.getAttribute("aria-expanded")).toBe("true");
     expect(c.querySelector('[data-testid="stage-row"]')).not.toBeNull();
     expect(c.querySelector("input[aria-label='隐蔽验收权重']")).not.toBeNull();
+  });
+
+  it("截图刀：分期开关收进抽屉——主卡默认不外露，展开后可切", () => {
+    const onToggleStaged = vi.fn();
+    const c = mount(<ProtocolPreviewCard {...props} stagedEnabled={false} onToggleStaged={onToggleStaged} />);
+    expect(c.querySelector('[data-testid="staged-toggle"]')).toBeNull();
+    expect(c.textContent).not.toContain("分期验收付款");
+    expandAdvanced(c);
+    const sw = c.querySelector('[data-testid="staged-toggle"]') as HTMLButtonElement | null;
+    expect(sw).not.toBeNull();
+    expect(sw?.getAttribute("aria-checked")).toBe("false");
+    expect(c.querySelector('[data-testid="ppc-advanced-drawer"]')?.contains(sw as Node)).toBe(true);
+    act(() => { sw?.click(); });
+    expect(onToggleStaged).toHaveBeenCalledWith(true);
+  });
+
+  it("截图刀：纯线上单期摘要走在线交付口径、不再含「到达现场」", () => {
+    const online = mount(<ProtocolPreviewCard {...props} sceneKind="online" stagedEnabled={false} stages={[{ title: "完工交付", weightPct: 100, acceptance: "整体完工确认" }]} />);
+    const s1 = online.querySelector('[data-testid="single-stage-summary"]')?.textContent ?? "";
+    expect(s1).toContain("服务方在线交付成果并经您验收确认后，放款 100%，含 3 次免费修改权益");
+    expect(s1).toContain("验收凭证：在线成果验收确认");
+    expect(s1).not.toContain("到达现场");
+    const home = mount(<ProtocolPreviewCard {...props} stagedEnabled={false} stages={[{ title: "完工交付", weightPct: 100, acceptance: "整体完工确认" }]} />);
+    expect(home.querySelector('[data-testid="single-stage-summary"]')?.textContent).toContain("到达现场");
   });
 
   it("UI 第 2 刀：纯线上场景隐藏服务地点行与对比照开关", () => {

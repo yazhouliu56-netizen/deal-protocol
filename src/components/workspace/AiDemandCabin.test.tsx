@@ -161,6 +161,9 @@ describe("AiDemandCabin 对话舱", () => {
     expect(c.textContent).toContain("卫生间/厨房装修");
     expect(c.textContent).toContain("90分钟上门按摩");
     expect(c.textContent).toContain("语音说");
+    // 截图刀：底部信任细字默认居家口径、无 AES 黑话
+    expect(c.querySelector('[data-testid="cabin-trust-line"]')?.textContent).toContain("线下服务行程守护");
+    expect(c.querySelector('[data-testid="cabin-trust-line"]')?.textContent).not.toContain("AES");
 
     // 点示例跑腿 → 第一轮
     const chip = [...c.querySelectorAll("button")].find((b) => b.textContent?.includes("同城急件跑腿"))!;
@@ -178,8 +181,12 @@ describe("AiDemandCabin 对话舱", () => {
       await wait(30);
     });
     expect(c.querySelector("[data-testid='confirmed-bar']")?.textContent).toContain("易碎品");
-    // 9 批：分期默认关闭时只显示整单摘要；拨开【分期验收付款】才展开阶段编辑器（标题为输入框值）
+    // 9 批：分期默认关闭时只显示整单摘要；截图刀后开关收进高级抽屉，先展开抽屉再拨开才见阶段编辑器
     expect(c.textContent).toContain("整单完工一次验收放款");
+    const advToggle = c.querySelector('[data-testid="ppc-advanced-toggle"]') as HTMLButtonElement | null;
+    if (advToggle && advToggle.getAttribute("aria-expanded") !== "true") {
+      await act(async () => { advToggle.click(); await wait(30); });
+    }
     const stagedToggle = [...c.querySelectorAll("button")].find((b) => b.getAttribute("data-testid") === "staged-toggle")!;
     await act(async () => {
       stagedToggle.click();
