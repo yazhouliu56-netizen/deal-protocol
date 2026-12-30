@@ -38,6 +38,8 @@ export async function GET(request: NextRequest) {
       .from('contracts')
       .select('*')
       .eq('fund_status', 'HELD')
+      // 全站重整第3批：安灯暂停中的合同不自动完成（恢复时顺延 auto_complete_at 后再到期）。
+      .is('paused_at', null)
       .lte('auto_complete_at', now.toISOString());
 
     if (fetchError) {
@@ -45,6 +47,10 @@ export async function GET(request: NextRequest) {
     } else {
       for (const contract of (autoCompletable ?? [])) {
         try {
+          if ((contract as { paused_at?: unknown }).paused_at) {
+            results.push(`auto_complete SKIP_PAUSED ${contract.id}`);
+            continue;
+          }
           const protocolDef = getProtocol(contract.protocol_id);
           if (!protocolDef) {
             results.push(`auto_complete SKIP ${contract.id}: unknown protocol ${contract.protocol_id}`);

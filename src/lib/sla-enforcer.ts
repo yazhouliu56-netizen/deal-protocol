@@ -22,6 +22,7 @@ export interface SlaContractRow {
   amount: number;
   protocol_id: string | null;
   stage_entered_at?: string | null;
+  paused_at?: string | null;
   updated_at?: string | null;
   created_at?: string | null;
 }
@@ -72,6 +73,8 @@ export function findSlaBreachedContracts(
   const out: SlaBreach[] = [];
   for (const c of rows) {
     if (c.fund_status !== "HELD") continue;
+    // 全站重整第3批：安灯暂停中不计时不处置（恢复时 stage_entered_at 已顺延）。
+    if (c.paused_at) continue;
     const stage = c.service_stage ?? 0;
     const label = SLA_STAGE_LABELS[stage];
     if (!label) continue;
@@ -91,7 +94,7 @@ export async function checkAndEnforceSLA(svcParam?: Svc): Promise<string[]> {
   const supabase = svcParam ?? getServiceClient();
   const { data: contracts } = await supabase
     .from("contracts")
-    .select("id, demand_id, customer_id, provider_id, fund_status, service_stage, dispute_status, amount, protocol_id, stage_entered_at, updated_at, created_at")
+    .select("id, demand_id, customer_id, provider_id, fund_status, service_stage, dispute_status, amount, protocol_id, stage_entered_at, paused_at, updated_at, created_at")
     .eq("fund_status", "HELD")
     .in("service_stage", [1, 2]);
 
@@ -141,6 +144,7 @@ async function enforceSLABreach(svc: Svc, breach: SlaBreach, results: string[]):
     .eq("id", contract.id)
     .eq("fund_status", "HELD")
     .eq("service_stage", stage)
+    .is("paused_at", null)
     .select("id");
   if (!flipped || (flipped as unknown[]).length === 0) {
     results.push(`SLA_SKIP ${contract.id}: contract already advanced`);

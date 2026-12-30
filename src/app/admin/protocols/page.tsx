@@ -81,12 +81,6 @@ export default function AdminProtocolsPage() {
     }
   };
 
-  const reloadProtocols = async () => {
-    await fetch("/api/admin/protocols", { method: "POST" });
-    toast("协议已从代码重新加载", "success");
-    await loadProtocols();
-  };
-
   if (loading || pageLoading) {
     return (
       <>
@@ -97,16 +91,11 @@ export default function AdminProtocolsPage() {
 
   return (
     <>
-      <div className="mb-8 flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold">协议管理</h1>
-          <p className="mt-1 text-muted-foreground">
-            管理平台交易协议，启用的协议可在发布服务时选择
-          </p>
-        </div>
-        <Button variant="outline" onClick={reloadProtocols}>
-          从代码重新加载
-        </Button>
+      <div className="mb-8">
+        <h1 className="text-2xl font-bold">协议管理</h1>
+        <p className="mt-1 text-muted-foreground">
+          静态资产预览（代码即真相，不可热更新）；启停仅对动态模板行生效，静态行不可启停。
+        </p>
       </div>
 
       <Card>

@@ -18,6 +18,9 @@ interface EvidenceAccess {
   revisionsUsed: number;
   revisionsRemaining: number | null;
   paused: boolean;
+  pauseInitiatedByMe?: boolean;
+  resumeRequested?: boolean;
+  resumeRequestedByMe?: boolean;
 }
 
 interface PendingGoodwill {
@@ -123,21 +126,36 @@ export default function Batch21ContractPanel(props: {
         <div className="space-y-2">
           <p className="flex items-center gap-1.5 text-sm font-bold text-[var(--color-duo-eel)]"><Pause className="size-4" aria-hidden="true" />温和安灯暂停</p>
           {access?.paused ? (
-            <button
-              type="button"
-              className="rounded-full bg-[var(--color-duo-blue-ink)] px-4 py-2 text-sm font-bold text-white disabled:opacity-60"
-              data-testid="contract-resume-btn"
-              disabled={busy}
-              onClick={async () => {
-                const j = await post(`/api/contracts/${contractId}/pause`, { action: "resume" });
-                if (j) {
-                  setMsg(`已恢复作业，本次暂停 ${Number(j.pauseMinutes ?? 0)} 分钟，计时已顺延`);
-                  refreshAccess();
-                }
-              }}
-            >
-              恢复作业
-            </button>
+            <div className="space-y-1.5">
+              <button
+                type="button"
+                className="rounded-full bg-[var(--color-duo-blue-ink)] px-4 py-2 text-sm font-bold text-white disabled:opacity-60"
+                data-testid="contract-resume-btn"
+                disabled={busy}
+                onClick={async () => {
+                  const j = await post(`/api/contracts/${contractId}/pause`, { action: "resume" });
+                  if (j) {
+                    if (j.awaitingConfirm === true || j.paused === true) {
+                      setMsg("已请求恢复，等待对方确认恢复作业");
+                    } else {
+                      setMsg(`已恢复作业，本次暂停 ${Number(j.pauseMinutes ?? 0)} 分钟，计时已顺延`);
+                    }
+                    refreshAccess();
+                  }
+                }}
+              >
+                {access.pauseInitiatedByMe
+                  ? access.resumeRequested
+                    ? "已请求恢复（等待对方确认）"
+                    : "请求恢复作业（待对方确认）"
+                  : "确认恢复作业"}
+              </button>
+              {access.pauseInitiatedByMe ? (
+                <p className="text-xs leading-5 text-[var(--color-duo-wolf)]">由你发起的暂停，需对方确认恢复后继续履约；平台管理员也可强行恢复。</p>
+              ) : access.resumeRequested ? (
+                <p className="text-xs leading-5 text-[var(--color-duo-wolf)]">对方已请求恢复，请点上方按钮确认，双方继续履约。</p>
+              ) : null}
+            </div>
           ) : (
             <div className="flex flex-wrap items-center gap-2">
               <input
@@ -231,7 +249,9 @@ export default function Batch21ContractPanel(props: {
             onClick={async () => {
               const j = await post(`/api/contracts/${contractId}/goodwill`, { action: "accept" });
               if (j) {
-                setMsg("已收下谅解，补偿到账，服务方免本次违约扣分");
+                setMsg(j.transferred === false
+                  ? "已收下谅解，补偿将在结算时发放，服务方免本次违约扣分"
+                  : "已收下谅解，补偿已到账，服务方免本次违约扣分");
                 setPendingGoodwill(null);
               }
             }}

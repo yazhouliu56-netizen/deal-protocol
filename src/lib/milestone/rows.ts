@@ -9,6 +9,7 @@ import { writeSystemEvent } from "@/lib/chat/system-event";
 import { computeWarrantyExpiresPatch } from "@/lib/warranty/core";
 import { reviewUnlockPatch } from "@/lib/review/cooldown";
 import { releaseMilestoneRowAtomic } from "@/lib/wallet/wallet-atomic";
+import { CONTRACT_PAUSED_MESSAGE, isContractPaused } from "@/lib/contract/pause-guard";
 
 /**
  * 里程碑行级流转（C 全功能 M1 · 用户裁决 2026-09-23）。
@@ -60,6 +61,7 @@ interface StageContract {
   provider_id: string;
   dispute_status?: string | null;
   fund_status?: string | null;
+  paused_at?: string | null;
   amount?: number | null;
   terms?: unknown;
 }
@@ -74,6 +76,13 @@ function assertNoOpenDispute(contract: StageContract): void {
       409,
       `争议处理中（${contract.dispute_status}），阶段流转冻结`,
     );
+  }
+}
+
+/** 全站重整第3批：安灯暂停中交验/退回/放款一律冻结（手动与 system 自动放款同守卫）。 */
+function assertNotPaused(contract: StageContract): void {
+  if (isContractPaused(contract)) {
+    throw new MilestoneRowError("CONTRACT_PAUSED", 409, CONTRACT_PAUSED_MESSAGE);
   }
 }
 
@@ -103,7 +112,7 @@ async function loadRowAndContract(
   }
   const { data: contract } = await svc
     .from("contracts")
-    .select("customer_id, provider_id, dispute_status, fund_status, amount, terms")
+    .select("customer_id, provider_id, dispute_status, fund_status, paused_at, amount, terms")
     .eq("id", r.contract_id)
     .single();
   const c = contract as StageContract | null;
@@ -136,6 +145,7 @@ export async function submitStageRow(
   const { row, contract } = await loadRowAndContract(svc, rowId);
   assertNoOpenDispute(contract);
   assertEscrowed(contract);
+  assertNotPaused(contract);
   if (callerId !== contract.provider_id) {
     throw new MilestoneRowError("FORBIDDEN", 403, "仅服务方可提交阶段验收");
   }
@@ -194,6 +204,7 @@ export async function requestRevisionRow(
   const { row, contract } = await loadRowAndContract(svc, rowId);
   assertNoOpenDispute(contract);
   assertEscrowed(contract);
+  assertNotPaused(contract);
   if (callerId !== contract.customer_id) {
     throw new MilestoneRowError("FORBIDDEN", 403, "仅需求方可退回整改");
   }
@@ -289,6 +300,7 @@ export async function releaseStageRow(
   const { row, contract } = await loadRowAndContract(svc, rowId);
   assertNoOpenDispute(contract);
   assertEscrowed(contract);
+  assertNotPaused(contract);
   if (!opts.system && callerId !== contract.customer_id) {
     throw new MilestoneRowError("FORBIDDEN", 403, "仅需求方可验收放款");
   }
@@ -519,9 +531,11 @@ export async function sweepMilestoneTimeouts(
     try {
       const { data: c } = await svc
         .from("contracts")
-        .select("customer_id")
+        .select("customer_id, paused_at")
         .eq("id", d.contract_id)
         .single();
+      // 安灯暂停中的合同跳过自动放款（不记失败噪声，恢复后由顺延时钟重新到期）。
+      if (isContractPaused(c as { paused_at?: unknown } | null)) continue;
       const customerId = (c as { customer_id?: string } | null)?.customer_id ?? "";
       const r = await releaseStageRow(svc, d.id, customerId, nowIso, { system: true });
       if (r.released) out.autoReleased.push(d.id);
@@ -581,14 +595,15 @@ export async function settleContractIfComplete(
 
   const { data: contract } = await svc
     .from("contracts")
-    .select("id, customer_id, provider_id, fund_status, amount, demand_id")
+    .select("id, customer_id, provider_id, fund_status, paused_at, amount, demand_id")
     .eq("id", contractId)
     .maybeSingle();
   const c = contract as {
     id: string; customer_id: string | null; provider_id: string | null;
-    fund_status: string | null; amount: number | null; demand_id: string | null;
+    fund_status: string | null; paused_at?: string | null; amount: number | null; demand_id: string | null;
   } | null;
   if (!c) return { settled: false };
+  if (isContractPaused(c)) return { settled: false, contractId };
   if (c.fund_status === "SETTLED") return { settled: false, contractId };
   if (c.fund_status !== "HELD") return { settled: false, contractId };
 

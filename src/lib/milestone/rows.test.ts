@@ -189,6 +189,41 @@ describe("submitStageRow 服务方交验", () => {
   });
 });
 
+describe("全站重整第3批 安灯暂停硬冻结", () => {
+  const PAUSED_CONTRACT = { ...CONTRACT, fund_status: "HELD", paused_at: NOW };
+
+  it("暂停中交验 → 409 CONTRACT_PAUSED 且零写入", async () => {
+    const { svc, fx } = stubSvc({ row: ROW, contract: PAUSED_CONTRACT });
+    const e = await errOf(submitStageRow(svc as never, "row-1", "u-p", NOW));
+    expect(e.code).toBe("CONTRACT_PAUSED");
+    expect(e.status).toBe(409);
+    expect(fx.captured ?? []).toEqual([]);
+  });
+
+  it("暂停中放款（含 system 自动放款）→ 409 CONTRACT_PAUSED", async () => {
+    const { svc } = stubSvc({
+      row: { ...ROW, status: "SUBMITTED" },
+      contract: PAUSED_CONTRACT,
+      wallet: { balance: 10 },
+    });
+    const manual = await errOf(releaseStageRow(svc as never, "row-1", "u-c", NOW));
+    expect(manual.code).toBe("CONTRACT_PAUSED");
+    const system = await errOf(releaseStageRow(svc as never, "row-1", "u-c", NOW, { system: true }));
+    expect(system.code).toBe("CONTRACT_PAUSED");
+  });
+
+  it("暂停中 sweep 跳过到期行（不放款、不记失败）", async () => {
+    const { svc } = stubSvc({
+      contract: PAUSED_CONTRACT,
+      dueRows: [{ id: "row-1", contract_id: "c-1" }],
+      openRows: [],
+    });
+    const out = await sweepMilestoneTimeouts(svc as never, NOW);
+    expect(out.autoReleased).toEqual([]);
+    expect(out.autoFailed).toEqual([]);
+  });
+});
+
 describe("releaseStageRow 需求方放款", () => {
   it("SUBMITTED→RELEASED：钱包到账＋MILESTONE_PAYOUT 落账", async () => {
     const { svc, fx } = stubSvc({

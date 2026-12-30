@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { evidenceVisibility, isRemoteTerms, revisionAllowance } from "./core";
-import { creditWalletOnce } from "@/lib/feedback/service";
 
 type Svc = SupabaseClient;
 
@@ -82,6 +81,24 @@ export async function getEvidenceAccess(
   const acceptedAndPaid = c.fund_status === "SETTLED" || c.fund_status === "COMPLETED";
   const vis = evidenceVisibility({ isRemote: remote, acceptedAndPaid });
   const rev = revisionAllowance(terms);
+  // 安灯双确认读面：暂停中取最新未恢复事件，供前端按「我是发起人/对方」分态渲染恢复钮。
+  let pauseInitiatedByMe = false;
+  let resumeRequested = false;
+  let resumeRequestedByMe = false;
+  if (c.paused_at) {
+    const { data: ev } = await svc
+      .from("contract_pause_events")
+      .select("initiated_by, resume_requested_by, resume_requested_at")
+      .eq("contract_id", contractId)
+      .eq("status", "paused")
+      .order("paused_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    const e = ev as { initiated_by?: string; resume_requested_by?: string | null } | null;
+    pauseInitiatedByMe = !!e && e.initiated_by === requesterId;
+    resumeRequested = !!e?.resume_requested_by;
+    resumeRequestedByMe = !!e && e.resume_requested_by === requesterId;
+  }
   return {
     contractId,
     isRemote: remote,
@@ -92,6 +109,9 @@ export async function getEvidenceAccess(
     revisionsUsed: rev.used,
     revisionsRemaining: rev.remaining,
     paused: !!c.paused_at,
+    pauseInitiatedByMe,
+    resumeRequested,
+    resumeRequestedByMe,
   };
 }
 
@@ -101,107 +121,82 @@ export async function getEvidenceAccess(
  * HELD 履约期任一方可发起暂停（填异常说明+拍照）：暂停履约计时与自动放款时钟；
  * 双方确认恢复后顺延倒计时（auto_confirm_at / auto_complete_at 按暂停时长后移）。
  */
+type RemoteRpcJson = Record<string, unknown>;
+
+function isRemoteRpcMissing(error: unknown, fnName: string): boolean {
+  const e = error as { code?: string; message?: string } | null;
+  if (!e) return false;
+  if (e.code === "PGRST202" || e.code === "42883") return true;
+  const m = String(e.message ?? "");
+  return m.includes(fnName) && /not find|does not exist|schema cache|Could not find/i.test(m);
+}
+
+/** 原子 RPC 调用：缺席严格 fail-closed（绝不回落两步非事务写序）。 */
+async function callRemoteRpc(svc: Svc, fnName: string, args: Record<string, unknown>): Promise<RemoteRpcJson> {
+  if (typeof svc.rpc !== "function") {
+    throw new RemoteError("REMOTE_RPC_MISSING", 500, "安灯/自赔原子服务不可用（RPC 缺席），请先执行迁移后重试");
+  }
+  const { data, error } = await svc.rpc(fnName, args);
+  if (error) {
+    if (isRemoteRpcMissing(error, fnName)) {
+      throw new RemoteError("REMOTE_RPC_MISSING", 500, "安灯/自赔原子服务不可用（RPC 缺席），请先执行迁移后重试");
+    }
+    const e = error as { code?: string; message?: string };
+    throw new RemoteError("REMOTE_RPC_FAILED", 500, `原子服务调用失败：${e.message ?? "unknown"}`);
+  }
+  return (data ?? {}) as RemoteRpcJson;
+}
+
 export async function pauseOrResumeContract(
   svc: Svc,
   contractId: string,
   userId: string,
   action: "pause" | "resume",
-  opts: { reason?: string; photoUrl?: string | null } = {},
+  opts: { reason?: string; photoUrl?: string | null; isAdmin?: boolean } = {},
 ) {
   const c = await loadContract(svc, contractId);
   const isParty = c.customer_id === userId || c.provider_id === userId;
-  if (!isParty) throw new RemoteError("FORBIDDEN", 403, "仅合同当事双方可操作安灯暂停");
+  const isAdmin = opts.isAdmin === true;
+  if (!isParty && !isAdmin) throw new RemoteError("FORBIDDEN", 403, "仅合同当事双方或管理员可操作安灯暂停");
+  if (action === "pause" && !isParty) throw new RemoteError("FORBIDDEN", 403, "仅合同当事双方可发起安灯暂停");
   if (c.fund_status !== "HELD") throw new RemoteError("NOT_HELD", 409, "仅托管履约中（HELD）可暂停或恢复");
 
   if (action === "pause") {
     if (c.paused_at) throw new RemoteError("ALREADY_PAUSED", 409, "已处于暂停中，请先恢复作业");
     const reason = String(opts.reason ?? "").trim().slice(0, 500);
     if (!reason) throw new RemoteError("REASON_REQUIRED", 400, "请填写现场异常说明");
-    const nowIso = new Date().toISOString();
-    const { data: ev, error } = await svc
-      .from("contract_pause_events")
-      .insert({
-        contract_id: contractId,
-        initiated_by: userId,
-        reason,
-        photo_url: opts.photoUrl ?? null,
-        status: "paused",
-        paused_at: nowIso,
-      })
-      .select("*")
-      .single();
-    if (error || !ev) throw new RemoteError("PAUSE_FAILED", 500, "暂停失败，请稍后重试");
-    await svc.from("contracts").update({ paused_at: nowIso }).eq("id", contractId);
-    return { paused: true, event: ev as Record<string, unknown>, pausedAt: nowIso };
+    const r = await callRemoteRpc(svc, "pause_contract_once", {
+      p_contract_id: contractId, p_user_id: userId, p_reason: reason, p_photo_url: opts.photoUrl ?? null,
+    });
+    if (r.ok !== true) {
+      const why = String(r.reason ?? "unknown");
+      if (why === "already_paused") throw new RemoteError("ALREADY_PAUSED", 409, "已处于暂停中，请先恢复作业");
+      if (why === "not_held") throw new RemoteError("NOT_HELD", 409, "仅托管履约中（HELD）可暂停或恢复");
+      if (why === "contract_not_found") throw new RemoteError("CONTRACT_NOT_FOUND", 404, "合同不存在");
+      throw new RemoteError("PAUSE_FAILED", 500, "暂停失败，请稍后重试");
+    }
+    return { paused: true as const, eventId: r.event_id ?? null, pausedAt: typeof r.paused_at === "string" ? r.paused_at : null };
   }
 
-  // resume
-  const { data: active } = await svc
-    .from("contract_pause_events")
-    .select("*")
-    .eq("contract_id", contractId)
-    .eq("status", "paused")
-    .order("paused_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  const ev = active as { id: string; paused_at?: string } | null;
-  if (!ev || !c.paused_at) throw new RemoteError("NOT_PAUSED", 409, "当前未处于暂停中");
-  const nowMs = Date.now();
-  const pausedMs = Date.parse(ev.paused_at ?? c.paused_at);
-  const pauseMinutes = Number.isFinite(pausedMs) ? Math.max(0, Math.floor((nowMs - pausedMs) / 60000)) : 0;
-  const nowIso = new Date(nowMs).toISOString();
-  await svc
-    .from("contract_pause_events")
-    .update({ status: "resumed", resumed_at: nowIso, pause_minutes: pauseMinutes })
-    .eq("id", ev.id);
-  await svc.from("contracts").update({ paused_at: null }).eq("id", contractId);
-  if (pauseMinutes > 0) {
-    const shiftMs = pauseMinutes * 60000;
-    const { data: subs } = await svc
-      .from("milestone_schedules")
-      .select("id, auto_confirm_at")
-      .eq("contract_id", contractId)
-      .eq("status", "SUBMITTED")
-      .not("auto_confirm_at", "is", null)
-      .limit(50);
-    for (const row of (subs ?? []) as Array<{ id: string; auto_confirm_at?: string | null }>) {
-      const t = row.auto_confirm_at ? Date.parse(row.auto_confirm_at) : NaN;
-      if (Number.isFinite(t)) {
-        await svc
-          .from("milestone_schedules")
-          .update({ auto_confirm_at: new Date(t + shiftMs).toISOString() })
-          .eq("id", row.id);
-      }
-    }
-    const ac = c.auto_complete_at ? Date.parse(c.auto_complete_at) : NaN;
-    if (Number.isFinite(ac)) {
-      await svc
-        .from("contracts")
-        .update({ auto_complete_at: new Date(ac + shiftMs).toISOString() })
-        .eq("id", contractId);
-    }
+  // resume：发起人只登记恢复请求（awaiting_confirm），对方确认 / 管理员才真正恢复并顺延三时钟（RPC 内原子）。
+  const r = await callRemoteRpc(svc, "resume_contract_once", {
+    p_contract_id: contractId, p_user_id: userId, p_is_admin: isAdmin,
+  });
+  const why = String(r.reason ?? "");
+  if (r.ok === true && r.state === "awaiting_confirm") {
+    return { paused: true as const, resumeRequested: true as const, awaitingConfirm: true as const, pauseMinutes: 0, resumedAt: null as string | null };
   }
-  return { paused: false, pauseMinutes, resumedAt: nowIso };
+  if (r.ok === true && r.state === "resumed") {
+    return { paused: false as const, pauseMinutes: Number(r.pause_minutes ?? 0), resumedAt: typeof r.resumed_at === "string" ? r.resumed_at : null };
+  }
+  if (why === "not_paused" || why === "no_active_event") throw new RemoteError("NOT_PAUSED", 409, "当前未处于暂停中");
+  if (why === "forbidden") throw new RemoteError("FORBIDDEN", 403, "仅合同当事双方或管理员可确认恢复");
+  if (why === "not_held") throw new RemoteError("NOT_HELD", 409, "仅托管履约中（HELD）可暂停或恢复");
+  if (why === "contract_not_found") throw new RemoteError("CONTRACT_NOT_FOUND", 404, "合同不存在");
+  throw new RemoteError("RESUME_FAILED", 500, "恢复失败，请稍后重试");
 }
 
-// ── 服务方主动小额自赔 ──
-
-async function walletBalanceCents(svc: Svc, userId: string): Promise<number> {
-  const { data } = await svc.from("provider_wallets").select("balance").eq("provider_id", userId).maybeSingle();
-  return Math.round(Number((data as { balance?: number } | null)?.balance ?? 0) * 100);
-}
-
-async function setWalletCents(svc: Svc, userId: string, cents: number): Promise<void> {
-  await svc
-    .from("provider_wallets")
-    .update({ balance: cents / 100, updated_at: new Date().toISOString() })
-    .eq("provider_id", userId);
-}
-
-async function ensureWallet(svc: Svc, userId: string): Promise<void> {
-  const { data } = await svc.from("provider_wallets").select("id").eq("provider_id", userId).maybeSingle();
-  if (!data) await svc.from("provider_wallets").insert({ provider_id: userId, balance: 0 });
-}
+// ── 服务方主动小额自赔（全站重整第3批：HELD-only + goodwill_transfer_once 单事务转账，删裸钱包读改写）──
 
 /**
  * 服务方在 HELD 期对自身微小失误主动赔付 ¥10~¥50 并附道歉；
@@ -217,8 +212,8 @@ export async function offerGoodwill(
 ) {
   const c = await loadContract(svc, contractId);
   if (c.provider_id !== providerId) throw new RemoteError("FORBIDDEN", 403, "仅本单服务方可主动补偿");
-  if (c.fund_status !== "HELD" && c.fund_status !== "SETTLED") {
-    throw new RemoteError("INVALID_STATE", 409, "仅履约中或已结清单可发起主动补偿");
+  if (c.fund_status !== "HELD") {
+    throw new RemoteError("INVALID_STATE", 409, "仅履约中（HELD）可发起主动补偿");
   }
   const amount = r2(Number(amountYuan));
   if (!(amount >= 10 && amount <= 50)) throw new RemoteError("AMOUNT_OUT_OF_RANGE", 400, "主动补偿金额须在 ¥10~¥50 之间");
@@ -267,6 +262,7 @@ export async function loadPendingGoodwill(svc: Svc, contractId: string, userId: 
 export async function respondGoodwill(svc: Svc, contractId: string, customerId: string, accept: boolean) {
   const c = await loadContract(svc, contractId);
   if (c.customer_id !== customerId) throw new RemoteError("FORBIDDEN", 403, "仅本单买家可回应主动补偿");
+  if (c.fund_status !== "HELD") throw new RemoteError("INVALID_STATE", 409, "仅履约中（HELD）可回应主动补偿");
   const { data: pending } = await svc
     .from("provider_goodwill_compensations")
     .select("*")
@@ -281,47 +277,38 @@ export async function respondGoodwill(svc: Svc, contractId: string, customerId: 
   if (!g) throw new RemoteError("NO_PENDING", 404, "暂无待确认的主动补偿");
   const nowIso = new Date().toISOString();
   if (!accept) {
-    await svc
+    // CAS 翻状态：并发双拒只有一方生效，绝不无条件覆写。
+    const { data: flipped } = await svc
       .from("provider_goodwill_compensations")
       .update({ status: "rejected", responded_at: nowIso })
-      .eq("id", g.id);
+      .eq("id", g.id)
+      .eq("status", "pending")
+      .select("id");
+    if (!flipped || (flipped as unknown[]).length === 0) {
+      throw new RemoteError("NO_PENDING", 409, "该补偿已被并发处置");
+    }
     return { status: "rejected" as const, creditWaived: false, transferred: false };
   }
   const amount = Number(g.amount_yuan ?? 0);
   const cents = Math.round(amount * 100);
-  await ensureWallet(svc, g.provider_id);
-  await ensureWallet(svc, g.customer_id);
-  const providerBefore = await walletBalanceCents(svc, g.provider_id);
-  let transferred = false;
-  if (providerBefore >= cents) {
-    await setWalletCents(svc, g.provider_id, providerBefore - cents);
-    const marker = `batch21-goodwill:${g.id}`;
-    await svc.from("wallet_logs").insert([
-      {
-        provider_id: g.provider_id,
-        amount: -amount,
-        type: "goodwill_compensation",
-        order_id: contractId,
-        description: `主动诚意补偿支出（${marker}）：¥${amount}`,
-      },
-      {
-        provider_id: g.customer_id,
-        amount,
-        type: "goodwill_compensation",
-        order_id: contractId,
-        description: `服务方主动诚意补偿到账（${marker}）：¥${amount}`,
-      },
-    ]);
-    transferred = true;
+  // 单事务双边转账：行锁+余额判+双腿入账+状态翻转一步完成；余额不足 RPC 内只落 accepted 待结算补转，绝不负扣、绝不假到账。
+  const r = await callRemoteRpc(svc, "goodwill_transfer_once", {
+    p_goodwill_id: g.id, p_cents: cents, p_mode: "accept",
+  });
+  const why = String(r.reason ?? "");
+  if (r.transferred === true) {
+    return { status: "accepted" as const, creditWaived: true, transferred: true, amountYuan: amount };
   }
-  await svc
-    .from("provider_goodwill_compensations")
-    .update({ status: "accepted", responded_at: nowIso, ...(transferred ? { transferred_at: nowIso } : {}) })
-    .eq("id", g.id);
-  return { status: "accepted" as const, creditWaived: true, transferred, amountYuan: amount };
+  if (why === "insufficient_balance" || why === "already_accepted_untransferred") {
+    return { status: "accepted" as const, creditWaived: true, transferred: false, amountYuan: amount };
+  }
+  if (why === "contract_not_held") throw new RemoteError("INVALID_STATE", 409, "仅履约中（HELD）可接受主动补偿");
+  if (why === "amount_mismatch") throw new RemoteError("AMOUNT_MISMATCH", 400, "补偿金额不一致");
+  if (why === "not_found" || why === "unexpected_status") throw new RemoteError("NO_PENDING", 409, "该补偿已不可接受");
+  throw new RemoteError("GOODWILL_TRANSFER_FAILED", 500, "补偿转账失败，请稍后重试");
 }
 
-/** 结算后置钩子（batch20 三落点调用）：未即时转账的已接受自赔在结算时从服务方钱包扣退买家。 */
+/** 结算后置钩子（batch20 三落点调用）：未即时转账的已接受自赔在结算时经同一 RPC 补转（余额不足保持待转，绝不负扣）。 */
 export async function applyAcceptedGoodwillAtSettlement(svc: Svc, contractId: string): Promise<number> {
   try {
     const { data } = await svc
@@ -336,30 +323,13 @@ export async function applyAcceptedGoodwillAtSettlement(svc: Svc, contractId: st
       const amount = Number(g.amount_yuan ?? 0);
       const cents = Math.round(amount * 100);
       if (cents <= 0) continue;
-      await ensureWallet(svc, g.provider_id);
-      const before = await walletBalanceCents(svc, g.provider_id);
-      await setWalletCents(svc, g.provider_id, before - cents);
-      const marker = `batch21-goodwill-settle:${g.id}`;
-      await svc.from("wallet_logs").insert([
-        {
-          provider_id: g.provider_id,
-          amount: -amount,
-          type: "goodwill_compensation",
-          order_id: contractId,
-          description: `主动诚意补偿结算扣退（${marker}）：¥${amount}`,
-        },
-      ]);
-      await creditWalletOnce(svc, g.customer_id, cents, {
-        type: "goodwill_compensation",
-        orderId: contractId,
-        description: `服务方主动诚意补偿结算到账（${marker}）：¥${amount}`,
-        marker,
-      }).catch(() => 0);
-      await svc
-        .from("provider_goodwill_compensations")
-        .update({ transferred_at: new Date().toISOString() })
-        .eq("id", g.id);
-      applied += cents;
+      const r = await callRemoteRpc(svc, "goodwill_transfer_once", {
+        p_goodwill_id: g.id, p_cents: cents, p_mode: "settle",
+      });
+      if (r.transferred === true) {
+        applied += Number(r.amount_cents ?? cents);
+      }
+      // insufficient_balance / unexpected_status：保持 accepted 未转留待下轮重试，绝不裸扣成负余额。
     }
     return applied;
   } catch {

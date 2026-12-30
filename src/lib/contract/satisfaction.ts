@@ -6,6 +6,7 @@ import { addContractEvent } from "./events"
 import { appendEvidence } from '@/modules/m11-evidence-log/evidence-chain'
 import { updateCredit } from "@/modules/m07-credit/credit-engine"
 import { creditWalletAtomic } from "@/lib/wallet/wallet-atomic"
+import { isContractPaused } from "@/lib/contract/pause-guard"
 // D-5 Phase E：协议定义资产归位 Base
 import { getProtocol } from "@/base/order/protocol-definitions"
 // R5 单单释放（用户裁决 2026-09-17 · 宪法 §6.2 Clean Slate）：
@@ -29,11 +30,13 @@ export async function handleSatisfactionBatch(contractId: string) {
 
   const { data: contract } = await supabase
     .from('contracts')
-    .select('provider_id, amount, fund_status, protocol_id, satisfaction_held_at')
+    .select('provider_id, amount, fund_status, protocol_id, satisfaction_held_at, paused_at')
     .eq('id', contractId)
     .single()
 
   if (!contract) return
+  // 全站重整第3批：安灯暂停中不进暂扣/完成链（恢复后正常推进）。
+  if (isContractPaused(contract as { paused_at?: unknown })) return
 
   // M2 互斥最小守卫：有里程碑行的合同不进暂扣（只走阶段路；终局由 M4 行扫收尾）。
   if (await hasMilestoneRows(supabase, contractId)) return
@@ -104,11 +107,14 @@ export async function releaseSatisfactionBase(
 
   const { data: contract } = await supabase
     .from('contracts')
-    .select('provider_id, customer_id, amount, fund_status, protocol_id, satisfaction_held_at, demand_id, terms')
+    .select('provider_id, customer_id, amount, fund_status, protocol_id, satisfaction_held_at, demand_id, terms, paused_at')
     .eq('id', contractId)
     .single()
 
   if (!contract || contract.fund_status !== 'SATISFACTION_HELD') {
+    return { released: false }
+  }
+  if (isContractPaused(contract as { paused_at?: unknown })) {
     return { released: false }
   }
 
@@ -411,10 +417,11 @@ export async function settleSatisfactionBatch(
       try {
         const { data: contract } = await supabase
           .from('contracts')
-          .select('customer_id, demand_id, protocol_id')
+          .select('customer_id, demand_id, protocol_id, paused_at')
           .eq('id', h.contract_id)
           .single()
         if (!contract) continue
+        if (isContractPaused(contract as { paused_at?: unknown })) continue
         // P1 复查：demand 侧后放款竞态 → 跳过记账。
         let skipPayout = false
         const demandId = (contract as { demand_id?: string | null }).demand_id

@@ -5693,11 +5693,31 @@ if (runModule("m21")) {
       ? await svc.from("contracts").select("paused_at").eq("id", contract21).maybeSingle()
       : { data: null };
     step("模块21 安灯暂停发起后 paused_at 落戳", pauseRes21?.status === 200 && !!pausedRow21?.paused_at, `status=${pauseRes21?.status}`);
-    const resumeRes21 = contract21 ? await api21(B.page, `/api/contracts/${contract21}/pause`, "POST", { action: "resume" }) : null;
+    // 全站重整第3批硬冻结：暂停中交验被拒（409 CONTRACT_PAUSED），恢复须对方确认
+    const { data: msPauseRows21 } = contract21
+      ? await svc.from("milestone_schedules").select("id").eq("contract_id", contract21).order("step_number", { ascending: true }).limit(1)
+      : { data: [] };
+    const midPause21 = (msPauseRows21 ?? [])[0]?.id ?? "";
+    const submitPaused21 = midPause21 ? await api21(B.page, `/api/milestones/${midPause21}/submit`, "POST", {}) : null;
+    step(
+      "模块21 安灯暂停中交验被硬冻结（409）",
+      submitPaused21?.status === 409 && String(submitPaused21?.json?.error ?? "").includes("CONTRACT_PAUSED"),
+      `status=${submitPaused21?.status} err=${submitPaused21?.json?.error ?? ""}`,
+    );
+    const resumeAsk21 = contract21 ? await api21(B.page, `/api/contracts/${contract21}/pause`, "POST", { action: "resume" }) : null;
+    const { data: stillPausedRow21 } = contract21
+      ? await svc.from("contracts").select("paused_at").eq("id", contract21).maybeSingle()
+      : { data: null };
+    step(
+      "模块21 发起人请求恢复仅登记待确认（仍暂停）",
+      resumeAsk21?.status === 200 && resumeAsk21?.json?.awaitingConfirm === true && !!stillPausedRow21?.paused_at,
+      `status=${resumeAsk21?.status} awaiting=${resumeAsk21?.json?.awaitingConfirm}`,
+    );
+    const resumeRes21 = contract21 ? await api21(C.page, `/api/contracts/${contract21}/pause`, "POST", { action: "resume" }) : null;
     const { data: resumedRow21 } = contract21
       ? await svc.from("contracts").select("paused_at").eq("id", contract21).maybeSingle()
       : { data: null };
-    step("模块21 恢复作业清暂停戳并顺延计时", resumeRes21?.status === 200 && !resumedRow21?.paused_at, `status=${resumeRes21?.status} minutes=${resumeRes21?.json?.pauseMinutes}`);
+    step("模块21 对方确认恢复清暂停戳并顺延计时", resumeRes21?.status === 200 && resumeRes21?.json?.paused === false && !resumedRow21?.paused_at, `status=${resumeRes21?.status} minutes=${resumeRes21?.json?.pauseMinutes}`);
 
     // ── 交验 → 水印锁 → 退回整改递减免费次数 → 主动自赔免扣分 ──
     const delivered21 = contract21 ? await deliver21(contract21, "a") : false;
@@ -5743,11 +5763,13 @@ if (runModule("m21")) {
       ? await svc.from("wallet_logs").select("amount").eq("provider_id", userCId21).eq("type", "goodwill_compensation").eq("order_id", contract21)
       : { data: [] };
     const goodwillSum21 = (goodwillLogs21 ?? []).reduce((s, r) => s + Number(r.amount ?? 0), 0);
+    const balCAfterGoodwill21 = userCId21 ? await balOf21(userCId21) : 0;
     step(
-      "模块21 放款后原文件解锁且自赔 ¥20 到账买家",
+      "模块21 放款后原文件解锁且自赔 ¥20 到账买家（流水+钱包余额双断言）",
       accessAfter21?.json?.watermarkLocked === false && accessAfter21?.json?.canDownloadOriginal === true
-        && Math.abs(goodwillSum21 - 20) < 0.01,
-      `locked=${accessAfter21?.json?.watermarkLocked} goodwillSum=${goodwillSum21} balC=${balCBeforeGoodwill21}->${userCId21 ? await balOf21(userCId21) : 0}`,
+        && Math.abs(goodwillSum21 - 20) < 0.01
+        && balCAfterGoodwill21 - balCBeforeGoodwill21 >= 19.99,
+      `locked=${accessAfter21?.json?.watermarkLocked} goodwillSum=${goodwillSum21} balC=${balCBeforeGoodwill21}->${balCAfterGoodwill21}`,
     );
 
     // ── 五星评价 + MIT 私密问卷 + 公开名片零外泄 ──

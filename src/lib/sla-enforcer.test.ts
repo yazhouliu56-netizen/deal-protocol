@@ -30,6 +30,11 @@ describe("批13 SLA 纯判定（contracts + stage_entered_at）", () => {
     expect(findSlaBreachedContracts([row({ stage_entered_at: "garbage", updated_at: null, created_at: null })], NOW, r)).toHaveLength(0);
   });
 
+  it("全站重整第3批：安灯暂停中不处置（即使超时）", () => {
+    const r = () => 30;
+    expect(findSlaBreachedContracts([row({ paused_at: minsAgo(1), stage_entered_at: minsAgo(999) })], NOW, r)).toHaveLength(0);
+  });
+
   it("起点回落：stage_entered_at 缺席走 updated_at", () => {
     const rows = [row({ stage_entered_at: null, updated_at: minsAgo(45), created_at: minsAgo(5) })];
     const hits = findSlaBreachedContracts(rows, NOW, () => 30);

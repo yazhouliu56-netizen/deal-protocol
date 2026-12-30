@@ -11,6 +11,7 @@ import { auth } from "@/lib/auth";
 import { getServiceClient } from "@/lib/supabase-client";
 import { addContractEvent } from "@/lib/contract/events";
 import { handleSatisfactionBatch } from "@/lib/contract/satisfaction";
+import { CONTRACT_PAUSED_MESSAGE, isContractPaused } from "@/lib/contract/pause-guard";
 import { createRefundTransactions } from "@/lib/contract/refund";
 // D-5 Phase C：状态机校验权威收编 Base 纯函数核（门面 contract-machine 已退役）。
 import {
@@ -111,6 +112,15 @@ export async function handleOrderPatch(
 
   if (contractError || !contract) {
     return NextResponse.json({ error: "订单不存在" }, { status: 404 });
+  }
+
+  // 全站重整第3批：安灯暂停中冻结一切状态跃迁（发起争议除外，作为升级出口保留）。
+  if (
+    isContractPaused(contract as { paused_at?: unknown }) &&
+    action !== "open_dispute" &&
+    action !== "open_dispute_after_complete"
+  ) {
+    return NextResponse.json({ error: CONTRACT_PAUSED_MESSAGE, code: "CONTRACT_PAUSED" }, { status: 409 });
   }
 
   // 预约时间档（R-0928-12）：取消/仲裁退款按距开始小时选当日档，无时段沿旧路。

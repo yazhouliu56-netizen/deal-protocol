@@ -16,7 +16,7 @@ export const POST = withAuth(async (_req: Request, user, ...args: unknown[]) => 
 
   const { data: contract } = await svc
     .from("contracts")
-    .select("id, customer_id, provider_id, fund_status, amount, demand_id")
+    .select("id, customer_id, provider_id, fund_status, paused_at, amount, demand_id")
     .eq("id", contractId)
     .single();
   if (!contract) return NextResponse.json({ error: "合同不存在" }, { status: 404 });
@@ -25,9 +25,13 @@ export const POST = withAuth(async (_req: Request, user, ...args: unknown[]) => 
     customer_id?: string | null;
     provider_id?: string | null;
     fund_status?: string | null;
+    paused_at?: string | null;
     amount?: number | null;
     demand_id?: string | null;
   };
+  if (c.paused_at) {
+    return NextResponse.json({ error: "CONTRACT_PAUSED", message: "安灯暂停中，恢复作业后继续" }, { status: 409 });
+  }
   if (c.customer_id !== user.id) {
     return NextResponse.json({ error: "仅需求方可以确认验收放款" }, { status: 403 });
   }

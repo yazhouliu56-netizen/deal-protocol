@@ -7,6 +7,7 @@ import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { addContractEvent } from "@/lib/contract/events";
 import { handleSatisfactionBatch } from "@/lib/contract/satisfaction";
+import { isContractPaused } from "@/lib/contract/pause-guard";
 import {
   deriveNextActions,
   validateContractAction,
@@ -79,8 +80,9 @@ export async function handleOrderRead(
       ? "CUSTOMER"
       : "PROVIDER";
 
-  // Auto-complete check
+  // Auto-complete check（全站重整第3批：安灯暂停中不惰性自动完成）
   if (
+    !isContractPaused(contract as { paused_at?: unknown }) &&
     contract.fund_status === "HELD" &&
     contract.auto_complete_at &&
     new Date() >= new Date(contract.auto_complete_at) &&
