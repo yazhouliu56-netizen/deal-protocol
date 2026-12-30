@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getServiceClient } from "@/lib/supabase-client";
 import { expireContractIfOverdue } from "@/lib/contract/expire";
+import { cronAuthGuard } from "@/lib/cron-auth";
 
 /**
  * GET /api/cron/contract-expiry（3B Task3 · CRON_SECRET 自证节拍）：
@@ -8,11 +9,8 @@ import { expireContractIfOverdue } from "@/lib/contract/expire";
  * 把需求释放回 OPEN 大厅（与惰性过期检查同一实现）。建议每小时由 Vercel Cron 触发。
  */
 export async function GET(request: Request) {
-  const cronSecret = process.env.CRON_SECRET;
-  const authHeader = request.headers.get("authorization");
-  if (!cronSecret || authHeader !== `Bearer ${cronSecret}`) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const denied = cronAuthGuard(request);
+  if (denied) return denied;
   const svc = getServiceClient();
   const nowIso = new Date().toISOString();
   const { data: rows, error } = await svc

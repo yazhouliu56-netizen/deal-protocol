@@ -3,6 +3,8 @@ import { withAuth } from "@/lib/api-auth";
 import { assembleAmmo, registerDynamicAmmo, validateAmmoConfig } from "@/ammo/factory";
 import { persistAmmoTemplate } from "@/ammo/template-store";
 import { completeText } from "@/adapters/ai/gateway/engine";
+import { getServiceClient } from "@/lib/supabase-client";
+import { isAdminProfile } from "@/lib/role";
 import type { IHolographicAmmoConfig } from "@/types/ammo-schema";
 
 // 5/min 限流（单实例内存 LRU）
@@ -62,6 +64,12 @@ function templateConfig(prompt: string, category?: string): IHolographicAmmoConf
 }
 
 export const POST = withAuth(async (req, user) => {
+  // 唯一权威管理员守卫：模板生成/热注册/落库仅管理员可为，普通登录用户一律 403。
+  const svc = getServiceClient();
+  const { data: profile } = await svc.from("profiles").select("role, roles").eq("id", user.id).single();
+  if (!isAdminProfile(profile)) {
+    return NextResponse.json({ ok: false, error: "Forbidden" }, { status: 403 });
+  }
   if (isRateLimited(user.id)) {
     return NextResponse.json({ ok: false, error: "Too Many Requests" }, { status: 429 });
   }

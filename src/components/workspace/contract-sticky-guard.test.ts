@@ -40,7 +40,7 @@ describe("接单大厅卡面守卫", () => {
   });
 
   it("区位兜底走 hallCardArea 且绩效窄条已挂载", () => {
-    expect(providerSrc).toContain("hallCardArea(d, areaByProtocol)");
+    expect(providerSrc).toContain("hallCardArea(d, areaByDemand)");
     expect(providerSrc).toContain("<HallPerfSprintStrip />");
   });
 });

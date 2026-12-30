@@ -99,11 +99,18 @@ export function isAdminRoleValue(v: unknown): boolean {
   return normalizeRoleToken(v) === "admin";
 }
 
-/** profiles 行/会话用户是否为管理员（role 或 roles 任一含 admin，大小写不敏感）。 */
+/**
+ * profiles 行/会话用户是否为管理员（唯一权威判定，大小写不敏感）：
+ * 顶层 role/roles 或 user_metadata.role/roles 任一含 admin 即为管理员。
+ * 涵盖 profiles 行（role/roles 列）与 Supabase auth 用户对象（role 只在
+ * user_metadata）两种来源，终结各路由自写 role==='admin'/'ADMIN' 的口径分裂。
+ */
 export function isAdminProfile(
   profile: RoleLike | null | undefined,
 ): boolean {
   if (!profile) return false;
   if (isAdminRoleValue(profile.role)) return true;
-  return parseRolesValue(profile.roles).some((r) => isAdminRoleValue(r));
+  if (parseRolesValue(profile.roles).some((r) => isAdminRoleValue(r))) return true;
+  if (isAdminRoleValue(profile.user_metadata?.role)) return true;
+  return parseRolesValue(profile.user_metadata?.roles).some((r) => isAdminRoleValue(r));
 }

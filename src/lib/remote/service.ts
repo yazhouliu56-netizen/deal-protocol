@@ -34,6 +34,7 @@ interface ContractLite {
   id: string;
   customer_id?: string | null;
   provider_id?: string | null;
+  account_group_id?: string | null;
   amount?: number | null;
   fund_status?: string | null;
   terms?: unknown;
@@ -45,7 +46,7 @@ interface ContractLite {
 async function loadContract(svc: Svc, contractId: string): Promise<ContractLite> {
   const { data } = await svc
     .from("contracts")
-    .select("id, customer_id, provider_id, amount, fund_status, terms, paused_at, auto_complete_at, created_at")
+    .select("id, customer_id, provider_id, account_group_id, amount, fund_status, terms, paused_at, auto_complete_at, created_at")
     .eq("id", contractId)
     .maybeSingle();
   const c = data as ContractLite | null;
@@ -55,8 +56,27 @@ async function loadContract(svc: Svc, contractId: string): Promise<ContractLite>
 
 // ── 证据可见性（水印预览锁）──
 
-export async function getEvidenceAccess(svc: Svc, contractId: string) {
+export async function getEvidenceAccess(
+  svc: Svc,
+  contractId: string,
+  requesterId: string,
+  opts: { isAdmin?: boolean } = {},
+) {
   const c = await loadContract(svc, contractId);
+  const isParty = c.customer_id === requesterId || c.provider_id === requesterId;
+  let isHouseholdMember = false;
+  if (!isParty && !opts.isAdmin && c.account_group_id) {
+    const { data: member } = await svc
+      .from("group_members")
+      .select("user_id")
+      .eq("group_id", c.account_group_id)
+      .eq("user_id", requesterId)
+      .maybeSingle();
+    isHouseholdMember = !!member;
+  }
+  if (!isParty && !isHouseholdMember && !opts.isAdmin) {
+    throw new RemoteError("FORBIDDEN", 403, "仅合同当事方、家庭授权成员或管理员可访问证据");
+  }
   const terms = parseTerms(c.terms) as never;
   const remote = isRemoteTerms(terms);
   const acceptedAndPaid = c.fund_status === "SETTLED" || c.fund_status === "COMPLETED";

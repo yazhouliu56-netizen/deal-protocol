@@ -29,15 +29,14 @@ describe("大厅卡面预计到手试算（纯函数，与弹窗同源）", () =
 
 describe("大厅卡面区位兜底", () => {
   it("优先列表脱敏 area", () => {
-    expect(hallCardArea({ area: "幸福家园附近", protocol_id: "p1" }, { p1: "其他商圈附近" })).toBe("幸福家园附近");
+    expect(hallCardArea({ id: "d1", area: "幸福家园附近" }, { d1: "其他商圈附近" })).toBe("幸福家园附近");
   });
 
-  it("无 area 时回落协议映射", () => {
-    expect(hallCardArea({ area: null, protocol_id: "p1" }, { p1: "望京附近" })).toBe("望京附近");
+  it("无 area 时回落 demand id 本地映射", () => {
+    expect(hallCardArea({ id: "d1", area: null }, { d1: "望京附近" })).toBe("望京附近");
   });
 
   it("都没有时兜底「同城服务」保底文案", () => {
-    expect(hallCardArea({ area: null, protocol_id: null }, {})).toBe("同城服务");
-    expect(hallCardArea({}, {})).toBe("同城服务");
+    expect(hallCardArea({ id: "d1", area: null }, {})).toBe("同城服务");
   });
 });

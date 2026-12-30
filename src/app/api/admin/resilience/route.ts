@@ -11,6 +11,8 @@ import {
   type DegradationLevel,
 } from "@/base/platform/resilience"
 import { installResiliencePersistence } from "@/lib/resilience-state"
+import { getServiceClient } from "@/lib/supabase-client"
+import { isAdminProfile } from "@/lib/role"
 
 installResiliencePersistence()
 
@@ -28,7 +30,16 @@ function withAdmin(
   handler: (req: Request, user: { id: string; email?: string | null; [k: string]: unknown }) => Promise<NextResponse>,
 ) {
   return withAuth(async (req, user) => {
-    if (user.role !== "ADMIN" && user.role !== "admin") {
+    // 统一权威守卫：优先 profiles 行（role/roles），无行时回落会话 user_metadata；均不命中 fail-closed。
+    let isAdmin = false;
+    try {
+      const svc = getServiceClient();
+      const { data: profile } = await svc.from("profiles").select("role, roles").eq("id", user.id).single();
+      isAdmin = profile ? isAdminProfile(profile) : isAdminProfile(user);
+    } catch {
+      isAdmin = isAdminProfile(user);
+    }
+    if (!isAdmin) {
       return NextResponse.json({ error: "仅管理员可访问" }, { status: 403 })
     }
     return handler(req, user)

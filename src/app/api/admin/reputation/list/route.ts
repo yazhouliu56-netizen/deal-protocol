@@ -8,7 +8,7 @@ export const GET = withAuth(async (req, user) => {
 
   const { data: profile } = await supabase
     .from("profiles")
-    .select("role")
+    .select("role, roles")
     .eq("id", user.id)
     .single()
 

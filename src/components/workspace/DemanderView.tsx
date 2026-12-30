@@ -273,20 +273,18 @@ export default function DemanderView({
   }, [loadChatUnread, user?.id]);
 
   // 13B 下单人订单列表实时：接单/状态推进/合同变更秒级刷新（切后台补拉同基线）。
+  useEffect(() => { const t = setInterval(() => { if (document.visibilityState === "visible") void loadDemands(); }, 30_000); return () => clearInterval(t); }, [loadDemands]); // demands 摘 realtime 发布后靠轮询保鲜（20261231）
+
   useRealtimeSync({
     channelName: `demander-orders:${user?.id ?? "anon"}`,
     subscriptions: user?.id
       ? [
-          { table: "demands", filter: `demander_id=eq.${user.id}` },
           { table: "contracts", filter: `customer_id=eq.${user.id}` },
           { table: "demand_quotes" },
           { table: "contract_messages", event: "INSERT" },
         ]
       : [],
-    onChange: () => {
-      void loadDemands();
-      void loadChatUnread();
-    },
+    onChange: () => { void loadDemands(); void loadChatUnread(); },
     enabled: !!user?.id,
   });
 

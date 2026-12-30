@@ -43,7 +43,6 @@ interface DemandRow {
   price: number | null;
   budget: number | null;
   demander_id: string | null;
-  protocol_id: string | null;
   timeslot_start: string | null;
   created_at: string;
   /** 模块1 下单人公开名片摘要（白名单 DTO，无 PII）。 */
@@ -118,9 +117,9 @@ export default function ProviderView({ ordersOnly = false }: { ordersOnly?: bool
   const { setView } = useWorkspaceView();
   const [hall, setHall] = useState<DemandRow[]>([]);
   const [trustUserId, setTrustUserId] = useState<string | null>(null);
-  const [focusByProtocol, setFocusByProtocol] = useState<Record<string, DomainFocusSummary | null>>({});
-  // 8A 大厅筛选/搜索/排序 + 服务地点（协议 bizParams.area）
-  const [areaByProtocol, setAreaByProtocol] = useState<Record<string, string>>({});
+  const [focusByDemand, setFocusByDemand] = useState<Record<string, DomainFocusSummary | null>>({});
+  // 8A 大厅筛选/搜索/排序 + 服务地点（脱敏 area，以 demand id 为本地键，不再下发 protocol_id）
+  const [areaByDemand, setAreaByDemand] = useState<Record<string, string>>({});
   const [hallQuery, setHallQuery] = useState("");
   // 模块10 语音/文本复杂意图解析后的价格区间（与类目/距离筛选叠加）
   const [hallMinPrice, setHallMinPrice] = useState<number | null>(null);
@@ -331,12 +330,11 @@ export default function ProviderView({ ordersOnly = false }: { ordersOnly?: bool
       const map: Record<string, DomainFocusSummary | null> = {};
       const areaMap: Record<string, string> = {};
       for (const d of hallRows) {
-        if (!d.protocol_id) continue;
-        map[d.protocol_id] = d.focus ?? null;
-        if (d.area) areaMap[d.protocol_id] = d.area;
+        map[d.id] = d.focus ?? null;
+        if (d.area) areaMap[d.id] = d.area;
       }
-      setFocusByProtocol(map);
-      setAreaByProtocol(areaMap);
+      setFocusByDemand(map);
+      setAreaByDemand(areaMap);
     }
     if (contractData) setContracts(contractData as ContractRow[]);
     if (notes) setMatchNotes(notes as Array<{ id: string; title: string; content: string }>);
@@ -351,11 +349,19 @@ export default function ProviderView({ ordersOnly = false }: { ordersOnly?: bool
     })();
   }, [loadAll, loadChatUnread]);
 
-  // 13B 大厅实时：新单发布/接单状态变化秒级刷新（无需手动刷新），切后台回来自动补拉。
+  // demands 已摘出 realtime 发布（整行 WAL 载荷含精确坐标，见 20261231 迁移）：
+  // 大厅靠 30s 可见轮询保鲜，合同/消息仍走 realtime 触发同轮 loadAll。
+  useEffect(() => {
+    const t = setInterval(() => {
+      if (document.visibilityState === "visible") void loadAll();
+    }, 30_000);
+    return () => clearInterval(t);
+  }, [loadAll]);
+
+  // 13B 大厅实时：指派/状态变化秒级刷新（无需手动刷新），切后台回来自动补拉。
   useRealtimeSync({
     channelName: `hall:${user?.id ?? "anon"}`,
     subscriptions: [
-      { table: "demands" },
       ...(user?.id
         ? [
             { table: "contracts", filter: `customer_id=eq.${user.id}` },
@@ -552,17 +558,17 @@ export default function ProviderView({ ordersOnly = false }: { ordersOnly?: bool
   const hallCats = useMemo(() => {
     const scenes = new Set<string>();
     for (const d of hall) {
-      const scene = d.protocol_id ? focusByProtocol[d.protocol_id]?.scene : null;
+      const scene = focusByDemand[d.id]?.scene ?? null;
       if (scene) scenes.add(scene);
     }
     return [...scenes];
-  }, [hall, focusByProtocol]);
+  }, [hall, focusByDemand]);
 
   const filteredHall = useMemo(() => {
     const q = hallQuery.trim().toLowerCase();
     const rows = hall.filter((d) => {
       if (enrouteOnly && !d.enroute) return false;
-      const focus = d.protocol_id ? focusByProtocol[d.protocol_id] : null;
+      const focus = focusByDemand[d.id] ?? null;
       if (hallDist === "online") {
         if (!d.onlineOnly) return false;
       } else if (hallDist !== "all") {
@@ -575,7 +581,7 @@ export default function ProviderView({ ordersOnly = false }: { ordersOnly?: bool
       if (hallMinPrice != null && priceVal < hallMinPrice) return false;
       if (hallMaxPrice != null && priceVal > hallMaxPrice) return false;
       if (!q) return true;
-      const area = d.protocol_id ? (areaByProtocol[d.protocol_id] ?? "") : "";
+      const area = areaByDemand[d.id] ?? "";
       const hay = `${d.title} ${d.description ?? ""} ${area} ${focus?.scene ?? ""} ${(focus?.tags ?? []).join(" ")}`.toLowerCase();
       return hay.includes(q);
     });
@@ -604,7 +610,7 @@ export default function ProviderView({ ordersOnly = false }: { ordersOnly?: bool
       return [...fixedFirst, ...rows.filter((d) => !d.isHouseholdFixedForMe)];
     }
     return rows;
-  }, [hall, hallCat, hallDist, hallQuery, hallSort, hallMinPrice, hallMaxPrice, focusByProtocol, areaByProtocol, enrouteOnly]);
+  }, [hall, hallCat, hallDist, hallQuery, hallSort, hallMinPrice, hallMaxPrice, focusByDemand, areaByDemand, enrouteOnly]);
 
   // 模块10 意图应用：解析结果同时落类目/价格/距离/排序/纯线上；无结构化命中回落纯关键词
   const applyHallIntent = useCallback(
@@ -953,7 +959,7 @@ export default function ProviderView({ ordersOnly = false }: { ordersOnly?: bool
                   position:
                     d.publicLat != null && d.publicLng != null
                       ? { lat: d.publicLat, lng: d.publicLng }
-                      : geoFromName(areaByProtocol[d.protocol_id ?? ""] ?? d.title, { lat: 30.5728, lng: 104.0668 }),
+                      : geoFromName(areaByDemand[d.id] ?? d.title, { lat: 30.5728, lng: 104.0668 }),
                   hot: d.onlineOnly ? 0 : 2,
                   category: d.title,
                 }))}
@@ -970,9 +976,9 @@ export default function ProviderView({ ordersOnly = false }: { ordersOnly?: bool
         <div className="mt-3 space-y-3">
           {filteredHall.map((d) => {
             const mine = d.demander_id === user?.id;
-            const focus = d.protocol_id ? focusByProtocol[d.protocol_id] : null;
+            const focus = focusByDemand[d.id] ?? null;
             const blocked = mine ? null : blockedReason(d);
-            const cardArea = hallCardArea(d, areaByProtocol);
+            const cardArea = hallCardArea(d, areaByDemand);
             return (
               <div key={d.id} id={`hall-card-${d.id}`} className="duo-rise flex flex-wrap items-center gap-3 rounded-3xl border border-[var(--color-duo-swan)]/70 bg-white px-4 py-3 shadow-[0_2px_16px_rgba(15,23,42,0.04)]">
                 <div className="min-w-0 flex-1">

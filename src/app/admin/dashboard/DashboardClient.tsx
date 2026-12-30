@@ -53,7 +53,7 @@ export default function DashboardClient() {
 
     const { data: anomalyList } = await supabase
       .from("demands")
-      .select("*")
+      .select("id, updated_at")
       .eq("status", "STARTED")
       .lt("updated_at", new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString());
 
@@ -63,13 +63,9 @@ export default function DashboardClient() {
   useEffect(() => {
     const init = async () => { await fetchDashboardData(); };
     void init();
-    const supabase = getBrowserSupabase();
-    if (!supabase) return;
-    const channel = supabase
-      .channel("admin_stats")
-      .on("postgres_changes", { event: "*", schema: "public", table: "demands" }, fetchDashboardData)
-      .subscribe();
-    return () => { void supabase.removeChannel(channel); };
+    // demands 已摘出 realtime 发布（20261231 迁移）：看板靠 60s 轮询保鲜。
+    const t = setInterval(() => { void fetchDashboardData(); }, 60_000);
+    return () => clearInterval(t);
   }, [fetchDashboardData]);
 
   return (

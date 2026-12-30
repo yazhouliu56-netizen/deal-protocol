@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getServiceClient } from "@/lib/supabase-client";
 import { isRetentionExpired, type RecordingTier, type TerminalKind } from "@/base/safe/recording";
 import { findOpenDispute } from "@/app/api/guard/recording/guard-get";
+import { cronAuthGuard } from "@/lib/cron-auth";
 
 /**
  * GET /api/cron/guard-retention（R-0928-09 留存矩阵执行）：
@@ -29,10 +30,8 @@ function tierOf(payload: AnchorRow["payload"]): RecordingTier | null {
 }
 
 export async function GET(request: Request) {
-  const authHeader = request.headers.get("authorization");
-  if (authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const denied = cronAuthGuard(request);
+  if (denied) return denied;
   const svc = getServiceClient();
   const nowMs = Date.now();
   let checked = 0;

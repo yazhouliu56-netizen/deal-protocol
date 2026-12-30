@@ -7,12 +7,11 @@ import { validateContractAction } from "@/base/order/contract-engine";
 import { getProtocol } from "@/base/order/protocol-definitions";
 // D-5 Phase D：SLA 违约扫描自进程内轮询迁入 cron 权威触发（业务不丢）
 import { checkAndEnforceSLA } from "@/lib/sla-enforcer";
+import { cronAuthGuard } from "@/lib/cron-auth";
 
 export async function GET(request: NextRequest) {
-  const authHeader = request.headers.get("authorization");
-  if (authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const denied = cronAuthGuard(request);
+  if (denied) return denied;
 
   // R10：cron 系 CRON_SECRET 自证的系统节拍，无用户会话——必须走 service；
   // 匿名读 contracts/orders 全被 parties 策略过滤，写全被拒（RLS 全断血训）。

@@ -36,6 +36,15 @@ test("ammo generate route: 模板降级 + Markdown 清洗 + 热注入", async ()
   expect(txt).toContain("holographic");
 });
 
+test("ammo generate route: 管理员守卫（普通用户 403，统一 isAdminProfile）", async () => {
+  const txt = fs.readFileSync("src/app/api/ammo/generate/route.ts", "utf8");
+  expect(txt).toContain("isAdminProfile");
+  expect(txt).toContain('select("role, roles")');
+  expect(txt).toContain("403");
+  // 守卫必须在限流与生成/注册调用之前
+  expect(txt.indexOf("if (!isAdminProfile(profile))")).toBeLessThan(txt.indexOf("registerDynamicAmmo(config)"));
+});
+
 test("ammo generate route: 模块导出 POST", async () => {
   const mod = await import("./route.ts");
   expect(typeof mod.POST).toBe("function");

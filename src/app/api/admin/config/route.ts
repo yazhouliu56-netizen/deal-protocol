@@ -8,7 +8,7 @@ import { PLATFORM_FEATURE_KEYS, normalizePlatformFeatures } from "@/lib/platform
 import { isAdminProfile } from "@/lib/role";
 export const GET = withAuth(async (req, user) => {
   const svc = getServiceClient()
-  const { data: profile } = await svc.from('profiles').select('role').eq('id', user.id).single()
+  const { data: profile } = await svc.from('profiles').select('role, roles').eq('id', user.id).single()
   if (!isAdminProfile(profile)) {
     return NextResponse.json({ error: '仅管理员可访问' }, { status: 403 })
   }
@@ -19,7 +19,7 @@ export const GET = withAuth(async (req, user) => {
 
 export const PUT = withAuth(async (req, user) => {
   const svc = getServiceClient()
-  const { data: profile } = await svc.from('profiles').select('role').eq('id', user.id).single()
+  const { data: profile } = await svc.from('profiles').select('role, roles').eq('id', user.id).single()
   if (!isAdminProfile(profile)) {
     return NextResponse.json({ error: '仅管理员可访问' }, { status: 403 })
   }

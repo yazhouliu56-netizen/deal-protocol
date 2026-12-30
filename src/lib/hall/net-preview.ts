@@ -34,10 +34,10 @@ export function hallNetPreviewFor(
   return { fee, net: amount - fee, rate };
 }
 
-/** 卡面区位兜底：优先列表脱敏 area，其次协议映射，最后「同城服务」保底文案。 */
+/** 卡面区位兜底：优先列表脱敏 area，其次 demand id 本地映射，最后「同城服务」保底文案。 */
 export function hallCardArea(
-  d: { area?: string | null; protocol_id?: string | null },
-  areaByProtocol: Record<string, string>,
+  d: { id: string; area?: string | null },
+  areaByDemand: Record<string, string>,
 ): string {
-  return d.area ?? (d.protocol_id ? areaByProtocol[d.protocol_id] : null) ?? "同城服务";
+  return d.area ?? areaByDemand[d.id] ?? "同城服务";
 }

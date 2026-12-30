@@ -9,7 +9,7 @@ export const GET = withAuth(async (req, user, ...args) => {
   try {
     const { id } = await (args[0] as { params: Promise<{ id: string }> }).params;
     const svc = getServiceClient();
-    const { data: profile } = await svc.from('profiles').select('role').eq('id', user.id).single();
+    const { data: profile } = await svc.from('profiles').select('role, roles').eq('id', user.id).single();
     if (!isAdminProfile(profile)) {
       return NextResponse.json({ error: '仅管理员可访问' }, { status: 403 });
     }
@@ -40,7 +40,7 @@ export const PATCH = withAuth(async (req, user, ...args) => {
   try {
     await (args[0] as { params: Promise<{ id: string }> }).params;
     const svc = getServiceClient();
-    const { data: profile } = await svc.from('profiles').select('role').eq('id', user.id).single();
+    const { data: profile } = await svc.from('profiles').select('role, roles').eq('id', user.id).single();
     if (!isAdminProfile(profile)) {
       return NextResponse.json({ error: '仅管理员可访问' }, { status: 403 });
     }

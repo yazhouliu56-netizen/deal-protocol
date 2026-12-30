@@ -60,6 +60,12 @@ describe("管理员大小写统一（H6）", () => {
     expect(isAdminProfile({ role: "provider", roles: '["Admin"]' })).toBe(true);
   });
 
+  it("Supabase auth 用户（admin 只在 user_metadata）放行——resilience 等会话口径", () => {
+    expect(isAdminProfile({ user_metadata: { role: "ADMIN" } })).toBe(true);
+    expect(isAdminProfile({ user_metadata: { roles: '["admin","provider"]' } })).toBe(true);
+    expect(isAdminProfile({ user_metadata: { role: "provider" } })).toBe(false);
+  });
+
   it("普通 provider/demander 绝不误判管理员", () => {
     expect(isAdminProfile({ role: "provider" })).toBe(false);
     expect(isAdminProfile({ role: "demander", roles: '["CUSTOMER"]' })).toBe(false);

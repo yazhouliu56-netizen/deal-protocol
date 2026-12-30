@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import { auth } from "@/lib/auth";
 import { getRouteClient } from "@/lib/supabase-route-client";
 import { isLabAllowed } from "@/lib/lab-access";
+import { isAdminProfile } from "@/lib/role";
 
 /**
  * 4B /lab 访问门禁：增长实验页含内部调试与示例句。
@@ -15,10 +16,10 @@ export default async function LabLayout({ children }: { children: React.ReactNod
       const supabase = await getRouteClient();
       const { data } = await supabase
         .from("profiles")
-        .select("role")
+        .select("role, roles")
         .eq("id", session.user.id)
         .maybeSingle();
-      isAdmin = String((data as { role?: string } | null)?.role ?? "").toLowerCase() === "admin";
+      isAdmin = isAdminProfile(data);
     }
   } catch {
     isAdmin = false;

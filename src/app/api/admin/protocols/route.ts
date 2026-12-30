@@ -9,7 +9,7 @@ import { PROTOCOLS } from "@/base/order/protocol-definitions";
 
 async function listProtocols(userId: string) {
   const svc = getServiceClient()
-  const { data: profile } = await svc.from('profiles').select('role').eq('id', userId).single()
+  const { data: profile } = await svc.from('profiles').select('role, roles').eq('id', userId).single()
   if (!isAdminProfile(profile)) {
     return { status: 403 as const, body: { error: '仅管理员可访问' } }
   }
@@ -55,7 +55,7 @@ export const GET = withAuth(async (_req, user) => {
 export const POST = withAuth(async (req, user) => {
   try {
     const svc = getServiceClient()
-    const { data: profile } = await svc.from('profiles').select('role').eq('id', user.id).single()
+    const { data: profile } = await svc.from('profiles').select('role, roles').eq('id', user.id).single()
     if (!isAdminProfile(profile)) {
       return NextResponse.json({ error: '仅管理员可访问' }, { status: 403 });
     }

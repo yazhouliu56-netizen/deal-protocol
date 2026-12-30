@@ -13,6 +13,7 @@ import { computeCommission, type CommissionPolicy, type CommissionValueType } fr
 import { resolveCommissionPolicy } from "@/lib/pricing/commission-resolve";
 import { isTargetProtected } from "@/lib/demand/targeted";
 import { evaluateEnroute, type EnrouteWindow } from "@/lib/demand/enroute";
+import { jitterPoint } from "@/lib/demand/geo-jitter";
 
 /**
  * 模块2 服务方大厅数据面：GET /api/demands/hall
@@ -28,7 +29,6 @@ export interface HallDemandOut {
   price: number | null;
   budget: number | null;
   demander_id: string | null;
-  protocol_id: string | null;
   timeslot_start: string | null;
   created_at: string;
   /** 脱敏商圈（永不含精确门牌）。 */
@@ -72,17 +72,6 @@ export interface ViewerGate {
 }
 
 const CHENGDU = { lat: 30.5728, lng: 104.0668 };
-
-function jitterPoint(id: string, lat: number, lng: number): { lat: number; lng: number } {
-  let h = 2166136261 >>> 0;
-  for (let i = 0; i < id.length; i++) {
-    h ^= id.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  const dLat = (((h % 1000) / 1000) - 0.5) * 0.03;
-  const dLng = ((((h >> 8) % 1000) / 1000) - 0.5) * 0.03;
-  return { lat: lat + dLat, lng: lng + dLng };
-}
 
 function skillsOverlap(viewerSkills: unknown, haystack: string): boolean {
   const list: string[] = Array.isArray(viewerSkills)
@@ -287,6 +276,8 @@ export const GET = withAuth(async (_req, user) => {
       const privacySensitive = isPrivacySensitiveText(`${String(p.title ?? "")} ${category}`);
       if (focus) {
         focus.values = focus.values.map((v) => scrubSensitiveText(v));
+        if (typeof focus.scene === "string") focus.scene = scrubSensitiveText(focus.scene);
+        if (Array.isArray(focus.tags)) focus.tags = focus.tags.map((t) => scrubSensitiveText(String(t)));
         if (privacySensitive) focus.thumbs = [];
       }
       const rawMode = bp.quoteMode === "B" || bp.quoteMode === "A2" ? bp.quoteMode : "A1";
@@ -373,7 +364,7 @@ export const GET = withAuth(async (_req, user) => {
     const publicArea = proto?.publicArea ?? null;
     const distance =
       !onlineOnly && viewerPoint && demLat != null && demLng != null
-        ? Math.round(distanceKm(viewerPoint, { lat: demLat, lng: demLng }) * 10) / 10
+        ? Math.round(distanceKm(viewerPoint, { lat: demLat, lng: demLng }) * 2) / 2
         : null;
     const pubPoint =
       demLat != null && demLng != null
@@ -404,13 +395,12 @@ export const GET = withAuth(async (_req, user) => {
       : null;
     return {
       id: String(d.id),
-      title: String(d.title ?? ""),
+      title: scrubSensitiveText(String(d.title ?? "")),
       description: d.description ? scrubSensitiveText(String(d.description)) : null,
       status: String(d.status ?? ""),
       price: (d.price as number | null) ?? null,
       budget: (d.budget as number | null) ?? null,
       demander_id: (d.demander_id as string | null) ?? null,
-      protocol_id: (d.protocol_id as string | null) ?? null,
       timeslot_start: (d.timeslot_start as string | null) ?? null,
       created_at: String(d.created_at ?? ""),
       area: publicArea,

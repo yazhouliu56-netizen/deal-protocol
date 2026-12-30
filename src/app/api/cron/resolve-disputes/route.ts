@@ -1,11 +1,10 @@
 import { NextResponse, NextRequest } from "next/server";
 import { processPendingDisputes } from "@/lib/dispute/resolver";
+import { cronAuthGuard } from "@/lib/cron-auth";
 
 export async function GET(request: NextRequest) {
-  const authHeader = request.headers.get("authorization");
-  if (authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const denied = cronAuthGuard(request);
+  if (denied) return denied;
 
   try {
     const results = await processPendingDisputes();

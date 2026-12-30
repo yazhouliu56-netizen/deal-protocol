@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { auth } from "@/lib/auth";
 import { getRouteClient } from "@/lib/supabase-route-client";
 import { isDebugRouteAllowed } from "@/lib/lab-access";
+import { isAdminProfile } from "@/lib/role";
 
 /**
  * 22A 调试/演示路由服务端门禁（/f20、/m20、/landing 共用，与 /lab 同口径）：
@@ -16,10 +17,10 @@ export async function DebugRouteGuard({ children }: { children: ReactNode }) {
       const supabase = await getRouteClient();
       const { data } = await supabase
         .from("profiles")
-        .select("role")
+        .select("role, roles")
         .eq("id", session.user.id)
         .maybeSingle();
-      isAdmin = String((data as { role?: string } | null)?.role ?? "").toLowerCase() === "admin";
+      isAdmin = isAdminProfile(data);
     }
   } catch {
     isAdmin = false;

@@ -4,9 +4,10 @@ import { getServiceClient } from "@/lib/supabase-client"
 import { appendEvidence } from "@/modules/m11-evidence-log/evidence-chain"
 
 import { isAdminProfile } from "@/lib/role";
+import { resolveComplaintTarget } from "@/lib/admin/complaint-target";
 export const GET = withAuth(async (req, user) => {
   const svc = getServiceClient()
-  const { data: profile } = await svc.from('profiles').select('role').eq('id', user.id).single()
+  const { data: profile } = await svc.from('profiles').select('role, roles').eq('id', user.id).single()
   if (!isAdminProfile(profile)) {
     return NextResponse.json({ error: '仅管理员可访问' }, { status: 403 })
   }
@@ -85,7 +86,7 @@ export const GET = withAuth(async (req, user) => {
 
 export const POST = withAuth(async (req, user) => {
   const svc = getServiceClient()
-  const { data: profile } = await svc.from('profiles').select('role').eq('id', user.id).single()
+  const { data: profile } = await svc.from('profiles').select('role, roles').eq('id', user.id).single()
   if (!isAdminProfile(profile)) {
     return NextResponse.json({ error: '仅管理员可访问' }, { status: 403 })
   }
@@ -98,7 +99,7 @@ export const POST = withAuth(async (req, user) => {
   }
 
   const { data: complaint } = await svc.from('evidence_log')
-    .select('protocol_id, order_id, captured_by')
+    .select('protocol_id, order_id, payload, captured_by')
     .eq('id', complaintId)
     .single()
 
@@ -107,21 +108,49 @@ export const POST = withAuth(async (req, user) => {
   }
 
   const protocolId = complaint.protocol_id ?? complaint.order_id
+  const reporterId = complaint.captured_by ?? null
+
+  // 被举报方解析：显式 target > 合同对方 > 协议对方，恒排除举报人本人。
+  let contractParties: { customerId?: string | null; providerId?: string | null } | null = null
+  if (complaint.order_id) {
+    const { data: ctr } = await svc.from('contracts')
+      .select('customer_id, provider_id')
+      .eq('id', complaint.order_id)
+      .maybeSingle()
+    if (ctr) contractParties = { customerId: ctr.customer_id, providerId: ctr.provider_id }
+  }
+  let protocolParties: { demanderId?: string | null; providerId?: string | null } | null = null
+  if (complaint.protocol_id) {
+    const { data: proto } = await svc.from('protocols')
+      .select('demander_id, provider_id')
+      .eq('id', complaint.protocol_id)
+      .maybeSingle()
+    if (proto) protocolParties = { demanderId: proto.demander_id, providerId: proto.provider_id }
+  }
+  const targetUserId = resolveComplaintTarget({
+    reporterId,
+    payload: complaint.payload,
+    contractParties,
+    protocolParties,
+  })
+
+  // suspend/ban/warn 必须精准落向被举报方；目标(ns)无法确定或指向举报人本人时禁止执行。
+  if (action !== 'dismiss' && (!targetUserId || targetUserId === reporterId)) {
+    return NextResponse.json({ error: '无法确定被举报方，禁止处置' }, { status: 400 })
+  }
 
   await appendEvidence({
     protocolId: protocolId ?? undefined,
     orderId: complaint.order_id ?? undefined,
     eventType: 'admin_verdict',
-    payload: { action, reason: reason ?? '', complaint_id: complaintId, target_user: complaint.captured_by },
+    payload: { action, reason: reason ?? '', complaint_id: complaintId, target_user: targetUserId, complainant_user: reporterId },
     capturedBy: user.id,
   })
 
   if (action === 'suspend' || action === 'ban') {
-    if (complaint.captured_by) {
-      await svc.from('provider_categories')
-        .update({ is_online: false })
-        .eq('user_id', complaint.captured_by)
-    }
+    await svc.from('provider_categories')
+      .update({ is_online: false })
+      .eq('user_id', targetUserId as string)
     if (protocolId) {
       await svc.from('protocols')
         .update({ status: 'cancelled' })
@@ -129,5 +158,17 @@ export const POST = withAuth(async (req, user) => {
     }
   }
 
-  return NextResponse.json({ success: true })
+  if (action === 'warn' && targetUserId) {
+    await svc.from('notifications').insert({
+      user_id: targetUserId,
+      title: '平台警告通知',
+      content: reason
+        ? `您收到一条平台警告：${String(reason).slice(0, 200)}。请规范履约行为，避免进一步处置。`
+        : '您收到一条平台警告：请规范履约行为，避免进一步处置。',
+      type: 'system',
+      metadata: { category: 'complaint_warn', complaint_id: complaintId, protocol_id: complaint.protocol_id ?? null, order_id: complaint.order_id ?? null },
+    }).then(() => {}, () => {})
+  }
+
+  return NextResponse.json({ success: true, targetUserId })
 })

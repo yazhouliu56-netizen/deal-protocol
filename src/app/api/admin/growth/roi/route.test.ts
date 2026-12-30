@@ -64,7 +64,7 @@ describe("aggregateRoi", () => {
 describe("GET /api/admin/growth/roi", () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockSingle.mockResolvedValue({ data: { role: "ADMIN" }, error: null })
+    mockSingle.mockResolvedValue({ data: { role: "admin" }, error: null })
   })
 
   it("非 ADMIN 403", async () => {
@@ -90,6 +90,13 @@ describe("GET /api/admin/growth/roi", () => {
     expect(body.total).toBe(2)
     expect(body.days).toBe(7)
     expect(body.rows[0].source).toBe("douyin")
+  })
+
+  it("roles 含 ADMIN（role 非 admin）同样放行——统一守卫口径", async () => {
+    mockSingle.mockResolvedValue({ data: { role: "provider", roles: '["ADMIN"]' }, error: null })
+    mockGte.mockResolvedValue({ data: [], error: null })
+    const res = (await GET(getReq("7"), admin)) as { status: number }
+    expect(res.status).toBe(200)
   })
 
   it("days 越界收敛到 1..90", async () => {

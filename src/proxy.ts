@@ -8,6 +8,7 @@ import {
 } from "@/base/platform/resilience"
 import { installResiliencePersistence } from "@/lib/resilience-state"
 import { loginNextValue } from "@/lib/auth-next"
+import { isAdminProfile } from "@/lib/role"
 
 installResiliencePersistence()
 
@@ -129,11 +130,11 @@ export async function proxy(request: NextRequest) {
       if (user && isProtectedRoute(pathname) && pathname.startsWith("/admin")) {
         const { data: profile } = await supabase
           .from("profiles")
-          .select("role")
+          .select("role, roles")
           .eq("id", user.id)
           .single();
 
-        if (profile?.role !== "admin") {
+        if (!isAdminProfile(profile)) {
           const url = request.nextUrl.clone();
           // 存活路由：/dashboard 不存在，非管理员回首页。
           url.pathname = "/";
