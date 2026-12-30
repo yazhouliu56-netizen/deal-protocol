@@ -1,4 +1,5 @@
 import { callLLM } from "@/lib/llm"
+import { extractJsonObject } from "@/base/ai/json-extract"
 import type { ArbitrationRequest, ArbitrationVerdict } from "./types"
 import { civilCodePromptBlock } from "./civil-code"
 
@@ -15,7 +16,7 @@ function buildPrompt(req: ArbitrationRequest): string {
 
 服务: ${req.serviceTitle}
 合同金额: ¥${req.contractAmount}
-发起方: ${req.initiatorId === req.initiatorId ? "发起方" : "对方"} 发起争议
+发起方: 发起方 发起争议
 争议原因: ${req.reason}
 证据: ${req.evidence}
 
@@ -36,8 +37,9 @@ function buildPrompt(req: ArbitrationRequest): string {
 export async function singleArbitrate(req: ArbitrationRequest): Promise<ArbitrationVerdict> {
   const prompt = buildPrompt(req)
 
-  const raw = await callLLM(SYSTEM_PROMPT, prompt, { temperature: 0.2, task: "judge" })
-  const result = JSON.parse(raw)
+  const raw = await callLLM(SYSTEM_PROMPT, prompt, { temperature: 0.2, task: "judge", jsonMode: true })
+  const result = extractJsonObject<{ resolution?: string; providerAmount?: number; customerAmount?: number; loser?: string; confidence?: number }>(raw)
+  if (!result) throw new Error("non-JSON arbitration reply")
 
   // 整数分守恒：服务方额钳制到 [0, 总额]，客户额 = 总额 − 服务方额（和恒等于合同额，杜绝双边独立钳制 200% 出账）
   const totalCents = Math.max(0, Math.round((Number(req.contractAmount) || 0) * 100))
@@ -60,5 +62,6 @@ export async function singleArbitrate(req: ArbitrationRequest): Promise<Arbitrat
     customerAmount,
     confidence: result.confidence ?? 0.7,
     loserId,
+    source: "single",
   }
 }

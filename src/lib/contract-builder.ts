@@ -11,6 +11,7 @@
  */
 import { completeText } from "@/adapters/ai/gateway/engine";
 import { scrubPiiForModel } from "@/base/risk/pii-scrub";
+import { extractJsonObject } from "@/base/ai/json-extract";
 import { renderRefundMarkdown } from "@/lib/contract/refund-display";
 import { appendEvidence } from "@/modules/m11-evidence-log/evidence-chain";
 import type { ProtocolJSON } from "@/lib/contracts";
@@ -303,6 +304,71 @@ ${Number(terms.warrantyDays ?? 0) > 0 ? `\n## 质保期（售后保障）\n自�
 （本协议由平台结构化模板即时合成，编号条款与正式合同同等效力。）`;
 }
 
+export interface ContractNumbersExpectation {
+  amountYuan: number;
+  warrantyDays?: number | null;
+}
+
+function amountTokenVariants(amount: number): string[] {
+  const cents = Math.round(amount * 100);
+  const yuan = Math.floor(cents / 100);
+  const frac = cents % 100;
+  const variants = new Set<string>();
+  for (const intPart of [String(yuan), yuan.toLocaleString("en-US")]) {
+    variants.add(intPart);
+    variants.add(`${intPart}.${String(frac).padStart(2, "0")}`);
+    if (frac % 10 === 0) variants.add(`${intPart}.${frac / 10}`);
+  }
+  return [...variants];
+}
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function containsAmountToken(markdown: string, amount: number): boolean {
+  return amountTokenVariants(amount).some((v) =>
+    new RegExp(`(?<![\\d.])${escapeRegExp(v)}(?![\\d])`).test(markdown),
+  );
+}
+
+/**
+ * 全站重整第 4A 批硬数字围栏：LLM 正文必须出现订单金额的精确数字 token；
+ * 标注为合同/订单/协议金额的数字必须与入库金额完全一致（分级比对）；
+ * 质保天数标注必须与快照一致（快照 0 时禁止任何正数质保天数承诺，快照 >0 时必须出现）。
+ * 任一不符/缺失返回 false，调用方立即回落确定性模板，消灭金额/天数幻觉。
+ */
+export function validateContractMarkdownNumbers(
+  markdown: string,
+  exp: ContractNumbersExpectation,
+): boolean {
+  const md = String(markdown ?? "");
+  if (!md.trim()) return false;
+  const expectedAmount = Number(exp.amountYuan);
+  if (!Number.isFinite(expectedAmount) || expectedAmount < 0) return false;
+  // 金额为 0 = 无权威金额的存量兼容路径（generateFormalContractDoc 无 budget 时），
+  // 不做金额围栏；真实订单金额恒 >0，围栏全额生效。质保校验不受此豁免影响。
+  if (expectedAmount > 0) {
+    if (!containsAmountToken(md, expectedAmount)) return false;
+    const amountLabelRe =
+      /(?:合同金额|订单金额|协议金额|合同总价|服务总价|总金额|金额总计)[^\d¥￥]{0,12}[¥￥]?\s*([\d][\d,]*(?:\.\d{1,2})?)/g;
+    for (const m of md.matchAll(amountLabelRe)) {
+      const v = Number.parseFloat(m[1].replace(/,/g, ""));
+      if (!Number.isFinite(v) || Math.abs(v - expectedAmount) > 0.005) return false;
+    }
+  }
+
+  const expectedDays = Math.max(0, Math.floor(Number(exp.warrantyDays ?? 0) || 0));
+  const dayRe = /(?:质保期|保修期|质保|保修)[^\d]{0,12}(\d{1,4})\s*天/g;
+  let sawDayClaim = false;
+  for (const m of md.matchAll(dayRe)) {
+    sawDayClaim = true;
+    if (Number.parseInt(m[1], 10) !== expectedDays) return false;
+  }
+  if (expectedDays > 0 && !sawDayClaim) return false;
+  return true;
+}
+
 async function tryLlmMarkdown(
   input: SmartAgreementInput,
   terms: SmartTerms,
@@ -315,6 +381,7 @@ async function tryLlmMarkdown(
     input.customerName ? "需求方：甲方（真实姓名不入模）" : "",
     input.providerName ? "服务方：乙方（真实姓名不入模）" : "",
     `协议金额（元）：${terms.amountYuan}`,
+    `质保天数：${Math.max(0, Math.floor(Number(terms.warrantyDays ?? 0) || 0))}天（0 表示本合同无质保期，正文禁止写入任何质保天数承诺；大于 0 必须逐字写明该天数）`,
     terms.startsAt ? `约定开始：${terms.startsAt}` : "",
     `阶段计划：${terms.stages.map((s) => `${s.title}=¥${s.amountYuan}(${s.acceptance})`).join("；")}`,
     `退款规则：${renderRefundLines(terms.refundRules, terms.amountYuan)}`,
@@ -339,15 +406,18 @@ async function tryLlmMarkdown(
     temperature: 0.3,
     maxTokens: 2048,
     timeoutMs: 20_000,
+    jsonMode: true,
   });
   if (!outcome.ok) return null;
   try {
-    const fence = outcome.content.match(/```(?:json)?\s*([\s\S]*?)```/);
-    const parsed = JSON.parse(fence ? fence[1] : outcome.content) as {
-      markdown?: unknown;
-      deliveryStandards?: unknown;
-    };
+    const parsed = extractJsonObject<{ markdown?: unknown; deliveryStandards?: unknown }>(outcome.content);
+    if (!parsed) return null;
     if (typeof parsed.markdown !== "string" || parsed.markdown.trim().length < 120) return null;
+    // 硬数字围栏：核心金额/质保天数任一缺失或篡改 → 回落确定性模板（fail-safe）。
+    if (!validateContractMarkdownNumbers(parsed.markdown, {
+      amountYuan: terms.amountYuan,
+      warrantyDays: terms.warrantyDays ?? 0,
+    })) return null;
     const standards = Array.isArray(parsed.deliveryStandards)
       ? parsed.deliveryStandards.filter((s): s is string => typeof s === "string").slice(0, 10)
       : [];

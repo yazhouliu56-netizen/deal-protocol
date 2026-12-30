@@ -19,7 +19,7 @@ vi.mock("@/modules/m11-evidence-log/evidence-chain", () => ({
   appendEvidence: async () => null,
 }));
 
-import { generateSmartAgreement, deriveProtocolDefId } from "./contract-builder";
+import { generateSmartAgreement, deriveProtocolDefId, validateContractMarkdownNumbers } from "./contract-builder";
 
 const BASE_INPUT = {
   demandTitle: "厨房深度保洁",
@@ -51,7 +51,7 @@ describe("generateSmartAgreement 双保险", () => {
       ok: true,
       provider: "gemini",
       content: JSON.stringify({
-        markdown: "# 智能协议\n\n## 交付与验收\n厨房深度保洁全流程服务，油烟机与灶台焕然一新，验收标准以拍照留证为准，客户确认后进入结算。\n".repeat(4),
+        markdown: "# 智能协议\n\n本合同金额 ¥200 元，厨房深度保洁全流程服务，油烟机与灶台焕然一新，验收标准以拍照留证为准，客户确认后进入结算。\n".repeat(4),
         deliveryStandards: ["油烟机洗净无残留", "灶台焕新"],
       }),
     };
@@ -67,6 +67,53 @@ describe("generateSmartAgreement 双保险", () => {
     expect(r.terms.stages[0].amountYuan + r.terms.stages[1].amountYuan).toBe(200);
     expect(r.terms.deliveryStandards).toContain("灶台焕新");
     expect(r.latencyMs).toBeGreaterThanOrEqual(0);
+  });
+
+  it("数字围栏纯函数：千分位金额、标注金额篡改、质保缺失/幻觉", () => {
+    expect(validateContractMarkdownNumbers("合同金额 ¥1,200.00，服务内容详见附件说明部分。", { amountYuan: 1200, warrantyDays: 0 })).toBe(true);
+    expect(validateContractMarkdownNumbers("订单金额为 999 元，其余条款照此执行并按约结算。", { amountYuan: 200, warrantyDays: 0 })).toBe(false);
+    expect(validateContractMarkdownNumbers("本合同金额 200 元，质保期 30 天。", { amountYuan: 200, warrantyDays: 0 })).toBe(false);
+    expect(validateContractMarkdownNumbers("本合同金额 200 元，质保期 30 天。", { amountYuan: 200, warrantyDays: 30 })).toBe(true);
+    expect(validateContractMarkdownNumbers("本合同金额 200 元，服务内容详见附件说明。", { amountYuan: 200, warrantyDays: 30 })).toBe(false);
+    expect(validateContractMarkdownNumbers("完全没有金额的正文 ".repeat(10), { amountYuan: 200, warrantyDays: 0 })).toBe(false);
+  });
+
+  it("LLM 标注金额篡改（¥999）→ 回落结构化模板不采用正文", async () => {
+    holder.current = {
+      ok: true,
+      provider: "gemini",
+      content: JSON.stringify({
+        markdown: `# 智能协议\n\n本合同金额 ¥999 元，厨房深度保洁全流程服务，油烟机与灶台焕然一新，验收标准以拍照留证为准，客户确认后进入结算，按 ¥200 的阶段安排执行。\n`.repeat(4),
+        deliveryStandards: ["油烟机洗净无残留"],
+      }),
+    };
+    const r = await generateSmartAgreement(BASE_INPUT);
+    expect(r.source).toBe("structured-fallback");
+    expect(r.terms.generatedBy).toBe("structured-fallback");
+  });
+
+  it("LLM 正文缺订单金额或虚构质保天数 → 回落结构化模板", async () => {
+    holder.current = {
+      ok: true,
+      provider: "gemini",
+      content: JSON.stringify({
+        markdown: "# 智能协议\n\n厨房深度保洁全流程服务，油烟机与灶台焕然一新，验收标准以拍照留证为准，客户确认后进入结算。\n".repeat(4),
+        deliveryStandards: ["油烟机洗净无残留"],
+      }),
+    };
+    const missing = await generateSmartAgreement(BASE_INPUT);
+    expect(missing.source).toBe("structured-fallback");
+
+    holder.current = {
+      ok: true,
+      provider: "gemini",
+      content: JSON.stringify({
+        markdown: "# 智能协议\n\n本合同金额 ¥200 元，质保期 30 天。厨房深度保洁全流程服务，油烟机与灶台焕然一新，验收标准以拍照留证为准，客户确认后进入结算。\n".repeat(4),
+        deliveryStandards: ["油烟机洗净无残留"],
+      }),
+    };
+    const invented = await generateSmartAgreement(BASE_INPUT);
+    expect(invented.source).toBe("structured-fallback");
   });
 
   it("LLM 全灭：结构化兜底完整产出（退款/证据/分期齐全）", async () => {

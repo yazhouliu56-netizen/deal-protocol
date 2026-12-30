@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { buildContractMarkdownFromTerms } from "@/lib/contract-builder";
 import { writeSystemEvent } from "@/lib/chat/system-event";
+import { extractJsonObject } from "@/base/ai/json-extract";
 
 type Svc = SupabaseClient;
 
@@ -109,11 +110,11 @@ export async function priceCheckReceipts(input: {
       temperature: 0.2,
       maxTokens: 160,
       timeoutMs: 4000,
+      jsonMode: true,
     });
     const text = typeof raw === "string" ? raw : ((raw as { content?: string } | null)?.content ?? "");
-    const m = text.match(/\{[\s\S]*\}/);
-    if (m) {
-      const p = JSON.parse(m[0]) as { verdict?: unknown; note?: unknown };
+    const p = extractJsonObject<{ verdict?: unknown; note?: unknown }>(text);
+    if (p) {
       return {
         verdict: p.verdict === "review" ? "review" : "reasonable",
         note: typeof p.note === "string" ? p.note.slice(0, 120) : "小票初核完成",

@@ -34,7 +34,7 @@ export interface ComplianceContext {
   agePolicy?: CompliancePolicy;
   /** 模块10 数据库策略注入：硬拦截总开关（false 时红线降级为强提醒留痕）。 */
   hardBlockEnabled?: boolean;
-  /** 模块10 场景白名单（管理员/AI 复核加白，命中优先放行）。 */
+  /** 模块10 场景白名单（管理员/AI 复核加白；4A 红线：仅可放行软规则，硬拦截绝不可压过）。 */
   whitelist?: Array<{ pattern: string; scene?: string }>;
 }
 
@@ -79,20 +79,48 @@ function normalizeForScan(t: string): string {
   return t.replace(/[\s\*\-\_\.·、，。！？!?,:：;；'"“”‘’()（）\[\]【】]/g, "");
 }
 
+/** 硬拦截根判定（与 HARD_RULES 同源，含去分隔符归一复检）：违法/侵入词根命中即为硬拦截面。 */
+export function containsHardBlockRoot(text: string | null | undefined): boolean {
+  const t = String(text ?? "");
+  if (!t.trim()) return false;
+  const normalized = normalizeForScan(t);
+  return HARD_RULES.some((r) => r.re.test(t) || matchNormalized(r.re, normalized));
+}
+
+export interface WhitelistPatternVerdict {
+  dangerous: boolean;
+  reason: string;
+}
+
+const GENERIC_WHITELIST_PATTERNS = new Set([
+  "服务", "上门", "按摩", "美女", "女性", "男性", "年轻", "漂亮", "帅气",
+]);
+
+/**
+ * 加白危险词条安全判定（全站重整第 4A 批红线，判定端与管理端共用同一口径）：
+ * - 空词条、单字过短、通配符（% _ * 或 .*）、泛类目词 → 危险；
+ * - 词条本身命中硬拦截根（违法违规/性交易/无证行医等词根）→ 危险，绝不允许加白。
+ */
+export function assessWhitelistPattern(pattern: string | null | undefined): WhitelistPatternVerdict {
+  const raw = String(pattern ?? "").trim();
+  const norm = normalizeForScan(raw);
+  if (!raw || !norm) return { dangerous: true, reason: "白名单词条不能为空" };
+  if (/[%_*]/.test(raw) || raw.includes(".*")) {
+    return { dangerous: true, reason: "白名单词条禁止通配符（% _ *）" };
+  }
+  if (norm.length < 2) return { dangerous: true, reason: "白名单词条过短，须为具体短语" };
+  if (GENERIC_WHITELIST_PATTERNS.has(norm)) {
+    return { dangerous: true, reason: "白名单词条过于泛化（类目级通配不可加白）" };
+  }
+  if (containsHardBlockRoot(raw)) {
+    return { dangerous: true, reason: "白名单词条包含硬拦截根词，禁止加白" };
+  }
+  return { dangerous: false, reason: "" };
+}
+
 function evalText(text: string, ctx: ComplianceContext, corpus: string): ComplianceResult {
   const t = String(text ?? "");
   const normalized = normalizeForScan(t);
-
-  // 模块10 白名单优先：命中豁免条目（模式匹配且场景相符）直接放行，压过一切判定
-  for (const w of ctx.whitelist ?? []) {
-    const pat = String(w.pattern ?? "").trim();
-    if (!pat) continue;
-    if (w.scene && !corpus.includes(w.scene)) continue;
-    const patNorm = normalizeForScan(pat);
-    if (t.includes(pat) || (patNorm && normalized.includes(patNorm))) {
-      return { ok: true, tier: "ok", reasons: [], hardReasons: [], softReasons: [] };
-    }
-  }
 
   const hardReasons: string[] = [];
   for (const r of HARD_RULES) {
@@ -119,6 +147,23 @@ function evalText(text: string, ctx: ComplianceContext, corpus: string): Complia
   };
   applyPolicy(attireHit, attirePolicy, "着装偏好提示", "着装偏好阻断（地区策略）");
   applyPolicy(ageHit, agePolicy, "筛选条件提示", "筛选条件阻断（地区策略）");
+
+  // 全站重整第 4A 批红线：白名单仅可放行软警告/人工复核级规则。
+  // 原始硬规则命中、或地区策略 block 升格为硬拦截时，白名单绝不压过（hardBlockEnabled=false 的
+  // 官方降级开关仍走下方既有路径，与白名单无关）。
+  const rawHardCount = HARD_RULES.filter((r) => r.re.test(t) || matchNormalized(r.re, normalized)).length;
+  const policyHardCount = hardReasons.length - rawHardCount;
+  if (rawHardCount === 0 && policyHardCount === 0) {
+    for (const w of ctx.whitelist ?? []) {
+      const pat = String(w.pattern ?? "").trim();
+      if (!pat) continue;
+      if (w.scene && !corpus.includes(w.scene)) continue;
+      const patNorm = normalizeForScan(pat);
+      if (t.includes(pat) || (patNorm && normalized.includes(patNorm))) {
+        return { ok: true, tier: "ok", reasons: [], hardReasons: [], softReasons: [] };
+      }
+    }
+  }
 
   // 硬拦截总开关关闭时：红线降级为强提醒（tier=soft、ok=true），仍留痕可审计
   if (ctx.hardBlockEnabled === false && hardReasons.length > 0) {

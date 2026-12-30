@@ -11,6 +11,7 @@
 
 import { cacheKey, guardedFetchFor, isCooling, llmCache, markFail } from "@/adapters/ai/chat/llmGuard";
 import { scrubPiiForModel } from "@/base/risk/pii-scrub";
+import { extractJsonValue } from "@/base/ai/json-extract";
 import {
   activeProviders,
   CHAT_TEMPERATURE,
@@ -105,6 +106,8 @@ export interface ChatOutcome {
 interface UpstreamOverrides {
   temperature?: number;
   maxTokens?: number;
+  /** 结构化调用请求原生 JSON 输出协议（response_format json_object）；不支持的供应商 400 后安全降级。 */
+  jsonMode?: boolean;
 }
 
 /** 入模前统一脱敏（宪法 #8）：字符串与文本部件过 scrubPiiForModel，图片等非文本部件原样（仅文本入参）。 */
@@ -188,6 +191,12 @@ function jsonBody(
     temperature:
       overrides?.temperature ?? (task === "chat" ? CHAT_TEMPERATURE : JSON_TEMPERATURE),
     ...(overrides?.maxTokens ? { max_tokens: overrides.maxTokens } : {}),
+    // 全站重整第 4A 批：结构化链路原生 JSON 协议。全部供应商同走 OpenAI 兼容端点
+    // （含 Gemini 经其 OpenAI 兼容接口，等价于原生 responseMimeType=application/json）；
+    // supportsJsonMode=false 的行不发该参数，上游 400 由 upstreamWithJsonFallback 降级重试。
+    ...(overrides?.jsonMode && p.supportsJsonMode !== false
+      ? { response_format: { type: "json_object" } }
+      : {}),
     stream: task === "chat",
     ...extraBodyFor(p.name),
   });
@@ -224,6 +233,27 @@ async function upstream(
     markFail(p.name, p.cooldownMs);
     return null;
   }
+}
+
+/**
+ * JSON 模式安全降级：上游因 response_format 参数回 400 时，同供应商去掉该参数重试一次
+ * （适配器不支持时绝不整链失败）；其余状态/网络错误原样交调用方降级链处理。
+ */
+async function upstreamWithJsonFallback(
+  p: ProviderEntry,
+  task: GatewayTask,
+  messages: unknown[],
+  timeoutMs?: number,
+  overrides?: UpstreamOverrides,
+): Promise<Response | null> {
+  const res = await upstream(p, task, messages, timeoutMs, overrides);
+  if (overrides?.jsonMode && res && !res.ok && res.status === 400) {
+    await res.text().catch(() => "");
+    const retry = await upstream(p, task, messages, timeoutMs, { ...overrides, jsonMode: false });
+    if (retry) return retry;
+    return null;
+  }
+  return res;
 }
 
 /** 流式对话：缓存命中回放 SSE；否则管道上游流并侧录缓存。 */
@@ -285,6 +315,8 @@ export interface JsonOutcome {
   status: number;
   json: unknown | null;
   provider?: string;
+  /** 命中上游真实模型 ID（4A：供调用方如实标注，禁止虚标）。 */
+  model?: string;
   error?: string;
 }
 
@@ -304,7 +336,7 @@ export async function jsonChat(messages: unknown[]): Promise<JsonOutcome> {
   const chain = orderByHealth(activeProviders("voice-intent").filter((p) => !isCooling(p.name)));
   let lastDetail = "no providers";
   for (const provider of chain) {
-    const upstreamRes = await upstream(provider, "voice-intent", safeMessages);
+    const upstreamRes = await upstreamWithJsonFallback(provider, "voice-intent", safeMessages, undefined, { jsonMode: true });
     if (!upstreamRes) {
       lastDetail = `${provider.name}: network error`;
       continue;
@@ -324,32 +356,15 @@ export async function jsonChat(messages: unknown[]): Promise<JsonOutcome> {
       lastDetail = `${provider.name}: bad body ${err instanceof Error ? err.message : err}`;
       continue;
     }
-    const parsed = parseJsonLoose(content);
+    const parsed = extractJsonValue(content);
     if (parsed === null) {
       lastDetail = `${provider.name}: non-JSON reply`;
       continue;
     }
     if (key) llmCache.set(key, content);
-    return { status: 200, json: parsed, provider: provider.name };
+    return { status: 200, json: parsed, provider: provider.name, model: provider.model };
   }
   return { status: 503, json: null, error: lastDetail };
-}
-
-/** LLM 偶发 ```json ``` 围栏剥离后重试解析。 */
-function parseJsonLoose(content: string): unknown {
-  try {
-    return JSON.parse(content);
-  } catch {
-    const fence = content.match(/```(?:json)?\s*([\s\S]*?)```/);
-    if (fence) {
-      try {
-        return JSON.parse(fence[1]);
-      } catch {
-        return null;
-      }
-    }
-    return null;
-  }
 }
 
 /** 任务前缀隔离缓存 key：chat 存 SSE、voice-intent 存 JSON，互不串味。 */
@@ -364,6 +379,8 @@ export interface TextCompletionOptions {
   temperature?: number;
   maxTokens?: number;
   timeoutMs?: number;
+  /** 结构化输出调用：请求原生 JSON 协议（response_format json_object，不支持时安全降级）。 */
+  jsonMode?: boolean;
 }
 
 /** Round-robin 游标（按任务）：轮换每次调用的首选起点，fallback 沿 ordering 环绕。 */
@@ -381,6 +398,8 @@ export interface TextOutcome {
   content: string;
   /** 命中 provider 名；全灭（含缓存外的 mock 兜底决策点）为 undefined。 */
   provider?: string;
+  /** 命中上游真实模型 ID（4A：供调用方如实标注，禁止虚标）。 */
+  model?: string;
   detail?: string;
   /** 命中上游的本跳耗时（健康记分同源）。 */
   latencyMs?: number;
@@ -421,12 +440,12 @@ export async function completeText(
       break;
     }
     const attemptStart = Date.now();
-    const res = await upstream(
+    const res = await upstreamWithJsonFallback(
       provider,
       opts.task,
       safeMessages,
       Math.min(remain, (opts.timeoutMs ?? 8000) >= 20_000 ? 10_000 : PER_ATTEMPT_MS),
-      { temperature: opts.temperature, maxTokens: opts.maxTokens }
+      { temperature: opts.temperature, maxTokens: opts.maxTokens, jsonMode: opts.jsonMode }
     );
     if (!res) {
       recordFailure(provider.name, provider.cooldownMs);
@@ -457,7 +476,7 @@ export async function completeText(
     }
     const latencyMs = Date.now() - attemptStart;
     recordSuccess(provider.name, latencyMs);
-    return { ok: true, content, provider: provider.name, latencyMs };
+    return { ok: true, content, provider: provider.name, model: provider.model, latencyMs };
   }
   return { ok: false, content: "", provider: lastProvider, detail: lastDetail };
 }

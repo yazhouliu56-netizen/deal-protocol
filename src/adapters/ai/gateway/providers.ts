@@ -33,6 +33,12 @@ export interface ProviderEntry {
   extraBody?: Record<string, unknown>;
   /** 是否支持在首条消息上透传 cache_control 静态前缀缓存标记（第 4 刀；未声明者完全不加，不影响原链）。 */
   supportsPromptCache?: boolean;
+  /**
+   * 是否支持原生结构化输出参数 response_format: {type:"json_object"}（全站重整第 4A 批，
+   * OpenAI 兼容端点通用；Gemini 同走 OpenAI 兼容端点故适用）。缺省视为支持；
+   * 显式 false 的行（免费小模型）由引擎在 400 时安全降级为无该参数重试。
+   */
+  supportsJsonMode?: boolean;
 }
 
 /**
@@ -112,7 +118,7 @@ export function allProviders(): ProviderEntry[] {
       name: "qwen",
       endpoint: "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
       apiKey: env.DASHSCOPE_API_KEY ?? "",
-      model: env.QWEN_MODEL ?? "qwen-plus",
+      model: env.QWEN_MODEL ?? "qwen3-30b-a3b-instruct-2507",
       tasks: ["chat"],
       ordering: { chat: 2 },
       minGapMs: 900,
@@ -135,7 +141,7 @@ export function allProviders(): ProviderEntry[] {
       name: "kimi",
       endpoint: `${(env.KIMI_BASE_URL ?? env.MOONSHOT_BASE_URL ?? "https://api.moonshot.cn/v1").replace(/\/+$/, "")}/chat/completions`,
       apiKey: env.KIMI_API_KEY ?? env.MOONSHOT_API_KEY ?? "",
-      model: env.KIMI_MODEL ?? env.MOONSHOT_MODEL ?? "moonshot-v1-32k",
+      model: env.KIMI_MODEL ?? env.MOONSHOT_MODEL ?? "kimi-k2-0905",
       tasks: ["chat"],
       ordering: { chat: 5 },
       minGapMs: 900,
@@ -183,22 +189,16 @@ export function allProviders(): ProviderEntry[] {
       cooldownMs: 30_000,
     },
     {
+      // 全站重整第 4A 批：免费 2.6B 小模型移出 judge/chat 等推理链，仅保留低风险轻分类（classify）。
       name: "openrouter-lfm",
       endpoint: "https://openrouter.ai/api/v1/chat/completions",
       apiKey: env.OPENROUTER_API_KEY ?? "",
       model: "liquid/lfm-2.5-2.6b:free",
-      tasks: ["chat", "voice-intent", "cluster", "decompose", "diagnose", "judge", "classify"],
-      ordering: {
-        chat: 99,
-        "voice-intent": 99,
-        cluster: 99,
-        decompose: 99,
-        diagnose: 99,
-        judge: 99,
-        classify: 99,
-      },
+      tasks: ["classify"],
+      ordering: { classify: 99 },
       minGapMs: 900,
       cooldownMs: 30_000,
+      supportsJsonMode: false,
     },
   ];
 }

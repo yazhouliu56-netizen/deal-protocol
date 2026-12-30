@@ -77,7 +77,7 @@ export function getAIModel(opts?: { complexity?: ChatComplexity }) {
   }
 
   if (isValidKey(process.env["GEMINI_API_KEY"])) {
-    return google("gemini-1.5-flash")
+    return google("gemini-2.5-flash")
   }
 
   const fallbackProvider = createOpenAICompatible({

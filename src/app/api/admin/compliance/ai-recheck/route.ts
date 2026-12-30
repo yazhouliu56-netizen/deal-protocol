@@ -4,6 +4,9 @@ import { getServiceClient } from "@/lib/supabase-client";
 import { isAdminProfile } from "@/lib/role";
 import { completeText } from "@/adapters/ai/gateway/engine";
 import { timeoutRejection } from "@/lib/with-timeout";
+import { scrubPiiForModel } from "@/base/risk/pii-scrub";
+import { extractJsonObject } from "@/base/ai/json-extract";
+import { containsHardBlockRoot } from "@/base/safe/content-compliance";
 
 /**
  * 模块10 AI 合规二审助手（管理员台）：对某条审计命中做上下文复核，
@@ -36,10 +39,15 @@ export const POST = withAuth(async (req: Request, user) => {
   if (!excerpt.trim()) {
     return NextResponse.json({ error: "缺少待复核文本" }, { status: 400 });
   }
+  // 全站重整第 4A 批：送审自由文本先过 scrubPiiForModel 脱敏（网关层亦有统一脱敏，此处显式收口）。
+  const safeExcerpt = scrubPiiForModel(excerpt.slice(0, 300));
+  const safeReasons = scrubPiiForModel(reasons.join("、"));
+  const safeCategory = scrubPiiForModel(categoryKey);
   try {
     const raw = await Promise.race([
       completeText({
-        task: "decompose",
+        task: "judge",
+        jsonMode: true,
         messages: [
           {
             role: "system",
@@ -48,7 +56,7 @@ export const POST = withAuth(async (req: Request, user) => {
           },
           {
             role: "user",
-            content: `命中理由：${reasons.join("、") || "（无）"}\n场景类目：${categoryKey}\n文本摘录：${excerpt.slice(0, 300)}`,
+            content: `命中理由：${safeReasons || "（无）"}\n场景类目：${safeCategory}\n文本摘录：${safeExcerpt}`,
           },
         ],
         temperature: 0.1,
@@ -58,10 +66,12 @@ export const POST = withAuth(async (req: Request, user) => {
       timeoutRejection(7000, "AI_RECHECK_TIMEOUT"),
     ]) as { content?: string } | string;
     const text = typeof raw === "string" ? raw : (raw?.content ?? "");
-    const m = text.match(/\{[\s\S]*\}/);
-    if (!m) throw new Error("unparseable");
-    const parsed = JSON.parse(m[0]) as { verdict?: unknown; reason?: unknown; pattern?: unknown };
-    const verdict = parsed.verdict === "whitelist" ? "whitelist" : "keep";
+    const parsed = extractJsonObject<{ verdict?: unknown; reason?: unknown; pattern?: unknown }>(text);
+    if (!parsed) throw new Error("unparseable");
+    const suggestedPattern = typeof parsed.pattern === "string" ? parsed.pattern.slice(0, 60) : "";
+    // 红线兜底：AI 建议加白词条含硬拦截根词时强制降级 keep（绝不产出可压硬规则的建议）。
+    const dangerPattern = suggestedPattern.length > 0 && containsHardBlockRoot(suggestedPattern);
+    const verdict = parsed.verdict === "whitelist" && !dangerPattern ? "whitelist" : "keep";
     // 批19A AI 留痕（合规二审）
     try {
       const { logAiAction } = await import("@/lib/ai/action-log");
@@ -77,7 +87,7 @@ export const POST = withAuth(async (req: Request, user) => {
     return NextResponse.json({
       verdict,
       reason: typeof parsed.reason === "string" ? parsed.reason.slice(0, 160) : "",
-      pattern: typeof parsed.pattern === "string" ? parsed.pattern.slice(0, 60) : "",
+      pattern: dangerPattern ? "" : suggestedPattern,
     });
   } catch {
     return NextResponse.json({ available: false, verdict: "keep", reason: "AI 二审暂不可用，可人工判断后加白", pattern: "" });

@@ -40,12 +40,26 @@ test("allProviders declares the ten rows (groq removed; +gemini-lite decompose 2
   );
 });
 
-test("chat ordering: gemini 0 = gemini-heavy 0 < zhipu 1 < qwen 2 < deepseek 4 < kimi 5 < openrouter×3 99 (rank order)", () => {
+test("chat ordering: gemini 0 = gemini-heavy 0 < zhipu 1 < qwen 2 < deepseek 4 < kimi 5 < openrouter×2 99 (rank order; 4A: lfm 移出 chat)", () => {
   const names = allProviders()
     .filter((p) => p.tasks.includes("chat"))
     .sort((a, b) => (a.ordering.chat ?? 99) - (b.ordering.chat ?? 99))
     .map((p) => p.name);
-  assert.deepEqual(names, ["gemini", "gemini-heavy", "zhipu", "qwen", "deepseek", "kimi", "openrouter-cohere", "openrouter-nemotron", "openrouter-lfm"]);
+  assert.deepEqual(names, ["gemini", "gemini-heavy", "zhipu", "qwen", "deepseek", "kimi", "openrouter-cohere", "openrouter-nemotron"]);
+});
+
+test("4A matrix cleanup: outdated aliases retired, 2.6B free model classify-only, excluded from judge chain", () => {
+  const byName = new Map(allProviders().map((p) => [p.name, p]));
+  assert.equal(byName.get("qwen")?.model, "qwen3-30b-a3b-instruct-2507");
+  assert.equal(byName.get("kimi")?.model, "kimi-k2-0905");
+  const lfm = byName.get("openrouter-lfm");
+  assert.deepEqual(lfm?.tasks, ["classify"]);
+  assert.equal(lfm?.supportsJsonMode, false);
+  assert.ok(!allProviders().some((p) => p.model === "qwen-plus" || p.model === "moonshot-v1-32k" || p.model === "gemini-1.5-flash"));
+  withEnv([["OPENROUTER_API_KEY", "demo-key-or"]], () => {
+    assert.ok(!activeProviders("judge").some((p) => p.name === "openrouter-lfm"));
+    assert.deepEqual(activeProviders("classify").map((p) => p.name), ["openrouter-cohere", "openrouter-nemotron", "openrouter-lfm"]);
+  });
 });
 
 test("voice-intent ordering: zhipu first, openrouter last", () => {
@@ -54,7 +68,7 @@ test("voice-intent ordering: zhipu first, openrouter last", () => {
     .sort((a, b) => (a.ordering["voice-intent"] ?? 99) - (b.ordering["voice-intent"] ?? 99))
     .map((p) => p.name);
   assert.equal(names[0], "zhipu");
-  assert.equal(names[names.length - 1], "openrouter-lfm");
+  assert.equal(names[names.length - 1], "openrouter-nemotron");
 });
 
 test("activeProviders skips providers without a key", () => {
@@ -65,7 +79,7 @@ test("activeProviders skips providers without a key", () => {
     ],
     () => {
       const chain = activeProviders("chat").map((p) => p.name);
-      assert.deepEqual(chain, ["zhipu", "openrouter-cohere", "openrouter-nemotron", "openrouter-lfm"]);
+      assert.deepEqual(chain, ["zhipu", "openrouter-cohere", "openrouter-nemotron"]);
     }
   );
 });
@@ -90,7 +104,6 @@ test("activeProviders order follows per-task ordering", () => {
         "kimi",
         "openrouter-cohere",
         "openrouter-nemotron",
-        "openrouter-lfm",
       ]);
       assert.deepEqual(activeProviders("voice-intent").map((p) => p.name), [
         "zhipu",
@@ -98,7 +111,6 @@ test("activeProviders order follows per-task ordering", () => {
         "gemini-lite",
         "openrouter-cohere",
         "openrouter-nemotron",
-        "openrouter-lfm",
       ]);
     }
   );
@@ -135,7 +147,7 @@ test("structured tasks: cluster/diagnose lead zhipu>gemini; decompose leads zhip
       }
       {
         const names = activeProviders("decompose").map((p) => p.name);
-        assert.deepEqual(names, ["zhipu", "gemini-lite", "openrouter-cohere", "openrouter-nemotron", "openrouter-lfm"]);
+        assert.deepEqual(names, ["zhipu", "gemini-lite", "openrouter-cohere", "openrouter-nemotron"]);
       }
     }
   );

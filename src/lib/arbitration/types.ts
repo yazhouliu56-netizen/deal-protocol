@@ -14,6 +14,7 @@ export interface ArbitrationRequest {
 }
 
 export interface CouncilVote {
+  /** 真实命中模型 ID（网关回传，缺失时如实记 provider 名，绝不虚标）。 */
   model: string
   persona: string
   verdict: string
@@ -21,6 +22,8 @@ export interface CouncilVote {
   customerAmount: number
   confidence: number
   reasoning: string
+  /** 该视角票面 loser（provider/customer/none），由模型结构化输出真实解析。 */
+  loser?: "provider" | "customer" | "none"
 }
 
 export interface ArbitrationVerdict {
@@ -30,4 +33,8 @@ export interface ArbitrationVerdict {
   confidence: number
   loserId: string
   councilVotes?: CouncilVote[]
+  /** 4A：裁决真实模型标注（议会轨为各票面模型并集的代表值；规则兜底为 "rule-engine"）。 */
+  modelId?: string
+  /** 4A：裁决来源如实标注（council=真实议会评审，council-rule-fallback=无模型规则回落）。 */
+  source?: "council" | "council-rule-fallback" | "single"
 }

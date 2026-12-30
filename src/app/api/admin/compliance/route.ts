@@ -3,6 +3,7 @@ import { withAuth } from "@/lib/api-auth";
 import { getServiceClient } from "@/lib/supabase-client";
 import { isAdminProfile } from "@/lib/role";
 import { bustComplianceContextCache } from "@/lib/compliance/context";
+import { assessWhitelistPattern } from "@/base/safe/content-compliance";
 
 /**
  * 13A 合规审计与地区配置台 API（管理员）：
@@ -55,6 +56,14 @@ export const POST = withAuth(async (req: Request, user) => {
   };
   const pattern = typeof body.pattern === "string" ? body.pattern.trim().slice(0, 120) : "";
   if (!pattern) return NextResponse.json({ error: "白名单词条不能为空" }, { status: 400 });
+  // 全站重整第 4A 批红线：拒绝过短通配/泛类目/含硬拦截根词的危险 pattern（判定端同源口径）。
+  const danger = assessWhitelistPattern(pattern);
+  if (danger.dangerous) {
+    return NextResponse.json(
+      { error: danger.reason, code: "DANGEROUS_WHITELIST_PATTERN" },
+      { status: 400 },
+    );
+  }
   const { data, error } = await svc
     .from("compliance_whitelist")
     .insert({

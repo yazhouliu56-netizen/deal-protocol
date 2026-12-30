@@ -8,6 +8,7 @@
  */
 import { completeText, type TextOutcome } from "@/adapters/ai/gateway/engine";
 import type { GatewayTask } from "@/adapters/ai/gateway/providers";
+import { extractJsonObject } from "@/base/ai/json-extract";
 
 export interface CallLLMOptions {
   temperature?: number;
@@ -15,6 +16,8 @@ export interface CallLLMOptions {
   task?: GatewayTask;
   timeoutMs?: number;
   maxTokens?: number;
+  /** 结构化输出：向网关请求原生 JSON 协议（response_format json_object）。 */
+  jsonMode?: boolean;
 }
 
 async function gatewayText(
@@ -31,6 +34,7 @@ async function gatewayText(
     temperature: options?.temperature ?? 0.3,
     maxTokens: options?.maxTokens ?? 8192,
     timeoutMs: options?.timeoutMs ?? 30_000,
+    jsonMode: options?.jsonMode,
   });
 }
 
@@ -51,9 +55,13 @@ export async function callLLMJson<T>(
   userPrompt: string,
   options?: CallLLMOptions,
 ): Promise<T> {
-  const outcome = await gatewayText(systemPrompt, userPrompt, options);
+  const outcome = await gatewayText(systemPrompt, userPrompt, { ...options, jsonMode: true });
   if (!outcome.ok) {
     throw new Error(`LLM gateway unavailable: ${outcome.detail ?? "no providers"}`);
   }
-  return JSON.parse(outcome.content) as T;
+  const parsed = extractJsonObject<T>(outcome.content);
+  if (parsed === null) {
+    throw new Error("LLM structured output is not valid JSON");
+  }
+  return parsed;
 }

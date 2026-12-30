@@ -2,8 +2,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  assessWhitelistPattern,
   checkContentCompliance,
   checkTextsCompliance,
+  containsHardBlockRoot,
   isPrivacySensitiveText,
 } from "./content-compliance.ts";
 
@@ -57,10 +59,17 @@ test("隐私品类判定", () => {
 });
 
 test("模块10 数据库策略注入：白名单优先、attire allow 放行、age block 升硬拦、总开关降级", () => {
+  // 全站重整第4A批红线：词条含硬拦截根词（毒品）时白名单不得压过硬规则（场景相符也不放行）。
   const wl = checkContentCompliance("这是合法的毒品预防讲座宣传", {
     whitelist: [{ pattern: "毒品预防讲座" }],
   });
-  assert.equal(wl.tier, "ok");
+  assert.equal(wl.tier, "hard");
+  // 白名单仅放行软警告：年龄筛选软规则命中具体加白短语时放行。
+  const wlSoft = checkContentCompliance("限20-30岁女性技师", {
+    category: "上门按摩",
+    whitelist: [{ pattern: "限20-30岁女性技师" }],
+  });
+  assert.equal(wlSoft.tier, "ok");
   const wlScene = checkContentCompliance("出售毒品", {
     whitelist: [{ pattern: "出售毒品", scene: "讲座宣传" }],
     category: "上门按摩",
@@ -80,4 +89,24 @@ test("模块10 数据库策略注入：白名单优先、attire allow 放行、a
   assert.equal(downgraded.tier, "soft");
   assert.equal(downgraded.ok, true);
   assert.equal(checkContentCompliance("要求穿特殊丝袜服务", { category: "上门按摩" }).tier, "soft");
+});
+
+test("4A 红线：白名单 pattern 不压 hardBlock；危险加白词条拦截", () => {
+  assert.equal(containsHardBlockRoot("出售毒品"), true);
+  assert.equal(containsHardBlockRoot("无证行医"), true);
+  assert.equal(containsHardBlockRoot("限20-30岁女性技师"), false);
+
+  const hardW = checkContentCompliance("出售毒品", {
+    whitelist: [{ pattern: "出售毒品" }],
+  });
+  assert.equal(hardW.tier, "hard");
+  assert.equal(hardW.ok, false);
+
+  assert.equal(assessWhitelistPattern("出售毒品").dangerous, true);
+  assert.equal(assessWhitelistPattern("毒品预防讲座").dangerous, true);
+  assert.equal(assessWhitelistPattern("%").dangerous, true);
+  assert.equal(assessWhitelistPattern("服").dangerous, true);
+  assert.equal(assessWhitelistPattern("按摩").dangerous, true);
+  assert.equal(assessWhitelistPattern("限20-30岁女性技师").dangerous, false);
+  assert.equal(assessWhitelistPattern("").dangerous, true);
 });
