@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { buildContractMarkdownFromTerms } from "@/lib/contract-builder";
 import { writeSystemEvent } from "@/lib/chat/system-event";
 import { extractJsonObject } from "@/base/ai/json-extract";
+import { scrubPiiForModel } from "@/base/risk/pii-scrub";
 
 type Svc = SupabaseClient;
 
@@ -82,15 +83,80 @@ function parseTerms(raw: unknown): Record<string, unknown> {
   return {};
 }
 
+export interface ReceiptPriceCheckResult {
+  verdict: "reasonable" | "review" | "unavailable";
+  note: string;
+  /** 4B：是否真走了视觉核图（无图/无视觉 Key 时为 false，note 同步如实标注未走视觉核图）。 */
+  visionChecked?: boolean;
+  /** 视觉识别的实付金额（元）；未识别为 null。 */
+  recognizedAmountYuan?: number | null;
+}
+
+/**
+ * 有真实小票图时真看图初核（4B）：视觉模型识别清晰度/实付金额/品类，本地确定性比对申报材料费；
+ * 视觉不可用或无图回落既有文本/启发路径并如实标注未走视觉核图。保密：伴随文本过脱敏（助手内再脱敏）。
+ */
+async function priceCheckByVision(input: {
+  extraLaborYuan: number;
+  extraMaterialYuan: number;
+  category?: string | null;
+  receiptPhotos: string[];
+}): Promise<ReceiptPriceCheckResult | null> {
+  try {
+    const { callVisionModel } = await import("@/lib/ai/vision-router");
+    const r = await callVisionModel({
+      systemText: "你是维修材料小票初核员。直接查看小票图片：判断是否清晰可读、识别实付金额（元）与品类。只回 JSON：{\"clear\":true/false,\"recognizedAmountYuan\":实付金额数字或null,\"categoryMatch\":true/false,\"note\":\"一句话提示\"}。",
+      text: `申报类目：${input.category ?? "维修"}\n申报新增工时费：¥${input.extraLaborYuan}\n申报材料费：¥${input.extraMaterialYuan}`,
+      images: input.receiptPhotos.slice(0, 2),
+      temperature: 0,
+      maxTokens: 240,
+      timeoutMs: 4000,
+    });
+    if (!r) return null;
+    const p = extractJsonObject<{
+      clear?: unknown; recognizedAmountYuan?: unknown; categoryMatch?: unknown; note?: unknown;
+    }>(r.content);
+    if (!p) return null;
+    const recognizedRaw = Number(p.recognizedAmountYuan);
+    const recognized = Number.isFinite(recognizedRaw) && p.recognizedAmountYuan != null && String(p.recognizedAmountYuan).trim() !== ""
+      ? Math.round(recognizedRaw * 100) / 100
+      : null;
+    const note = scrubPiiForModel(typeof p.note === "string" ? p.note.slice(0, 120) : "");
+    const tolerance = Math.max(1, input.extraMaterialYuan * 0.05);
+    const amountMismatch = recognized !== null && Math.abs(recognized - input.extraMaterialYuan) > tolerance;
+    if (p.clear !== true) {
+      return { verdict: "review", note: note || "小票图片不清晰，建议补拍清晰小票后复核", visionChecked: true, recognizedAmountYuan: recognized };
+    }
+    if (amountMismatch) {
+      return { verdict: "review", note: note || "小票实付金额与申报材料费不一致，建议对照小票复核", visionChecked: true, recognizedAmountYuan: recognized };
+    }
+    if (p.categoryMatch !== true) {
+      return { verdict: "review", note: note || "小票品类与申报类目不一致，建议复核", visionChecked: true, recognizedAmountYuan: recognized };
+    }
+    return { verdict: "reasonable", note: note || "小票清晰且金额、品类与申报一致", visionChecked: true, recognizedAmountYuan: recognized };
+  } catch {
+    return null;
+  }
+}
+
 /** 小票合理性 AI 初核（轻量网关，短超时）；失败回落结构化启发（材料费相对工时畸高 → 提示复核）。 */
 export async function priceCheckReceipts(input: {
   extraLaborYuan: number;
   extraMaterialYuan: number;
   receiptCount: number;
   category?: string | null;
-}): Promise<{ verdict: "reasonable" | "review" | "unavailable"; note: string }> {
-  if (input.receiptCount === 0) {
-    return { verdict: "unavailable", note: "未上传小票照片，材料价以现场行情提示，买家可要求补票" };
+  /** 4B：真实小票图（dataURL/https）；缺省时仅 receiptCount 可用走文本路径。 */
+  receiptPhotos?: string[];
+}): Promise<ReceiptPriceCheckResult> {
+  const photos = (input.receiptPhotos ?? []).filter((u) => typeof u === "string" && u.length > 0);
+  const hasPhotos = photos.length > 0;
+  if (input.receiptCount === 0 && !hasPhotos) {
+    return { verdict: "unavailable", note: "未上传小票照片，材料价以现场行情提示，买家可要求补票", visionChecked: false, recognizedAmountYuan: null };
+  }
+  if (hasPhotos) {
+    const byVision = await priceCheckByVision({ ...input, receiptPhotos: photos });
+    if (byVision) return byVision;
+    // 有图但视觉不可用：回落文本/启发路径，note 须如实标注未走视觉核图（下方统一加前缀）
   }
   try {
     const { completeText } = await import("@/adapters/ai/gateway/engine");
@@ -115,17 +181,21 @@ export async function priceCheckReceipts(input: {
     const text = typeof raw === "string" ? raw : ((raw as { content?: string } | null)?.content ?? "");
     const p = extractJsonObject<{ verdict?: unknown; note?: unknown }>(text);
     if (p) {
+      const baseNote = scrubPiiForModel(typeof p.note === "string" ? p.note.slice(0, 120) : "小票初核完成");
       return {
         verdict: p.verdict === "review" ? "review" : "reasonable",
-        note: typeof p.note === "string" ? p.note.slice(0, 120) : "小票初核完成",
+        note: hasPhotos ? `未走视觉核图（视觉通道不可用）：${baseNote}` : baseNote,
+        visionChecked: false,
+        recognizedAmountYuan: null,
       };
     }
     throw new Error("unparseable");
   } catch {
     const ratio = input.extraLaborYuan > 0 ? input.extraMaterialYuan / input.extraLaborYuan : input.extraMaterialYuan > 300 ? 99 : 0;
+    const prefix = hasPhotos ? "未走视觉核图（无可用视觉通道）：" : "";
     return ratio > 4
-      ? { verdict: "review", note: "材料费相对工时费偏高，建议买家对照小票与市场价复核" }
-      : { verdict: "unavailable", note: "AI 初核暂不可用，金额已对照小票留痕请买家确认" };
+      ? { verdict: "review", note: `${prefix}材料费相对工时费偏高，建议买家对照小票与市场价复核`, visionChecked: false, recognizedAmountYuan: null }
+      : { verdict: "unavailable", note: `${prefix}AI 初核暂不可用，金额已对照小票留痕请买家确认`, visionChecked: false, recognizedAmountYuan: null };
   }
 }
 
@@ -193,6 +263,7 @@ export async function createAddendum(
     extraMaterialYuan: material,
     receiptCount: receiptPhotos.length,
     category: typeof terms.category === "string" ? terms.category : null,
+    receiptPhotos,
   });
 
   const { data: inserted, error } = await svc

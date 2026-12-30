@@ -18,7 +18,7 @@ import {
   warrantyExpiresAtIso,
   type WarrantyClaimStatus,
 } from "./core";
-import { adviseWarrantyScope } from "./scope-advice";
+import { enhanceWarrantyScopeAdvice } from "@/lib/ai/scope-semantic";
 
 type Svc = SupabaseClient;
 
@@ -342,7 +342,8 @@ export async function respondToClaim(
   } catch {
     contractCategory = null;
   }
-  const advice = adviseWarrantyScope({
+  // 4B：纯函数定档 + 中档语义增强（无模型/超时由包装器秒回纯函数，绝不阻断申辩落单）
+  const advice = await enhanceWarrantyScopeAdvice({
     contractCategory,
     claimReason: claim.reason,
     providerReason: reasonText,

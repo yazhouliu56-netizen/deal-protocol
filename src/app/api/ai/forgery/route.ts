@@ -5,6 +5,13 @@ import {
   type ImageForgeryInput,
   type OrderGeoTimeContext,
 } from "@/base/ai/forgery"
+import { completeText } from "@/adapters/ai/gateway/engine"
+import { configureLlmCompleteText, configureVisionCompleteText } from "@/base/ai/llm-port"
+import { callVisionModel } from "@/lib/ai/vision-router"
+
+// 4B 端口装配：文本网关 + 真看图视觉助手（伴随文本强制脱敏）；未配置视觉 Key 时引擎如实标记未执行
+configureLlmCompleteText(completeText)
+configureVisionCompleteText(callVisionModel)
 
 export const runtime = "nodejs"
 

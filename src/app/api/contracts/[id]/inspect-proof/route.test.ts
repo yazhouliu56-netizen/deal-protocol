@@ -224,6 +224,39 @@ describe("POST /api/contracts/[id]/inspect-proof", () => {
     expect(seenImageUrls).toEqual(["data:image/jpeg;base64,STOREDREAL"]);
   });
 
+  it("4B 伴随文本脱敏：交付说明中的手机号/标签姓名不入视觉模型", async () => {
+    setKey("test-gemini-key");
+    let seenText = "";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body ?? "{}")) as {
+          messages: Array<{ content: Array<{ type: string; text?: string }> }>;
+        };
+        seenText = body.messages[0].content.map((p) => p.text ?? "").join("\n");
+        return {
+          ok: true,
+          json: async () => ({
+            choices: [{
+              message: {
+                content: JSON.stringify({ verdictHint: "基本符合", matchedPoints: [], riskPoints: [] }),
+              },
+            }],
+          }),
+        };
+      }),
+    );
+    const res = await call("buyer-1", {
+      milestoneId: "m1",
+      images: ["data:image/jpeg;base64,abc"],
+      description: "需求方：张三 电话13812345678 已完工检修",
+    });
+    expect(res.status).toBe(200);
+    expect(seenText).not.toContain("13812345678");
+    expect(seenText).not.toContain("张三");
+    expect(seenText).toContain("[手机号已脱敏]");
+  });
+
   it("非法图片串被过滤走降级（不调视觉）", async () => {
     setKey("test-gemini-key");
     const fetchSpy = vi.fn();

@@ -2,6 +2,33 @@ import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/api-auth";
 import { getServiceClient } from "@/lib/supabase-client";
 import { isAdminProfile } from "@/lib/role";
+import { callVisionModel } from "@/lib/ai/vision-router";
+import { extractJsonObject } from "@/base/ai/json-extract";
+import { scrubPiiForModel } from "@/base/risk/pii-scrub";
+import { resolvePiiPlaintext } from "@/base/safe/pii-crypto";
+import { ensurePiiKeyConfigured } from "@/lib/pii-key";
+
+/** 姓名本地比对归一：去空白与常见连接符后等值（仅服务端内存比对，绝不入模/落日志）。 */
+function normalizeName(v: unknown): string {
+  return typeof v === "string" ? v.replace(/[\s·・.]/g, "") : "";
+}
+
+/** 有效期解析：支持 YYYY-MM-DD / YYYY年M月D日 / YYYY/MM/DD；解析不到返回 null（视为未证实）。 */
+function parseCertExpiryDate(raw: unknown): Date | null {
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  const m = raw.match(/(\d{4})\D(\d{1,2})\D(\d{1,2})/);
+  if (!m) return null;
+  const y = Number(m[1]); const mo = Number(m[2]); const d = Number(m[3]);
+  if (!Number.isFinite(y) || mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  return Number.isFinite(dt.getTime()) ? dt : null;
+}
+
+function isExpiredLocal(expiry: Date | null, now = new Date()): boolean {
+  if (!expiry) return false;
+  const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  return expiry.getTime() < today;
+}
 
 /**
  * 模块10 高敏资质 AI 视觉初审官（管理员）：
@@ -41,72 +68,86 @@ export const POST = withAuth(async (req: Request, user) => {
 
   const { data: target } = await svc
     .from("profiles")
-    .select("id, skills, skills_risk_tier, verification_certificates")
+    .select("id, skills, skills_risk_tier, verification_certificates, verification_real_name")
     .eq("id", profileId)
     .maybeSingle();
   const t = target as {
     skills?: string[] | null; skills_risk_tier?: string | null; verification_certificates?: unknown;
+    verification_real_name?: string | null;
   } | null;
   if (!t) return NextResponse.json({ error: "档案不存在" }, { status: 404 });
 
   const images = extractImages(t.verification_certificates);
   const skillsText = (t.skills ?? []).join("、");
   const statutoryHigh = STATUTORY_HIGH_RISK_RE.test(skillsText);
+  const unavailableShape = {
+    available: false, clear: false, consistent: false, nameMatches: false,
+    certType: "", expiryDate: "", isExpired: false, statutoryHigh, autoApproved: false,
+  };
   if (images.length === 0) {
-    return NextResponse.json({ available: false, clear: false, consistent: false, advice: "无证书图片可初审，请人工审核", statutoryHigh, autoApproved: false });
+    return NextResponse.json({ ...unavailableShape, advice: "无证书图片可初审，请人工审核" });
   }
 
-  // 批19C：统一视觉网关路由（配置优先国产视觉；缺省 Gemini 已测通链路）
-  const { resolveVisionRoute, visionRouteHeaders } = await import("@/lib/ai/vision-router");
-  const route = resolveVisionRoute();
-  const key = process.env[route.apiKeyEnv] ?? "";
-  if (!key || key === "mock") {
-    return NextResponse.json({ available: false, clear: false, consistent: false, advice: "AI 视觉初审未配置，请人工审核", statutoryHigh, autoApproved: false });
-  }
+  // 4B：本地解密档案真名仅供服务端比对（真名/完整证件号绝不入模、绝不落日志）
+  ensurePiiKeyConfigured();
+  const archivedName = resolvePiiPlaintext(t.verification_real_name ?? null);
 
   let clear = false;
   let consistent = false;
   let advice = "";
+  let extractedName = "";
+  let certType = "";
+  let expiryDateRaw = "";
+  let modelIsExpired = false;
   try {
-    const res = await fetch(route.endpoint, {
-      method: "POST",
-      headers: visionRouteHeaders(process.env as Record<string, string | undefined>, route),
-      body: JSON.stringify({
-        model: route.model,
-        messages: [
-          {
-            role: "user",
-            content: [
-              {
-                type: "text",
-                text: `你是资质证书初审员。服务方申报技能：${skillsText || "（未填）"}。请判断图片：1) 是否清晰可辨认文字/印章；2) 证书工种/名称是否与申报技能一致（大致对应即可）。只回 JSON：{"clear":true/false,"consistent":true/false,"advice":"一句话初审意见"}`,
-              },
-              ...images.map((url) => ({ type: "image_url", image_url: { url } })),
-            ],
-          },
-        ],
-        temperature: 0,
-        max_tokens: 200,
-      }),
-      signal: AbortSignal.timeout(20000),
+    const r = await callVisionModel({
+      text: `你是资质证书初审员。服务方申报技能：${skillsText || "（未填）"}。请判断图片：1) 是否清晰可辨认文字/印章；2) 证书工种/名称是否与申报技能一致（大致对应即可）；3) 提取持证人姓名、证件类型与有效期截止日期（看不清填空字符串）。不要返回身份证号等完整证件号码。只回 JSON：{"clear":true/false,"consistent":true/false,"extractedName":"持证人姓名或空","certType":"证件类型或空","expiryDate":"YYYY-MM-DD或空","isExpired":true/false,"advice":"一句话初审意见"}`,
+      images,
+      temperature: 0,
+      maxTokens: 300,
     });
-    if (!res.ok) throw new Error(`vision ${res.status}`);
-    const data = (await res.json().catch(() => null)) as { choices?: Array<{ message?: { content?: unknown } }> } | null;
-    const content = data?.choices?.[0]?.message?.content;
-    if (typeof content !== "string") throw new Error("vision-empty");
-    const m = content.match(/\{[\s\S]*\}/);
-    if (!m) throw new Error("vision-parse");
-    const parsed = JSON.parse(m[0]) as { clear?: unknown; consistent?: unknown; advice?: unknown };
+    if (!r) {
+      return NextResponse.json({ ...unavailableShape, advice: "AI 视觉初审未配置，请人工审核" });
+    }
+    const parsed = extractJsonObject<{
+      clear?: unknown; consistent?: unknown; advice?: unknown;
+      extractedName?: unknown; certType?: unknown; expiryDate?: unknown; isExpired?: unknown;
+    }>(r.content);
+    if (!parsed) throw new Error("vision-parse");
     clear = parsed.clear === true;
     consistent = parsed.consistent === true;
-    advice = typeof parsed.advice === "string" ? parsed.advice.slice(0, 160) : "";
+    extractedName = typeof parsed.extractedName === "string" ? parsed.extractedName.trim().slice(0, 40) : "";
+    certType = typeof parsed.certType === "string" ? parsed.certType.trim().slice(0, 60) : "";
+    expiryDateRaw = typeof parsed.expiryDate === "string" ? parsed.expiryDate.trim().slice(0, 40) : "";
+    modelIsExpired = parsed.isExpired === true;
+    const modelAdvice = typeof parsed.advice === "string" ? parsed.advice.slice(0, 160) : "";
+    // advice 出参脱敏：已知真名（档案+提取名）精确替换 + 规则脱敏，防回显泄名
+    const known = [
+      archivedName ? { value: archivedName, placeholder: "[已脱敏称谓]" } : null,
+      extractedName ? { value: extractedName, placeholder: "[已脱敏称谓]" } : null,
+    ].filter((x): x is { value: string; placeholder: string } => x !== null);
+    advice = scrubPiiForModel(modelAdvice, known);
   } catch {
-    return NextResponse.json({ available: false, clear: false, consistent: false, advice: "AI 初审调用失败，请人工审核", statutoryHigh, autoApproved: false });
+    return NextResponse.json({ ...unavailableShape, advice: "AI 初审调用失败，请人工审核" });
   }
 
-  // 自动通过护栏：管理员授权 + 非法定高危 + 清晰且一致三条件同时满足（确定性代码裁决，不依赖模型单边）
+  // 本地确定性核验：姓名与档案比对 + 有效期本地判读（模型 isExpired 仅作辅证）
+  const nameMatches =
+    !!archivedName && !!extractedName && normalizeName(archivedName) === normalizeName(extractedName);
+  const expiryParsed = parseCertExpiryDate(expiryDateRaw);
+  const expiryVerified = expiryParsed !== null;
+  const isExpired = modelIsExpired || isExpiredLocal(expiryParsed);
+  if (!nameMatches) {
+    advice = "证件姓名与实名档案不一致，建议人工复核";
+  } else if (isExpired) {
+    advice = "证件已过期，建议人工复核";
+  } else if (!expiryVerified) {
+    advice = "未能确认证件有效期，建议人工复核";
+  }
+
+  // 自动通过护栏：管理员授权 + 非法定高危 + 清晰且一致 + 姓名本地比对通过 + 有效期已证实未过期（确定性代码裁决）
   let autoApproved = false;
-  if (body.autoApprove === true && !statutoryHigh && clear && consistent) {
+  if (body.autoApprove === true && !statutoryHigh && clear && consistent && nameMatches && expiryVerified && !isExpired) {
     const current = Array.isArray(t.verification_certificates) ? (t.verification_certificates as unknown[]) : [];
     const marker = `ADMIN_APPROVED:${new Date().toISOString().slice(0, 10)}`;
     const { error } = await svc
@@ -137,7 +178,7 @@ export const POST = withAuth(async (req: Request, user) => {
       actorUserId: user.id,
       status: "ok",
       adopted: autoApproved,
-      metadata: { clear, consistent, statutoryHigh, autoApproved, targetProfileId: profileId },
+      metadata: { clear, consistent, nameMatches, isExpired, statutoryHigh, autoApproved, targetProfileId: profileId },
     });
   } catch {
     /* 留痕失败不阻断 */
@@ -147,7 +188,11 @@ export const POST = withAuth(async (req: Request, user) => {
     available: true,
     clear,
     consistent,
-    advice: advice || (clear && consistent ? "图片清晰且工种一致" : "建议人工复核图片细节"),
+    nameMatches,
+    certType,
+    expiryDate: expiryDateRaw,
+    isExpired,
+    advice: advice || (clear && consistent && nameMatches ? "图片清晰且工种一致" : "建议人工复核图片细节"),
     statutoryHigh,
     autoApproved,
   });

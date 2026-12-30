@@ -12,6 +12,7 @@ export interface CompleteTextArgs {
   temperature?: number;
   maxTokens?: number;
   timeoutMs?: number;
+  jsonMode?: boolean;
 }
 
 export type CompleteTextFn = (args: CompleteTextArgs) => Promise<unknown>;
@@ -29,4 +30,31 @@ export function getLlmCompleteText(): CompleteTextFn {
     );
   }
   return impl;
+}
+
+/**
+ * 视觉端口（全站重整第 4B 批）：纯核需要真传图时经本端口消费，装配方为
+ * src/lib/ai/vision-router 的 callVisionModel（强制伴随文本脱敏后直连视觉路由）。
+ * 未装配时 get 返回 null，由纯核调用方诚实标记「视觉未执行」，绝不伪造已看图。
+ */
+export interface VisionCompleteArgs {
+  /** 伴随图片的用户文本（装配方负责脱敏）。 */
+  text: string;
+  systemText?: string;
+  images: string[];
+  temperature?: number;
+  maxTokens?: number;
+  timeoutMs?: number;
+}
+
+export type VisionCompleteFn = (args: VisionCompleteArgs) => Promise<unknown>;
+
+let visionImpl: VisionCompleteFn | null = null;
+
+export function configureVisionCompleteText(fn: VisionCompleteFn | null): void {
+  visionImpl = fn;
+}
+
+export function getVisionCompleteText(): VisionCompleteFn | null {
+  return visionImpl;
 }

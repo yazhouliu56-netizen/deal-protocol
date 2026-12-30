@@ -47,45 +47,21 @@ async function visionInspect(args: {
   images: string[];
   prompt: string;
 }): Promise<string | null> {
-  // 批13：视觉健康日志；批19C：统一视觉网关路由（配置优先国产视觉）
+  // 批13：视觉健康日志；批19C：统一视觉网关路由；4B：统一助手强制伴随文本脱敏后入模
   const startedAt = Date.now();
-  const { resolveVisionRoute, visionRouteHeaders } = await import("@/lib/ai/vision-router");
-  const route = resolveVisionRoute();
-  const key = process.env[route.apiKeyEnv];
-  if (!key || key === "mock" || args.images.length === 0) {
+  if (args.images.length === 0) {
     void recordAiHealth("inspect_proof", "skipped", 0);
     return null;
   }
   try {
-    const res = await fetch(route.endpoint, {
-      method: "POST",
-      headers: visionRouteHeaders(process.env as Record<string, string | undefined>, route),
-      body: JSON.stringify({
-        model: route.model,
-        messages: [
-          {
-            role: "user",
-            content: [
-              { type: "text", text: args.prompt },
-              ...args.images.map((url) => ({ type: "image_url", image_url: { url } })),
-            ],
-          },
-        ],
-        temperature: 0,
-        max_tokens: 400,
-      }),
-      signal: AbortSignal.timeout(20000),
-    });
-    if (!res.ok) {
-      void recordAiHealth("inspect_proof", "fail", Date.now() - startedAt, { status: String(res.status) });
+    const { callVisionModel } = await import("@/lib/ai/vision-router");
+    const r = await callVisionModel({ text: args.prompt, images: args.images, temperature: 0, maxTokens: 400 });
+    if (!r) {
+      void recordAiHealth("inspect_proof", "skipped", 0);
       return null;
     }
-    const data = (await res.json().catch(() => null)) as {
-      choices?: Array<{ message?: { content?: unknown } }>;
-    } | null;
-    const content = data?.choices?.[0]?.message?.content;
-    void recordAiHealth("inspect_proof", typeof content === "string" && content ? "ok" : "empty", Date.now() - startedAt);
-    return typeof content === "string" ? content : null;
+    void recordAiHealth("inspect_proof", r.content ? "ok" : "empty", Date.now() - startedAt);
+    return r.content;
   } catch (e) {
     void recordAiHealth("inspect_proof", outcomeOfError(e), Date.now() - startedAt);
     return null;

@@ -27,6 +27,8 @@ import { checkTextsCompliance, COMPLIANCE_MESSAGE } from "@/base/safe/content-co
 import { consumeGuestInterpretQuota, GUEST_INTERPRET_MAX_TEXT } from "@/lib/guest-interpret-quota";
 import { resolveDefaults } from "@/base/memory/profile";
 import { outcomeOfError, recordAiHealth } from "@/lib/ai-health";
+import { extractJsonObject } from "@/base/ai/json-extract";
+import { scrubPiiForModel } from "@/base/risk/pii-scrub";
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 
@@ -57,52 +59,25 @@ function validPhoto(v: unknown): v is string {
 }
 
 async function visionFacts(photoDataUrl: string): Promise<string[]> {
-  // 批13：视觉健康日志；批19C：统一视觉网关路由（环境配置优先国产视觉，缺省 Gemini 已测通链路）
+  // 批13：视觉健康日志；批19C：统一视觉网关路由；4B：统一助手（伴随文本强制脱敏，本入口提示词为常量）
   const startedAt = Date.now();
-  const { resolveVisionRoute, visionRouteHeaders } = await import("@/lib/ai/vision-router");
-  const route = resolveVisionRoute();
-  const key = process.env[route.apiKeyEnv];
-  if (!key) {
-    void recordAiHealth("vision_facts", "skipped", 0, { reason: "no_key" });
-    return [];
-  }
   try {
-    const res = await fetch(route.endpoint, {
-      method: "POST",
-      headers: visionRouteHeaders(process.env as Record<string, string | undefined>, route),
-      body: JSON.stringify({
-        model: route.model,
-        messages: [
-          {
-            role: "user",
-            content: [
-              {
-                type: "text",
-                text: "你是发单助手。看照片，用中文列出与本地生活服务相关的客观事实（物品/脏乱/数量/状况），只回JSON：{\"facts\":[\"...\"]}，最多3条，每条20字内；无关返回{\"facts\":[]}。",
-              },
-              { type: "image_url", image_url: { url: photoDataUrl } },
-            ],
-          },
-        ],
-        temperature: 0,
-        max_tokens: 200,
-      }),
-      signal: AbortSignal.timeout(20000),
+    const { callVisionModel } = await import("@/lib/ai/vision-router");
+    const r = await callVisionModel({
+      text: "你是发单助手。看照片，用中文列出与本地生活服务相关的客观事实（物品/脏乱/数量/状况），只回JSON：{\"facts\":[\"...\"]}，最多3条，每条20字内；无关返回{\"facts\":[]}。",
+      images: [photoDataUrl],
+      temperature: 0,
+      maxTokens: 200,
     });
-    if (!res.ok) {
-      void recordAiHealth("vision_facts", "fail", Date.now() - startedAt, { status: String(res.status) });
+    if (!r) {
+      void recordAiHealth("vision_facts", "skipped", 0, { reason: "no_key" });
       return [];
     }
-    const data = (await res.json().catch(() => null)) as {
-      choices?: Array<{ message?: { content?: unknown } }>;
-    } | null;
-    const content = data?.choices?.[0]?.message?.content;
-    if (typeof content !== "string") return [];
-    const parsed = JSON.parse(content) as { facts?: unknown };
-    if (!Array.isArray(parsed.facts)) return [];
+    const parsed = extractJsonObject<{ facts?: unknown }>(r.content);
+    if (!parsed || !Array.isArray(parsed.facts)) return [];
     const facts = parsed.facts
       .filter((f): f is string => typeof f === "string" && f.trim().length > 0)
-      .map((f) => f.trim().slice(0, 60))
+      .map((f) => scrubPiiForModel(f.trim()).slice(0, 60))
       .slice(0, MAX_PHOTO_FACTS);
     void recordAiHealth("vision_facts", facts.length > 0 ? "ok" : "empty", Date.now() - startedAt);
     return facts;

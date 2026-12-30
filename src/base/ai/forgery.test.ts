@@ -12,6 +12,7 @@ import {
   checkForgery,
   checkTextEvidence,
   detectImageForgery,
+  evaluateAiVisualSignal,
   evaluateElaSignal,
   evaluateExifSignal,
   evaluateSha256Signal,
@@ -21,6 +22,7 @@ import {
   type IImageForgeryReport,
   type ImageForgeryInput,
 } from "./forgery.ts";
+import { configureVisionCompleteText, type VisionCompleteArgs } from "./llm-port.ts";
 
 /** 基准：服务窗口 14:00-16:00，围栏 50m 半径。 */
 const ORDER_CTX = {
@@ -304,6 +306,49 @@ test("sha256Hex 确定性：同输入同输出且为 64 位十六进制", () => 
   assert.equal(h1, h2);
   assert.match(h1, /^[0-9a-f]{64}$/);
   assert.notEqual(sha256Hex("a"), sha256Hex("b"));
+});
+
+test("4B 真看图：视觉端口真传图 + 低置信命中 AI_ARTIFACT_SUSPICION 并如实标注模型", async () => {
+  let seen: VisionCompleteArgs | null = null;
+  configureVisionCompleteText(async (args) => {
+    seen = args;
+    return { content: JSON.stringify({ confidence: 0.2 }), model: "qwen-vl-max", provider: "qwen_vl" };
+  });
+  try {
+    const sig = await evaluateAiVisualSignal(
+      authenticInput({ skipAi: false, imageSource: "data:image/jpeg;base64,FAKE" }),
+    );
+    assert.equal(sig.mode, "vision");
+    assert.equal(sig.visionModel, "qwen-vl-max");
+    assert.equal(sig.passed, false);
+    assert.equal(sig.score, 0.2);
+    assert.ok(sig.detail.includes(FORGERY_FLAGS.AI_ARTIFACT_SUSPICION));
+    assert.deepEqual((seen as unknown as VisionCompleteArgs).images, ["data:image/jpeg;base64,FAKE"]);
+    assert.ok(String((seen as unknown as VisionCompleteArgs).systemText ?? "").includes("翻拍"));
+  } finally {
+    configureVisionCompleteText(null);
+  }
+});
+
+test("4B 未执行诚实标记：无视觉端口/无实际图片时 mode=metadata-only 不假装已过", async () => {
+  configureVisionCompleteText(null);
+  const noPort = await evaluateAiVisualSignal(
+    authenticInput({ skipAi: false, imageSource: "data:image/jpeg;base64,X" }),
+  );
+  assert.equal(noPort.mode, "metadata-only");
+  assert.equal(noPort.visionModel, undefined);
+  assert.ok(noPort.detail.includes("视觉未执行"));
+
+  configureVisionCompleteText(async () => ({ content: JSON.stringify({ confidence: 0.99 }), model: "qwen-vl-max" }));
+  try {
+    const noImage = await evaluateAiVisualSignal(
+      authenticInput({ skipAi: false, imageSource: "authentic-1.jpg" }),
+    );
+    assert.equal(noImage.mode, "metadata-only");
+    assert.ok(noImage.detail.includes("无实际证据图片"));
+  } finally {
+    configureVisionCompleteText(null);
+  }
 });
 
 test("存量兼容：checkForgery/checkTextEvidence/withLlmReview 导出不破坏", () => {

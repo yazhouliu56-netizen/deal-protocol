@@ -5,6 +5,7 @@
  * - 仅提示与留痕：落库失败静默（返回建议供响应携带），绝不阻断已成功的退回结论。
  */
 import { adviseRevisionScope, type RevisionScopeAdvice } from "@/base/contracts/revision-scope-advice";
+import { enhanceRevisionScopeAdvice } from "@/lib/ai/scope-semantic";
 import type { getServiceClient } from "@/lib/supabase-client";
 
 type Svc = ReturnType<typeof getServiceClient>;
@@ -69,7 +70,8 @@ export async function recordRevisionScopeAdvice(
       terms,
       typeof milestoneTitle === "string" ? milestoneTitle : null,
     );
-    advice = adviseRevisionScope({ scopeSummary, comment: input.comment, round: input.round });
+    // 4B：纯函数定档 + unclear 时语义增强（失败由包装器回纯函数；外层 catch 兜底不变）
+    advice = await enhanceRevisionScopeAdvice({ scopeSummary, comment: input.comment, round: input.round });
 
     const marker = {
       recommendation: advice.recommendation,

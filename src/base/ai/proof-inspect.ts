@@ -3,6 +3,8 @@
  * 红线：初检仅供展示参考，绝不自动放款——本模块只产出提示文案，状态跃迁仍由买家点确认。
  * Pure + unit-testable; no runtime imports.
  */
+import { extractJsonObject } from "./json-extract.ts";
+import { scrubPiiForModel } from "../risk/pii-scrub.ts";
 
 export const INSPECT_MAX_IMAGES = 3;
 export const INSPECT_MAX_IMAGE_BYTES = 700_000;
@@ -63,20 +65,13 @@ export function sanitizeStoredProofImages(raw: unknown): string[] {
   return out;
 }
 
-/** LLM 初检结果围栏：verdictHint 必填收口，符合点/风险点各 ≤4 条。 */
+/** LLM 初检结果围栏：verdictHint 必填收口，符合点/风险点各 ≤4 条（4B：统一严格提取 + 出参脱敏）。 */
 export function parseInspectProofResult(content: string): InspectProofHint | null {
-  const t = content.trim().replace(/```(?:json)?/gi, "");
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(t) as unknown;
-  } catch {
-    return null;
-  }
-  if (!parsed || typeof parsed !== "object") return null;
-  const r = parsed as Record<string, unknown>;
-  const verdictHint = typeof r.verdictHint === "string" ? r.verdictHint.trim().slice(0, 60) : "";
-  const matchedPoints = cleanList(r.matchedPoints, 4, 80);
-  const riskPoints = cleanList(r.riskPoints, 4, 80);
+  const r = extractJsonObject<Record<string, unknown>>(content);
+  if (!r) return null;
+  const verdictHint = typeof r.verdictHint === "string" ? scrubPiiForModel(r.verdictHint.trim()).slice(0, 60) : "";
+  const matchedPoints = cleanList(r.matchedPoints, 4, 80).map((s) => scrubPiiForModel(s));
+  const riskPoints = cleanList(r.riskPoints, 4, 80).map((s) => scrubPiiForModel(s));
   if (!verdictHint && matchedPoints.length === 0 && riskPoints.length === 0) return null;
   return {
     verdictHint: verdictHint || "需买家重点核对",

@@ -1,7 +1,7 @@
 # 项目状态档案 — deal-protocol（单一真相源 · 快照卡）
 
 <!-- STATUS-AUTO:BEGIN -->
-> 自动刷新头（sync-status-header.mjs 生成，勿手改）：日期 2026-12-30 ｜ HEAD `ed108ee`（fix(security): 全站重整第3批 安灯硬冻结+双确认恢复/小额自赔原子转账——五路冻结守卫/RPC顺延三时钟/HELD-only防负扣双到账）｜ 分支 feat/core-realignment ｜ 声明用例 vitest 1376 条（265 文件）+ node:test 1553 条（169 文件）
+> 自动刷新头（sync-status-header.mjs 生成，勿手改）：日期 2026-12-30 ｜ HEAD `372bec0`（feat(ai): 全站重整第4A批 网关JSON协议+合同数字围栏+合规防越权+议会真投票——统一严格提取/金额质保硬校验/白名单不压硬拦/真实loser信用链）｜ 分支 feat/core-realignment ｜ 声明用例 vitest 1392 条（268 文件）+ node:test 1555 条（169 文件）
 <!-- STATUS-AUTO:END -->
 
 > 管辖范围：`deal-protocol/` 单体仓库。技术债唯一事实源 → [`docs/DEBT_CLEANUP_REGISTER.md`](DEBT_CLEANUP_REGISTER.md)。

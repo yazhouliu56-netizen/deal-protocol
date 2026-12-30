@@ -5,7 +5,7 @@
  *  ② SHA-256 存证指纹防篡改（核验打卡时固化的指纹）
  *  ③ 时空水印完整性（右下角水印元数据 + 防伪编码）
  *  ④ ELA 像素级压缩/平滑分析（检测 AIGC 扩散模型过度平滑与拼接边缘伪影）
- *  ⑤ 5-provider Gateway 视觉深度鉴真（task: diagnose，失败静默回退纯规则）
+ *  ⑤ AI_VISUAL_ARTIFACTS 视觉端口真看图鉴真（4B：无图/未装配/无 Key 如实标记视觉未执行，仅元数据兜底中性分）
  * 红线 1：离线/无 Key/网络异常时 100% 基于前四信号确定性判定，严禁外部
  * AI 波动抛未捕获异常；红线 3：本文件为纯函数引擎，零 React/UI Store 反向依赖。
  */
@@ -26,6 +26,10 @@ export interface IImageForgerySignal {
   /** 0.0 ~ 1.0（1.0 = 完全可信）。 */
   score: number;
   detail: string;
+  /** 4B：AI 视觉信号执行形态。vision=真传图核验；metadata-only=视觉未执行、仅元数据兜底中性分。 */
+  mode?: "vision" | "metadata-only";
+  /** 4B：真执行时的真实视觉模型 ID（未执行不填，绝不虚标）。 */
+  visionModel?: string;
 }
 
 export interface IImageForgeryReport {
@@ -376,66 +380,94 @@ export function evaluateElaSignal(input: ImageForgeryInput): IImageForgerySignal
  * 5-provider Gateway 视觉判定（动态 import，失败静默回退规则摘要）。
  * 返回 0..1 置信（1 = 真实相机照片）或 null（无增强可用）。
  */
-import { getLlmCompleteText } from "./llm-port.ts";
+import { getVisionCompleteText } from "./llm-port.ts";
+import { extractJsonObject } from "./json-extract.ts";
+import { scrubPiiForModel } from "../risk/pii-scrub.ts";
 
-async function tryAiVisualAssessment(input: ImageForgeryInput): Promise<number | null> {
-  if (input.skipAi) return null;
+/** 实际证据图片才可真传图：dataURL 或 http(s) URL；文件名/存证键不是图片本身。 */
+function usableVisionImage(source: string): string | null {
+  const s = String(source ?? "").trim();
+  if (s.startsWith("data:image/") || s.startsWith("https://") || s.startsWith("http://")) return s;
+  return null;
+}
+
+interface AiVisualOutcome {
+  executed: boolean;
+  confidence: number | null;
+  model?: string;
+  /** 未执行原因（面向管理员/用户的诚实标记文案）。 */
+  reason?: string;
+}
+
+/**
+ * 真看图评估（4B）：经视觉端口真传图检查画面异常/翻拍/涂改/场景不符；
+ * 无图/无端口/无 Key/坏回包一律 executed=false，由信号层明确标记未执行（绝不假装已过）。
+ * 伴随文本含元数据摘要，先过 scrubPiiForModel（装配方 callVisionModel 还会再脱敏一次）。
+ */
+async function tryAiVisualAssessment(input: ImageForgeryInput): Promise<AiVisualOutcome> {
+  if (input.skipAi) return { executed: false, confidence: null, reason: "视觉未执行（skipAi）" };
+  const image = usableVisionImage(input.imageSource);
+  if (!image) return { executed: false, confidence: null, reason: "视觉未执行（无实际证据图片，仅元数据兜底）" };
+  const vision = getVisionCompleteText();
+  if (!vision) return { executed: false, confidence: null, reason: "视觉未执行（视觉通道未装配/无 Key，仅元数据兜底）" };
   try {
-    const completeText = getLlmCompleteText();
-    const outcome = await completeText({
-      task: "diagnose",
-      timeoutMs: 5000,
-      messages: [
-        {
-          role: "system",
-          content:
-            "你是图像鉴真专家。根据照片的非像素元数据与鉴真信号，评估该照片由真实相机拍摄的可信度。只输出 JSON：{\"confidence\": 0.0-1.0}",
-        },
-        {
-          role: "user",
-          content: JSON.stringify({
-            source: input.imageSource,
-            exifMissing: input.exif?.missing ?? false,
-            watermarkCode: input.exif?.watermarkCode,
-            ela: input.ela,
-            hashMatched: input.actualSha256
-              ? input.actualSha256.toLowerCase() === (input.expectedSha256 ?? "").toLowerCase()
-              : null,
-          }),
-        },
-      ],
-    }) as { ok: boolean; content?: string };
-    if (!outcome.ok || !outcome.content) return null;
-    const cleaned = outcome.content.replace(/```(?:json)?/g, "").trim();
-    const parsed = JSON.parse(cleaned) as { confidence?: unknown };
+    const meta = scrubPiiForModel(JSON.stringify({
+      exifMissing: input.exif?.missing ?? false,
+      watermarkPresent: !!input.exif?.watermarkCode,
+      ela: input.ela ?? null,
+      hashMatched: input.actualSha256
+        ? input.actualSha256.toLowerCase() === (input.expectedSha256 ?? "").toLowerCase()
+        : null,
+    }));
+    const outcome = (await vision({
+      systemText: "你是图像鉴真专家。直接查看图片画面，检查是否疑似 AI 生成/翻拍屏幕/涂改拼接/场景与服务内容不符。只输出 JSON：{\"confidence\": 0.0-1.0}，confidence 为真实相机拍摄可信度。",
+      text: `非像素元数据摘要：${meta}`,
+      images: [image],
+      timeoutMs: 8000,
+      maxTokens: 200,
+    })) as { content?: unknown; model?: unknown; provider?: unknown } | null;
+    const content = typeof outcome?.content === "string" ? outcome.content : "";
+    if (!content) return { executed: false, confidence: null, reason: "视觉未执行（视觉通道未配置/无 Key，仅元数据兜底）" };
+    const parsed = extractJsonObject<{ confidence?: unknown }>(content);
     const conf = Number(parsed?.confidence);
-    if (!Number.isFinite(conf)) return null;
-    return Math.max(0, Math.min(1, conf));
+    if (!parsed || !Number.isFinite(conf)) {
+      return { executed: false, confidence: null, reason: "视觉未执行（模型回包无法解析，仅元数据兜底）" };
+    }
+    const model = typeof outcome?.model === "string" && outcome.model
+      ? outcome.model
+      : typeof outcome?.provider === "string" && outcome.provider
+        ? outcome.provider
+        : undefined;
+    return { executed: true, confidence: Math.max(0, Math.min(1, conf)), model };
   } catch {
-    return null;
+    return { executed: false, confidence: null, reason: "视觉未执行（视觉调用失败，仅元数据兜底）" };
   }
 }
 
-/** AI 视觉信号（辅助增强；失败 → 中性 0.9 不干扰确定性判定）。 */
+/** AI 视觉信号（4B 诚实口径）：真执行按模型置信计分；未执行中性 0.9 但明确标记 metadata-only，不假装已过。 */
 export async function evaluateAiVisualSignal(input: ImageForgeryInput): Promise<IImageForgerySignal> {
-  const conf = await tryAiVisualAssessment(input);
-  if (conf === null) {
+  const r = await tryAiVisualAssessment(input);
+  if (!r.executed || r.confidence === null) {
     return {
       signal: "AI_VISUAL_ARTIFACTS",
       passed: true,
       score: 0.9,
-      detail: "视觉大模型不可用（离线/无 Key）——按中性增强处理，不参与降级",
+      mode: "metadata-only",
+      detail: `${r.reason ?? "视觉未执行"}——AI_VISUAL_ARTIFACTS 未真看图，按中性分处理，不参与降级`,
     };
   }
+  const conf = r.confidence;
   const flags = conf < 0.35 ? [FORGERY_FLAGS.AI_ARTIFACT_SUSPICION] : [];
   return {
     signal: "AI_VISUAL_ARTIFACTS",
     passed: flags.length === 0,
-    score: Math.max(0, Math.min(1, conf)),
+    score: conf,
+    mode: "vision",
+    visionModel: r.model,
     detail:
       flags.length === 0
-        ? `视觉大模型置信 ${conf.toFixed(2)}（真实拍摄倾向）`
-        : `视觉大模型置信 ${conf.toFixed(2)} —— 疑似 AIGC 伪影`,
+        ? `视觉大模型真图核验置信 ${conf.toFixed(2)}（真实拍摄倾向${r.model ? `，模型 ${r.model}` : ""}）`
+        : `视觉大模型真图核验置信 ${conf.toFixed(2)} —— 疑似 AIGC 伪影（${FORGERY_FLAGS.AI_ARTIFACT_SUSPICION}）`,
   };
 }
 

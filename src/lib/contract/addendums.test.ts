@@ -6,6 +6,14 @@ vi.mock("@/adapters/ai/gateway/engine", () => ({
   },
 }));
 
+const visionState = vi.hoisted(() => ({
+  impl: null as null | ((args: Record<string, unknown>) => Promise<unknown>),
+}));
+vi.mock("@/lib/ai/vision-router", () => ({
+  callVisionModel: (args: Record<string, unknown>) =>
+    visionState.impl ? visionState.impl(args) : Promise.resolve(null),
+}));
+
 import {
   AddendumError,
   cleanPhotoList,
@@ -268,10 +276,65 @@ describe("批19B 增项金额与照片校验", () => {
   });
 
   it("小票 AI 不可用时回落结构化提示（畸高 → review）", async () => {
+    visionState.impl = null;
     const hot = await priceCheckReceipts({ extraLaborYuan: 10, extraMaterialYuan: 1000, receiptCount: 2 });
     expect(hot.verdict).toBe("review");
     const none = await priceCheckReceipts({ extraLaborYuan: 10, extraMaterialYuan: 1000, receiptCount: 0 });
     expect(none.verdict).toBe("unavailable");
+  });
+
+  it("4B 有图走视觉：金额品类一致 → reasonable 且 visionChecked", async () => {
+    let seenArgs: Record<string, unknown> | null = null;
+    visionState.impl = async (args) => {
+      seenArgs = args;
+      return {
+        content: JSON.stringify({
+          clear: true, recognizedAmountYuan: 120, categoryMatch: true,
+          note: "小票清晰 联系电话13812345678 金额一致",
+        }),
+        model: "qwen-vl-max",
+        provider: "qwen_vl",
+      };
+    };
+    const r = await priceCheckReceipts({
+      extraLaborYuan: 80, extraMaterialYuan: 120, receiptCount: 1,
+      category: "压缩机", receiptPhotos: ["data:image/png;base64,RCPT"],
+    });
+    expect(r.verdict).toBe("reasonable");
+    expect(r.visionChecked).toBe(true);
+    expect(r.recognizedAmountYuan).toBe(120);
+    expect(r.note).not.toContain("13812345678");
+    expect((seenArgs as unknown as { timeoutMs?: number }).timeoutMs).toBe(4000);
+    visionState.impl = null;
+  });
+
+  it("4B 有图视觉识别金额不符 → review（真看图本地比对）", async () => {
+    visionState.impl = async () => ({
+      content: JSON.stringify({
+        clear: true, recognizedAmountYuan: 999, categoryMatch: true, note: "金额对不上",
+      }),
+      model: "qwen-vl-max",
+      provider: "qwen_vl",
+    });
+    const r = await priceCheckReceipts({
+      extraLaborYuan: 80, extraMaterialYuan: 120, receiptCount: 1,
+      category: "压缩机", receiptPhotos: ["data:image/png;base64,RCPT"],
+    });
+    expect(r.verdict).toBe("review");
+    expect(r.visionChecked).toBe(true);
+    expect(r.recognizedAmountYuan).toBe(999);
+    visionState.impl = null;
+  });
+
+  it("4B 有图但视觉通道不可用 → 回落启发且 note 如实标注未走视觉核图", async () => {
+    visionState.impl = null;
+    const r = await priceCheckReceipts({
+      extraLaborYuan: 10, extraMaterialYuan: 1000, receiptCount: 1,
+      receiptPhotos: ["data:image/png;base64,RCPT"],
+    });
+    expect(r.verdict).toBe("review");
+    expect(r.visionChecked).toBe(false);
+    expect(r.note).toContain("未走视觉核图");
   });
 });
 
