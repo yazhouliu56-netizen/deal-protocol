@@ -1,8 +1,8 @@
 "use client";
 
 /**
- * 批13 拆分：对话舱发单进阶开关区（极速直签（干完确认再扣款） / 周期重复 / 复约定向横幅 + 极速直签透明确认弹窗）。
- * 纯结构搬移，状态仍由 AiDemandCabin 持有，data-testid 与文案逐字不变。
+ * 批13 拆分：对话舱发单进阶开关区（有人接单直接开干 / 定期固定预约 / 复约定向横幅 + 开启确认弹窗）。
+ * 状态仍由 AiDemandCabin 持有，data-testid 不变，文案为大白话口径。
  */
 import ConfirmDialog from "./ConfirmDialog";
 import { Calendar, Target, Zap } from "lucide-react";
@@ -49,27 +49,37 @@ export default function CabinRetentionControls(props: CabinRetentionControlsProp
             </button>
           </div>
         )}
-        <div className="flex flex-wrap items-center gap-2">
-          <label className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[var(--color-duo-swan)] bg-white px-3 text-xs font-bold text-[var(--color-duo-eel)]">
+        <div className="space-y-2">
+          <label className="flex min-h-[44px] cursor-pointer items-start gap-2 rounded-2xl border border-[var(--color-duo-swan)] bg-white p-3">
             <input
               type="checkbox"
               data-testid="preauth-toggle"
               checked={preAuthorized}
               disabled={quoteMode !== "A1"}
               onChange={(e) => onPreAuthorizedChange(e.target.checked)}
-              className="size-4"
+              className="mt-0.5 size-4 shrink-0"
             />
-            <Zap className="size-4 text-amber-500" aria-hidden="true" />接单即自动平台保障生效（极速直签）
+            <span>
+              <span className="flex items-center gap-1 text-sm font-bold text-[var(--color-duo-eel)]">
+                <Zap className="size-4 shrink-0 text-amber-500" aria-hidden="true" />有人接单直接开干（免二次付款）
+              </span>
+              <span className="mt-0.5 block text-[11px] leading-4 text-[var(--color-duo-wolf)]">适合急单：接单瞬间自动锁款开干，干完等您确认验收才真正扣款。</span>
+            </span>
           </label>
-          <label className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[var(--color-duo-swan)] bg-white px-3 text-xs font-bold text-[var(--color-duo-eel)]">
+          <label className="flex min-h-[44px] cursor-pointer items-start gap-2 rounded-2xl border border-[var(--color-duo-swan)] bg-white p-3">
             <input
               type="checkbox"
               data-testid="recurring-toggle"
               checked={recurringOn}
               onChange={(e) => onRecurringOnChange(e.target.checked)}
-              className="size-4"
+              className="mt-0.5 size-4 shrink-0"
             />
-            <Calendar className="size-4 text-[var(--color-duo-blue-ink)]" aria-hidden="true" />周期重复服务
+            <span>
+              <span className="flex items-center gap-1 text-sm font-bold text-[var(--color-duo-eel)]">
+                <Calendar className="size-4 shrink-0 text-[var(--color-duo-blue-ink)]" aria-hidden="true" />每周/定期固定预约
+              </span>
+              <span className="mt-0.5 block text-[11px] leading-4 text-[var(--color-duo-wolf)]">选好频率和次数，每次服务分别付款，可随时暂停。</span>
+            </span>
           </label>
           {recurringOn && (
             <>
@@ -103,21 +113,21 @@ export default function CabinRetentionControls(props: CabinRetentionControlsProp
         </div>
         <p className="mt-2 text-xs leading-5 text-[var(--color-duo-wolf)]">
           {preAuthorized && quoteMode === "A1"
-            ? "⚡ 极速直签：发布时暂不扣款，有人接单瞬间自动完成全款平台暂存生效；无人接单取消或过期不产生真实交易。¥1 诚意发布金（如适用）仍按既有规则独立校验，成交付款到平台暂存后自动退回。"
-            : "极速直签仅适用于「快接直签」模式：有人接单瞬间自动平台暂存生效，跳过二次付款。"}
-          {recurringOn ? " 按次付款到平台暂存，绝不提前一次性扣完，随时可暂停或停止后续周期。" : ""}
+            ? "现在先不扣款：有人接单直接开干，干完等您确认验收才真正扣款；没人接单取消不产生交易。¥1 诚意金规则不变。"
+            : "开启后先不二次付款：有人接单直接开干，干完确认验收再扣款。"}
+          {recurringOn ? " 定期预约按每次服务分别付款，不会一次扣光，可随时暂停或停止后续。" : ""}
         </p>
       </section>
       <ConfirmDialog
         open={preauthConfirmOpen}
-        title="确认开启极速直签（干完确认再扣款）？"
+        title="确认开启「有人接单直接开干」？"
         confirmLabel="确认发布（暂不扣款）"
         onCancel={onPreauthConfirmCancel}
         onConfirm={onPreauthConfirm}
         body={
           <div className="space-y-2 text-sm leading-6 text-[var(--color-duo-eel)]">
-            <p><b>暂不扣款</b>：现在不会产生任何真实交易（仅预锁定，成交付款到平台暂存后生效）。</p>
-            <p>有人<b>接单瞬间</b>将自动完成全款平台暂存生效，服务方直接开始服务，无需你再手动付款一次。</p>
+            <p><b>暂不扣款</b>：适合急单，现在不会产生任何真实交易（仅预锁定，成交付款到平台暂存后生效）。</p>
+            <p>有人<b>接单瞬间</b>自动锁款开干，服务方直接开始服务；干完等您确认验收，才真正扣款，不用再手动付款一次。</p>
             <p>无人接单时取消或过期，不产生真实交易；¥1 诚意发布金（如适用）按既有规则独立校验，成交付款到平台暂存后自动原路退回。</p>
           </div>
         }

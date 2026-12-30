@@ -6,7 +6,7 @@ import {
   interpretSystemPrompt,
   parseInterpretJson,
 } from "./publish-interpret.ts";
-import { emptyDraft, resolveGuidedWidget } from "../order/publish-draft.ts";
+import { emptyDraft, missingOf, resolveGuidedWidget } from "../order/publish-draft.ts";
 
 test("parseInterpretJson: 合法JSON→草稿，毒丸→null", () => {
   const d = parseInterpretJson('{"category":"保洁","budgetYuan":150}');
@@ -308,11 +308,73 @@ test("根治第2刀：轻养老/适老/跑腿/宠物新结构生效，未命中�
   const petType = pet.guidedFields.find((g) => g.key === "petType");
   assert.equal(petType?.value, "狗狗");
   assert.deepEqual(petType?.options, ["猫咪", "狗狗", "其他小宠"]);
-  // null 兜底：非标类目沿用原 LLM 整表链（问题/选项原样保留）
+  // null 兜底：非标类目沿用原 LLM 整表链，但问题经硬语法清洗收敛为短标签（根治第 3 刀）
   const unknown = assembleInterpret(emptyDraft(), { category: "上门美甲", ...base }, [], {
     guidedFields: [{ key: "nailStyle", question: "做什么款式？", options: ["法式"], required: true, value: "法式美甲" }],
   });
   const nail = unknown.guidedFields.find((g) => g.key === "nailStyle");
-  assert.equal(nail?.question, "做什么款式？");
+  assert.equal(nail?.question, "款式");
   assert.equal(nail?.value, "法式美甲");
+});
+
+test("根治第3刀：deliveryMode=online 提示词约束 + 纯线上免地点 + 在线文案模板 + smartPromises 兜底", () => {
+  const prompt = interpretSystemPrompt(null, "online");
+  assert.ok(prompt.includes("deliveryMode=online"));
+  assert.ok(prompt.includes("严禁生成「按时上门」"));
+  assert.ok(prompt.includes("smartPromises"));
+  assert.ok(prompt.includes("budgetYuan"));
+  // 纯线上免地点：missingOf 双口径（opts 与 draft 字段）均豁免 area
+  const noArea = { category: "设计服务", time: "本周内", area: "", budgetYuan: 200, note: "" };
+  assert.equal(missingOf(noArea, { deliveryMode: "online" }).includes("area"), false);
+  assert.equal(missingOf({ ...noArea, onlineOnly: true }).includes("area"), false);
+  assert.equal(missingOf(noArea, { deliveryMode: "onsite" }).includes("area"), true);
+  const r = assembleInterpret(
+    emptyDraft(),
+    { category: "平面设计", time: "本周内", area: "", budgetYuan: 200, note: "帮我设计一张活动促销海报" },
+    [],
+    {
+      liveProtocolPreview: {
+        title: "海报设计协议",
+        responsibilities: ["技师须按时上门并提供真实准确的地址", "按约定内容履约"],
+        acceptanceRules: ["在线确认成果"],
+        breachNotes: ["逾期未交付按约定处理"],
+      },
+    },
+    null,
+    null,
+    null,
+    { deliveryMode: "online" },
+  );
+  assert.equal(r.missing.includes("area"), false, "纯线上不因缺地点阻断");
+  assert.equal(r.liveProtocolPreview.responsibilities.some((t) => /按时上门|真实准确/.test(t)), false);
+  assert.ok(r.liveProtocolPreview.responsibilities.some((t) => /在线|源文件/.test(t)), "应注入干净在线条款");
+  assert.ok(r.smartPromises.length >= 3, "smartPromises 兜底非空");
+  assert.ok(r.smartPromises.some((t) => t.includes("源文件")));
+  // LLM 自带 smartPromises 经围栏收口（去重，上限 4）
+  const custom = assembleInterpret(emptyDraft(), { category: "同城跑腿", time: "今天", area: "国贸", budgetYuan: 40, note: "" }, [], {
+    smartPromises: ["贵重物品单独拍照留底", "贵重物品单独拍照留底", "送到后当面核对再签字"],
+  });
+  assert.deepEqual(custom.smartPromises, ["贵重物品单独拍照留底", "送到后当面核对再签字"]);
+});
+
+test("根治第3刀：null 长尾硬清洗（口语壳剥除短标签 + 选项不足降级文本）与 onsite 文案保留", () => {
+  const r = assembleInterpret(emptyDraft(), { category: "上门美甲", time: "今天", area: "海淀", budgetYuan: 100, note: "" }, [], {
+    guidedFields: [
+      { key: "nailStyle2", question: "请问是哪种美甲风格？", options: ["法式"], required: true, value: "", widget: "chips" },
+    ],
+  });
+  const f = r.guidedFields.find((g) => g.key === "nailStyle2");
+  assert.equal(f?.question, "美甲风格");
+  assert.equal(f?.widget, "text", "选项不足 2 项的选择型槽位降级为文本输入");
+  const onsite = assembleInterpret(
+    emptyDraft(),
+    { category: "同城跑腿", time: "今天", area: "国贸", budgetYuan: 40, note: "" },
+    [],
+    { liveProtocolPreview: { title: "跑腿协议", responsibilities: ["按约定时间到达现场取件并核销"], acceptanceRules: ["双端核销"], breachNotes: [] } },
+    null,
+    null,
+    null,
+    { deliveryMode: "onsite" },
+  );
+  assert.ok(onsite.liveProtocolPreview.responsibilities.some((t) => t.includes("到达现场")));
 });

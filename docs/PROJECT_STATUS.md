@@ -1,7 +1,7 @@
 # 项目状态档案 — deal-protocol（单一真相源 · 快照卡）
 
 <!-- STATUS-AUTO:BEGIN -->
-> 自动刷新头（sync-status-header.mjs 生成，勿手改）：日期 2026-12-29 ｜ HEAD `d1f0fec`（feat(arch): Canonical 类目真源 + 全类目确定性 Schema 底座（根治第 1 刀））｜ 分支 feat/core-realignment ｜ 声明用例 vitest 1299 条（249 文件）+ node:test 1545 条（168 文件）
+> 自动刷新头（sync-status-header.mjs 生成，勿手改）：日期 2026-12-30 ｜ HEAD `a77dee0`（feat(arch): 翻转 interpret 控制权（Canonical 定结构、LLM 只填值）（根治第 2 刀））｜ 分支 feat/core-realignment ｜ 声明用例 vitest 1304 条（250 文件）+ node:test 1547 条（168 文件）
 <!-- STATUS-AUTO:END -->
 
 > 管辖范围：`deal-protocol/` 单体仓库。技术债唯一事实源 → [`docs/DEBT_CLEANUP_REGISTER.md`](DEBT_CLEANUP_REGISTER.md)。

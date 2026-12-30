@@ -213,6 +213,46 @@ describe("AiDemandCabin 对话舱", () => {
     expect(c.querySelector("[data-testid='published-card']")?.textContent).toContain("已成功发布");
   });
 
+  it("根治第3刀：smartPromises 标签点选写入交付约定、再点移出", async () => {
+    const promise = "贵重物品单独拍照留底";
+    interpretQueue.push({
+      draft: baseDraft,
+      missing: [],
+      question: null,
+      source: "llm",
+      photoFacts: [],
+      ...extras,
+      smartPromises: [promise],
+      guidedFields: [],
+    });
+    const onPublish = vi.fn(async () => ({ ok: true }));
+    const c = mount(<AiDemandCabin onPublish={onPublish} />);
+    const chip = [...c.querySelectorAll("button")].find((b) => b.textContent?.includes("同城急件跑腿"))!;
+    await act(async () => { chip.click(); await wait(30); });
+
+    const advToggle = c.querySelector('[data-testid="advanced-drawer-toggle"]') as HTMLButtonElement | null;
+    await act(async () => { advToggle?.click(); await wait(30); });
+    const promiseChip = () => c.querySelector('[data-testid="smart-promise-chip"]') as HTMLButtonElement | null;
+    expect(promiseChip()?.textContent).toContain(promise);
+    expect(promiseChip()?.getAttribute("aria-pressed")).toBe("false");
+
+    await act(async () => { promiseChip()?.click(); await wait(30); });
+    expect(promiseChip()?.getAttribute("aria-pressed")).toBe("true");
+    // 打开价格/交付抽屉核对文本域已合入
+    const ppcToggle = c.querySelector('[data-testid="ppc-advanced-toggle"]') as HTMLButtonElement | null;
+    if (ppcToggle?.getAttribute("aria-expanded") !== "true") {
+      await act(async () => { ppcToggle?.click(); await wait(30); });
+    }
+    expect(c.querySelector('[data-testid="ppc-advanced-drawer"]')).not.toBeNull();
+    const respValues = () =>
+      [...c.querySelectorAll("textarea")].filter((t) => t.getAttribute("aria-label")?.startsWith("交付要求")).map((t) => (t as HTMLTextAreaElement).value);
+    expect(respValues()).toContain(promise);
+
+    await act(async () => { promiseChip()?.click(); await wait(30); });
+    expect(promiseChip()?.getAttribute("aria-pressed")).toBe("false");
+    expect(respValues()).not.toContain(promise);
+  });
+
   it("第4刀 Live 门控：未显式开启不暴露通话按钮；开启后未登录点击走登录引导", async () => {
     liveMockState.connect.mockClear();
     const onPublish = vi.fn(async () => ({ ok: true }));

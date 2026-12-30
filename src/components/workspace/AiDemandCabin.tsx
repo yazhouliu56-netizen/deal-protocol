@@ -148,6 +148,9 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
   // UI 第 2 刀大类场景分流：选中即绑定场景参数（纯线上 onlineOnly / 搭子团队拓扑），居家为纯线下默认
   const [sceneKind, setSceneKind] = useState<SceneKind>("home"); const [ppcAdvancedOpen, setPpcAdvancedOpen] = useState(false); const [ppcBasisOpen, setPpcBasisOpen] = useState(false);
   const handleSceneChange = (next: SceneKind) => { setSceneKind(next); setOnlineOnly(next === "online"); setTopologyMode(next === "buddy" ? "buddy_meetup" : next === "team" ? "one_to_many" : "one_to_one"); setPpcAdvancedOpen(false); setPpcBasisOpen(false); };
+  // 全链路单一交付真源：sceneKind 派生 deliveryMode，onlineOnly 仅作兼容状态（所有置真路径同步回写 sceneKind）
+  const deliveryMode: "online" | "onsite" | "buddy" = sceneKind === "online" ? "online" : sceneKind === "buddy" ? "buddy" : "onsite";
+  const effectiveOnlineOnly = deliveryMode === "online";
   // 22A：草案卡高级约定抽屉（默认收起；识别到对应意图/已定制非默认项时自动亮出）
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [providerSlotsDraft, setProviderSlotsDraft] = useState("2");
@@ -213,7 +216,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
           note: Array.isArray(biz.notes) ? (biz.notes as string[]).join("；") : prev.note,
         }));
         if (Array.isArray(terms.stages) && (terms.stages as unknown[]).length > 0) setStages(terms.stages as SuggestedStage[]);
-        if (biz.onlineOnly === true) setOnlineOnly(true);
+        if (biz.onlineOnly === true) { setOnlineOnly(true); setSceneKind("online"); }
         if (typeof biz.exactAddress === "string" && biz.exactAddress) setExactAddress(biz.exactAddress);
         const tpRes = await fetch(`/api/users/${c.provider_id}/trust-profile`).then((r) => r.json()).catch(() => null) as { trustProfile?: { displayName?: string } } | null;
         const disp = tpRes?.trustProfile?.displayName ?? "上次的服务方";
@@ -315,6 +318,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
             stagedState?: boolean;
             quoteMode?: string;
             onlineOnly?: boolean;
+            sceneKind?: string;
             exactAddress?: string;
             geoPoint?: { lat: number; lng: number } | null;
           };
@@ -330,7 +334,8 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
           }
           if (typeof saved.stagedState === "boolean") setStagedState(saved.stagedState);
           if (saved.quoteMode === "A2" || saved.quoteMode === "B") setQuoteMode(saved.quoteMode);
-          if (typeof saved.onlineOnly === "boolean") setOnlineOnly(saved.onlineOnly);
+          if (saved.sceneKind === "online" || saved.sceneKind === "home" || saved.sceneKind === "buddy" || saved.sceneKind === "team") { setSceneKind(saved.sceneKind); setOnlineOnly(saved.sceneKind === "online"); }
+          else if (typeof saved.onlineOnly === "boolean") { setOnlineOnly(saved.onlineOnly); if (saved.onlineOnly) setSceneKind("online"); }
           if (typeof saved.exactAddress === "string") setExactAddress(saved.exactAddress);
           if (saved.geoPoint && typeof saved.geoPoint.lat === "number" && typeof saved.geoPoint.lng === "number") setGeoPoint(saved.geoPoint);
         }
@@ -356,7 +361,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
           manualDirty: [...manualDirtyRef.current],
           stagedState,
           quoteMode,
-          onlineOnly,
+          onlineOnly, sceneKind,
           exactAddress,
           geoPoint,
         }),
@@ -416,6 +421,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
           photoFacts: photoFactsRef.current,
           liveProtocolPreview: resultRef.current?.liveProtocolPreview ?? null,
           onlineOnly,
+          smartPromises: resultRef.current?.smartPromises,
           quoteMode,
           exactAddress,
         },
@@ -425,7 +431,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
       setDraft(next.draft);
       setStages(next.stages);
       setResult(toInterpretResult(next));
-      if (next.onlineOnly != null) setOnlineOnly(next.onlineOnly);
+      if (next.onlineOnly != null) { setOnlineOnly(next.onlineOnly); setSceneKind(next.onlineOnly ? "online" : (prev) => (prev === "online" ? "home" : prev)); }
       if (next.quoteMode === "A1" || next.quoteMode === "A2" || next.quoteMode === "B") setQuoteMode(next.quoteMode);
       if (next.exactAddress != null) setExactAddress(next.exactAddress);
       if (next.patchSuggestions && next.patchSuggestions.length > 0) {
@@ -671,6 +677,8 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
             photos: pics,
             // 8A 单一数据源：已确认引导值随请求上行，服务端按 key 保留不覆盖。
             guidedFields: [...(resultRef.current?.guidedFields ?? []), ...liveWidgetsRef.current],
+            deliveryMode,
+            onlineOnly: effectiveOnlineOnly,
             // 8C：场景胶囊点击且已有草案时强制切换品类（服务端整单重置）。
             ...(opts?.forceSwitch ? { intentAction: "switch_demand" } : {}),
           }),
@@ -747,7 +755,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
         setBusy(false);
       }
     },
-    [appendMsg, draft, messages, photos, voice],
+    [appendMsg, draft, messages, photos, voice, deliveryMode, effectiveOnlineOnly],
   );
 
   // 8A 引导乐观确认：点选/作答立即本地确认并回写草案 note，再走 interpret（服务端按 key 保留）。
@@ -939,12 +947,12 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
   // 8A 统一缺项清单：主字段 + 必填引导未答，点击定位补齐（发布门禁与清单同源）。
   const missingItems = useMemo(
     () => [
-      ...missingOf(draft).map((f) => ({ key: `main:${f}`, label: FIELD_LABELS[f] })),
+      ...missingOf(draft, { onlineOnly: effectiveOnlineOnly, deliveryMode }).map((f) => ({ key: `main:${f}`, label: FIELD_LABELS[f] })),
       ...displayGuided
         .filter((g) => g.required && !g.value)
         .map((g) => ({ key: `guided:${g.key}`, label: g.question.replace(/[？?]+$/, "") })),
     ],
-    [draft, displayGuided],
+    [draft, displayGuided, deliveryMode, effectiveOnlineOnly],
   );
   const missingLabelsAll = useMemo(() => missingItems.map((i) => i.label), [missingItems]);
 
@@ -1026,6 +1034,27 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
     },
     [displayGuided],
   );
+
+  // AI 贴心小约定：点选即合入交付要求明细，再点移出（免去手打，状态与抽屉文本域同源）
+  const toggleSmartPromise = useCallback((promise: string) => {
+    manualDirtyRef.current.add("preview");
+    setResult((prev) => {
+      if (!prev) return prev;
+      const preview = prev.liveProtocolPreview ?? { title: prev.draft.category || "服务协议", responsibilities: [], acceptanceRules: [], breachNotes: [] };
+      const has = preview.responsibilities.includes(promise);
+      return {
+        ...prev,
+        liveProtocolPreview: {
+          ...preview,
+          responsibilities: has ? preview.responsibilities.filter((r) => r !== promise) : [...preview.responsibilities, promise],
+        },
+      };
+    });
+  }, []);
+  const selectedSmartPromises = useMemo(() => {
+    const resp = result?.liveProtocolPreview?.responsibilities ?? [];
+    return (result?.smartPromises ?? []).filter((p) => resp.includes(p));
+  }, [result]);
 
   const handleStagesChange = useCallback((s: SuggestedStage[]) => {
     manualDirtyRef.current.add("stages");
@@ -1176,8 +1205,8 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
             photoFacts,
             liveProtocolPreview: result?.liveProtocolPreview ?? null,
             exactAddress: exactAddress.trim() || draft.area,
-            onlineOnly,
-            severeWeather,
+            onlineOnly: effectiveOnlineOnly,
+            severeWeather: severeWeather && !effectiveOnlineOnly,
             ...(isRepairishDraft
               ? {
                   materialMode,
@@ -1247,7 +1276,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
       publishingRef.current = false;
       setPublishing(false);
     }
-  }, [allowProviderQuote, appendMsg, displayGuided, draft, exactAddress, geoPoint, isAuthed, knownAmmoIdFor, onPublish, onRequestLogin, onlineOnly, severeWeather, materialMode, inspectionFeeDraft, isRepairishDraft, topologyMode, providerSlotsDraft, photoFacts, photos, quoteMode, result, stagedEnabled, stages, preAuthorized, recurringOn, recurringFreq, recurringCycles, rebookTarget]);
+  }, [allowProviderQuote, appendMsg, displayGuided, draft, exactAddress, geoPoint, isAuthed, knownAmmoIdFor, onPublish, onRequestLogin, onlineOnly, effectiveOnlineOnly, severeWeather, materialMode, inspectionFeeDraft, isRepairishDraft, topologyMode, providerSlotsDraft, photoFacts, photos, quoteMode, result, stagedEnabled, stages, preAuthorized, recurringOn, recurringFreq, recurringCycles, rebookTarget]);
 
   // 模块2 地址双保险处理函数（定位/地址簿/地图选点）
   const loadAddressBook = useCallback(async () => {
@@ -1326,6 +1355,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
   const toggleOnlineOnly = (v: boolean) => {
     manualDirtyRef.current.add("onlineOnly");
     setOnlineOnly(v);
+    setSceneKind(v ? "online" : sceneKind === "online" ? "home" : sceneKind);
     if (v) {
       handleDraftChange({ area: "纯线上远程交付" });
       manualDirtyRef.current.add("area");
@@ -1669,7 +1699,7 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
         </div>
 
         <p className="pt-3 text-center text-[11px] leading-4 text-[var(--color-duo-hare)]" data-testid="cabin-trust-line">
-          {cabinTrustLineFor(sceneKind, onlineOnly)}
+          {cabinTrustLineFor(sceneKind, effectiveOnlineOnly)}
         </p>
       </div>
 
@@ -1711,13 +1741,13 @@ export default function AiDemandCabin({ capsuleStartPrices, onPublish, knownAmmo
             setAllowProviderQuote(m !== "A1");
           }}
           focusSignal={focusSignal}
-          privacyOnlineOnly={onlineOnly}
+          privacyOnlineOnly={effectiveOnlineOnly}
           batch20Summary={batch20Summary}
           locationSlot={
-            <CabinLocationField onlineOnly={onlineOnly} draftArea={draft.area} exactAddress={exactAddress} onExactAddressChange={setExactAddress} onLocate={() => void locateCurrent()} mapOpen={mapOpen} onToggleMap={() => setMapOpen((v) => !v)} onToggleOnlineOnly={toggleOnlineOnly} geoPoint={geoPoint} onGeoPoint={(p) => setGeoPoint(p)} isAuthed={isAuthed} addressBook={addressBook} onPickSaved={pickSavedAddress} addrLabel={addrLabel} onAddrLabelChange={setAddrLabel} onSaveAddress={() => void saveCurrentToBook()} addrMsg={addrMsg} />
+            <CabinLocationField onlineOnly={effectiveOnlineOnly} draftArea={draft.area} exactAddress={exactAddress} onExactAddressChange={setExactAddress} onLocate={() => void locateCurrent()} mapOpen={mapOpen} onToggleMap={() => setMapOpen((v) => !v)} onToggleOnlineOnly={toggleOnlineOnly} geoPoint={geoPoint} onGeoPoint={(p) => setGeoPoint(p)} isAuthed={isAuthed} addressBook={addressBook} onPickSaved={pickSavedAddress} addrLabel={addrLabel} onAddrLabelChange={setAddrLabel} onSaveAddress={() => void saveCurrentToBook()} addrMsg={addrMsg} />
           }
           advancedSlot={
-            <CabinAdvancedControls advancedEffectiveOpen={advancedEffectiveOpen} advancedActive={advancedActive} onToggleAdvanced={() => setAdvancedOpen((v) => !v)} severeWeather={severeWeather} onSevereWeatherChange={setSevereWeather} features={features} topologyMode={topologyMode} onTopologyModeChange={setTopologyMode} topologyOpen={topologyOpen} onToggleTopology={() => setTopologyOpen((v) => !v)} providerSlotsDraft={providerSlotsDraft} onProviderSlotsDraftChange={setProviderSlotsDraft} isRepairishDraft={isRepairishDraft} materialMode={materialMode} onMaterialModeChange={setMaterialMode} inspectionFeeDraft={inspectionFeeDraft} onInspectionFeeDraftChange={setInspectionFeeDraft} rebookTarget={rebookTarget} onClearRebookTarget={() => setRebookTarget(null)} preAuthorized={preAuthorized} onPreAuthorizedChange={setPreAuthorized} quoteMode={quoteMode} recurringOn={recurringOn} onRecurringOnChange={setRecurringOn} recurringFreq={recurringFreq} onRecurringFreqChange={setRecurringFreq} recurringCycles={recurringCycles} onRecurringCyclesChange={setRecurringCycles} preauthConfirmOpen={preauthConfirmOpen} onPreauthConfirmCancel={() => setPreauthConfirmOpen(false)} onPreauthConfirm={() => { setPreauthConfirmOpen(false); preauthConfirmedRef.current = true; void handleConfirmPublish(); }}>{advancedSlot}</CabinAdvancedControls>
+            <CabinAdvancedControls deliveryMode={deliveryMode} smartPromises={result?.smartPromises ?? []} selectedSmartPromises={selectedSmartPromises} onToggleSmartPromise={toggleSmartPromise} advancedEffectiveOpen={advancedEffectiveOpen} advancedActive={advancedActive} onToggleAdvanced={() => setAdvancedOpen((v) => !v)} severeWeather={severeWeather} onSevereWeatherChange={setSevereWeather} features={features} topologyMode={topologyMode} onTopologyModeChange={setTopologyMode} topologyOpen={topologyOpen} onToggleTopology={() => setTopologyOpen((v) => !v)} providerSlotsDraft={providerSlotsDraft} onProviderSlotsDraftChange={setProviderSlotsDraft} isRepairishDraft={isRepairishDraft} materialMode={materialMode} onMaterialModeChange={setMaterialMode} inspectionFeeDraft={inspectionFeeDraft} onInspectionFeeDraftChange={setInspectionFeeDraft} rebookTarget={rebookTarget} onClearRebookTarget={() => setRebookTarget(null)} preAuthorized={preAuthorized} onPreAuthorizedChange={setPreAuthorized} quoteMode={quoteMode} recurringOn={recurringOn} onRecurringOnChange={setRecurringOn} recurringFreq={recurringFreq} onRecurringFreqChange={setRecurringFreq} recurringCycles={recurringCycles} onRecurringCyclesChange={setRecurringCycles} preauthConfirmOpen={preauthConfirmOpen} onPreauthConfirmCancel={() => setPreauthConfirmOpen(false)} onPreauthConfirm={() => { setPreauthConfirmOpen(false); preauthConfirmedRef.current = true; void handleConfirmPublish(); }}>{advancedSlot}</CabinAdvancedControls>
           }
         />
       </div>

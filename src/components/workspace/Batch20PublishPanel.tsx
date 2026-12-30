@@ -158,8 +158,9 @@ export default function Batch20PublishPanel(props: {
             }}
           />
           <Handshake className="size-4 shrink-0 text-[var(--color-duo-blue-ink)]" aria-hidden="true" />
-          自带关系直签平台暂存（固定 4% 低费率）
+          找我熟悉的熟人/阿姨走平台保障（仅 4% 服务费）
         </label>
+        <p className="mt-0.5 text-[11px] leading-4 text-[var(--color-duo-wolf)]">已经约好熟悉的师傅/阿姨时走这里，钱先由平台保管更安心。</p>
         {directOpen && value.directOn && (
           <div className="mt-2 space-y-2">
             <div>
@@ -192,7 +193,7 @@ export default function Batch20PublishPanel(props: {
               />
             </div>
             <p className="text-xs leading-5 text-[var(--color-duo-wolf)]" data-testid="b20-direct-note">
-              直签通道固定按 4% 收平台费（封顶 ¥200），不叠加任何平台补贴券与会员减免；费用从结算款中扣除，不另向服务方加收。此单实收服务费 100% 记入平台底座账。
+              熟人单只收 4% 服务费（封顶 ¥200），不叠加任何补贴券和会员减免；费用从结算款里扣，不另向服务方加收。
             </p>
           </div>
         )}

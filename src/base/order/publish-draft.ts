@@ -15,7 +15,7 @@ export interface TalkDraft {
   area: string;
   /** >0 有效；0/NaN = 缺失。 */
   budgetYuan: number;
-  note: string;
+  note: string; onlineOnly?: boolean; deliveryMode?: "online" | "onsite" | "buddy";
 }
 
 export type DraftField = "category" | "time" | "area" | "budget";
@@ -37,7 +37,7 @@ export interface InterpretResult {
   domainProfile?: DomainProfile | null;
   guidedFields?: GuidedField[];
   suggestedStages?: SuggestedStage[];
-  liveProtocolPreview?: LiveProtocolPreview | null;
+  liveProtocolPreview?: LiveProtocolPreview | null; smartPromises?: string[];
 }
 
 /** 5A 行业场景画像：识别出的场景名 + 风控/协议侧重点标签。 */
@@ -160,11 +160,11 @@ export function mergeDraft(prev: TalkDraft, patch: TalkDraft, photoFacts: string
   };
 }
 
-export function missingOf(d: TalkDraft): DraftField[] {
+export function missingOf(d: TalkDraft, opts?: { onlineOnly?: boolean; deliveryMode?: "online" | "onsite" | "buddy" }): DraftField[] {
   const m: DraftField[] = [];
   if (!d.category) m.push("category");
   if (!d.time) m.push("time");
-  if (!d.area) m.push("area");
+  if (!d.area && !opts?.onlineOnly && opts?.deliveryMode !== "online" && !d.onlineOnly && d.deliveryMode !== "online") m.push("area");
   if (d.budgetYuan <= 0) m.push("budget");
   return m;
 }

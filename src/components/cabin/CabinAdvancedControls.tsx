@@ -19,6 +19,12 @@ interface CabinAdvancedControlsProps extends CabinRetentionControlsProps {
   onToggleAdvanced: () => void;
   severeWeather: boolean;
   onSevereWeatherChange: (v: boolean) => void;
+  /** 全链路交付方式：纯线上时隐藏天气补贴（无需出行）；缺省按线下显示。 */
+  deliveryMode?: "online" | "onsite" | "buddy";
+  /** AI 动态贴心约定建议（可点标签，点选合入交付约定）。 */
+  smartPromises?: string[];
+  selectedSmartPromises?: string[];
+  onToggleSmartPromise?: (promise: string) => void;
   features: Pick<PlatformFeatures, "multiSeatScene" | "buddyScene">;
   topologyMode: CabinTopologyMode;
   onTopologyModeChange: (m: CabinTopologyMode) => void;
@@ -35,7 +41,7 @@ interface CabinAdvancedControlsProps extends CabinRetentionControlsProps {
 }
 
 export default function CabinAdvancedControls(props: CabinAdvancedControlsProps) {
-  const { advancedEffectiveOpen, advancedActive, onToggleAdvanced, severeWeather, onSevereWeatherChange, features, topologyMode, onTopologyModeChange, topologyOpen, onToggleTopology, providerSlotsDraft, onProviderSlotsDraftChange, isRepairishDraft, materialMode, onMaterialModeChange, inspectionFeeDraft, onInspectionFeeDraftChange, children } = props;
+  const { advancedEffectiveOpen, advancedActive, onToggleAdvanced, severeWeather, onSevereWeatherChange, deliveryMode, smartPromises, selectedSmartPromises, onToggleSmartPromise, features, topologyMode, onTopologyModeChange, topologyOpen, onToggleTopology, providerSlotsDraft, onProviderSlotsDraftChange, isRepairishDraft, materialMode, onMaterialModeChange, inspectionFeeDraft, onInspectionFeeDraftChange, children } = props;
   const retentionProps: CabinRetentionControlsProps = props;
   return (
     <div className="mt-4 border-t border-[var(--color-duo-swan)] pt-3">
@@ -46,13 +52,16 @@ export default function CabinAdvancedControls(props: CabinAdvancedControlsProps)
         onClick={onToggleAdvanced}
         className="inline-flex min-h-[44px] w-full items-center gap-1.5 rounded-full border border-[var(--color-duo-swan)] bg-white px-4 text-sm font-bold text-[var(--color-duo-eel)] shadow-sm hover:bg-[var(--color-duo-polar)]"
       >
-        <Settings className="size-4" aria-hidden="true" />高级约定（默认标准 1 对 1 · 点击定制）
+        <Settings className="size-4" aria-hidden="true" />个性化特别约定（可按需勾选）
         {advancedActive && <span className="rounded-full bg-[var(--color-duo-green)] px-2 py-0.5 text-[11px] font-black text-neutral-900">已定制</span>}
         <span aria-hidden="true" className="ml-auto">{advancedEffectiveOpen ? "▴" : "▾"}</span>
       </button>
       {advancedEffectiveOpen && (
         <div className="mt-3 space-y-3" data-testid="advanced-drawer">
-          <div>
+          {deliveryMode !== "online" && (
+          <div className="rounded-3xl border border-[var(--color-duo-swan)] bg-white p-3 shadow-sm">
+            <p className="flex items-center gap-1.5 text-sm font-bold text-[var(--color-duo-eel)]"><CloudRain className="size-4" aria-hidden="true" />雨雪/高温天气补贴</p>
+            <p className="mt-0.5 text-[11px] leading-4 text-[var(--color-duo-wolf)]">遇到雨雪或高温难出门时，可透明追加一点补贴，全额给出行服务的师傅。</p>
             <button
               type="button"
               role="switch"
@@ -65,16 +74,17 @@ export default function CabinAdvancedControls(props: CabinAdvancedControlsProps)
                   : "border border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-wolf)]"
               }`}
             >
-              <CloudRain className="mr-1 inline size-4" aria-hidden="true" />恶劣天气出勤{severeWeather ? " ✓" : ""}
+              {severeWeather ? "已开启天气补贴 ✓" : "开启天气补贴"}
             </button>
             {severeWeather && (
               <p className="mt-1.5 text-[11px] leading-4 text-[var(--color-duo-wolf)]" data-testid="severe-weather-note">
-                已标识恶劣天气（暴雨/暴雪/台风/极寒高温）：参考价将透明追加 +20% 出勤补贴，全额归出勤服务方。
+                雨雪/高温天出行不易：参考价将透明追加 +20% 天气补贴，全额归出行服务方。
               </p>
             )}
           </div>
-          {/* 批19C 多人协作折叠选项（默认 1:1；搭子局为 0 佣金互助模式） */}
-          {(features.multiSeatScene || features.buddyScene) && (<div className="rounded-2xl border border-[var(--color-duo-swan)] bg-[var(--color-duo-polar)] p-3" data-testid="topology-picker">
+          )}
+          {/* 多人一起约（默认一个人单干；搭子局为 0 佣金互助模式） */}
+          {(features.multiSeatScene || features.buddyScene) && (<div className="rounded-3xl border border-[var(--color-duo-swan)] bg-white p-3 shadow-sm" data-testid="topology-picker">
             <button
               type="button"
               aria-expanded={topologyOpen}
@@ -82,9 +92,10 @@ export default function CabinAdvancedControls(props: CabinAdvancedControlsProps)
               onClick={onToggleTopology}
               className="inline-flex min-h-[44px] items-center gap-1.5 text-sm font-bold text-[var(--color-duo-eel)]"
             >
-              <Users className="mr-1 inline size-4" aria-hidden="true" />多人协作 / 拼单 / 互助搭子模式{topologyMode !== "one_to_one" ? `（${topologyMode === "buddy_meetup" ? "0佣金搭子局" : topologyMode}）` : ""}
+              <Users className="mr-1 inline size-4" aria-hidden="true" />多人一起约（拼单/搭子）{topologyMode !== "one_to_one" ? `（${topologyMode === "buddy_meetup" ? "0佣金搭子局" : topologyMode}）` : ""}
               <span aria-hidden="true">{topologyOpen ? "▾" : "▸"}</span>
             </button>
+            <p className="mt-0.5 text-[11px] leading-4 text-[var(--color-duo-wolf)]">一个人忙不过来时再选多人一起干，默认还是一对一。</p>
             {topologyOpen && (
               <div className="mt-1.5">
                 <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="契约拓扑模式">
@@ -128,8 +139,9 @@ export default function CabinAdvancedControls(props: CabinAdvancedControlsProps)
             )}
           </div>)}
           {isRepairishDraft && (
-            <div className="rounded-2xl border border-[var(--color-duo-swan)] bg-[var(--color-duo-polar)] p-3" data-testid="material-mode-picker">
-              <p className="flex items-center gap-1.5 text-xs font-bold text-[var(--color-duo-eel)]"><Hammer className="size-4" aria-hidden="true" />材料模式（维修/安装类必选，写入合同）</p>
+            <div className="rounded-3xl border border-[var(--color-duo-swan)] bg-white p-3 shadow-sm" data-testid="material-mode-picker">
+              <p className="flex items-center gap-1.5 text-sm font-bold text-[var(--color-duo-eel)]"><Hammer className="size-4" aria-hidden="true" />材料谁准备</p>
+              <p className="mt-0.5 text-[11px] leading-4 text-[var(--color-duo-wolf)]">维修/安装类请先选好，选完会写进约定里。</p>
               <div className="mt-1.5 flex flex-wrap gap-1.5" role="radiogroup" aria-label="材料模式">
                 {(
                   [
@@ -176,6 +188,33 @@ export default function CabinAdvancedControls(props: CabinAdvancedControlsProps)
                 </label>
               )}
             </div>
+          )}
+          {smartPromises && smartPromises.length > 0 && (
+            <section className="rounded-3xl border border-[var(--color-duo-swan)] bg-white p-3 shadow-sm" data-testid="smart-promises">
+              <p className="text-sm font-bold text-[var(--color-duo-eel)]">AI 为您想到的贴心小约定</p>
+              <p className="mt-0.5 text-[11px] leading-4 text-[var(--color-duo-wolf)]">点一下就加进交付约定，再点一下移出，不用自己打字。</p>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {smartPromises.map((p) => {
+                  const selected = selectedSmartPromises?.includes(p) ?? false;
+                  return (
+                    <button
+                      key={p}
+                      type="button"
+                      aria-pressed={selected}
+                      data-testid="smart-promise-chip"
+                      onClick={() => onToggleSmartPromise?.(p)}
+                      className={`inline-flex min-h-[44px] items-center rounded-full px-3 text-xs font-bold shadow-sm ${
+                        selected
+                          ? "bg-[var(--color-duo-blue)] text-white"
+                          : "border border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-wolf)]"
+                      }`}
+                    >
+                      {selected ? "✓ " : ""}{p}
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
           )}
           <CabinRetentionControls {...retentionProps} />
           {children}

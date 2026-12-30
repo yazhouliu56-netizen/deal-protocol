@@ -873,6 +873,8 @@ try {
   try {
     await page.goto(BASE + "/", { waitUntil: "domcontentloaded", timeout: 90000 }).catch(() => {});
     await page.getByRole("button", { name: /新建需求/ }).first().click().catch(() => {});
+    // 根治第3刀：会话恢复会带回上一段场景（可能纯线上），先切回居家场景再点居家胶囊
+    await page.getByText("居家生活服务").first().click({ timeout: 5000 }).catch(() => {});
   await page.getByText("90分钟上门按摩").first().click().catch(() => {});
     let tiersOk = false;
     let tierAmount = "";
@@ -880,8 +882,16 @@ try {
       await page.getByTestId("ppc-advanced-toggle").waitFor({ state: "visible", timeout: 25000 }).catch(() => {});
       await expandPpcAdvanced(page);
       await page.getByTestId("experiential-tiers").waitFor({ state: "visible", timeout: 25000 });
-      tiersOk = true;
-      tierAmount = (await page.getByTestId("tier-资深口碑档").textContent().catch(() => "")) ?? "";
+      // 估价可能在解读回包后刷新一轮：等档位金额读数稳定再捕获，避免点选竞态
+      let prevTier = "";
+      for (let i = 0; i < 12; i++) {
+        const curTier = (await page.getByTestId("tier-资深口碑档").textContent().catch(() => "")) ?? "";
+        if (curTier && curTier === prevTier) break;
+        prevTier = curTier;
+        await page.waitForTimeout(400).catch(() => {});
+      }
+      tiersOk = !!prevTier;
+      tierAmount = prevTier;
     } catch {}
     step("模块9 按摩单见三档体验参考价", tiersOk && tierAmount.includes("资深口碑档"), tierAmount.replace(/\s+/g, " ").slice(0, 60));
     if (tiersOk) {
@@ -927,6 +937,7 @@ try {
     await page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w45", { timeout: 5000 }).catch(() => {});
     // 22A：欢迎态先点灵感胶囊开聊展开草案卡，再打开高级约定抽屉
     await page.getByRole("button", { name: /新建需求/ }).first().click().catch(() => {});
+    await page.getByText("居家生活服务").first().click({ timeout: 5000 }).catch(() => {});
   await page.getByRole("button", { name: /同城急件跑腿/ }).first().click().catch(() => {});
     await page.getByTestId("advanced-drawer-toggle").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     await page.getByTestId("advanced-drawer-toggle").click().catch(() => {});

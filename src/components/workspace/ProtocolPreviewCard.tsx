@@ -160,11 +160,12 @@ function EditableRow({
           }}
           aria-label={`修改${label}`}
           title="点击直接改"
-          className={`min-h-[44px] max-w-[65%] rounded-2xl px-2 text-right transition hover:bg-[var(--color-duo-polar)] ${
+          className={`inline-flex min-h-[44px] max-w-[65%] items-center justify-end gap-1 rounded-2xl px-2 text-right transition hover:bg-[var(--color-duo-polar)] ${
             done ? "font-medium text-[var(--color-duo-eel)]" : "text-[var(--color-duo-blue-ink)]"
           }`}
         >
-          {done ? value : "待补充 ✎"}
+          <span className="min-w-0">{done ? value : "待补充"}</span>
+          <span aria-hidden="true" data-testid="edit-pencil-icon" className="shrink-0">✎</span>
         </button>
       )}
     </div>
@@ -281,6 +282,8 @@ export default function ProtocolPreviewCard({
   }, [focusSignal]);
 
   const budgetGap = priceSuggestion ? classifyBudget(draft.budgetYuan, priceSuggestion) : null;
+  // 空预算直出：未填预算时参考价与三档直接露在主卡，抽屉内同步隐藏（全页只一份 testid）
+  const showPriceOnCard = !(draft.budgetYuan > 0) && !!priceSuggestion;
   const resolvedSceneKind: SceneKind = sceneKind ?? (privacyOnlineOnly ? "online" : "home");
   // UI 第 2 刀：分期开关开启/低预算预警时自动展开高级抽屉（明确用户动作才展开，默认仍折叠）
   const [advancedSignal, setAdvancedSignal] = useState(0); const [prevAdvancedSignal, setPrevAdvancedSignal] = useState(0); const [prevStagedForDrawer, setPrevStagedForDrawer] = useState(false);
@@ -417,9 +420,9 @@ export default function ProtocolPreviewCard({
                   }}
                   aria-label="修改预算"
                   title="点击直接改预算"
-                  className="min-h-[44px] rounded-2xl px-2 text-base font-bold text-[var(--color-duo-eel)] hover:bg-[var(--color-duo-polar)]"
+                  className="inline-flex min-h-[44px] items-center gap-1 rounded-2xl px-2 text-base font-bold text-[var(--color-duo-eel)] hover:bg-[var(--color-duo-polar)]"
                 >
-                  {draft.budgetYuan > 0 ? `¥${draft.budgetYuan}` : "预算待补充 ✎"}
+                  {draft.budgetYuan > 0 ? `¥${draft.budgetYuan}` : (<><span>预算待补充</span><span aria-hidden="true" data-testid="edit-pencil-icon" className="shrink-0">✎</span></>)}
                 </button>
               ) : editingBudget ? (
                 <input
@@ -445,6 +448,47 @@ export default function ProtocolPreviewCard({
             <p className="mt-0.5 text-xs text-[var(--color-duo-wolf)]">
               全款由平台保障 · 验收后逐期放款（金额按占比自动折算）
             </p>
+            {showPriceOnCard && priceSuggestion && (
+              <div className="mt-2 rounded-2xl bg-[var(--color-duo-polar)] px-3 py-2.5" data-testid="card-price-hint">
+                <p className="text-xs font-bold text-[var(--color-duo-blue-ink)]">
+                  AI 参考价：¥{priceSuggestion.minYuan} ~ ¥{priceSuggestion.maxYuan}
+                  <span className="ml-1 font-medium text-[var(--color-duo-wolf)]">填好预算后可查看依据明细</span>
+                </p>
+                {priceSuggestion.experientialTiers && (
+                  <div className="mt-1.5" data-testid="experiential-tiers">
+                    <p className="text-xs font-bold text-[var(--color-duo-eel)]">按期望选一档体验预算：</p>
+                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      {(
+                        [
+                          ["标准舒适档", priceSuggestion.experientialTiers.comfort],
+                          ["资深口碑档", priceSuggestion.experientialTiers.premium],
+                          ["专属定制档", priceSuggestion.experientialTiers.bespoke],
+                        ] as Array<[string, number]>
+                      ).map(([label, amount]) => (
+                        <button
+                          key={label}
+                          type="button"
+                          data-testid={`tier-${label}`}
+                          onClick={() => onDraftChange?.({ budgetYuan: amount })}
+                          className="inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-blue)] bg-white px-3 text-xs font-bold text-[var(--color-duo-blue-ink)] shadow-sm"
+                        >
+                          {label} ¥{amount}
+                        </button>
+                      ))}
+                    </div>
+                    {showProfessionalQuoteModes !== false && onToggleAllowProviderQuote && !allowProviderQuote && (
+                      <button
+                        type="button"
+                        onClick={() => onToggleAllowProviderQuote(true)}
+                        className="mt-1.5 inline-flex min-h-[36px] items-center rounded-full bg-[var(--color-duo-blue-mist)] px-3 text-xs font-bold text-[var(--color-duo-blue-ink)]"
+                      >
+                        开启允许服务方报价，凭口碑选人
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
             {!staged && resolvedSceneKind !== "buddy" && (
               <p className="mt-2 rounded-2xl bg-[var(--color-duo-polar)] px-3 py-2.5 text-sm leading-6 text-[var(--color-duo-wolf)]" data-testid="single-stage-summary">
                 {resolvedSceneKind === "online"
@@ -479,7 +523,7 @@ export default function ProtocolPreviewCard({
             </p>
           </section>
 
-          <ProtocolAdvancedDrawer sceneKind={resolvedSceneKind} open={ppcAdvancedOpen ?? drawerOpenLocal} onOpenChange={setDrawerOpen} showBasis={priceBasisOpen} onShowBasisChange={onPriceBasisOpenChange} liveProtocolPreview={liveProtocolPreview} onPreviewChange={onPreviewChange} priceSuggestion={priceSuggestion} budgetGap={budgetGap} budgetYuan={draft.budgetYuan} onBudgetChange={(v) => onDraftChange?.({ budgetYuan: v })} allowProviderQuote={allowProviderQuote} onToggleAllowProviderQuote={onToggleAllowProviderQuote} showProfessionalQuoteModes={showProfessionalQuoteModes} staged={staged} stages={stages} stageSum={stageSum} stagesValid={stagesValid} onStagesChange={onStagesChange} onToggleStaged={onToggleStaged} aiRecommendedStaged={aiRecommendedStaged} quoteMode={quoteMode} onQuoteModeChange={onQuoteModeChange} />
+          <ProtocolAdvancedDrawer sceneKind={resolvedSceneKind} open={ppcAdvancedOpen ?? drawerOpenLocal} onOpenChange={setDrawerOpen} showBasis={priceBasisOpen} onShowBasisChange={onPriceBasisOpenChange} liveProtocolPreview={liveProtocolPreview} onPreviewChange={onPreviewChange} priceSuggestion={priceSuggestion} hidePriceBlock={showPriceOnCard} budgetGap={budgetGap} budgetYuan={draft.budgetYuan} onBudgetChange={(v) => onDraftChange?.({ budgetYuan: v })} allowProviderQuote={allowProviderQuote} onToggleAllowProviderQuote={onToggleAllowProviderQuote} showProfessionalQuoteModes={showProfessionalQuoteModes} staged={staged} stages={stages} stageSum={stageSum} stagesValid={stagesValid} onStagesChange={onStagesChange} onToggleStaged={onToggleStaged} aiRecommendedStaged={aiRecommendedStaged} quoteMode={quoteMode} onQuoteModeChange={onQuoteModeChange} />
         </div>
       )}
 

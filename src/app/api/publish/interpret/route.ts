@@ -6,6 +6,7 @@ import {
   buildUserText,
   INTERPRET_MAX_PHOTOS,
   interpretSystemPrompt,
+  type DeliveryMode,
 } from "@/base/ai/publish-interpret";
 import {
   detectIntentSwitch,
@@ -167,6 +168,8 @@ export async function POST(req: Request) {
     photos?: unknown;
     guidedFields?: unknown;
     intentAction?: unknown;
+    deliveryMode?: unknown;
+    onlineOnly?: unknown;
   };
   try {
     body = await req.json();
@@ -178,6 +181,13 @@ export async function POST(req: Request) {
     ? body.history.filter((h): h is string => typeof h === "string").slice(-6)
     : [];
   const prev = normalizeDraft(body.draft ?? emptyDraft());
+  // 全链路 deliveryMode：客户端显式值优先，缺省由装配层按类目 onlineOnly 兜底推导
+  const requestedDeliveryMode: DeliveryMode | undefined =
+    body.deliveryMode === "online" || body.deliveryMode === "onsite" || body.deliveryMode === "buddy"
+      ? body.deliveryMode
+      : body.onlineOnly === true
+        ? "online"
+        : undefined;
   // 游客严禁照片视觉识别（visionFacts 高耗）：传图参数直接丢弃，不触模型。
   const photos = !isGuest && Array.isArray(body.photos)
     ? body.photos.filter(validPhoto).slice(0, INTERPRET_MAX_PHOTOS)
@@ -221,7 +231,7 @@ export async function POST(req: Request) {
     if (!q.allowed) {
       const guidedStatus0 = normalizeGuidedFields(body.guidedFields);
       const lastAssistant0 = [...history].reverse().find((h) => h.startsWith("AI："));
-      const local = assembleInterpret(prev, null, [], null, guidedStatus0, lastAssistant0 ? lastAssistant0.slice(3).trim() : null, null);
+      const local = assembleInterpret(prev, null, [], null, guidedStatus0, lastAssistant0 ? lastAssistant0.slice(3).trim() : null, null, { deliveryMode: requestedDeliveryMode });
       const localMerged = await applyTemplateGuides(local, text);
       return NextResponse.json({
         ...localMerged,
@@ -235,11 +245,12 @@ export async function POST(req: Request) {
   // 根治第 2 刀：调 LLM 前确定性预解析类目，冻结 Schema 清单注入提示词（LLM 只准按 key 填值）
   const preCanonical = resolveCanonicalCategory(prev.category || text);
   const preSlots = preCanonical ? getCategorySchema(preCanonical.id)?.slots : null;
+  const effectiveDeliveryMode: DeliveryMode = requestedDeliveryMode ?? (preCanonical?.onlineOnly ? "online" : "onsite");
   const [patchPack, factLists] = await Promise.all([
     (async () => {
       if (!text) return { patch: null, json: null as unknown };
       const outcome = await jsonChat([
-        { role: "system", content: interpretSystemPrompt(preSlots) },
+        { role: "system", content: interpretSystemPrompt(preSlots, effectiveDeliveryMode) },
         { role: "user", content: buildUserText(history, text) },
       ]);
       if (outcome.status !== 200 || outcome.json === null) return { patch: null, json: null as unknown };
@@ -267,7 +278,7 @@ export async function POST(req: Request) {
           rawText: text,
         }
       : null;
-  const assembled = assembleInterpret(prev, patchPack.patch, facts, patchPack.json, guidedStatus, lastAskedText, switchInfo);
+  const assembled = assembleInterpret(prev, patchPack.patch, facts, patchPack.json, guidedStatus, lastAskedText, switchInfo, { deliveryMode: effectiveDeliveryMode });
   // 批13 跨会话习惯记忆注入：登录用户且草案时间为空时，按其历史时段习惯温柔默认（不覆盖手改/已填）
   let habitDefaultsApplied: string[] = [];
   let assembledWithHabit = assembled;

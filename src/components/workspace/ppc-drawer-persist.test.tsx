@@ -142,4 +142,40 @@ describe("方案 A：抽屉状态跨重挂载保持", () => {
     expect(t?.getAttribute("aria-expanded")).toBe("true");
     expect(c.querySelector('[data-testid="ppc-advanced-drawer"]')).not.toBeNull();
   });
+
+  it("根治第3刀：空预算三档直出主卡且抽屉隐藏，填预算后回到抽屉（testid 恒一份）", () => {
+    const withTiers = {
+      ...suggestion,
+      experientialTiers: { comfort: 4500, premium: 5000, bespoke: 6000 },
+    } as unknown as PriceSuggestion;
+    const emptyBudget = { ...baseProps, draft: { ...baseProps.draft, budgetYuan: 0 } };
+    const c = mount(<ProtocolPreviewCard {...emptyBudget} priceSuggestion={withTiers} />);
+    expect(c.querySelector('[data-testid="card-price-hint"]')?.textContent).toContain("AI 参考价");
+    expect(c.querySelectorAll('[data-testid="experiential-tiers"]').length).toBe(1);
+    expect(c.querySelector('[data-testid="tier-资深口碑档"]')).not.toBeNull();
+    const t = c.querySelector('[data-testid="ppc-advanced-toggle"]') as HTMLButtonElement | null;
+    act(() => { t?.click(); });
+    // 抽屉展开时该组仍只在主卡一份，抽屉内 price-suggestion 同步隐藏
+    expect(c.querySelectorAll('[data-testid="experiential-tiers"]').length).toBe(1);
+    expect(c.querySelector('[data-testid="price-suggestion"]')).toBeNull();
+
+    const c2 = mount(<ProtocolPreviewCard {...baseProps} priceSuggestion={withTiers} />);
+    expect(c2.querySelector('[data-testid="card-price-hint"]')).toBeNull();
+    const t2 = c2.querySelector('[data-testid="ppc-advanced-toggle"]') as HTMLButtonElement | null;
+    act(() => { t2?.click(); });
+    expect(c2.querySelector('[data-testid="price-suggestion"]')).not.toBeNull();
+    expect(c2.querySelectorAll('[data-testid="experiential-tiers"]').length).toBe(1);
+    expect(c2.querySelector('[data-testid="ppc-advanced-drawer"]')?.contains(c2.querySelector('[data-testid="experiential-tiers"]'))).toBe(true);
+  });
+
+  it("根治第3刀：编辑铅笔独立 shrink-0 包裹（长文本不孤立换行）", () => {
+    const emptyBudget = { ...baseProps, draft: { ...baseProps.draft, budgetYuan: 0 } };
+    const c = mount(<ProtocolPreviewCard {...emptyBudget} priceSuggestion={suggestion} onDraftChange={vi.fn()} onGuidedChange={vi.fn()} />);
+    const icons = [...c.querySelectorAll('[data-testid="edit-pencil-icon"]')];
+    expect(icons.length).toBeGreaterThanOrEqual(2);
+    for (const icon of icons) {
+      expect(icon.className).toContain("shrink-0");
+      expect(icon.parentElement?.className).toContain("inline-flex");
+    }
+  });
 });

@@ -20,6 +20,8 @@ export interface ProtocolAdvancedDrawerProps {
   liveProtocolPreview: LiveProtocolPreview | null;
   onPreviewChange?: (next: LiveProtocolPreview) => void;
   priceSuggestion?: PriceSuggestion | null;
+  /** 空预算时参考价/三档已直出主卡，抽屉同步隐藏该组（互斥，保证 testid 唯一）。 */
+  hidePriceBlock?: boolean;
   budgetGap?: BudgetGap | null;
   budgetYuan: number;
   onBudgetChange: (v: number) => void;
@@ -49,7 +51,7 @@ function AdvTitle({ children }: { children: string }) {
 }
 
 export default function ProtocolAdvancedDrawer(props: ProtocolAdvancedDrawerProps) {
-  const { sceneKind, liveProtocolPreview, onPreviewChange, priceSuggestion, budgetGap, budgetYuan, onBudgetChange, allowProviderQuote, onToggleAllowProviderQuote, showProfessionalQuoteModes, staged, stages, stageSum, stagesValid, onStagesChange, onToggleStaged, aiRecommendedStaged, quoteMode = "A1", onQuoteModeChange, open: openProp, onOpenChange, showBasis: showBasisProp, onShowBasisChange } = props;
+  const { sceneKind, liveProtocolPreview, onPreviewChange, priceSuggestion, hidePriceBlock, budgetGap, budgetYuan, onBudgetChange, allowProviderQuote, onToggleAllowProviderQuote, showProfessionalQuoteModes, staged, stages, stageSum, stagesValid, onStagesChange, onToggleStaged, aiRecommendedStaged, quoteMode = "A1", onQuoteModeChange, open: openProp, onOpenChange, showBasis: showBasisProp, onShowBasisChange } = props;
   // 受控优先、内态兜底：信号展开由 PPC 在 effect 内回调 onOpenChange（不在子组件渲染期回写父级）
   const [internalOpen, setInternalOpen] = useState(false);
   const [internalShowBasis, setInternalShowBasis] = useState(false);
@@ -139,7 +141,7 @@ export default function ProtocolAdvancedDrawer(props: ProtocolAdvancedDrawerProp
             </section>
           )}
 
-          {priceSuggestion && (
+          {priceSuggestion && !hidePriceBlock && (
             <section>
               <AdvTitle>参考价明细</AdvTitle>
               <div className="mt-2" data-testid="price-suggestion">

@@ -30,6 +30,7 @@ export interface CabinLiveState {
   liveProtocolPreview: LiveProtocolPreview | null;
   /** 模块8 新字段（舱内独立状态，经 onPatch 回写 setter；缺省保持现值）。 */
   onlineOnly?: boolean;
+  smartPromises?: string[];
   quoteMode?: string;
   exactAddress?: string;
   /** 被手改锁挡下而未覆盖的 AI 修改建议（UI 展示「已保留您的手改（点此采纳）」）。 */
@@ -171,6 +172,7 @@ export function applyLivePatchToCabinState(
     photoFacts: state.photoFacts,
     liveProtocolPreview: preview,
     onlineOnly: onlineOnlyLocked ? state.onlineOnly : (patch.onlineOnly ?? state.onlineOnly),
+    smartPromises: state.smartPromises,
     quoteMode: quoteModeLocked ? state.quoteMode : (patch.quoteMode ?? state.quoteMode),
     exactAddress: exactLocked ? state.exactAddress : (patch.exactAddress ?? state.exactAddress),
     patchSuggestions: suggestions.length > 0 ? suggestions : undefined,
@@ -218,7 +220,7 @@ export function mergeManualProtectedResult(input: {
 
 /** 由 Live 状态组装 InterpretResult 形态（与 interpret 返回同构，供预览卡既有渲染路径）。 */
 export function toInterpretResult(s: CabinLiveState): InterpretResult {
-  const missing = missingOf(s.draft);
+  const missing = missingOf(s.draft, { onlineOnly: s.onlineOnly, deliveryMode: s.onlineOnly ? "online" : undefined });
   return {
     draft: s.draft,
     missing,
@@ -229,5 +231,6 @@ export function toInterpretResult(s: CabinLiveState): InterpretResult {
     guidedFields: s.guidedFields,
     suggestedStages: s.stages,
     liveProtocolPreview: s.liveProtocolPreview,
+    smartPromises: s.smartPromises,
   };
 }
