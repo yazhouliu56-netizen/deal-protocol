@@ -40,4 +40,13 @@ describe("批11 供给池规划：3 标签上限/类目映射/保留坐标在线
     const plan = planSupplyRows(["日常保洁"], (t) => t, [], { isOnline: false });
     expect(plan.rows[0].isOnline).toBe(false);
   });
+
+  it("第 5 批双在线统一：档案 is_online=true 可复活供给池沉睡行（旧单向不可复活已修复）", () => {
+    const existing = [{ category: "日常保洁", is_online: false, current_location: "POINT(104 30)" }];
+    const revived = planSupplyRows(["日常保洁"], (t) => t, existing, { isOnline: true });
+    expect(revived.rows[0].isOnline).toBe(true);
+    // 档案无布尔值时保留供给池既有态（SOS 双写下线不被同步误复活）
+    const kept = planSupplyRows(["日常保洁"], (t) => t, existing, {});
+    expect(kept.rows[0].isOnline).toBe(false);
+  });
 });

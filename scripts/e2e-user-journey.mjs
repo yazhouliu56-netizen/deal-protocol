@@ -2017,13 +2017,15 @@ if (runModule("m7")) {
     );
 
     // ── 证照原图：给 B 档案塞高敏门禁态 + 证书图（存证 URL 形态）→ 管理员可见缩略图并放大 ──
+    // 第 5 批收严：夹具改走已审标记（ADMIN_APPROVED 合法形态，旧纯图片字符串会被新持证门拒），收尾恢复快照
+    const { data: bCertSnap7 } = await svc.from("profiles").select("skills_gate, skills_risk_tier, skills_audited_at, verification_certificates").eq("id", userBId).maybeSingle();
     await svc
       .from("profiles")
       .update({
         skills_gate: "CERT_REQUIRED",
         skills_risk_tier: "high",
         skills_audited_at: new Date().toISOString(),
-        verification_certificates: [`data:image/png;base64,${PNG_1x1.toString("base64")}`],
+        verification_certificates: [`ADMIN_APPROVED:${new Date().toISOString().slice(0, 10)}`, `data:image/png;base64,${PNG_1x1.toString("base64")}`],
       })
       .eq("id", userBId);
     await C.page.goto(BASE + "/admin/review", { waitUntil: "domcontentloaded", timeout: 90000 });
@@ -2037,6 +2039,9 @@ if (runModule("m7")) {
       await C.page.getByTestId("cert-lightbox").click();
     } catch {}
     step("模块7 管理员审核台可见并放大证书原图", certLightboxOk);
+    if (bCertSnap7) {
+      await svc.from("profiles").update({ skills_gate: bCertSnap7.skills_gate ?? null, skills_risk_tier: bCertSnap7.skills_risk_tier ?? null, skills_audited_at: bCertSnap7.skills_audited_at ?? null, verification_certificates: bCertSnap7.verification_certificates ?? null }).eq("id", userBId).then(() => {}, () => {});
+    }
 
     // 后台移动端侧边栏折叠（tranzinc 拼写修复回归）
     await C.page.setViewportSize({ width: 375, height: 700 }).catch(() => {});
@@ -2323,12 +2328,16 @@ if (runModule("m10")) {
     step("模块10 交验前 AI 预检给出明确反馈", precheckShown);
 
     // 证照 AI 初审意见（管理员台，B 档案仍在 CERT_REQUIRED 队列）
+    // 第 5 批收严：同上走 ADMIN_APPROVED 已审标记形态，意见步骤后恢复快照
+    let bCertSnap10 = null;
     if (userBId) {
+      const { data: snap10 } = await svc.from("profiles").select("skills_gate, skills_risk_tier, skills_audited_at, verification_certificates").eq("id", userBId).maybeSingle();
+      bCertSnap10 = snap10;
       await svc.from("profiles").update({
         skills_gate: "CERT_REQUIRED",
         skills_risk_tier: "high",
         skills_audited_at: new Date().toISOString(),
-        verification_certificates: [`data:image/png;base64,${PNG_1x1.toString("base64")}`],
+        verification_certificates: [`ADMIN_APPROVED:${new Date().toISOString().slice(0, 10)}`, `data:image/png;base64,${PNG_1x1.toString("base64")}`],
       }).eq("id", userBId);
     }
     await C.page.goto(BASE + "/admin/review", { waitUntil: "domcontentloaded", timeout: 90000 });
@@ -2373,6 +2382,9 @@ if (runModule("m10")) {
       console.log("M10_CERT_DIAG=" + String(e).slice(0, 120) + " diag=" + JSON.stringify(diag));
     }
     step("模块10 证照 AI 初审给出意见（或明确不可用提示）", aiAdviceOk);
+    if (bCertSnap10 && userBId) {
+      await svc.from("profiles").update({ skills_gate: bCertSnap10.skills_gate ?? null, skills_risk_tier: bCertSnap10.skills_risk_tier ?? null, skills_audited_at: bCertSnap10.skills_audited_at ?? null, verification_certificates: bCertSnap10.verification_certificates ?? null }).eq("id", userBId).then(() => {}, () => {});
+    }
 
     // 提现风险标记 + 低风险快捷批
     await B.page.goto(BASE + "/workspace/wallet", { waitUntil: "domcontentloaded", timeout: 90000 });

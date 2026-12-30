@@ -18,6 +18,8 @@ const upserts: Array<Record<string, unknown>> = [];
 let demandRow: Record<string, unknown> | null;
 let protoRow: Record<string, unknown> | null;
 let existingQuote: Record<string, unknown> | null;
+let profileTierState = "low";
+let profileCertsState: unknown = [];
 
 function chain(rows: unknown[], single: unknown) {
   const c: Record<string, unknown> = {
@@ -56,7 +58,7 @@ vi.mock("@/lib/supabase-client", () => ({
     from: (table: string) => {
       if (table === "demands") return chain(demandRow ? [demandRow] : [], demandRow);
       if (table === "protocols") return chain(protoRow ? [protoRow] : [], protoRow);
-      if (table === "profiles") return chain([FULL], FULL);
+      if (table === "profiles") return chain([{ ...FULL, skills_risk_tier: profileTierState, verification_certificates: profileCertsState }], { ...FULL, skills_risk_tier: profileTierState, verification_certificates: profileCertsState });
       if (table === "demand_quotes") return chain(existingQuote ? [existingQuote] : [], existingQuote);
       throw new Error(`unexpected table ${table}`);
     },
@@ -78,6 +80,8 @@ beforeEach(() => {
   demandRow = { id: "d-1", demander_id: "demander-1", status: "OPEN", title: "保洁", protocol_id: "p-1", timeslot_start: null, timeslot_end: null };
   protoRow = { category_fields: { bizParams: { quoteMode: "B" } }, risk_tier: "low" };
   existingQuote = null;
+  profileTierState = "low";
+  profileCertsState = [];
 });
 
 describe("POST /api/demands/[id]/quotes（模块2 模式B）", () => {
@@ -102,6 +106,16 @@ describe("POST /api/demands/[id]/quotes（模块2 模式B）", () => {
     const j = (await res.json()) as { code: string };
     expect(res.status).toBe(409);
     expect(j.code).toBe("QUOTE_LOCKED");
+  });
+
+  it("第 5 批持证门：high + 未审自由文本 → 409 SKILLS_CERT_REQUIRED 零报价落库", async () => {
+    profileTierState = "high";
+    profileCertsState = [{ note: "已持证", source: "manual-register", verified: false, status: "pending_review" }];
+    const res = await POST(postReq({ amount: 180, message: "含工具" }));
+    const j = (await res.json()) as { code?: string };
+    expect(res.status).toBe(409);
+    expect(j.code).toBe("SKILLS_CERT_REQUIRED");
+    expect(upserts).toHaveLength(0);
   });
 
   it("金额非法 → 400", async () => {

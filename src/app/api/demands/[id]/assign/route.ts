@@ -4,6 +4,8 @@ import { getRouteClient } from "@/lib/supabase-route-client"
 import { getServiceClient } from "@/lib/supabase-client"
 import { DEMAND_STATUSES } from "@/lib/demand/state"
 import { splitShareAmounts } from "@/lib/contract/topology"
+import { hasVerifiedCertification } from "@/base/dispatch/cert-gate"
+import { providerHasSlotConflict } from "@/lib/demand/slot-conflict-check"
 
 export const POST = withAuth(async (req, user, ...args) => {
   const demandId = (await (args[0] as { params: Promise<{ id: string }> }).params).id
@@ -56,8 +58,8 @@ export const POST = withAuth(async (req, user, ...args) => {
     }
   }
 
-  // 3A 技能风险门禁：预审标 high 且无证照在档（verification_certificates 空）→ 409。
-  // 稀疏环境（列缺失/查询失败）放行——门禁只拦「已预审确认高敏又无证」的人。
+  // 第 5 批收严：预审标 high 且无「已审核」证照 → 409。已审核 = ADMIN_APPROVED 标记 /
+  // verified 结构化对象 / provider_qualifications.verified 任一；自由文本登记不计（防自封绕过）。
   try {
     const { data: skillRow } = await svc
       .from("profiles")
@@ -68,19 +70,29 @@ export const POST = withAuth(async (req, user, ...args) => {
       skills_risk_tier?: string | null;
       verification_certificates?: unknown;
     } | null;
-    const certs = sr?.verification_certificates;
-    const hasCert = Array.isArray(certs) ? certs.length > 0 : !!certs;
-    if (sr?.skills_risk_tier === "high" && !hasCert) {
-      return NextResponse.json(
-        {
-          reason: "高敏技能需先补充证照并通过门禁后才能接单（技能预审标 high）",
-          code: "SKILLS_CERT_REQUIRED",
-        },
-        { status: 409 },
-      );
+    if (sr?.skills_risk_tier === "high" && !hasVerifiedCertification(sr.verification_certificates)) {
+      let hasVerifiedQual = false;
+      try {
+        const { data: qualRows } = await svc
+          .from("provider_qualifications")
+          .select("verified")
+          .eq("user_id", providerId);
+        hasVerifiedQual = ((qualRows ?? []) as Array<{ verified?: unknown }>).some((q) => q.verified === true);
+      } catch {
+        /* 资质表缺席按未验证处理（标记路径已判不通过） */
+      }
+      if (!hasVerifiedQual) {
+        return NextResponse.json(
+          {
+            reason: "高敏技能需先补充证照并通过审核后才能接单（技能预审标 high，自由文本登记不计）",
+            code: "SKILLS_CERT_REQUIRED",
+          },
+          { status: 409 },
+        );
+      }
     }
   } catch {
-    /* 技能门禁查询异常放行 */
+    /* 技能门禁查询异常放行（tier 未知不误拦） */
   }
 
   const { data: demandRow } = await supabase
@@ -145,6 +157,8 @@ export const POST = withAuth(async (req, user, ...args) => {
   // 模块2 模式 B：多人报价比选单禁止单方直抢锁死，引导走报价接口。
   let demandQuoteMode: string | null = null
   let demandBizParams: Record<string, unknown> = {}
+  let demandStartsAt: string | null = null
+  let demandDurationMinutes: number | null = null
   if (demand?.protocol_id) {
     try {
       const { data: protoMode } = await svc
@@ -152,8 +166,12 @@ export const POST = withAuth(async (req, user, ...args) => {
         .select("category_fields")
         .eq("id", demand.protocol_id)
         .maybeSingle()
-      const bp = (((protoMode as { category_fields?: Record<string, unknown> } | null)?.category_fields?.bizParams ?? {}) as Record<string, unknown>)
+      const cfRow = (protoMode as { category_fields?: Record<string, unknown> } | null)?.category_fields ?? {}
+      const bp = ((cfRow.bizParams ?? {}) as Record<string, unknown>)
       demandBizParams = bp
+      demandStartsAt = typeof cfRow.startsAt === "string" ? cfRow.startsAt : typeof bp.startsAt === "string" ? bp.startsAt : null
+      const durRaw = bp.durationMinutes ?? cfRow.durationMinutes
+      demandDurationMinutes = typeof durRaw === "number" && durRaw > 0 ? durRaw : null
       demandQuoteMode = typeof bp.quoteMode === "string" ? bp.quoteMode : null
       if (bp.quoteMode === "B") {
         return NextResponse.json(
@@ -182,31 +200,26 @@ export const POST = withAuth(async (req, user, ...args) => {
     }
   }
 
-  // R-0928-12 撞单保护（供给方重复占时段，判供给方担责）：新单带时段且与
-  // 该服务者任一在途/预约单重叠 → 409（查询异常放行，见 R1 注释同惯例）。
-  if (demand?.timeslot_start && demand?.timeslot_end) {
-    try {
-      const { hasSlotConflict, BOOKED_ACTIVE_STATUSES } = await import("@/lib/demand/booking")
-      const { data: active } = await svc
-        .from("demands")
-        .select("timeslot_start, timeslot_end")
-        .eq("matched_provider_id", providerId)
-        .in("status", [...BOOKED_ACTIVE_STATUSES])
-      const rows = ((active ?? []) as { timeslot_start: string | null; timeslot_end: string | null }[])
-      if (
-        hasSlotConflict(rows, {
-          timeslot_start: demand.timeslot_start,
-          timeslot_end: demand.timeslot_end,
-        })
-      ) {
-        return NextResponse.json(
-          { reason: "接单失败：该时段已有履约单（撞单保护），请先完成或取消已有订单", code: "SLOT_CONFLICT" },
-          { status: 409 },
-        )
-      }
-    } catch {
-      /* 查询异常放行 */
+  // 撞单保护（第 5 批统一口径）：候选窗经唯一纯函数推导（含 startsAt-only 单）；
+  // 与该服务者任一在途/预约单重叠 → 409；冲突查库异常 fail-closed 拒绝接单（不再静默放行）。
+  try {
+    const conflict = await providerHasSlotConflict(svc, providerId, {
+      timeslot_start: demand?.timeslot_start ?? null,
+      timeslot_end: demand?.timeslot_end ?? null,
+      startsAt: demandStartsAt,
+      durationMinutes: demandDurationMinutes,
+    })
+    if (conflict) {
+      return NextResponse.json(
+        { reason: "接单失败：该时段已有履约单（撞单保护），请先完成或取消已有订单", code: "SLOT_CONFLICT" },
+        { status: 409 },
+      )
     }
+  } catch {
+    return NextResponse.json(
+      { reason: "接单失败：时段冲突校验暂时不可用，请稍后再试", code: "SLOT_CHECK_FAILED" },
+      { status: 409 },
+    )
   }
 
   // R1 互刷环：同对 30 天已结算≥3 → 409（查询异常放行，见库注释）。

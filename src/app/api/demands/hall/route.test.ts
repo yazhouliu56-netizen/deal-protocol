@@ -149,6 +149,21 @@ describe("GET /api/demands/hall（模块2）", () => {
     expect(d.area).toBe("纯线上远程交付");
   });
 
+  it("第 5 批真距离排序：服务端按精确距离升序（展示仍粗化 0.5km）", async () => {
+    const base = state.demands[0] as Record<string, unknown>;
+    state.demands = [
+      { ...base, id: "d-far", latitude: 30.5828, longitude: 104.0668, timeslot_start: null, timeslot_end: null },
+      { ...base, id: "d-near", latitude: 30.5738, longitude: 104.0668, timeslot_start: null, timeslot_end: null },
+    ];
+    const res = await call("user-b");
+    expect(res.status).toBe(200);
+    const j = (await res.json()) as { demands: Array<{ id: string; distanceKm: number | null }> };
+    // 输入序为远在前；服务端真距离排序后近单在前（粗化展示：近 0km / 远 1km）
+    expect(j.demands.map((d) => d.id)).toEqual(["d-near", "d-far"]);
+    expect(j.demands[0].distanceKm).toBe(0);
+    expect(j.demands[1].distanceKm).toBe(1);
+  });
+
   it("未登录 401", async () => {
     const res = await call(null);
     expect(res.status).toBe(401);

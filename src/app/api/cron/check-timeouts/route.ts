@@ -306,6 +306,17 @@ export async function GET(request: NextRequest) {
       results.push(`warranty_sweep SKIP: ${msg}`);
     }
 
+    // 8b. 第 5 批波次到期兜底（小时段）：服务重启丢失进程内定时器时，wave2_due_at 已到仍
+    // wave1_sent 的行经同一 CAS 补推第二波（防重与定时器/拒单联动同源）。
+    try {
+      const { sweepDueWaves } = await import("@/lib/dispatch/wave-dispatch");
+      const swept = await sweepDueWaves(supabase, now.toISOString());
+      results.push(`dispatch_wave_sweep: 扫描 ${swept.scanned} 补推 ${swept.sent}`);
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : String(e);
+      results.push(`dispatch_wave_sweep SKIP: ${msg}`);
+    }
+
     }
 
     // 9. 批21 双边活水周结（weekly 段）：供给侧上周全优绩效池分配入钱包 + 需求侧满 72h 助力统一发放

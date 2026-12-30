@@ -62,7 +62,9 @@ export function planSupplyRows(
     return {
       category,
       skills,
-      isOnline: profile.isOnline === false ? false : prev?.is_online ?? true,
+      // 第 5 批双在线统一：档案 is_online 有布尔值时以档案为准双向同步（true 可复活沉睡行，
+      // false 立即下线）；档案无值才保留供给池既有态。SOS/投诉处置同步双写双表防此复活被误用。
+      isOnline: typeof profile.isOnline === "boolean" ? profile.isOnline : prev?.is_online ?? true,
       currentLocation: profileLocation ?? prev?.current_location ?? null,
     };
   });

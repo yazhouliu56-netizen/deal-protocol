@@ -151,6 +151,10 @@ export const POST = withAuth(async (req, user) => {
     await svc.from('provider_categories')
       .update({ is_online: false })
       .eq('user_id', targetUserId as string)
+    // 第 5 批双在线统一：处置下线同步档案标志，防 supply-sync 复活
+    await svc.from('profiles')
+      .update({ is_online: false })
+      .eq('id', targetUserId as string)
     if (protocolId) {
       await svc.from('protocols')
         .update({ status: 'cancelled' })

@@ -1,12 +1,11 @@
 import { getServiceClient } from '@/lib/supabase-client'
 import { matchNearby } from '@/modules/m05-geo-index/geo-service'
 import { getCategoryConfig } from '@/modules/m03-category-config/category-loader'
-import { getCreditScore, isColdStart, getNewbornProtectionFactor, getWeekendMultiplier } from '@/modules/m07-credit/credit-engine'
+import { getCreditScore, getNewbornProtectionFactor, getWeekendMultiplier } from '@/modules/m07-credit/credit-engine'
 import { objectiveMultiplier } from '@/base/trust/bayesian-rating'
 import { getObjectiveRates } from '@/lib/matching/objective-rate'
 import { getBayesianTiers } from '@/lib/matching/bayesian-tier'
 import { getCreditTierPrivileges } from '@/lib/credit-privileges'
-import { getCachedSemanticScore } from '@/lib/semantic-matcher'
 import { findTemplateConfigByText } from '@/lib/ammo/template-config'
 import type { CandidateProvider, ResponseMode } from '@/lib/contracts'
 
@@ -105,6 +104,46 @@ export function isProviderStale(lastSeenAt: string | null | undefined, nowMs: nu
 /** 批19A 规范承诺门乘子：承诺待确认（近 5 笔礼仪/整洁低分 ≥2 次内部降权）时 0.5，确认后恢复 1.0。 */
 export function servicePromiseFactor(required: boolean | null | undefined): number {
   return required === true ? 0.5 : 1;
+}
+
+/**
+ * 新人组合乘数（全站重整第 5 批）：旧口径冷启动 ×0.5 与新人系数叠乘，<3 单净乘数 0.62~0.65
+ * 反而惩罚新人。修复：不再施加冷启动半额，组合乘数恒为新人保护系数本身（≥1.0，正向起跑）。
+ */
+export function newcomerCombinedFactor(completedDeals: number): number {
+  return Math.max(1, getNewbornProtectionFactor(completedDeals));
+}
+
+export interface DeterministicFactorInput {
+  distanceM: number;
+  /** 技能与需求类目/标签的命中个数（类目专长匹配）。 */
+  skillOverlapCount: number;
+  /** 客观履约率 0~1（口碑/绩效维）。 */
+  objectiveRate: number | null;
+  lastSeenAt?: string | null;
+  activeCount: number;
+  nowMs: number;
+}
+
+/**
+ * 0ms 确定性综合因子（替代已切断的串行 semantic-matcher LLM 评分，旧文件待第 6 批扫除）：
+ * 距离接近度 + 类目专长 + 履约口碑 + 在线活跃度 + 在手可用性，全部本地同步计算。
+ */
+export function deterministicMatchFactor(input: DeterministicFactorInput): number {
+  const distKm = Math.max(0, Number(input.distanceM) || 0) / 1000;
+  const distFactor = distKm <= 2 ? 1.12 : distKm <= 5 ? 1.08 : distKm <= 10 ? 1.04 : distKm <= 20 ? 1.0 : 0.97;
+  const overlap = Math.max(0, Math.min(3, Math.floor(Number(input.skillOverlapCount) || 0)));
+  const skillFactor = 1 + overlap * 0.04;
+  const rate = input.objectiveRate;
+  const perfFactor = rate == null || !Number.isFinite(rate) ? 1 : 1 + (Math.max(0, Math.min(1, rate)) - 0.5) * 0.1;
+  let activityFactor = 1;
+  const seenMs = input.lastSeenAt ? Date.parse(input.lastSeenAt) : NaN;
+  if (Number.isFinite(seenMs)) {
+    const ageMs = input.nowMs - seenMs;
+    activityFactor = ageMs <= 5 * 60_000 ? 1.05 : ageMs <= 30 * 60_000 ? 1.02 : 1;
+  }
+  const availFactor = input.activeCount <= 0 ? 1.04 : input.activeCount === 1 ? 1.02 : 1;
+  return distFactor * skillFactor * perfFactor * activityFactor * availFactor;
 }
 
 /** 近期连中冷却：7 天内成交越多乘子越低，与新人保护互补防大户垄断。 */
@@ -239,7 +278,10 @@ export async function routeProtocol(input: MatchInput): Promise<MatchResult> {
     /* 类目桥接失败按原类目单查（#10） */
   }
   const categoriesToTry = [...catSet]
-  for (const radiusKm of [5, 10, 20]) {
+  // 全站重整第 5 批扩圈修复：以「过滤后有效合格人数」决定是否扩圈（旧口径地理池非空即停，
+  // 首圈过滤清空永不重试 10/20km）；末级全城兜底（超大半径 = 有坐标者按距离序全量）。
+  const ALL_CITY_RADIUS_KM = 10_000
+  for (const radiusKm of [5, 10, 20, ALL_CITY_RADIUS_KM]) {
     const byProvider = new Map<string, Awaited<ReturnType<typeof matchNearby>>[number]>()
     for (const cat of categoriesToTry) {
       const rows = await matchNearby({
@@ -255,9 +297,9 @@ export async function routeProtocol(input: MatchInput): Promise<MatchResult> {
       }
     }
     const geoCandidates = [...byProvider.values()]
-    if (geoCandidates.length > 0) {
-      return await processCandidates(geoCandidates, input.protocolId, responseMode, safeConfig, input.category)
-    }
+    if (geoCandidates.length === 0) continue
+    const result = await processCandidates(geoCandidates, input.protocolId, responseMode, safeConfig, input.category)
+    if (result.candidateIds.length > 0) return result
   }
 
   await logEmptyPool(input.protocolId, input.category)
@@ -403,13 +445,13 @@ async function processCandidates(
 
   const candidateRecords: CandidateProvider[] = []
 
-  // 批11 共用算分助手：冷启动→新人保护→周末→(语义)→质押→客观率→过载降权→连中冷却。
+  // 批11 共用算分助手 → 第 5 批确定性化：新人保护(≥1.0)→周末→质押→客观率→过载降权→连中冷却；
+  // 语义串行 LLM 已切断，替换为 0ms 确定性综合因子（专长/距离/口碑/活跃/可用）。
   // 偏好雷达在此统一过滤（主池/降级池同口径）；overloadFactor=0 直接排除。
-  const buildScore = async (
+  const buildScore = (
     geo: Awaited<ReturnType<typeof matchNearby>>[number],
     credit: { baseScore: number; baseTotalDeals: number },
-    withSemantic: boolean,
-  ): Promise<{ cs: number; objRate: number | null } | null> => {
+  ): { cs: number; objRate: number | null } | null => {
     const prefs = prefsMap.get(geo.provider_id)
     if (prefs && preferenceRejectReason(prefs, {
       distanceM: geo.distance_m,
@@ -419,26 +461,31 @@ async function processCandidates(
       providerSkills: geo.skills ?? [],
       blockedPair: blockedPairIds.has(geo.provider_id),
     })) return null
-    const of = overloadFactor(activeCountMap.get(geo.provider_id) ?? 0)
+    const activeCount = activeCountMap.get(geo.provider_id) ?? 0
+    const of = overloadFactor(activeCount)
     if (of <= 0) return null
     let cs = credit.baseScore
-    if (await isColdStart(geo.provider_id, config.category)) {
-      cs = Math.round(cs * 0.5)
-    }
-    const newbornFactor = getNewbornProtectionFactor(credit.baseTotalDeals)
+    const newcomerFactor = newcomerCombinedFactor(credit.baseTotalDeals)
     const weekendMul = getWeekendMultiplier()
     const coolFactor = recentWinCoolFactor(recentWinMap.get(geo.provider_id) ?? 0)
     // 批19A：规范承诺待确认 → 内部降权（不禁单），确认完成即恢复
     const promiseFactor = servicePromiseFactor(prefs?.servicePromiseRequired)
-    cs = Math.round(cs * newbornFactor * weekendMul * coolFactor * promiseFactor * 100) / 100
-    if (withSemantic) {
-      const semanticScore = await getCachedSemanticScore(protocolId, geo.provider_id, config.category)
-      cs = Math.round(cs * (1 + semanticScore / 200) * 100) / 100
-    }
+    cs = Math.round(cs * newcomerFactor * weekendMul * coolFactor * promiseFactor * 100) / 100
+    const objRate = objectiveMap.get(geo.provider_id)?.rate ?? null
+    const hayLower = demandHaystack.toLowerCase()
+    const skillOverlap = (geo.skills ?? []).filter((s) => s && hayLower.includes(s.toLowerCase())).length
+    const detFactor = deterministicMatchFactor({
+      distanceM: geo.distance_m,
+      skillOverlapCount: skillOverlap,
+      objectiveRate: objRate,
+      lastSeenAt: prefs?.lastSeenAt ?? null,
+      activeCount,
+      nowMs: Date.now(),
+    })
+    cs = Math.round(cs * detFactor * 100) / 100
     const dep = depositMap.get(geo.provider_id)
     const depositMultiplier = dep?.isStaked && dep.depositAmount >= 500 ? 1.2 : 1.0
     cs = Math.round(cs * depositMultiplier * 100) / 100
-    const objRate = objectiveMap.get(geo.provider_id)?.rate ?? null
     cs = Math.round(cs * objectiveMultiplier(objRate) * of * 100) / 100
     return { cs, objRate }
   }
@@ -459,7 +506,7 @@ async function processCandidates(
       if (!hasQuals) continue
     }
 
-    const built = await buildScore(geo, credit, true)
+    const built = buildScore(geo, credit)
     if (!built) continue
 
     candidateRecords.push({
@@ -480,7 +527,13 @@ async function processCandidates(
         if (needsCustom && !customOk.has(geo.provider_id)) continue
         // B：降级池同样执行 tier 1 硬排除（最差档永不放单）。
         if (tierMap.get(geo.provider_id)?.tier === 1) continue
-        const built = await buildScore(geo, credit, false)
+        // 第 5 批：降级池同样严守高风险资质门，绝不借降级被强推。
+        if (entryReqs?.qualification) {
+          const quals = entryReqs.qualification as string[]
+          const hasQuals = await checkQualifications(geo.provider_id, config.category, quals)
+          if (!hasQuals) continue
+        }
+        const built = buildScore(geo, credit)
         if (!built) continue
         candidateRecords.push({
           provider_id: geo.provider_id,
@@ -498,7 +551,7 @@ async function processCandidates(
   console.log(`[M06] pool protocol=${protocolId} category=${config.category} geo=${geoResults.length} kept=${candidateRecords.length}`)
 
   if (candidateRecords.length === 0) {
-    await logEmptyPool(protocolId, config.category)
+    // 空池不就地记日志：由 routeProtocol 扩圈耗尽后统一 logEmptyPool（防每圈重复建管理员任务）
     return { candidateIds: [], candidates: [], responseMode, matchedCount: 0 }
   }
 

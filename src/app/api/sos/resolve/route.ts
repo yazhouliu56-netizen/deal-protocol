@@ -56,7 +56,9 @@ export const POST = withAuth(async (req, user) => {
 
   await svc.from("protocols").update({ status: "pending_confirm" }).eq("id", protocolId).eq("status", "disputed");
   if (p.provider_id) {
+    // 第 5 批双在线统一：解除后双表同置在线并刷新心跳（档案/pc/RPC 三口径一致复活）
     await svc.from("provider_categories").update({ is_online: true }).eq("user_id", p.provider_id);
+    await svc.from("profiles").update({ is_online: true, last_seen_at: new Date().toISOString() }).eq("id", p.provider_id);
   }
   await appendEvidence({
     protocolId,

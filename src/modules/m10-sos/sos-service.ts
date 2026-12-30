@@ -60,10 +60,15 @@ export async function triggerSOS(input: SOSInput): Promise<SOSResult> {
     .single()
 
   if (protocol?.provider_id) {
+    // 第 5 批双在线统一：SOS 暂停接单双写双表（供给池 + 档案），防 supply-sync 以档案 true 单边复活
     await getServiceClient()
       .from('provider_categories')
       .update({ is_online: false })
       .eq('user_id', protocol.provider_id)
+    await getServiceClient()
+      .from('profiles')
+      .update({ is_online: false })
+      .eq('id', protocol.provider_id)
 
     // 模块5：误触不误扣——SOS 不再自动扣服务方信用分；定责交管理员复核（evidence 已记 triggered_by）
     void evidence;

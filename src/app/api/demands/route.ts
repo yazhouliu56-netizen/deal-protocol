@@ -309,7 +309,7 @@ async function autoMatchProtocol(supabase: SupabaseClient, protocolId: string, c
     const matched = await routeProtocol({ protocolId, latitude: lat, longitude: lng, category })
 
     // 批11 分波次公平精推：interest_list 只进大厅列表不群发；B 比选单推 Top8 邀报价；
-    // A1/A2 快接单先精推 Top3（优先窗口 60 秒），无人接再扩波次批（进程内计时器，服务重启退化大厅兜底）。
+    // A1/A2 先精推 Top3（优先窗口 60 秒）再扩波次批（第 5 批持久化于 demand_dispatch_waves，CAS 防重）。
     const demanderId = (protocol as { demander_id?: string | null }).demander_id ?? null
     const title =
       ((protocol as { core_fields?: Record<string, unknown> }).core_fields?.title as string | undefined) ??
@@ -319,43 +319,6 @@ async function autoMatchProtocol(supabase: SupabaseClient, protocolId: string, c
     const demandId = ((linkedDemand ?? []) as { id: string; status?: string }[])[0]?.id ?? null
     const bizQuoteMode = ((catFields.bizParams ?? {}) as Record<string, unknown>).quoteMode
     const isMultiQuote = bizQuoteMode === "B"
-
-    const notifyCandidates = async (
-      infos: Array<{ providerId: string; distanceM: number; skills: string[] }>,
-      wave: number,
-    ): Promise<void> => {
-      if (infos.length === 0) return
-      const { error: notifyError } = await svc.from("notifications").insert(
-        infos.map((info) => {
-          const km = Math.round((info.distanceM / 1000) * 10) / 10
-          const skillText = (info.skills ?? []).slice(0, 2).join("、")
-          const reason = `${wave === 1 && !isMultiQuote ? "优先推荐 · " : ""}距您约 ${km} 公里${skillText ? ` · 专长匹配（${skillText}）` : ""}`
-          return {
-            user_id: info.providerId,
-            title: `新需求匹配：${title}`,
-            content: `有一单「${title}」与您匹配（${reason}），快去需求大厅查看接单。`,
-            type: "demand_match",
-            link_url: "/?view=provider",
-            metadata: {
-              category: "order",
-              protocolId,
-              demandId,
-              wave,
-              distanceKm: km,
-              matchReason: reason,
-              quoteMode: isMultiQuote ? "B" : "A",
-            },
-          }
-        }),
-      )
-      if (notifyError) {
-        console.error("[demands] match notifications insert failed:", notifyError.message)
-        try { await svc.from("metric_events").insert({ name: "demand.match_notify_failed", value: 1, tags: { protocolId, error: notifyError.message.slice(0, 80) } }) } catch { /* 指标失败不阻断 */ }
-      } else {
-        // 第2刀：命中写库后异步强唤醒（Push/离线短信，失败不阻断发单主链）
-        triggerDemandWakeup(svc, { demandId, protocolId, title, wave, candidates: infos })
-      }
-    }
 
     if (matched?.responseMode === "interest_list") {
       try {
@@ -369,30 +332,12 @@ async function autoMatchProtocol(supabase: SupabaseClient, protocolId: string, c
       const infos = (matched?.candidates ?? [])
         .filter((c) => c.providerId !== demanderId)
       if (infos.length > 0) {
-        if (isMultiQuote) {
-          await notifyCandidates(infos.slice(0, 8), 1)
-        } else {
-          await notifyCandidates(infos.slice(0, 3), 1)
-          const wave2 = infos.slice(3, 8)
-          if (wave2.length > 0) {
-            const timer = setTimeout(() => {
-              void (async () => {
-                try {
-                  if (demandId) {
-                    const { data: cur } = await svc.from("demands").select("status").eq("id", demandId).maybeSingle()
-                    const st = String((cur as { status?: string } | null)?.status ?? "").toUpperCase()
-                    if (["COMPLETED", "CANCELLED", "SETTLED", "CLOSED", "ASSIGNED", "IN_PROGRESS"].includes(st)) return
-                  }
-                  await notifyCandidates(wave2, 2)
-                } catch { /* 二波失败大厅兜底 */ }
-              })()
-            }, 60_000)
-            // 不让定时器单独吊住进程退出（dev/构建场景）
-            ;(timer as unknown as { unref?: () => void }).unref?.()
-          }
-        }
+        // 第 5 批：波次分发抽离至 lib/dispatch/wave-dispatch（持久化 + CAS 防重 + 到期/提前推进）
+        const { dispatchMatchedWaves } = await import("@/lib/dispatch/wave-dispatch")
+        await dispatchMatchedWaves(svc, { demandId, protocolId, title, isMultiQuote, infos })
       }
     }
+
   } catch (err) {
     // H11：匹配异常显式记录（原 console.warn 静默跳过已改为 error + 指标）
     console.error("[demands] auto-match failed:", err)

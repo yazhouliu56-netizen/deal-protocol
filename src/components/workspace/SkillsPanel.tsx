@@ -163,7 +163,7 @@ export default function SkillsPanel() {
       const syncFailed = !syncRes || !syncRes.ok;
       setAuditMsg(
         (out.riskTier === "high"
-          ? "预审结论：高风险，必须先在下方登记证照资质才能接对应单。"
+          ? "预审结论：高风险，必须通过实名页技能证书核验后才能接对应单（文字登记仅待审，不直接放行）。"
           : "预审通过，标签已保存到你的档案，现在就能去大厅接单。") +
           (syncFailed ? "（注意：简介/区域同步未成功，请到个人中心检查后保存。）" : ""),
       );
@@ -233,7 +233,7 @@ export default function SkillsPanel() {
         setCertMsg(`登记失败：${j.message || j.error || "请稍后重试"}`);
         return;
       }
-      setCertMsg("证照资质已登记到档案。高敏门禁在接单时会自动复核——现在可以再去大厅试接刚才被拦的单。");
+      setCertMsg("资质说明已登记待审核。实名/证照审核通过后高敏门禁才会放行接单，请留意审核进度。");
       setCertNote("");
       await load();
     } catch {

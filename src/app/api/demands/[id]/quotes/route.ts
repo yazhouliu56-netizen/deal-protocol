@@ -5,6 +5,8 @@ import { checkContentCompliance, COMPLIANCE_MESSAGE } from "@/base/safe/content-
 import { loadComplianceContext } from "@/lib/compliance/context";
 import { resolvePiiPlaintext } from "@/base/safe/pii-crypto";
 import { ensurePiiKeyConfigured } from "@/lib/pii-key";
+import { hasVerifiedCertification } from "@/base/dispatch/cert-gate";
+import { providerHasSlotConflict } from "@/lib/demand/slot-conflict-check";
 
 /**
  * 模块2 模式 B 多人报价：提交/更新本人报价 + 需求方读取名下全部报价。
@@ -26,11 +28,18 @@ async function loadDemand(svc: ReturnType<typeof getServiceClient>, demandId: st
 }
 
 async function demandQuoteMode(svc: ReturnType<typeof getServiceClient>, protocolId: string | null | undefined) {
-  if (!protocolId) return { mode: "A1" as const, riskHigh: false };
+  if (!protocolId) return { mode: "A1" as const, riskHigh: false, startsAt: null, durationMinutes: null };
   const { data } = await svc.from("protocols").select("category_fields, risk_tier").eq("id", protocolId).maybeSingle();
-  const bp = (((data as { category_fields?: Record<string, unknown> } | null)?.category_fields?.bizParams ?? {}) as Record<string, unknown>);
+  const cf = ((data as { category_fields?: Record<string, unknown> } | null)?.category_fields ?? {}) as Record<string, unknown>;
+  const bp = ((cf.bizParams ?? {}) as Record<string, unknown>);
   const mode = bp.quoteMode === "B" || bp.quoteMode === "A2" ? bp.quoteMode : "A1";
-  return { mode, riskHigh: (data as { risk_tier?: string } | null)?.risk_tier === "high" };
+  const durRaw = bp.durationMinutes ?? cf.durationMinutes;
+  return {
+    mode,
+    riskHigh: (data as { risk_tier?: string } | null)?.risk_tier === "high",
+    startsAt: typeof cf.startsAt === "string" ? cf.startsAt : typeof bp.startsAt === "string" ? bp.startsAt : null,
+    durationMinutes: typeof durRaw === "number" && durRaw > 0 ? durRaw : null,
+  };
 }
 
 export const POST = withAuth(async (req, user, ...args: unknown[]) => {
@@ -93,34 +102,33 @@ export const POST = withAuth(async (req, user, ...args: unknown[]) => {
     );
   }
   const f = full as { skills_risk_tier?: string | null; verification_certificates?: unknown } | null;
-  const certs = f?.verification_certificates;
-  const hasCert = Array.isArray(certs) ? certs.length > 0 : !!certs;
-  if (f?.skills_risk_tier === "high" && !hasCert) {
+  // 第 5 批收严：仅已审核证照（ADMIN_APPROVED/verified）过门，自由文本登记不计
+  if (f?.skills_risk_tier === "high" && !hasVerifiedCertification(f.verification_certificates)) {
     return NextResponse.json(
-      { reason: "高敏技能需先补充证照并通过门禁后才能报价（技能预审标 high）", code: "SKILLS_CERT_REQUIRED" },
+      { reason: "高敏技能需先补充证照并通过审核后才能报价（技能预审标 high，自由文本登记不计）", code: "SKILLS_CERT_REQUIRED" },
       { status: 409 },
     );
   }
 
-  // 时段冲突（与 assign 同口径）
-  if (demand.timeslot_start && demand.timeslot_end) {
-    try {
-      const { hasSlotConflict, BOOKED_ACTIVE_STATUSES } = await import("@/lib/demand/booking");
-      const { data: active } = await svc
-        .from("demands")
-        .select("timeslot_start, timeslot_end")
-        .eq("matched_provider_id", user.id)
-        .in("status", [...BOOKED_ACTIVE_STATUSES]);
-      const rows = ((active ?? []) as { timeslot_start: string | null; timeslot_end: string | null }[]);
-      if (hasSlotConflict(rows, { timeslot_start: demand.timeslot_start, timeslot_end: demand.timeslot_end })) {
-        return NextResponse.json(
-          { reason: "报价失败：该时段已有履约单（撞单保护）", code: "SLOT_CONFLICT" },
-          { status: 409 },
-        );
-      }
-    } catch {
-      /* 查询异常放行 */
+  // 时段冲突（第 5 批统一口径，含 startsAt-only；查库异常 fail-closed）
+  try {
+    const conflict = await providerHasSlotConflict(svc, user.id, {
+      timeslot_start: demand.timeslot_start ?? null,
+      timeslot_end: demand.timeslot_end ?? null,
+      startsAt: modeInfo.startsAt,
+      durationMinutes: modeInfo.durationMinutes,
+    });
+    if (conflict) {
+      return NextResponse.json(
+        { reason: "报价失败：该时段已有履约单（撞单保护）", code: "SLOT_CONFLICT" },
+        { status: 409 },
+      );
     }
+  } catch {
+    return NextResponse.json(
+      { reason: "报价失败：时段冲突校验暂时不可用，请稍后再试", code: "SLOT_CHECK_FAILED" },
+      { status: 409 },
+    );
   }
 
   const body = (await req.json().catch(() => ({}))) as { amount?: unknown; message?: unknown };

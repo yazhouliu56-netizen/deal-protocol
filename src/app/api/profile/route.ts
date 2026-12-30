@@ -231,7 +231,8 @@ export const PATCH = withAuth(async (req, user) => {
     updateData.service_promise_required = false;
     updateData.service_promise_confirmed_at = new Date().toISOString();
   }
-  // 3C：资质登记（模拟补证）——追加进 verification_certificates 供 assign 高敏门禁放行核验。
+  // 第 5 批收严：资质说明仅登记为待审材料（verified=false/status=pending_review），
+  // 绝不计入高敏持证门（assign/quotes 只认 ADMIN_APPROVED 标记或 verified 资质）。
   if (typeof certificateNote === "string" && certificateNote.trim()) {
     const { data: cur } = await svc
       .from('profiles')
@@ -240,7 +241,7 @@ export const PATCH = withAuth(async (req, user) => {
       .maybeSingle();
     const existing = (cur as { verification_certificates?: unknown } | null)?.verification_certificates;
     const list = Array.isArray(existing) ? [...existing] : existing ? [existing] : [];
-    list.push({ note: certificateNote.trim().slice(0, 500), at: new Date().toISOString(), source: "manual-register" });
+    list.push({ note: certificateNote.trim().slice(0, 500), at: new Date().toISOString(), source: "manual-register", verified: false, status: "pending_review" });
     updateData.verification_certificates = list;
   }
 

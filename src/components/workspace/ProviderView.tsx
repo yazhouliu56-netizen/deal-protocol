@@ -28,7 +28,7 @@ import RecurringPlans from "./RecurringPlans";
 import ScheduleWeek from "./ScheduleWeek";
 import OnboardingChecklist from "./OnboardingChecklist";
 import { Bot, CalendarDays, LayoutGrid, Map as MapIcon, MapPin, MessageCircle, Mic, Monitor, ShieldCheck, SlidersHorizontal, Sparkles, Square, Target, TriangleAlert, Volume2 } from "lucide-react";
-import { type CommissionPolicy, type CommissionValueType } from "@/base/pricing/commission"; import HallPerfSprintStrip from "./HallPerfSprintStrip"; import { hallCardArea, hallNetPreviewFor } from "@/lib/hall/net-preview";
+import { type CommissionPolicy, type CommissionValueType } from "@/base/pricing/commission"; import HallPerfSprintStrip from "./HallPerfSprintStrip"; import { hallCardArea, hallNetPreviewFor } from "@/lib/hall/net-preview"; import { deriveDemandWindow, windowsOverlap } from "@/base/dispatch/timeslot-conflict";
 
 const MapViewLazy = dynamic(() => import("@/components/shared/MapView"), {
   ssr: false,
@@ -44,6 +44,7 @@ interface DemandRow {
   budget: number | null;
   demander_id: string | null;
   timeslot_start: string | null;
+  timeslot_end?: string | null; startsAt?: string | null; durationMinutes?: number | null;
   created_at: string;
   /** 模块1 下单人公开名片摘要（白名单 DTO，无 PII）。 */
   demander?: {
@@ -377,16 +378,13 @@ export default function ProviderView({ ordersOnly = false }: { ordersOnly?: bool
     enabled: !!user?.id,
   });
 
-  // 模块2 事前防呆：与本人已接订单时段重叠判定（数据来自 viewerGate.bookedSlots）
+  // 事前防呆（第 5 批统一口径）：与本人已接订单时窗经唯一纯函数推导判重叠（startsAt-only 单同样参与）
   const slotConflict = (d: DemandRow): boolean => {
-    if (!d.timeslot_start || !viewerGate?.bookedSlots?.length) return false;
-    const s = Date.parse(d.timeslot_start);
-    const e = s + 2 * 60 * 60 * 1000;
+    const cand = deriveDemandWindow(d);
+    if (!cand || !viewerGate?.bookedSlots?.length) return false;
     return viewerGate.bookedSlots.some((b) => {
-      if (!b.start) return false;
-      const bs = Date.parse(b.start);
-      const be = b.end ? Date.parse(b.end) : bs + 2 * 60 * 60 * 1000;
-      return s < be && bs < e;
+      const w = deriveDemandWindow({ timeslot_start: b.start, timeslot_end: b.end });
+      return w !== null && windowsOverlap(cand, w);
     });
   };
 

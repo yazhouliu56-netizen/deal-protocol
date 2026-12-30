@@ -74,6 +74,11 @@ let notified: unknown[];
 let contractRows: Record<string, unknown>[];
 let milestoneRows: unknown[];
 let protoBiz: Record<string, unknown> = { note: "自带工具" };
+let protoStartsAt: string | null = null;
+let protoDuration: number | null = null;
+let skillTierState: string | null = null;
+let certsState: unknown = undefined;
+let qualRowsState: Array<Record<string, unknown>> = [];
 
 function makeReq(body?: Record<string, unknown>): Request {
   return new Request("http://localhost:3000/api/demands/d-1/assign", {
@@ -125,7 +130,7 @@ function mockAll() {
         select: () => ({
           eq: () => ({
             single: async () => ({ data: FULL_PROFILE, error: null }),
-            maybeSingle: async () => ({ data: { ...FULL_PROFILE, name: "阿强" }, error: null }),
+            maybeSingle: async () => ({ data: { ...FULL_PROFILE, name: "阿强", skills_risk_tier: skillTierState, verification_certificates: certsState }, error: null }),
           }),
         }),
       };
@@ -144,6 +149,8 @@ function mockAll() {
                   ],
                   ammoId: "housekeeping-v1",
                   bizParams: protoBiz,
+                  ...(protoStartsAt ? { startsAt: protoStartsAt } : {}),
+                  ...(protoDuration ? { durationMinutes: protoDuration } : {}),
                 },
                 core_fields: { description: "厨房保洁" },
                 category: "家政保洁",
@@ -151,6 +158,14 @@ function mockAll() {
               error: null,
             }),
           }),
+          in: async () => ({ data: [], error: null }),
+        }),
+      };
+    }
+    if (table === "provider_qualifications") {
+      return {
+        select: () => ({
+          eq: () => Promise.resolve({ data: qualRowsState, error: null }),
         }),
       };
     }
@@ -205,6 +220,11 @@ beforeEach(() => {
   demandRow = { id: "d-1", demander_id: "demander-1", title: "保洁" };
   activeRows = [];
   protoBiz = { note: "自带工具" };
+  protoStartsAt = null;
+  protoDuration = null;
+  skillTierState = null;
+  certsState = undefined;
+  qualRowsState = [];
   mockAll();
 });
 
@@ -266,13 +286,51 @@ describe("POST assign · 撞单保护（R-0928-12）", () => {
     expect(json.success).toBe(true);
   });
 
-  it("在途查询异常：fail-open 放行 200", async () => {
+  it("在途查询异常：第 5 批 fail-closed 拒绝 409 SLOT_CHECK_FAILED", async () => {
     demandRow = {
       ...demandRow,
       timeslot_start: iso(NOW + H),
       timeslot_end: iso(NOW + 2 * H),
     };
     activeRows = { __throw: true };
+    mockAll();
+    const res = await POST(makeReq());
+    const json = (await res.json()) as { code?: string };
+    expect(res.status).toBe(409);
+    expect(json.code).toBe("SLOT_CHECK_FAILED");
+    expect(updateCalls).toBe(0);
+  });
+
+  it("第 5 批 startsAt-only 候选单（无 timeslot_end）撞单被拦 409", async () => {
+    demandRow = { ...demandRow, protocol_id: "p-1" };
+    protoStartsAt = iso(NOW + H);
+    protoDuration = 60;
+    activeRows = [{ timeslot_start: iso(NOW + 1.5 * H), timeslot_end: iso(NOW + 3 * H) }];
+    mockAll();
+    const res = await POST(makeReq());
+    const json = (await res.json()) as { code?: string };
+    expect(res.status).toBe(409);
+    expect(json.code).toBe("SLOT_CONFLICT");
+    expect(updateCalls).toBe(0);
+    protoStartsAt = null;
+    protoDuration = null;
+  });
+
+  it("第 5 批持证门：high + 自由文本登记（未审）→ 409 SKILLS_CERT_REQUIRED 不写库", async () => {
+    skillTierState = "high";
+    certsState = [{ note: "高压电工证已年审", source: "manual-register", verified: false, status: "pending_review" }];
+    qualRowsState = [];
+    mockAll();
+    const res = await POST(makeReq());
+    const json = (await res.json()) as { code?: string };
+    expect(res.status).toBe(409);
+    expect(json.code).toBe("SKILLS_CERT_REQUIRED");
+    expect(updateCalls).toBe(0);
+  });
+
+  it("第 5 批持证门：high + ADMIN_APPROVED 已审标记 → 放行 200", async () => {
+    skillTierState = "high";
+    certsState = ["ADMIN_APPROVED:2026-12-20"];
     mockAll();
     const res = await POST(makeReq());
     expect(res.status).toBe(200);
