@@ -112,7 +112,22 @@ export const POST = withAuth(async (req, user, ...args) => {
     }
   }
 
-  // 批20 豁免卡路径二（主取消违约金）：本人/同家庭持卡人有可用豁免卡 → 违约金全免（comp_due=0、全额退托管款）。
+  // 先 CAS 取消 demand 并校验影响行数：0 行即已被并发取消/推进，立即停手（券不消耗、钱不退）。
+  const { data: cancelledRows, error: cancelError } = await svc
+    .from("demands")
+    .update({
+      status: "CANCELLED",
+      comp_due: finalCompensation,
+    })
+    .eq("id", id)
+    .in("status", ["ASSIGNED", "DEPARTED", "ARRIVED"])
+    .select("id");
+  if (cancelError) return NextResponse.json({ error: cancelError.message }, { status: 500 });
+  if (!cancelledRows || (cancelledRows as unknown[]).length === 0) {
+    return NextResponse.json({ error: "ORDER_ALREADY_CANCELLED", message: "该订单已处理（已取消或已推进），请勿重复操作" }, { status: 409 });
+  }
+
+  // 批20 豁免卡路径二（主取消违约金）：CAS 成功后才消耗豁免卡 → 违约金全免（comp_due=0、全额退托管款）。
   let waiverCardUsed = false;
   if (waiverWanted && finalCompensation > 0 && !comp.free) {
     try {
@@ -131,20 +146,10 @@ export const POST = withAuth(async (req, user, ...args) => {
       if (consumed) {
         finalCompensation = 0;
         waiverCardUsed = true;
+        await svc.from("demands").update({ comp_due: 0 }).eq("id", id);
       }
     } catch { /* 券服务缺席按原违约金 */ }
   }
-
-  const { error: cancelError } = await svc
-    .from("demands")
-    .update({
-      status: "CANCELLED",
-      // 应收记账（实收在托管支付时并入；平台零垫付）。
-      comp_due: finalCompensation,
-    })
-    .eq("id", id)
-    .in("status", ["ASSIGNED", "DEPARTED", "ARRIVED"]);
-  if (cancelError) return NextResponse.json({ error: cancelError.message }, { status: 500 });
 
   // 3B：未付款合同同步作废（仅 PENDING_HELD——已托管 HELD 的走合同取消/争议路径不动）
   try {
@@ -174,10 +179,26 @@ export const POST = withAuth(async (req, user, ...args) => {
       .maybeSingle();
     const held = heldRow as { id: string; amount: number | null } | null;
     if (held) {
-      const refundYuan = Math.max(0, (Number(held.amount ?? 0) || 0) - finalCompensation);
-      if (refundYuan > 0) {
-        const { refundEscrow } = await import("@/lib/payment/refund-service");
-        await refundEscrow({ contractId: held.id, amountYuan: refundYuan, reason: "demand_cancel" });
+      // 单事务：合同 HELD→CANCELLED 作废 + comp 补偿真入服务方账（整数分，幂等键防重放）；
+      // 余款经原路退款（累计上限+幂等占位）。三腿和 ≡ 托管额。
+      const { cancelHeldContractAtomic } = await import("@/lib/wallet/wallet-atomic");
+      const compCents = Math.round(finalCompensation * 100);
+      const transitioned = await cancelHeldContractAtomic(svc, {
+        contractId: held.id,
+        providerId: d.matched_provider_id as string,
+        compCents,
+        marker: `cancel_comp:${id}`,
+        description: `取消违约补偿: 需求 ${id} 补偿 ¥${finalCompensation}`,
+      });
+      if (transitioned) {
+        const refundYuan = Math.max(0, (Number(held.amount ?? 0) || 0) - finalCompensation);
+        if (refundYuan > 0) {
+          const { refundEscrow } = await import("@/lib/payment/refund-service");
+          const refundRes = await refundEscrow({ contractId: held.id, amountYuan: refundYuan, reason: "demand_cancel", sourceKey: `demand_cancel:${id}` });
+          if (!refundRes.ok && !refundRes.skipped) {
+            console.warn("[demands/cancel] escrow refund not ok:", refundRes.error ?? refundRes.refundRef);
+          }
+        }
       }
     }
   } catch (refundErr) {

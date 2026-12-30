@@ -5,6 +5,7 @@ import { reviewUnlockPatch } from "@/lib/review/cooldown"
 import { addContractEvent } from "./events"
 import { appendEvidence } from '@/modules/m11-evidence-log/evidence-chain'
 import { updateCredit } from "@/modules/m07-credit/credit-engine"
+import { creditWalletAtomic } from "@/lib/wallet/wallet-atomic"
 // D-5 Phase E：协议定义资产归位 Base
 import { getProtocol } from "@/base/order/protocol-definitions"
 // R5 单单释放（用户裁决 2026-09-17 · 宪法 §6.2 Clean Slate）：
@@ -51,14 +52,17 @@ export async function handleSatisfactionBatch(contractId: string) {
   const depositAmount = qualityHoldCents(totalCents, satisfactionHold) / 100
   const heldAt = new Date().toISOString()
 
-  const { error: updateContractError } = await supabase
+  const { data: claimed, error: updateContractError } = await supabase
     .from('contracts')
     .update({
       satisfaction_held_at: heldAt,
       fund_status: 'SATISFACTION_HELD',
     })
     .eq('id', contractId)
+    .eq('fund_status', contract.fund_status)
+    .select('id')
   if (updateContractError) throw updateContractError
+  if (!claimed || (claimed as unknown[]).length === 0) return // 并发调用方已抢占暂扣
 
   await addContractEvent({
     contractId,
@@ -225,12 +229,10 @@ export async function releaseSatisfactionBase(
       demandPartnerOrgId: b20DemandOrgId,
       supplyPartnerOrgId: b20SupplyOrgId,
       contractId,
+      accrue: true,
+      accrueKey: `commission_saved:satisfaction:${contractId}`,
     });
     snapshotCommissionCents = benefits.payableCommissionCents;
-    if (benefits.membershipDiscountCents > 0) {
-      const { addCommissionSaved } = await import("@/lib/membership/service");
-      await addCommissionSaved(supabase, benefits.holderUserId, benefits.membershipDiscountCents / 100);
-    }
   } catch {
     /* 会员服务缺席按无减免原佣金（零漂移） */
   }
@@ -239,29 +241,15 @@ export async function releaseSatisfactionBase(
   const baseYuan = settled.baseCents / 100
   const holdCents = totalCents - settled.commissionCents - settled.baseCents
 
-  const { data: paid } = await supabase
-    .from('wallet_logs')
-    .select('id')
-    .eq('order_id', contractId)
-    .eq('type', 'satisfaction_base')
-    .limit(1)
-  if (!paid || paid.length === 0) {
-    await ensureWallet(supabase, contract.provider_id)
-    const before = await getWalletBalance(supabase, contract.provider_id)
+  const before = await getWalletBalance(supabase, contract.provider_id)
+  const creditedBase = await creditWalletAtomic(supabase, contract.provider_id, settled.baseCents, {
+    type: 'satisfaction_base',
+    orderId: contractId,
+    description: `确认即释 base: 合同 ${contractId} ¥${baseYuan}`,
+    idempotencyKey: `satisfaction_base:${contractId}`,
+  })
+  if (creditedBase) {
     const after = Math.round((before + baseYuan) * 100) / 100
-    const { error: creditError } = await supabase
-      .from('provider_wallets')
-      .update({ balance: after, updated_at: new Date().toISOString() })
-      .eq('provider_id', contract.provider_id)
-    if (creditError) throw creditError
-    const { error: logError } = await supabase.from('wallet_logs').insert({
-      provider_id: contract.provider_id,
-      amount: baseYuan,
-      type: 'satisfaction_base',
-      order_id: contractId,
-      description: `确认即释 base: 合同 ${contractId} ¥${baseYuan}`,
-    })
-    if (logError) throw logError
     const commission = settled.commissionCents / 100
     if (commission > 0) {
       const { error: commissionError } = await supabase.from('transactions').insert({
@@ -331,20 +319,6 @@ async function hasMilestoneRows(
 }
 
 /** 确保钱包行存在（转入前置，幂等）。 */
-async function ensureWallet(supabase: ReturnType<typeof getServiceClient>, providerId: string): Promise<void> {
-  const { data } = await supabase
-    .from('provider_wallets')
-    .select('provider_id')
-    .eq('provider_id', providerId)
-    .single()
-  if (!data) {
-    const { error } = await supabase
-      .from('provider_wallets')
-      .insert({ provider_id: providerId, balance: 0 })
-    if (error) throw error
-  }
-}
-
 async function getWalletBalance(supabase: ReturnType<typeof getServiceClient>, providerId: string): Promise<number> {
   const { data } = await supabase
     .from('provider_wallets')
@@ -456,6 +430,16 @@ export async function settleSatisfactionBatch(
         }
 
         // 评价口径：已提交行按勾，无提交全返（blind 只管展示，不管钱）。
+        // 先 CAS 抢占勾池行（released false→true 影响行=1 才继续），并发双 cron 仅一方记账。
+        const { data: claimedHold, error: claimErr } = await supabase
+          .from('satisfaction_holds')
+          .update({ released: true, batch_id: batchId, released_at: new Date(nowMs).toISOString() })
+          .eq('contract_id', h.contract_id)
+          .eq('released', false)
+          .select('id')
+        if (claimErr) throw claimErr
+        if (!claimedHold || (claimedHold as unknown[]).length === 0) continue
+
         let pass: SubjectiveChecks | null = null
         let passedCount: number | null = null
         try {
@@ -492,23 +476,12 @@ export async function settleSatisfactionBatch(
         const forfeitCents = h.hold_cents - releasedCents
 
         if (!skipPayout && releasedCents > 0) {
-          await ensureWallet(supabase, providerId)
-          const before = await getWalletBalance(supabase, providerId)
-          const releasedYuan = releasedCents / 100
-          const after = Math.round((before + releasedYuan) * 100) / 100
-          const { error: creditError } = await supabase
-            .from('provider_wallets')
-            .update({ balance: after, updated_at: new Date().toISOString() })
-            .eq('provider_id', providerId)
-          if (creditError) throw creditError
-          const { error: logError } = await supabase.from('wallet_logs').insert({
-            provider_id: providerId,
-            amount: releasedYuan,
+          await creditWalletAtomic(supabase, providerId, releasedCents, {
             type: 'satisfaction_hold_release',
-            order_id: h.contract_id,
-            description: `批量释放勾池: 合同 ${h.contract_id} ¥${releasedYuan}（批次 ${batchId.slice(0, 8)}）`,
+            orderId: h.contract_id,
+            description: `批量释放勾池: 合同 ${h.contract_id} ¥${releasedCents / 100}（批次 ${batchId.slice(0, 8)}）`,
+            idempotencyKey: `satisfaction_hold:${h.contract_id}`,
           })
-          if (logError) throw logError
         }
         if (!skipPayout && forfeitCents > 0) {
           const { error: forfeitError } = await supabase.from('transactions').insert({
@@ -522,16 +495,14 @@ export async function settleSatisfactionBatch(
           if (forfeitError) throw forfeitError
         }
 
-        await supabase
-          .from('satisfaction_holds')
-          .update({ released: true, batch_id: batchId, released_at: new Date(nowMs).toISOString() })
-          .eq('contract_id', h.contract_id)
-          .eq('released', false)
         const settledIso = new Date(nowMs).toISOString()
-        await supabase
+        const { data: settledRows } = await supabase
           .from('contracts')
           .update({ fund_status: 'SETTLED', settled_at: settledIso, ...(await computeWarrantyExpiresPatch(supabase, h.contract_id, settledIso)), ...(await reviewUnlockPatch(supabase, h.contract_id, nowMs)) })
           .eq('id', h.contract_id)
+          .eq('fund_status', 'SATISFACTION_HELD')
+          .select('id')
+        if (!settledRows || (settledRows as unknown[]).length === 0) continue
         await addContractEvent({
           contractId: h.contract_id,
           actorId: providerId,

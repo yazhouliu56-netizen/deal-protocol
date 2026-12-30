@@ -126,8 +126,11 @@ ${votes.map((v, i) => `【${PERSONAS[i].label}】
   ))
 
   const decision = JSON.parse(consensus)
-  const providerAmount = Math.max(0, Math.min(req.contractAmount, decision.providerAmount ?? avgProvider))
-  const customerAmount = req.contractAmount - providerAmount
+  const totalCents = Math.max(0, Math.round((Number(req.contractAmount) || 0) * 100))
+  const rawCents = Math.round(Number(decision.providerAmount ?? avgProvider) * 100)
+  const providerCents = Number.isFinite(rawCents) ? Math.max(0, Math.min(totalCents, rawCents)) : Math.round(totalCents / 2)
+  const providerAmount = providerCents / 100
+  const customerAmount = (totalCents - providerCents) / 100
 
   return {
     resolution: decision.resolution ?? "议会多数裁决",

@@ -188,6 +188,38 @@ export async function hasHouseholdMembership(
 }
 
 /** 累计本月会员减免（封顶锁在结算服务调用前判定；此处提交后落账）。 */
+/**
+ * 锁行累计本月已省（20270101 accrue_commission_saved_once）：按标记幂等、¥150 月封顶在库内收口，
+ * 返回实际累计分。RPC 缺席回落旧视图口径（本地未迁移环境）。
+ */
+export async function accrueCommissionSavedOnce(
+  svc: Svc,
+  userId: string,
+  cents: number,
+  marker: string,
+): Promise<number> {
+  const amountCents = Math.round(cents);
+  if (!(amountCents > 0)) return 0;
+  const { data, error } = await svc.rpc("accrue_commission_saved_once", {
+    p_user_id: userId,
+    p_cents: amountCents,
+    p_marker: marker,
+  });
+  if (!error) return Math.max(0, Math.round(Number(data ?? 0)));
+  const e = error as { code?: string; message?: string };
+  const missing = e.code === "PGRST202" || e.code === "42883" ||
+    String(e.message ?? "").includes("accrue_commission_saved_once");
+  if (!missing) throw new Error(`accrue_commission_saved_once failed (${e.code ?? "?"}): ${e.message ?? "unknown"}`);
+  const view = await loadMembership(svc, userId);
+  if (!view.active) return 0;
+  const remainCents = Math.max(0, 15000 - Math.round(view.monthlyCommissionSavedYuan * 100));
+  const allowed = Math.min(amountCents, remainCents);
+  if (allowed > 0) {
+    await addCommissionSaved(svc, userId, allowed / 100);
+  }
+  return allowed;
+}
+
 export async function addCommissionSaved(svc: Svc, userId: string, amountYuan: number): Promise<void> {
   if (!(amountYuan > 0)) return;
   const view = await loadMembership(svc, userId);

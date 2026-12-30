@@ -111,6 +111,7 @@ function stubSvc(fx: Fx) {
       return { data: null, error: null };
     })().then(res, rej);
   };
+  b.maybeSingle = b.single;
   const svc = {
     from: (table: string) => {
       st.table = table;

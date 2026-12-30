@@ -8,6 +8,7 @@ import {
 import { writeSystemEvent } from "@/lib/chat/system-event";
 import { computeWarrantyExpiresPatch } from "@/lib/warranty/core";
 import { reviewUnlockPatch } from "@/lib/review/cooldown";
+import { releaseMilestoneRowAtomic } from "@/lib/wallet/wallet-atomic";
 
 /**
  * 里程碑行级流转（C 全功能 M1 · 用户裁决 2026-09-23）。
@@ -117,20 +118,6 @@ function toCents(yuan: number, label: string): number {
     throw new MilestoneRowError("INVALID_AMOUNT", 500, `${label} 非法：${yuan}`);
   }
   return Math.round(yuan * 100);
-}
-
-async function ensureWallet(svc: Svc, providerId: string): Promise<void> {
-  const { data } = await svc
-    .from("provider_wallets")
-    .select("provider_id")
-    .eq("provider_id", providerId)
-    .single();
-  if (!data) {
-    const { error } = await svc
-      .from("provider_wallets")
-      .insert({ provider_id: providerId, balance: 0 });
-    if (error) throw new MilestoneRowError("WALLET_ENSURE_FAILED", 500, error.message);
-  }
 }
 
 /**
@@ -315,22 +302,6 @@ export async function releaseStageRow(
   const amountCents = toCents(Number(row.amount), `阶段行 ${rowId} 金额`);
   const amountYuan = amountCents / 100;
 
-  // 崩溃重放：已有本行放款日志 → 只补翻状态，不二次入账。
-  const { data: paid } = await svc
-    .from("wallet_logs")
-    .select("id")
-    .eq("order_id", row.contract_id)
-    .eq("type", "milestone_payout")
-    .like("description", `%${rowId}%`)
-    .limit(1);
-  if (paid && (paid as unknown[]).length > 0) {
-    await svc
-      .from("milestone_schedules")
-      .update({ status: "RELEASED", confirmed_at: nowIso })
-      .eq("id", rowId);
-    return { released: false, alreadyReleased: true, recovered: true, amountYuan, skippedAcceptance };
-  }
-
   // M3 费用分摊（批11 三维抽佣：优先建约快照按比例分摊，缺席对合同总额现算再分摊；
   // 无 commissionPolicy 的环境回落历史扁平率——commissionCentsForContractBase 内同口径）。
   // 批20：合同批20列（直签/家庭/双侧组织归因）独立.load，缺列回落 terms 快照标志。
@@ -403,6 +374,8 @@ export async function releaseStageRow(
       demandPartnerOrgId: b20DemandOrgId,
       supplyPartnerOrgId: b20SupplyOrgId,
       contractId: row.contract_id,
+      accrue: true,
+      accrueKey: `commission_saved:milestone:${rowId}`,
     });
     commissionCents = benefits.payableCommissionCents;
   } catch {
@@ -453,27 +426,23 @@ export async function releaseStageRow(
   const channelFeeYuan = channelFeeCents / 100;
   const qualityFeeYuan = qualityFeeCents / 100;
 
-  await ensureWallet(svc, contract.provider_id);
-  const { data: w } = await svc
-    .from("provider_wallets")
-    .select("balance")
-    .eq("provider_id", contract.provider_id)
-    .single();
-  const before = Number((w as { balance?: number } | null)?.balance ?? 0);
-  const after = Math.round((before + providerNetYuan) * 100) / 100;
-  const { error: creditError } = await svc
-    .from("provider_wallets")
-    .update({ balance: after, updated_at: nowIso })
-    .eq("provider_id", contract.provider_id);
-  if (creditError) throw new MilestoneRowError("CREDIT_FAILED", 500, creditError.message);
-  const { error: logError } = await svc.from("wallet_logs").insert({
-    provider_id: contract.provider_id,
-    amount: providerNetYuan,
-    type: "milestone_payout",
-    order_id: row.contract_id,
+  // 单事务放款：RPC 内行锁翻行状态+原子入账+流水一步完成，并发/重放只成功一次。
+  const rel = await releaseMilestoneRowAtomic(svc, {
+    rowId,
+    contractId: row.contract_id,
+    providerId: contract.provider_id as string,
+    netCents: providerNetCents,
+    marker: `milestone_payout:${rowId}`,
     description: `分期放款: 合同 ${row.contract_id} 第${row.step_number}期「${row.title}」(row ${rowId})实得¥${providerNetYuan}（佣金¥${commissionYuan}/通道¥${channelFeeYuan}/质管¥${qualityFeeYuan}）`,
+    type: "milestone_payout",
+    nowIso,
+    expectedStatus: row.status,
   });
-  if (logError) throw new MilestoneRowError("LEDGER_FAILED", 500, logError.message);
+  if (!rel.credited) {
+    return { released: false, alreadyReleased: true, recovered: rel.reason === "already_credited", amountYuan, skippedAcceptance };
+  }
+  const after = rel.balanceAfterCents / 100;
+  const before = (rel.balanceAfterCents - providerNetCents) / 100;
   if (qualityFeeYuan > 0) {
     const { error: forfeitError } = await svc.from("transactions").insert({
       user_id: contract.provider_id,
@@ -514,15 +483,6 @@ export async function releaseStageRow(
     });
   } catch { /* 后置记账失败不阻断放款结论 */ }
 
-  const { data: flipped, error } = await svc
-    .from("milestone_schedules")
-    .update({ status: "RELEASED", confirmed_at: nowIso })
-    .eq("id", rowId)
-    .eq("status", row.status)
-    .select("id");
-  if (error || !flipped || (flipped as unknown[]).length === 0) {
-    throw new MilestoneRowError("CONFLICT", 409, "阶段行已被并发变更，账已记请核对后重试");
-  }
   await writeSystemEvent(row.contract_id, `验收放款完成（第${row.step_number}期「${row.title}」实得 ¥${providerNetYuan.toFixed(2)} 已入钱包）。`, svc);
   return { released: true, amountYuan, providerNetYuan, commissionYuan, channelFeeYuan, qualityFeeYuan, skippedAcceptance };
 }

@@ -1,7 +1,7 @@
 # 项目状态档案 — deal-protocol（单一真相源 · 快照卡）
 
 <!-- STATUS-AUTO:BEGIN -->
-> 自动刷新头（sync-status-header.mjs 生成，勿手改）：日期 2026-12-30 ｜ HEAD `5a6c817`（feat(arch): deliveryMode 全链路贯通 + smartPromises 贴心约定（根治第 3 刀））｜ 分支 feat/core-realignment ｜ 声明用例 vitest 1319 条（254 文件）+ node:test 1547 条（168 文件）
+> 自动刷新头（sync-status-header.mjs 生成，勿手改）：日期 2026-12-30 ｜ HEAD `982dd63`（fix(security): 全站重整第1批 P0止血——CRON fail-closed/统一管理员守卫/投诉处置对象纠正/证据越权403/大厅RLS隐私收紧/旧页退役）｜ 分支 feat/core-realignment ｜ 声明用例 vitest 1336 条（258 文件）+ node:test 1547 条（168 文件）
 <!-- STATUS-AUTO:END -->
 
 > 管辖范围：`deal-protocol/` 单体仓库。技术债唯一事实源 → [`docs/DEBT_CLEANUP_REGISTER.md`](DEBT_CLEANUP_REGISTER.md)。

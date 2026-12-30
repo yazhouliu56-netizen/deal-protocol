@@ -133,19 +133,24 @@ describe('P1-03: matcher.ts creates admin_task on empty pool', () => {
   })
 })
 
-// ─── P1-04: 担保连带扣款 — refund.ts 验证 (§5.10) ───────────
+// ─── P1-04: 退款分配守恒 — refund.ts 验证（§5.10 担保路径已由 escrow 守恒取代） ───
+// 历史口径：服务方余额不足时由担保人连带扣款补缺额（applyJointGuarantee）。
+// 20270101 起退款改整数分 escrow 分配：两腿和不得超托管净额，担保钱包双加路径退役，
+// 缺额直接拒绝（REFUND_EXCEEDS_ESCROW），杜绝凭空印钱。
 
-describe('P1-04: joint guarantee in refund.ts', () => {
-  it('contains applyJointGuarantee function', async () => {
+describe('P1-04: escrow conservation in refund.ts', () => {
+  it('contains escrow conservation guards and atomic legs', async () => {
     const fs = await import('fs')
     const path = await import('path')
     const content = fs.readFileSync(
       path.join(process.cwd(), 'src/lib/contract/refund.ts'),
       'utf-8',
     )
-    expect(content).toContain('applyJointGuarantee')
-    expect(content).toContain('guarantee_links')
-    expect(content).toContain('GUARANTEE_DEDUCTION')
+    expect(content).toContain('REFUND_EXCEEDS_ESCROW')
+    expect(content).toContain('REFUND_NO_ESCROW')
+    expect(content).toContain('refundEscrow')
+    expect(content).toContain('creditWalletAtomic')
+    expect(content).not.toContain('applyJointGuarantee')
   })
 })
 

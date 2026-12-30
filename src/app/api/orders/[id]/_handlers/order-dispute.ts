@@ -175,7 +175,7 @@ export async function buildSettleAfterDisputeUpdates(
 
   const refund = { provider: providerAmount, customer: customerAmount };
   try {
-    await createRefundTransactions(id, contract.customer_id, contract.provider_id, refund, "DISPUTE_REFUND");
+    await createRefundTransactions(id, contract.customer_id, contract.provider_id, refund, "DISPUTE_REFUND", { sourceKey: `order_dispute_settle:${id}` });
   } catch (e) {
     console.warn("Dispute settlement failed:", e);
   }

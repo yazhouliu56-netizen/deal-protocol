@@ -1,6 +1,7 @@
 import { getConfig } from "@/lib/platform/config";
 import { receiveChannelFee } from "@/lib/channel-fee";
 import { autoVerdict, type DisputeReason } from "@/base/order/dispute";
+import { creditWalletAtomic } from "@/lib/wallet/wallet-atomic";
 
 /**
  * 13A 争议结算助手：按退款比例原子结算（和解接受 与 管理员裁决共用）。
@@ -149,6 +150,8 @@ export async function settleDisputeByRatio(
       demandPartnerOrgId: b20DemandOrgId,
       supplyPartnerOrgId: b20SupplyOrgId,
       contractId: c.id,
+      accrue: true,
+      accrueKey: `commission_saved:dispute:${disputeId}`,
     });
     commissionOnGross = benefits.payableCommissionCents;
   } catch {
@@ -158,27 +161,33 @@ export async function settleDisputeByRatio(
   const platformCents = totalCents - refundCents - providerNetCents;
   const providerNetYuan = providerNetCents / 100;
 
-  // 钱包入账（先确保行存在）。
-  const { data: w } = await svc.from("provider_wallets").select("balance").eq("provider_id", c.provider_id).maybeSingle();
-  if (!w) {
-    await svc.from("provider_wallets").insert({ provider_id: c.provider_id, balance: 0 });
+  // 先 CAS 抢占争议行（OPEN→RESOLVED 影响行=1 才继续），并发/重放仅一方入账。
+  const casPatch: Record<string, unknown> = {
+    status: "RESOLVED",
+    resolution: `${opts.resolutionNote}（退款 ¥${(refundCents / 100).toFixed(2)}，服务方实得 ¥${providerNetYuan.toFixed(2)}，平台费 ¥${(platformCents / 100).toFixed(2)}）`,
+    ...(opts.source === "proposal" ? { proposal_status: "accepted" } : {}),
+  };
+  const { data: closed, error: closeErr } = await svc
+    .from("disputes")
+    .update(casPatch)
+    .eq("id", disputeId)
+    .eq("status", "OPEN")
+    .select("id");
+  if (closeErr || !closed || (closed as unknown[]).length === 0) {
+    throw new Error("DISPUTE_ALREADY_RESOLVED");
   }
+
+  // 钱包原子入账（幂等键防重放；before/after 仅供佣金 台账行展示读数）。
+  const { data: w } = await svc.from("provider_wallets").select("balance").eq("provider_id", c.provider_id).maybeSingle();
   const before = Number((w as { balance?: number } | null)?.balance ?? 0);
   const after = Math.round((before + providerNetYuan) * 100) / 100;
   if (providerNetCents > 0) {
-    const { error: creditErr } = await svc
-      .from("provider_wallets")
-      .update({ balance: after, updated_at: new Date().toISOString() })
-      .eq("provider_id", c.provider_id);
-    if (creditErr) throw new Error(`CREDIT_FAILED:${creditErr.message}`);
-    const { error: logErr } = await svc.from("wallet_logs").insert({
-      provider_id: c.provider_id,
-      amount: providerNetYuan,
+    await creditWalletAtomic(svc, c.provider_id, providerNetCents, {
       type: "dispute_settlement",
-      order_id: c.id,
+      orderId: c.id,
       description: `争议和解结算: 合同 ${c.id} 退款 ¥${(refundCents / 100).toFixed(2)}，服务方实得 ¥${providerNetYuan.toFixed(2)}（${opts.source === "proposal" ? "和解" : "平台裁决"}）`,
+      idempotencyKey: `dispute_settlement:${disputeId}`,
     });
-    if (logErr) throw new Error(`LEDGER_FAILED:${logErr.message}`);
   }
   if (commissionOnGross > 0) {
     await svc.from("transactions").insert({
@@ -254,23 +263,6 @@ export async function settleDisputeByRatio(
     }
   }
 
-  // CAS 关闭争议（仅 OPEN 行可结）。
-  // 模块7：结案理由附精确金额（退款/实得/平台费），用户端列表与合同页据此明示分账结果。
-  const patch: Record<string, unknown> = {
-    status: "RESOLVED",
-    resolution: `${opts.resolutionNote}（退款 ¥${(refundCents / 100).toFixed(2)}，服务方实得 ¥${providerNetYuan.toFixed(2)}，平台费 ¥${(platformCents / 100).toFixed(2)}）`,
-    ...(opts.source === "proposal" ? { proposal_status: "accepted" } : {}),
-  };
-  const { data: closed, error: closeErr } = await svc
-    .from("disputes")
-    .update(patch)
-    .eq("id", disputeId)
-    .eq("status", "OPEN")
-    .select("id");
-  if (closeErr || !closed || (closed as unknown[]).length === 0) {
-    throw new Error("DISPUTE_ALREADY_RESOLVED");
-  }
-
   // 批19A：争议结算同写 settled_at（结案权威戳）+ 评价冷静期解锁时刻
   const settledIso19 = new Date().toISOString();
   let unlockPatch19: { review_unlock_at: string } = { review_unlock_at: settledIso19 };
@@ -301,7 +293,7 @@ export async function settleDisputeByRatio(
   if (refundCents > 0) {
     try {
       const { refundEscrow } = await import("@/lib/payment/refund-service");
-      await refundEscrow({ contractId: c.id, amountYuan: refundCents / 100, reason: "dispute_settlement" });
+      await refundEscrow({ contractId: c.id, amountYuan: refundCents / 100, reason: "dispute_settlement", sourceKey: `dispute_refund:${disputeId}` });
     } catch {
       /* 退款失败不回滚结算结论，由退款流水 FAILED 行留痕供对账 */
     }

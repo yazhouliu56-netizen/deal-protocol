@@ -39,8 +39,15 @@ export async function singleArbitrate(req: ArbitrationRequest): Promise<Arbitrat
   const raw = await callLLM(SYSTEM_PROMPT, prompt, { temperature: 0.2, task: "judge" })
   const result = JSON.parse(raw)
 
-  const providerAmount = Math.max(0, Math.min(req.contractAmount, result.providerAmount ?? req.contractAmount * 0.5))
-  const customerAmount = Math.max(0, Math.min(req.contractAmount, result.customerAmount ?? req.contractAmount * 0.5))
+  // 整数分守恒：服务方额钳制到 [0, 总额]，客户额 = 总额 − 服务方额（和恒等于合同额，杜绝双边独立钳制 200% 出账）
+  const totalCents = Math.max(0, Math.round((Number(req.contractAmount) || 0) * 100))
+  const rawProviderCents = Math.round(Number(result.providerAmount) * 100)
+  const providerCents = Number.isFinite(rawProviderCents)
+    ? Math.max(0, Math.min(totalCents, rawProviderCents))
+    : Math.round(totalCents / 2)
+  const customerCents = totalCents - providerCents
+  const providerAmount = providerCents / 100
+  const customerAmount = customerCents / 100
 
   let loserId = ""
   if (result.loser === "provider") loserId = req.responderId

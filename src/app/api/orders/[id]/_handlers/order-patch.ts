@@ -295,7 +295,7 @@ export async function handleOrderPatch(
     updates.fund_status = "CANCELLED";
     if (action === "cancel_during_service") {
       try {
-        await createRefundTransactions(id, contract.customer_id, contract.provider_id, refund);
+        await createRefundTransactions(id, contract.customer_id, contract.provider_id, refund, "REFUND", { sourceKey: `order_cancel:${id}` });
         refundSettled = true;
       } catch (e) {
         console.warn("Cancel refund failed:", e);

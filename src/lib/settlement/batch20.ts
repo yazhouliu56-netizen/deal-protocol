@@ -6,6 +6,7 @@ import {
   isAbuseCircuitTripped,
 } from "@/lib/membership/core";
 import {
+  accrueCommissionSavedOnce,
   consumeFeeWaiverVoucher,
   detectAbuseSignals,
   ensureMonthlyFeeWaiverVoucher,
@@ -24,6 +25,7 @@ import {
   resolveOrgIdsForUser,
 } from "@/lib/partner/service";
 import { resolveCommissionPolicy } from "@/lib/pricing/commission-resolve";
+import { creditWalletAtomic, debitWalletAtomic } from "@/lib/wallet/wallet-atomic";
 
 type Svc = SupabaseClient;
 
@@ -137,6 +139,10 @@ export async function applyCommissionBenefits(
     supplyPartnerOrgId?: string | null;
     contractId?: string;
     nowMs?: number;
+    /** 结算路传 true：减免额经锁行 RPC 累计进 ¥150 月封顶（预览路恒 false 只读试算）。 */
+    accrue?: boolean;
+    /** 累计幂等标记（结算来源唯一键，如 commission_saved:<sourceType>:<sourceId>）。 */
+    accrueKey?: string;
   },
 ): Promise<CommissionBenefitsResult> {
   const grossCents = Math.max(0, Math.round(input.grossCommissionCents));
@@ -182,6 +188,14 @@ export async function applyCommissionBenefits(
       });
       base.membershipDiscountCents = Math.round(floored.appliedDiscountYuan * 100);
       base.payableCommissionCents = Math.max(0, Math.round(floored.payableCommissionYuan * 100));
+      // 三路统一累计：锁行 RPC 按标记幂等且库内收口 ¥150 月封顶，实际累计可能小于候选减免。
+      if (input.accrue && input.accrueKey && base.membershipDiscountCents > 0) {
+        const accrued = await accrueCommissionSavedOnce(
+          svc, base.holderUserId, base.membershipDiscountCents, input.accrueKey,
+        );
+        base.membershipDiscountCents = accrued;
+        base.payableCommissionCents = Math.max(0, grossCents - accrued);
+      }
     }
     // 比例免服务费券：惰性确保当月券存在后消费（不开卡成员不发；熔断/自撮合已在上文跳过）。
     if (!input.skipFeeWaiver && input.contractId && base.payableCommissionCents > 0) {
@@ -204,32 +218,9 @@ export async function applyCommissionBenefits(
   }
 }
 
-async function ensureWalletRow(svc: Svc, userId: string): Promise<void> {
-  const { data } = await svc.from("provider_wallets").select("id").eq("provider_id", userId).maybeSingle();
-  if (!data) await svc.from("provider_wallets").insert({ provider_id: userId, balance: 0 });
-}
-
 async function getBalanceCents(svc: Svc, userId: string): Promise<number> {
   const { data } = await svc.from("provider_wallets").select("balance").eq("provider_id", userId).maybeSingle();
   return Math.round(Number((data as { balance?: number } | null)?.balance ?? 0) * 100);
-}
-
-async function setBalanceCents(svc: Svc, userId: string, cents: number): Promise<void> {
-  await svc
-    .from("provider_wallets")
-    .update({ balance: cents / 100, updated_at: new Date().toISOString() })
-    .eq("provider_id", userId);
-}
-
-async function walletLogExists(svc: Svc, providerId: string, marker: string): Promise<boolean> {
-  const { data } = await svc
-    .from("wallet_logs")
-    .select("id")
-    .eq("provider_id", providerId)
-    .eq("type", "partner_split")
-    .like("description", `%${marker}%`)
-    .limit(1);
-  return !!data && (data as unknown[]).length > 0;
 }
 
 export interface Batch20PostSettleResult {
@@ -327,31 +318,33 @@ export async function writeBatch20PostSettlement(svc: Svc, input: {
       if (org && member && leaderId && leaderId !== input.providerId && member.agreed_split_pct != null && member.agreed_at) {
         const { leaderCents } = computeLeaderSplitCents(input.creditedNetCents, Number(member.agreed_split_pct));
         const marker = `batch20:${input.sourceType}:${input.sourceId}:supply-split`;
-        if (leaderCents > 0 && !(await walletLogExists(svc, input.providerId, marker))) {
-          await ensureWalletRow(svc, input.providerId);
-          await ensureWalletRow(svc, leaderId);
-          const providerBefore = await getBalanceCents(svc, input.providerId);
-          const actual = Math.min(leaderCents, Math.max(0, providerBefore));
+        if (leaderCents > 0) {
+          // 原子扣贷：按幂等键防重放；先试全额，余额不足按当前余额部分拆（与旧口径一致）。
+          let actual = 0;
+          const debitedFull = await debitWalletAtomic(svc, input.providerId, leaderCents, {
+            type: "partner_split", orderId: input.contractId,
+            description: `合作组织内部分润拆账（${marker}）：团队长份额 ¥${leaderCents / 100}`,
+            idempotencyKey: `${marker}:debit`,
+          });
+          if (debitedFull) {
+            actual = leaderCents;
+          } else {
+            const balanceNow = await getBalanceCents(svc, input.providerId);
+            const partial = Math.min(leaderCents, Math.max(0, balanceNow));
+            if (partial > 0 && await debitWalletAtomic(svc, input.providerId, partial, {
+              type: "partner_split", orderId: input.contractId,
+              description: `合作组织内部分润拆账（${marker}）：团队长份额 ¥${partial / 100}`,
+              idempotencyKey: `${marker}:debit`,
+            })) {
+              actual = partial;
+            }
+          }
           if (actual > 0) {
-            await setBalanceCents(svc, input.providerId, providerBefore - actual);
-            const leaderBefore = await getBalanceCents(svc, leaderId);
-            await setBalanceCents(svc, leaderId, leaderBefore + actual);
-            await svc.from("wallet_logs").insert([
-              {
-                provider_id: input.providerId,
-                amount: -actual / 100,
-                type: "partner_split",
-                order_id: input.contractId,
-                description: `合作组织内部分润拆账（${marker}）：团队长份额 ¥${actual / 100}`,
-              },
-              {
-                provider_id: leaderId,
-                amount: actual / 100,
-                type: "partner_split",
-                order_id: input.contractId,
-                description: `合作组织团队长分润入账（${marker}）：¥${actual / 100}`,
-              },
-            ]);
+            await creditWalletAtomic(svc, leaderId, actual, {
+              type: "partner_split", orderId: input.contractId,
+              description: `合作组织团队长分润入账（${marker}）：¥${actual / 100}`,
+              idempotencyKey: `${marker}:credit`,
+            });
             result.leaderSplitCents = actual;
           }
         }
@@ -384,18 +377,13 @@ export async function writeBatch20PostSettlement(svc: Svc, input: {
         if (within) {
           const feeCents = computePromoFeeCents(input.payableCommissionCents, Number(org.promo_fee_pct ?? 20));
           const marker = `batch20:${input.sourceType}:${input.sourceId}:promo-fee`;
-          if (feeCents > 0 && !(await walletLogExists(svc, org.owner_user_id, marker))) {
-            await ensureWalletRow(svc, org.owner_user_id);
-            const before = await getBalanceCents(svc, org.owner_user_id);
-            await setBalanceCents(svc, org.owner_user_id, before + feeCents);
-            await svc.from("wallet_logs").insert({
-              provider_id: org.owner_user_id,
-              amount: feeCents / 100,
-              type: "partner_split",
-              order_id: input.contractId,
+          if (feeCents > 0) {
+            const creditedPromo = await creditWalletAtomic(svc, org.owner_user_id, feeCents, {
+              type: "partner_split", orderId: input.contractId,
               description: `培育期推广服务费入账（${marker}）：¥${feeCents / 100}`,
+              idempotencyKey: marker,
             });
-            result.promoFeeCents = feeCents;
+            if (creditedPromo) result.promoFeeCents = feeCents;
           }
         }
       }

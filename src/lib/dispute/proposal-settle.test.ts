@@ -33,6 +33,7 @@ function makeSvc() {
     const c: Record<string, unknown> = {
       select: () => c,
       eq: () => c,
+      like: () => c,
       in: () => c,
       order: () => c,
       limit: () => Promise.resolve({ data: rows, error: null }),

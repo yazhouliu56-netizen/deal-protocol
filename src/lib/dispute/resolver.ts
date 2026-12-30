@@ -316,6 +316,7 @@ export async function processPendingDisputes(): Promise<string[]> {
         contract.provider_id,
         { provider: providerAmount, customer: customerAmount },
         "DISPUTE_REFUND",
+        { sourceKey: `dispute_auto:${dispute.id}` },
       )
 
       const { error: contractUpdateError } = await supabase
