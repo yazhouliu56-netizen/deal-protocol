@@ -7,6 +7,8 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 const contractSrc = readFileSync(new URL("./ContractWorkspace.tsx", import.meta.url), "utf8");
+// 全站重整第6批：页眉/吸顶条/情境卡/四页签已抽至 ContractHeader，守卫锚点随之迁移（断言强度不变）
+const headerSrc = readFileSync(new URL("./ContractHeader.tsx", import.meta.url), "utf8");
 const providerSrc = readFileSync(new URL("./ProviderView.tsx", import.meta.url), "utf8");
 
 describe("合同页主操作收敛守卫", () => {
@@ -15,20 +17,21 @@ describe("合同页主操作收敛守卫", () => {
   });
 
   it("情境主卡唯一主引导保留", () => {
-    expect(contractSrc).toContain('data-testid="contract-primary-card"');
-    expect(contractSrc).toContain('data-testid="contract-primary-card-btn"');
-    expect(contractSrc).toContain("setActiveTab(primarySituation.tab)");
+    expect(headerSrc).toContain('data-testid="contract-primary-card"');
+    expect(headerSrc).toContain('data-testid="contract-primary-card-btn"');
+    expect(headerSrc).toContain("setActiveTab(primarySituation.tab)");
+    expect(contractSrc).toContain("<ContractHeader />");
   });
 
   it("四页签栏保留且移动端 2x2 网格", () => {
-    expect(contractSrc).toContain("contract-tab-");
-    expect(contractSrc).toContain("grid-cols-2");
-    expect(contractSrc).toContain("sm:flex");
+    expect(headerSrc).toContain("contract-tab-");
+    expect(headerSrc).toContain("grid-cols-2");
+    expect(headerSrc).toContain("sm:flex");
   });
 
   it("吸顶条保留状态徽与聊天快切", () => {
-    expect(contractSrc).toContain('data-testid="contract-sticky-bar"');
-    expect(contractSrc).toContain('data-testid="contract-sticky-chat"');
+    expect(headerSrc).toContain('data-testid="contract-sticky-bar"');
+    expect(headerSrc).toContain('data-testid="contract-sticky-chat"');
   });
 });
 

@@ -15,7 +15,7 @@ const LIMIT = 800;
 
 // 存量巨文件棘轮基线（2026-12-28 实测；路径用 posix 相对形式适配 Windows）
 const RATCHET = new Map([
-  ["src/components/workspace/ContractWorkspace.tsx", 3108],
+  ["src/components/workspace/ContractWorkspace.tsx", 404],
   ["src/components/workspace/AiDemandCabin.tsx", 2100],
   ["src/components/workspace/ProviderView.tsx", 1358],
   ["src/base/order/protocol-definitions.ts", 1124],

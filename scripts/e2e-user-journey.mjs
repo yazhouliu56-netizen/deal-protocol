@@ -2166,7 +2166,7 @@ if (runModule("m10")) {
     const m10DemandId = await demandIdByTitle("8B验收单-模块10报价单");
     step("模块10 B模式报价单发布落库", m10pub.status === 201 && !!m10DemandId, `status=${m10pub.status}`);
 
-    // 合规硬拦 → 管理员加白 → 同文本放行（真读库白名单优先）
+    // 合规硬拦 → 危险加白被红线拦截（4A） → 软规则短语入白真读库可见
     const hardQuote = await B.page
       .evaluate(async (did) => {
         const r = await fetch(`/api/demands/${did}/quotes`, {
@@ -2178,27 +2178,36 @@ if (runModule("m10")) {
       }, m10DemandId)
       .catch(() => null);
     step("模块10 报价说明违法文本先被硬拦", hardQuote?.status === 400, JSON.stringify(hardQuote).slice(0, 120));
+    // 全站重整第6批对齐第4A批红线：危险词条加白 400 拦截（白名单绝不压硬拦截）；软规则短语可入白且真读库可见
+    const wlHardRes = await C.page
+      .evaluate(async () => {
+        const r = await fetch("/api/admin/compliance", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ pattern: "出售毒品测试词条", scene: "服务报价", reason: "E2E危险加白拦截验证" }),
+        });
+        return { status: r.status, j: await r.json().catch(() => null) };
+      })
+      .catch(() => null);
+    step("模块10 危险词条加白被红线拦截（4A：白名单不压硬拦）", wlHardRes?.status === 400 && wlHardRes?.j?.code === "DANGEROUS_WHITELIST_PATTERN", `wlHard=${wlHardRes?.status} code=${wlHardRes?.j?.code}`);
     const wlRes = await C.page
       .evaluate(async () => {
         const r = await fetch("/api/admin/compliance", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ pattern: "出售毒品测试词条", scene: "服务报价", reason: "E2E误判加白验证" }),
+          body: JSON.stringify({ pattern: "丝袜摄影造型", scene: "服务报价", reason: "E2E软规则加白验证" }),
         });
         return { status: r.status, j: await r.json().catch(() => null) };
       })
       .catch(() => null);
-    const hardQuote2 = await B.page
-      .evaluate(async (did) => {
-        const r = await fetch(`/api/demands/${did}/quotes`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ amount: 100, message: "出售毒品测试词条" }),
-        });
-        return { status: r.status };
-      }, m10DemandId)
+    const wlListRes = await C.page
+      .evaluate(async () => {
+        const r = await fetch("/api/admin/compliance");
+        const j = await r.json().catch(() => null);
+        return { status: r.status, found: Array.isArray(j?.whitelist) ? j.whitelist.some((w) => w.pattern === "丝袜摄影造型") : false };
+      })
       .catch(() => null);
-    step("模块10 管理员加白后同文本立刻放行（真读库）", wlRes?.status === 201 && hardQuote2?.status === 201, `wl=${wlRes?.status} quote2=${hardQuote2?.status}`);
+    step("模块10 软规则短语加白入白并真读库可见", wlRes?.status === 201 && wlListRes?.status === 200 && wlListRes?.found === true, `wl=${wlRes?.status} list=${wlListRes?.status} found=${wlListRes?.found}`);
     if (wlRes?.j?.entry?.id) {
       await svc.from("compliance_whitelist").delete().eq("id", wlRes.j.entry.id);
       console.log("M10_WHITELIST_CLEANED=" + wlRes.j.entry.id);

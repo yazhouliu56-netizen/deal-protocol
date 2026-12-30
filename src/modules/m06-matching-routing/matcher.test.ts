@@ -74,9 +74,6 @@ vi.mock("@/lib/matching/objective-rate", () => ({
 vi.mock("@/lib/matching/bayesian-tier", () => ({
   getBayesianTiers: async () => new Map(),
 }));
-vi.mock("@/lib/semantic-matcher", () => ({
-  getCachedSemanticScore: vi.fn(async () => { state.semanticCalls += 1; return 100; }),
-}));
 
 import {
   deterministicMatchFactor,

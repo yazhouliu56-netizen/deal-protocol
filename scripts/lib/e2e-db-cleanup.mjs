@@ -605,6 +605,11 @@ export async function cleanupE2EData(svc, options = {}) {
     await delIds("ai_action_logs", "contract_id", contractIds);
     await delIds("ai_action_logs", "demand_id", demandIds);
     await delIds("ai_action_logs", "actor_user_id", dynamicIds);
+    // 全站重整第6批加固：pricing_estimate 等留痕 actor 为种子用户（不在 dynamic 集）、
+    // contract/demand 为空，异常中止后跨轮必漏删（residue 复利根因）——种子用户补删；
+    // 无主行（actor/contract/demand 三键皆空，如 interpret）同样无键可依，一并按三空补删。
+    await delIds("ai_action_logs", "actor_user_id", seedIds);
+    await runDelete("ai_action_logs", (q) => q.is("actor_user_id", null).is("contract_id", null).is("demand_id", null));
   }
   if (mode === "global") await delAll("admin_tasks");
   else {

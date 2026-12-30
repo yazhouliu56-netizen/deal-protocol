@@ -7,13 +7,13 @@
 
 ## 统计口径声明（与指令预期数的差异说明）
 
-- 指令预期 107 个 API 路由（78 活跃 + 24 孤儿 + 5 基础设施）；**实际文件系统盘点为 99 个 `route.ts`**（另含 1 个 `route.test.ts`：`webhooks/stripe/route.test.ts`）。
-- 差异成因：`cron/*`（3）、`webhooks/*`（3）、`gateway`、`health`、`auth/wechat/callback` 共 9 项为**外部/运维触发**（前端 0 调用属正常），指令口径未单列；孤儿实际为 26 项（含 `admin/disputes` 无 `/list` 版、`protocols` 根、`protocols/[id]`、`disputes/[id]` 主路由等指令清单未覆盖项）。
+- 【2026-12-31 第6批翻新】下行 99/100 口径为 2026-08-15 建档快照，已作废。当前磁盘实测（第6批删除 13 条死路由后）：`src/app/api` 下共 **181 个 `route.ts`**（node 递归计数）；`src/components` 共 **130 个 `.tsx`**（含测试文件）。板块一/二逐行明细为历史建档快照，已删项与失真标注已在各行按第6批口径更正；迁移待办以文末「2026-12-28 云端迁移待办补登」节为准（≥20261214 共 18 份逐行在册，与 check-migrations-registered 门禁同口径）。
+- 历史口径存档（仅溯源，勿再引用）：建档时实际盘点 99 个 route.ts，65 活跃 + 26 孤儿 + 9 基础设施 = 100 条路由记录。
 - 本台账按**真实盘点**逐行全量建档：**65 活跃 + 26 孤儿 + 9 基础设施 = 100 条路由记录（99 route.ts + 1 条合并展开）**。编号按 A/B/C 前缀分组，全部逐行，无概括缩写。
 
 ---
 
-# 板块一：API 路由全景状态台账（99 条逐行明细）
+# 板块一：API 路由全景状态台账（历史建档快照，2026-12-31 第6批已按现状更正删除项与 B7）
 
 ## 1.1 生产活跃在用路由（65 条，`[🟢]`）
 
@@ -21,21 +21,21 @@
 |---|---------|------|-------------------------------|
 | 1 | `/api/chat` | [🟢 生产活跃在用] | `base/ai/chat/llmEngine.ts`、`llmGuard.ts`、`base/ai/voice/voiceIntent.ts` |
 | 2 | `/api/waves/chat` | [🟢 生产活跃在用] | `base/ai/chat/llmEngine.ts`（waves 场景链） |
-| 3 | `/api/voice-intent` | [🟢 生产活跃在用] | `base/ai/voice/voiceIntent.ts`、`oto-ui/chat/ChatPage.tsx` |
-| 4 | `/api/cluster` | [🟢 生产活跃在用] | `base/ai/cluster.ts`、`store/useWaveStore.ts` |
-| 5 | `/api/decompose` | [🟢 生产活跃在用] | `base/ai/decompose.ts`、`waves/PublishSheet.tsx` |
-| 6 | `/api/diagnose` | [🟢 生产活跃在用] | `base/ai/diagnostic.ts`、`waves/DiagnosisCard.tsx` |
+| 3 | `/api/voice-intent` | [🗑 已出清·全站重整第6批] | `base/ai/voice/voiceIntent.ts`、`oto-ui/chat/ChatPage.tsx` 第6批盘点零生产消费者，物理删除 |
+| 4 | `/api/cluster` | [🗑 已出清·全站重整第6批] | `base/ai/cluster.ts`、`store/useWaveStore.ts` 第6批盘点零生产消费者，物理删除 |
+| 5 | `/api/decompose` | [🗑 已出清·全站重整第6批] | `base/ai/decompose.ts`、`waves/PublishSheet.tsx` 第6批盘点零生产消费者，物理删除 |
+| 6 | `/api/diagnose` | [🗑 已出清·全站重整第6批] | `base/ai/diagnostic.ts`、`waves/DiagnosisCard.tsx` 第6批盘点零生产消费者，物理删除 |
 | 7 | `/api/judge` | [🟢 生产活跃在用] | `waves/JudgePanel.tsx`（ADR-0008 智能小法官） |
 | 8 | `/api/asr` | [🟢 生产活跃在用] | `base/ai/voice/asrClient.ts`、`components/VoiceInput.tsx` |
 | 9 | `/api/tts` | [🟢 生产活跃在用] | `base/ai/voice/ttsClient.ts` |
 | 10 | `/api/ai/match` | [🟢 生产活跃在用] | `app/developer/radar/page.tsx` |
-| 11 | `/api/sse` | [🟢 生产活跃在用] | `lib/use-sse.ts` |
+| 11 | `/api/sse` | [🗑 已出清·全站重整第6批] | `lib/use-sse.ts` 第6批盘点零生产消费者，物理删除 |
 | 12 | `/api/demands` | [🟢 生产活跃在用] | `landing/page.tsx`、`demands/[id]/page.tsx`（⚠️ demands 页面群与 SplitDemandView 已于 d9e64f0/8a7839a 出清，本行消费方证据待下轮台账重验刷新） |
 | 13 | `/api/demands/[id]` | [🟢 生产活跃在用] | `demands/[id]/page.tsx` |
 | 14 | `/api/demands/[id]/assign` | [🟢 生产活跃在用] | `GrabConsole.tsx`、`ProviderConsole.tsx`、`SwipeableCard.tsx` |
 | 15 | `/api/demands/[id]/status` | [🟢 生产活跃在用] | `provider/orders/[id]/OrderFulfillmentClient.tsx` |
-| 16 | `/api/orders` | [🟢 生产活跃在用] | `orders/page.tsx`、`orders/[id]/page.tsx`、`orders/[id]/order-operations.tsx`、`chat/[id]/page.tsx`、`payment/[id]/page.tsx`、`ProviderConsole.tsx`、`ProviderCheckinModal.tsx` |
-| 17 | `/api/orders/[id]` | [🟢 生产活跃在用] | `orders/[id]/page.tsx`、`orders/[id]/order-operations.tsx`、`orders/[id]/review/page.tsx`、`chat/[id]/page.tsx`、`payment/[id]/page.tsx`、`ProviderCheckinModal.tsx` |
+| 16 | `/api/orders` | [🗑 已出清·全站重整第6批] | `orders/page.tsx`、`orders/[id]/page.tsx`、`orders/[id]/order-operations.tsx`、`chat/[id]/page.tsx`、`payment/[id]/page.tsx`、`ProviderConsole.tsx`、`ProviderCheckinModal.tsx` 第6批盘点零生产消费者，物理删除 |
+| 17 | `/api/orders/[id]` | [🗑 已出清·全站重整第6批] | `orders/[id]/page.tsx`、`orders/[id]/order-operations.tsx`、`orders/[id]/review/page.tsx`、`chat/[id]/page.tsx`、`payment/[id]/page.tsx`、`ProviderCheckinModal.tsx` 第6批盘点零生产消费者，物理删除 |
 | 18 | `/api/payment/create` | [🟢 生产活跃在用] | `orders/[id]/page.tsx`（发起支付） |
 | 19 | `/api/payment/escrow` | [🟢 生产活跃在用] | `payment/[id]/page.tsx`（资金托管） |
 | 20 | `/api/payment/release` | [🟢 生产活跃在用] | `client/orders/[id]/ClientTrackingClient.tsx`（放款） |
@@ -63,15 +63,15 @@
 | 42 | `/api/reviews` | [🟢 生产活跃在用] | `orders/[id]/review/page.tsx` |
 | 43 | `/api/reviews/submit` | [🗑 已出清] | `components/ReviewModal.tsx`（C5）随 680bce8 同批出清（`git rm ReviewModal.tsx + route.ts`） |
 | 44 | `/api/llm-classify` | [🗑 已出清] | `components/SmartRequest.tsx`（C6）随 680bce8 同批出清（`git rm SmartRequest.tsx + route.ts`） |
-| 45 | `/api/llm/structure-team` | [🟢 生产活跃在用] | `team/create/page.tsx` |
+| 45 | `/api/llm/structure-team` | [🟡 存活待裁决] | 原调用方 `team/create/page.tsx` 已随第12批删除；2026-12-31 复核路由实存、src 调用方 0，保留待后续裁决（不在第6批删除清单） |
 | 46 | `/api/protocols/generate` | [🟢 生产活跃在用] | `landing/page.tsx`（AI 协议生成） |
-| 47 | `/api/team/create` | [🟢 生产活跃在用] | `team/create/page.tsx` |
-| 48 | `/api/team/[id]` | [🟢 生产活跃在用] | `team/[id]/page.tsx`、`team/create/page.tsx` |
-| 49 | `/api/team/interest` | [🟢 生产活跃在用] | `team/[id]/page.tsx` |
+| 47 | `/api/team/create` | [🗑 已出清·全站重整第6批] | `team/create/page.tsx` 第6批盘点零生产消费者，物理删除 |
+| 48 | `/api/team/[id]` | [🗑 已出清·全站重整第6批] | `team/[id]/page.tsx`、`team/create/page.tsx` 第6批盘点零生产消费者，物理删除 |
+| 49 | `/api/team/interest` | [🗑 已出清·全站重整第6批] | `team/[id]/page.tsx` 第6批盘点零生产消费者，物理删除 |
 | 50 | `/api/user/[id]` | [🟢 生产活跃在用] | `user/[id]/page.tsx` |
-| 51 | `/api/provider/demands` | [🟢 生产活跃在用] | `ProviderConsole.tsx` |
-| 52 | `/api/provider/settle` | [🟢 生产活跃在用] | `ProviderConsole.tsx` |
-| 53 | `/api/provider/upload-proof` | [🟢 生产活跃在用] | `ProviderConsole.tsx` |
+| 51 | `/api/provider/demands` | [🗑 已出清·全站重整第6批] | `ProviderConsole.tsx` 第6批盘点零生产消费者，物理删除 |
+| 52 | `/api/provider/settle` | [🟢 生产活跃在用] | `ProviderConsole.tsx【2026-12-31更正：该组件已随第12批删除，路由保留】` |
+| 53 | `/api/provider/upload-proof` | [🟢 生产活跃在用] | `ProviderConsole.tsx【2026-12-31更正：该组件已随第12批删除，路由保留】` |
 | 54 | `/api/admin/arbitrate` | [🟢 生产活跃在用] | `admin/disputes/page.tsx` |
 | 55 | `/api/admin/complaints` | [🟢 生产活跃在用] | `admin/complaints/page.tsx`、`admin/page.tsx` |
 | 56 | `/api/admin/config` | [🟢 生产活跃在用] | `admin/config/page.tsx` |
@@ -88,7 +88,7 @@
 ## 1.2 孤儿路由（原 26 条 → 2026-08-26 复验收官：已出清 24 · 复活活跃 1 · 已核销 1 · 待办 0）
 
 > **复验口径（2026-08-26，P0 双清零战役）**：以 `Get-ChildItem src/app/api -Recurse -Filter route.ts`
-> 全量枚举对表，75 条存活路由与 §1.1/§1.3 实况一致；A 组除 A19 外磁盘全部 0 命中。
+> 全量枚举对表，该「75 条」计数为 2026-08-26 时点快照（2026-12-31 第6批实测 181 个 route.ts，口径不可比，见文首翻新声明）；A 组除 A19 外磁盘全部 0 命中。
 > 出清动作分布于历史战役（Step 1 `d9e64f0`/`2abc70a` 批次及其前序清理），不逐行虚构 commit 号。
 
 | # | 路由路径 | 状态 | 调用方证据（Grep 0 命中） | 性质判定 |
@@ -120,7 +120,7 @@
 | A25 | `/api/protocols/[id]` | [🗑 已出清] | 磁盘复验 route.ts 0 命中（admin/protocols/[id] 为另一路由） | 历史重复 |
 | A26 | `/api/admin/disputes`（无 `/list` 版） | [🗑 已出清] | 磁盘复验 route.ts 0 命中（仅存 admin/disputes/list） | 历史重复 |
 
-## 1.3 外部/云端基础设施路由（9 条，`[🔴 严禁删除]`）
+## 1.3 外部/云端基础设施路由（9 条，`[🔴 严禁删除]`；B7 gateway 已于第6批删除，余 8 条保留）
 
 | # | 路由路径 | 状态 | 调度/触发方式 |
 |---|---------|------|--------------|
@@ -130,97 +130,97 @@
 | B4 | `/api/webhooks/stripe` | [🔴 外部/云端基础设施 · 严禁删除] | Stripe 支付回调（含 `route.test.ts` 测试）；服务端密钥验签 |
 | B5 | `/api/webhooks/wechat` | [🔴 外部/云端基础设施 · 严禁删除] | 微信支付 XML 回调；`lib/wechat-pay-service` 活跃（5 处引用） |
 | B6 | `/api/webhooks/alipay` | [🔴 外部/云端基础设施 · 严禁删除] | 支付宝回调；`lib/alipay-service.ts` 引用 |
-| B7 | `/api/gateway` | [🔴 外部/云端基础设施 · 严禁删除] | ADR-0005 LLM Gateway 统一入口（SSE 分派 chat/voice-intent）；渐进迁移桥头堡，`base/ai/gateway/*` 引擎活跃 |
+| B7 | `/api/gateway` | [🗑 已出清·全站重整第6批] | 原「🔴 严禁删除」标注作废：2026-12-31 盘点零生产调用方（仅共置登录门禁考卷一册），第6批删除路由与考卷；`base/ai/gateway` 引擎本体保留不动 |
 | B8 | `/api/health` | [🔴 外部/云端基础设施 · 严禁删除] | 运维探活端点（`restart-prod.mjs` / verify-prod 使用） |
 | B9 | `/api/auth/wechat/callback` | [🔴 外部/云端基础设施 · 严禁删除] | 微信 OAuth 外部重定向回调（前端 0 调用属正常） |
 
 ---
 
-# 板块二：UI 组件全景状态台账（126 个生产组件 + 6 个测试文件 = 132 个 `.tsx`）
+# 板块二：UI 组件全景状态台账（2026-12-31 第6批实测 130 个 `.tsx` 含测试文件；下文 126+6 为建档时快照）
 
-> 计数口径：`src/components/` 共 132 个 `.tsx`（含 6 个 `*.test.tsx`），生产组件 126 个。指令预期 115 项（99 现代 + 16 待审），本台账按真实 126 项逐行全量建档（其中 16 项待审见 2.2）。
+> 计数口径：2026-12-31 第6批实测 src/components 共 130 个 `.tsx`（含测试文件）；下文「126+6=132」为建档时快照，waves/oto-ui 整目录已于第12批删除（仅存空子目录）。
 
 ## 2.1 现代组件与原子组件（`[🟢 正常在用]`，共 110 项）
 
-### waves/（33 项，waves 撮合经济闭环 UI 层，全量在册）
+### waves/（33 项，【2026-12-31 更正】整目录已于第12批删除退休，仅存空子目录，下表全行状态改判已出清）
 
 | 组件 | 状态 | 备注 |
 |------|------|------|
-| `waves/AcceptancePanel.tsx` | [🟢 正常在用] | 验收面板（签章/鉴真/低分拦截） |
-| `waves/ArbitrationSheet.tsx` | [🟢 正常在用] | 争议调解抽屉（消费 `evidence/export-judicial-package`） |
-| `waves/AttendancePanel.tsx` | [🟢 正常在用] | 出勤档案 |
-| `waves/BiddingSandboxCard.tsx` | [🟢 正常在用] | 公开竞价沙盒（8% 佣金结算） |
-| `waves/BlindReveal.tsx` | [🟢 正常在用] | 盲盒揭晓 |
-| `waves/CapabilityPanel.tsx` | [🟢 正常在用] | 能力面板（消费 `ammo/dispatch-rule`） |
-| `waves/ContactCard.tsx` | [🟢 正常在用] | 隐私号+私信卡片 |
-| `waves/DiagnosisCard.tsx` | [🟢 正常在用] | S2 AI 主动诊断卡（消费 `/api/diagnose`） |
-| `waves/DialCard.tsx` | [🟢 正常在用] | 拨号卡片 |
-| `waves/DynamicDraftCard.tsx` | [🟢 正常在用] | 动态草稿卡（引信投影） |
-| `waves/FavoritesSheet.tsx` | [🟢 正常在用] | 关注收藏面板 |
-| `waves/FriendKit.tsx` | [🟢 正常在用] | 转友工具组 |
-| `waves/FriendList.tsx` | [🟢 正常在用] | 好友列表 |
-| `waves/FulfillmentCenter.tsx` | [🟢 正常在用] | 履约中心（仲裁/验收聚合） |
-| `waves/FulfillmentCockpit.tsx` | [🟢 正常在用] | 履约驾驶舱（外骨骼顶栏） |
-| `waves/JudgePanel.tsx` | [🟢 正常在用] | ADR-0008 智能小法官面板（消费 `/api/judge`） |
-| `waves/MapView.tsx` | [🟢 正常在用] | MapLibre 3D 地图（ADR-0004） |
-| `waves/MyClaims.tsx` | [🟢 正常在用] | 我的承接 |
-| `waves/MyWaves.tsx` | [🟢 正常在用] | 我的发布 |
-| `waves/NegotiationBox.tsx` | [🟢 正常在用] | 磋商箱 |
-| `waves/NotificationCenter.tsx` | [🟢 正常在用] | 通知中心（`oto/page.tsx` 消费；根目录同名旧版 C2 为待审） |
-| `waves/OrganizerBoostCard.tsx` | [🟢 正常在用] | 组局加速订阅 |
-| `waves/PaySheet.tsx` | [🟢 正常在用] | 支付面板 |
-| `waves/PublishSheet.tsx` | [🟢 正常在用] | 发布面板（消费 `/api/decompose`、`ammo`） |
-| `waves/RadarInbox.tsx` | [🟢 正常在用] | 雷达收件箱 |
-| `waves/ReviewSection.tsx` | [🟢 正常在用] | 评价区（低分强制解释） |
-| `waves/RoamGuardPanel.tsx` | [🟢 正常在用] | 多开风控面板 |
-| `waves/SafetyKit.tsx` | [🟢 正常在用] | 安全工具箱 |
-| `waves/ShareKit.tsx` | [🟢 正常在用] | 拼位裂变分享（真二维码） |
-| `waves/SpatialHeatMap.tsx` | [🟢 正常在用] | S1 匿名光点热力图（消费 MapView） |
-| `waves/WalletView.tsx` | [🟢 正常在用] | 钱包账本视图 |
-| `waves/WaveCard.tsx` | [🟢 正常在用] | 局卡片（审批态/被拒态） |
-| `waves/WaveFeed.tsx` | [🟢 正常在用] | 雷达 feed（`oto/page.tsx` 消费） |
-| `waves/slots/CompanionSlot.tsx` | [🟢 正常在用] | 陪伴弹药槽 |
-| `waves/slots/HousekeepingSlot.tsx` | [🟢 正常在用] | 家政弹药槽 |
-| `waves/slots/MeetupSlot.tsx` | [🟢 正常在用] | 组局弹药槽 |
+| `waves/AcceptancePanel.tsx` | [🗑 已出清·第12批] | 验收面板（签章/鉴真/低分拦截） |
+| `waves/ArbitrationSheet.tsx` | [🗑 已出清·第12批] | 争议调解抽屉（消费 `evidence/export-judicial-package`） |
+| `waves/AttendancePanel.tsx` | [🗑 已出清·第12批] | 出勤档案 |
+| `waves/BiddingSandboxCard.tsx` | [🗑 已出清·第12批] | 公开竞价沙盒（8% 佣金结算） |
+| `waves/BlindReveal.tsx` | [🗑 已出清·第12批] | 盲盒揭晓 |
+| `waves/CapabilityPanel.tsx` | [🗑 已出清·第12批] | 能力面板（消费 `ammo/dispatch-rule`） |
+| `waves/ContactCard.tsx` | [🗑 已出清·第12批] | 隐私号+私信卡片 |
+| `waves/DiagnosisCard.tsx` | [🗑 已出清·第12批] | S2 AI 主动诊断卡（消费 `/api/diagnose`） |
+| `waves/DialCard.tsx` | [🗑 已出清·第12批] | 拨号卡片 |
+| `waves/DynamicDraftCard.tsx` | [🗑 已出清·第12批] | 动态草稿卡（引信投影） |
+| `waves/FavoritesSheet.tsx` | [🗑 已出清·第12批] | 关注收藏面板 |
+| `waves/FriendKit.tsx` | [🗑 已出清·第12批] | 转友工具组 |
+| `waves/FriendList.tsx` | [🗑 已出清·第12批] | 好友列表 |
+| `waves/FulfillmentCenter.tsx` | [🗑 已出清·第12批] | 履约中心（仲裁/验收聚合） |
+| `waves/FulfillmentCockpit.tsx` | [🗑 已出清·第12批] | 履约驾驶舱（外骨骼顶栏） |
+| `waves/JudgePanel.tsx` | [🗑 已出清·第12批] | ADR-0008 智能小法官面板（消费 `/api/judge`） |
+| `waves/MapView.tsx` | [🗑 已出清·第12批] | MapLibre 3D 地图（ADR-0004） |
+| `waves/MyClaims.tsx` | [🗑 已出清·第12批] | 我的承接 |
+| `waves/MyWaves.tsx` | [🗑 已出清·第12批] | 我的发布 |
+| `waves/NegotiationBox.tsx` | [🗑 已出清·第12批] | 磋商箱 |
+| `waves/NotificationCenter.tsx` | [🗑 已出清·第12批] | 通知中心（`oto/page.tsx` 消费；根目录同名旧版 C2 为待审） |
+| `waves/OrganizerBoostCard.tsx` | [🗑 已出清·第12批] | 组局加速订阅 |
+| `waves/PaySheet.tsx` | [🗑 已出清·第12批] | 支付面板 |
+| `waves/PublishSheet.tsx` | [🗑 已出清·第12批] | 发布面板（消费 `/api/decompose`、`ammo`） |
+| `waves/RadarInbox.tsx` | [🗑 已出清·第12批] | 雷达收件箱 |
+| `waves/ReviewSection.tsx` | [🗑 已出清·第12批] | 评价区（低分强制解释） |
+| `waves/RoamGuardPanel.tsx` | [🗑 已出清·第12批] | 多开风控面板 |
+| `waves/SafetyKit.tsx` | [🗑 已出清·第12批] | 安全工具箱 |
+| `waves/ShareKit.tsx` | [🗑 已出清·第12批] | 拼位裂变分享（真二维码） |
+| `waves/SpatialHeatMap.tsx` | [🗑 已出清·第12批] | S1 匿名光点热力图（消费 MapView） |
+| `waves/WalletView.tsx` | [🗑 已出清·第12批] | 钱包账本视图 |
+| `waves/WaveCard.tsx` | [🗑 已出清·第12批] | 局卡片（审批态/被拒态） |
+| `waves/WaveFeed.tsx` | [🗑 已出清·第12批] | 雷达 feed（`oto/page.tsx` 消费） |
+| `waves/slots/CompanionSlot.tsx` | [🗑 已出清·第12批] | 陪伴弹药槽 |
+| `waves/slots/HousekeepingSlot.tsx` | [🗑 已出清·第12批] | 家政弹药槽 |
+| `waves/slots/MeetupSlot.tsx` | [🗑 已出清·第12批] | 组局弹药槽 |
 
-### oto-ui/ 全系（34 项，含 3d/profile/destinations/admin/chat 子目录）
+### oto-ui/ 全系（34 项，【2026-12-31 更正】整目录已于第12批删除退休，仅存空子目录，下表全行状态改判已出清）
 
 | 组件 | 状态 | 备注 |
 |------|------|------|
-| `oto-ui/CategoryPill.tsx` | [🟢 正常在用] | 品类胶囊 |
-| `oto-ui/DynamicFormView.tsx` | [🟢 正常在用] | 动态表单渲染端（ADR-0015） |
-| `oto-ui/EnvBadge.tsx` | [🟢 正常在用] | 环境徽章 |
-| `oto-ui/FloatingDock.tsx` | [🟢 正常在用] | 悬浮 Dock |
-| `oto-ui/GlassCard.tsx` | [🟢 正常在用] | 玻璃卡片 |
-| `oto-ui/GlassIconButton.tsx` | [🟢 正常在用] | 玻璃图标按钮 |
-| `oto-ui/IdentityAvatar.tsx` | [🟢 正常在用] | 本地头像（96×96 JPEG） |
-| `oto-ui/OfflineQueueIndicator.tsx` | [🟢 正常在用] | 离线队列指示（ADR-0014） |
-| `oto-ui/OnlineStatusBridge.tsx` | [🟢 正常在用] | 在线状态桥 |
-| `oto-ui/OtoBadge.tsx` | [🟢 正常在用] | O2O 徽章 |
-| `oto-ui/PushEnableBar.tsx` | [🟢 正常在用] | 推送授权条（消费 `/api/push/*`） |
-| `oto-ui/PwaServiceWorker.tsx` | [🟢 正常在用] | PWA SW 注册 |
-| `oto-ui/ScanMockSheet.tsx` | [🟢 正常在用] | 真机扫码（getUserMedia+jsQR） |
-| `oto-ui/SearchBar.tsx` | [🟢 正常在用] | 搜索栏 |
-| `oto-ui/SeniorModeView.tsx` | [🟢 正常在用] | 长辈模式 |
-| `oto-ui/StatusCapsule.tsx` | [🟢 正常在用] | 五态进度胶囊（SOS 按钮） |
-| `oto-ui/StealthCalculator.tsx` | [🟢 正常在用] | 隐形防御计算器 |
-| `oto-ui/ToastHost.tsx` | [🟢 正常在用] | 全局 Toast |
-| `oto-ui/VoiceBar.tsx` | [🟢 正常在用] | 按住说话语音条 |
-| `oto-ui/3d/FurnitureScene.tsx` | [🟢 正常在用] | 家具场景 |
-| `oto-ui/3d/HoloCard.tsx` | [🟢 正常在用] | 全息卡片 |
-| `oto-ui/3d/ProceduralSpatialCanvas.tsx` | [🟢 正常在用] | 程序化空间画布 |
-| `oto-ui/3d/SceneTemplate.tsx` | [🟢 正常在用] | 场景模板×4（消费 `ammo/scene-template`） |
-| `oto-ui/3d/Stage.tsx` | [🟢 正常在用] | 3D 舞台 |
-| `oto-ui/3d/StarDust.tsx` | [🟢 正常在用] | 星尘粒子 |
-| `oto-ui/profile/CockpitDemoCard.tsx` | [🟢 正常在用] | 演示座舱卡 |
-| `oto-ui/profile/DataPortCard.tsx` | [🟢 正常在用] | 数据快照导出/导入 |
-| `oto-ui/profile/ProfilePage.tsx` | [🟢 正常在用] | 个人中心（安全中心/紧急联系人/分级） |
-| `oto-ui/profile/WorkerWorkbench.tsx` | [🟢 正常在用] | 响应方工作台 |
-| `oto-ui/destinations/DestinationCard.tsx` | [🟢 正常在用] | 目的地卡 |
-| `oto-ui/destinations/DestinationHub.tsx` | [🟢 正常在用] | 目的地中心 |
-| `oto-ui/admin/AdminPanel.tsx` | [🟢 正常在用] | 治理后台（数据湖存证） |
-| `oto-ui/admin/SentinelDashboard.tsx` | [🟢 正常在用] | ADR-0009 反欺诈仪表盘 |
-| `oto-ui/chat/ChatPage.tsx` | [🟢 正常在用] | AI 对话页（消费 `/api/voice-intent`；取代根目录 RealtimeChat C1） |
+| `oto-ui/CategoryPill.tsx` | [🗑 已出清·第12批] | 品类胶囊 |
+| `oto-ui/DynamicFormView.tsx` | [🗑 已出清·第12批] | 动态表单渲染端（ADR-0015） |
+| `oto-ui/EnvBadge.tsx` | [🗑 已出清·第12批] | 环境徽章 |
+| `oto-ui/FloatingDock.tsx` | [🗑 已出清·第12批] | 悬浮 Dock |
+| `oto-ui/GlassCard.tsx` | [🗑 已出清·第12批] | 玻璃卡片 |
+| `oto-ui/GlassIconButton.tsx` | [🗑 已出清·第12批] | 玻璃图标按钮 |
+| `oto-ui/IdentityAvatar.tsx` | [🗑 已出清·第12批] | 本地头像（96×96 JPEG） |
+| `oto-ui/OfflineQueueIndicator.tsx` | [🗑 已出清·第12批] | 离线队列指示（ADR-0014） |
+| `oto-ui/OnlineStatusBridge.tsx` | [🗑 已出清·第12批] | 在线状态桥 |
+| `oto-ui/OtoBadge.tsx` | [🗑 已出清·第12批] | O2O 徽章 |
+| `oto-ui/PushEnableBar.tsx` | [🗑 已出清·第12批] | 推送授权条（消费 `/api/push/*`） |
+| `oto-ui/PwaServiceWorker.tsx` | [🗑 已出清·第12批] | PWA SW 注册 |
+| `oto-ui/ScanMockSheet.tsx` | [🗑 已出清·第12批] | 真机扫码（getUserMedia+jsQR） |
+| `oto-ui/SearchBar.tsx` | [🗑 已出清·第12批] | 搜索栏 |
+| `oto-ui/SeniorModeView.tsx` | [🗑 已出清·第12批] | 长辈模式 |
+| `oto-ui/StatusCapsule.tsx` | [🗑 已出清·第12批] | 五态进度胶囊（SOS 按钮） |
+| `oto-ui/StealthCalculator.tsx` | [🗑 已出清·第12批] | 隐形防御计算器 |
+| `oto-ui/ToastHost.tsx` | [🗑 已出清·第12批] | 全局 Toast |
+| `oto-ui/VoiceBar.tsx` | [🗑 已出清·第12批] | 按住说话语音条 |
+| `oto-ui/3d/FurnitureScene.tsx` | [🗑 已出清·第12批] | 家具场景 |
+| `oto-ui/3d/HoloCard.tsx` | [🗑 已出清·第12批] | 全息卡片 |
+| `oto-ui/3d/ProceduralSpatialCanvas.tsx` | [🗑 已出清·第12批] | 程序化空间画布 |
+| `oto-ui/3d/SceneTemplate.tsx` | [🗑 已出清·第12批] | 场景模板×4（消费 `ammo/scene-template`） |
+| `oto-ui/3d/Stage.tsx` | [🗑 已出清·第12批] | 3D 舞台 |
+| `oto-ui/3d/StarDust.tsx` | [🗑 已出清·第12批] | 星尘粒子 |
+| `oto-ui/profile/CockpitDemoCard.tsx` | [🗑 已出清·第12批] | 演示座舱卡 |
+| `oto-ui/profile/DataPortCard.tsx` | [🗑 已出清·第12批] | 数据快照导出/导入 |
+| `oto-ui/profile/ProfilePage.tsx` | [🗑 已出清·第12批] | 个人中心（安全中心/紧急联系人/分级） |
+| `oto-ui/profile/WorkerWorkbench.tsx` | [🗑 已出清·第12批] | 响应方工作台 |
+| `oto-ui/destinations/DestinationCard.tsx` | [🗑 已出清·第12批] | 目的地卡 |
+| `oto-ui/destinations/DestinationHub.tsx` | [🗑 已出清·第12批] | 目的地中心 |
+| `oto-ui/admin/AdminPanel.tsx` | [🗑 已出清·第12批] | 治理后台（数据湖存证） |
+| `oto-ui/admin/SentinelDashboard.tsx` | [🗑 已出清·第12批] | ADR-0009 反欺诈仪表盘 |
+| `oto-ui/chat/ChatPage.tsx` | [🗑 已出清·第12批] | AI 对话页（消费 `/api/voice-intent`；取代根目录 RealtimeChat C1） |
 
 ### ui/ 原子组件（15 项）
 
@@ -246,13 +246,13 @@
 
 | 组件 | 状态 | 调用方证据 |
 |------|------|-----------|
-| `Header.tsx` | [🟢 正常在用] | `app/layout.tsx`（含 NotificationBell） |
+| `Header.tsx` | [🗑 已出清·第12批] | `app/layout.tsx`（含 NotificationBell） 【2026-12-31 更正：文件已删除】 |
 | `SessionProvider.tsx` | [🟢 正常在用] | 19 处引用（layout + 16 页面 + NotificationProvider + Header） |
 | `NotificationBell.tsx` | [🟢 正常在用] | `Header.tsx`（消费 `/api/notifications`） |
-| `ClientConsole.tsx` | [🟢 正常在用] | `console/page.tsx` |
-| `ProviderConsole.tsx` | [🟢 正常在用] | `provider/page.tsx`（消费 `/api/provider/*`、`/api/demands/[id]/assign` 等 7 个 API） |
-| `GrabConsole.tsx` | [🟢 正常在用] | `provider/grab/[id]/GrabConsoleClientWrapper.tsx` |
-| `SwipeableCard.tsx` | [🟢 正常在用] | `provider/incoming/IncomingListClient.tsx` |
+| `ClientConsole.tsx` | [🗑 已出清·第12批] | `console/page.tsx` 【2026-12-31 更正：文件已删除】 |
+| `ProviderConsole.tsx` | [🗑 已出清·第12批] | `provider/page.tsx`（消费 `/api/provider/*`、`/api/demands/[id]/assign` 等 7 个 API） 【2026-12-31 更正：文件已删除】 |
+| `GrabConsole.tsx` | [🗑 已出清·第12批] | `provider/grab/[id]/GrabConsoleClientWrapper.tsx` 【2026-12-31 更正：文件已删除】 |
+| `SwipeableCard.tsx` | [🗑 已出清·第12批] | `provider/incoming/IncomingListClient.tsx` 【2026-12-31 更正：文件已删除】 |
 | `SplitDemandView.tsx` | [🗑 已出清] | ~~demands/new/page.tsx 动态 import~~ → 宿主页面群已删成孤儿，次生出清（2026-08-24 `8a7839a` git rm，-665 行） |
 | `SmartProtocolCard.tsx` | [🗑 已出清] | ~~chat/[id]/page.tsx、lib/chat-component-registry.tsx、genui-renderer~~ → 消费方全部随旧宇宙消亡，次生出清（2026-08-24 `8a7839a` git rm，-515 行） |
 | `CreditDashboard.tsx` | [🗑 已出清] | ~~chat/[id]/page.tsx~~ → 宿主页面已删，次生出清（2026-08-24 `8a7839a` git rm，-123 行） |
@@ -264,13 +264,13 @@
 | `providers/UXProvider.tsx` | [🟢 正常在用] | `app/layout.tsx` |
 | `providers/NotificationProvider.tsx` | [🟢 正常在用] | `components/NotificationCenter.tsx`（旧版 C2）+ 跨帧通知 |
 | `theme/theme-provider.tsx` + `theme-switcher.tsx` | [🟢 正常在用] | layout / 主题切换 |
-| `profile/escrow-stats.tsx` + `inventory-grid.tsx` | [🟢 正常在用] | profile 页面 |
+| `profile/escrow-stats.tsx` + `inventory-grid.tsx` | [🗑 已出清·Module1] | profile 页面 【2026-12-31 更正：inventory-grid 与 escrow-stats 均已删除】 |
 | `escrow/checkpoint-timer.tsx` | [🗑 已出清] | ~~`demands/[id]/page.tsx`（里程碑倒计时）~~ → 宿主路由全仓已不存在（glob 零命中），全仓 grep 零引用，物理删除 |
 | `onboarding/guild-registration-modal.tsx` | [🗑 已出清] | ~~`demands/page.tsx`~~ → 宿主路由全仓已不存在，全仓 grep 零引用，物理删除 |
 | `encounter/queue-adventure-modal.tsx` | [🗑 已出清] | ~~`demands/page.tsx`~~ → 宿主路由全仓已不存在，全仓 grep 零引用，物理删除 |
 | `demands/demand-card.tsx`、`ai/ai-arbitration-card.tsx`、`gacha/gacha-modal.tsx` | [🗑 已出清] | ~~demands 列表 / `demands/[id]/page.tsx` / 抽卡弹窗~~ → 宿主路由全仓已不存在，全仓 grep 零引用，物理删除 |
 
-> 注：`waves/*` 3 个测试文件（`DynamicDraftCard.test.tsx`、`FulfillmentCockpit.test.tsx`、`FulfillmentE2EIntegration.test.tsx`）与 `oto-ui/*` 3 个测试文件（`StatusCapsule.test.tsx`、`Tier4EdgeCases.test.tsx`、`OnlineStatusBridge.test.tsx`）为验证资产，**保留**。
+> 【2026-12-31 更正】waves/oto-ui 目录已整删，其测试文件随目录消亡，本注作废。
 
 ## 2.2 老旧/待审组件（16 项，`[🟡 待出清/待裁决]`）
 
@@ -300,7 +300,7 @@
 | 处置 | 对象 | 说明 |
 |------|------|------|
 | ✅ 物理删除 | `src/app/{demands,orders,chat,dashboard,finance,evidence,payment,sos,team,user,demo,developer,client,disputes}` 共 **29 文件 / -5404 行** | 整组 Route Segment 出清（page+error+loading+opengraph+私有组件），已被 OTO 五屏取代 |
-| ⛔ 白名单豁免 | `modules/m03-category-config`、`m05-geo-index`、`m08-bandit`、`lib/semantic-matcher.ts` | 非死代码：`api/demands/route.ts`(保留血液)→`m06/matcher`→四项传递依赖 + tests 8 文件锁定；留待批次 2 随 demands 弹药化改道一并消化 |
+| ⛔ 白名单豁免（仅存三模块） | `modules/m03-category-config`、`m05-geo-index`、`m08-bandit` | 原含 `lib/semantic-matcher.ts`：已于全站重整第5批切断生产链、第6批物理删除（两测试文件考卷段落同步摘除），旧记载作废 |
 | ⛔ 扫描命中改判保留 | `app/console/`（C16 归编 redirect 垫片）、`app/verification/`（GrabConsole/ProviderConsole 工作流链接） | 不删 |
 | 🔧 同批改道 ×7 | `sitemap.ts`（死链×4+demands 动态块）、`robots.ts`（11 行陈旧路径）、`dp/page.tsx`（nav+CTA 5 链→`/dp/console`）、`components/Header.tsx`（桌面/移动 nav+dropdown 死项移除，发布悬赏→`/`）、`app/rights/page.tsx`（dashboard 链→`/`）、`api/auth/wechat/callback`（redirect→`/?auth=open`）、`e2e/production-smoke.spec.ts`（CI 门禁改指存活路由） | 消除指向已删页面的死链与断言 |
 | ✅ 已出清（2026-08-24 `8a7839a`） | ~~`components/SplitDemandView.tsx`~~ + 级联次生孤儿共 7 组件 | SplitDemandView/SmartProtocolCard/CreditDashboard/MediaPicker/PriceSlider/VoiceMicButton/chat-component-registry 全部 `git rm`（合计 -2077 行），src+scripts 全仓 grep 零 import 残留（仅 genui-renderer deprecation 注释存档） |
@@ -316,7 +316,7 @@
 | L1 | `lib/vision-inspector.ts` | 被孤儿 API 引用的 lib | 全仓唯一 import：`api/ai/inspect-quality/route.ts`（A2）；其自身消费 `m11-evidence-log/evidence-chain`（活跃，保留） | 与 A2 同批删除；删除后 `vision-inspector.ts` 0 引用，一并清 |
 | L2 | `lib/ai-negotiator.ts` | 被孤儿 API 引用的 lib | 全仓唯一 import：`api/ai/negotiate/route.ts`（A3） | 与 A3 同批删除 |
 | L3 | `lib/intent-radar.ts` | 被孤儿 API 引用的 lib | 全仓唯一 import：`api/demands/predict-intent/route.ts`（A9） | 与 A9 同批删除 |
-| L4 | `lib/agent-gateway.ts` | 被孤儿 API 引用的 lib | 全仓唯一 import：`api/v1/agent/protocols/bid/route.ts`（A22） | A22 建议保留（对外契约候选）→ lib 随之保留；若裁决删除则成对删 |
+| L4 | `lib/agent-gateway.ts` | 被孤儿 API 引用的 lib | 全仓唯一 import：`api/v1/agent/protocols/bid/route.ts`（A22） | A22 建议保留（对外契约候选）→ lib 随之保留；若裁决删除则成对删 【2026-12-31 更正】`lib/agent-gateway.ts` 磁盘已不存在（保留记载与实物不符，删除时点待 git log 定性） |
 | L5 | `api/disputes/create` | 被死弹窗引用的孤儿 API | 唯一调用方：`components/DisputeModal.tsx`（C4，0 引用组件） | [🗑 已出清] 680bce8 成对删除（L5+C4） |
 | L6 | `api/reviews/submit` | 被死弹窗引用的孤儿 API | 唯一调用方：`components/ReviewModal.tsx`（C5，0 引用组件） | [🗑 已出清] 680bce8 成对删除（L6+C5） |
 | L7 | `api/llm-classify` | 被死弹窗引用的孤儿 API | 唯一调用方：`components/SmartRequest.tsx`（C6，0 引用组件） | [🗑 已出清] 680bce8 成对删除（L7+C6） |
@@ -340,11 +340,11 @@
 | M5 | `modules/m06-matching-routing` | [🟢 在用] | matcher（`src/modules/m06-matching-routing/matcher.ts`） |
 | M6 | `modules/m07-credit` | [🟢 在用] | credit-engine（被 `api/cron/credit-decay` B3 与 m10-sos 引用） |
 | M7 | `modules/m08-bandit` | [🟢 在用] | 多臂老虎机策略 |
-| M8 | `modules/m09-content-audit` | [🟡 冗余/0 引用] | `content-audit.ts` 全仓 0 生产引用（仅 `mM02-mM13/index.ts` 镜像登记）；m10-sos 不引用它（m10 仅 import m07/m11）→ 建议删除 |
+| M8 | `modules/m09-content-audit` | [🗑 已出清·Batch3] | `content-audit.ts` 全仓 0 生产引用（仅 `mM02-mM13/index.ts` 镜像登记）；m10-sos 不引用它（m10 仅 import m07/m11）→ 已删除销项（板块五 Batch3） |
 | M9 | `modules/m10-sos` | [🟢 在用] | `sos-service.ts` 被 `api/sos/trigger`（活跃）引用 → 保留 |
 | M10 | `modules/m11-evidence-log` | [🟢 在用] | `evidence-chain` 17 处引用（活跃证据链） |
 | M11 | `modules/m12-push` | [🟢 在用] | 推送 |
-| M12 | `modules/m13-payment` | [🟡 冗余/0 引用] | `payment-service.ts` 0 生产引用（唯一命中为 `base/money/escrow.ts` 的注释 + 镜像登记）；功能已由 `base/money/escrow.ts` 内联取代 → 建议删除 |
+| M12 | `modules/m13-payment` | [🗑 已出清·Batch3] | `payment-service.ts` 0 生产引用（唯一命中为 `base/money/escrow.ts` 的注释 + 镜像登记）；功能已由 `base/money/escrow.ts` 内联取代 → 已删除销项（板块五 Batch3） |
 | M13 | `modules/m14-team-formation` | [🟢 在用] | 组队 |
 | M14 | `modules/mM02-mM13` | [🟢 保留] | 镜像注册表（纯元数据，微前端拆分占位，0 外部引用但为架构契约资产） |
 
@@ -365,9 +365,9 @@
 
 | # | 路径 | 现状 | 处置 |
 |---|------|------|------|
-| G1 | `src/components/encounter/.gitkeep` | 目录有活跃文件（`queue-adventure-modal.tsx`），占位文件多余 | 清理 `.gitkeep` 文件本身（目录保留） |
-| G2 | `src/components/escrow/.gitkeep` | 目录有 2 文件（`checkpoint-timer` 活跃 / `encounter-contract-modal` C13 待删） | 清理 `.gitkeep`（C13 删除后目录仍保留活跃文件） |
-| G3 | `src/components/onboarding/.gitkeep` | 目录有活跃文件（`guild-registration-modal.tsx`） | 清理 `.gitkeep` |
+| G1 | `src/components/encounter/.gitkeep` | 【2026-12-31 更正】encounter 目录与 .gitkeep、`queue-adventure-modal.tsx` 均已不存在，本行作废 | 已随宿主目录消亡，无需清理 |
+| G2 | `src/components/escrow/.gitkeep` | 【2026-12-31 更正】.gitkeep 与 checkpoint-timer、encounter-contract-modal 均不存在（与本台账行 267/268、291 销项一致），本行作废 | 已随宿主目录消亡，无需清理 |
+| G3 | `src/components/onboarding/.gitkeep` | 【2026-12-31 更正】onboarding 目录 .gitkeep 与 guild-registration-modal 均不存在，本行作废 | 已随宿主目录消亡，无需清理 |
 | ~~E1~~ | ~~`src/app/rights/page.tsx`~~ | ~~权利公示页（内容完整，非白板）；`href="/rights"` 0 导航入口~~ | ✅ **已收敛闭环（2026-08-21）**：`ProfilePage.tsx:443` 隐私抽屉新增 `⚖️ 消费者权益与平台保障公示` 入口（`Link href="/rights" data-testid="rights-entry" min-h-12` 48px 触控 + 法条文案）+ `rights/page.tsx:112` 顶部 `[‹ 返回主页]` 按钮（`router.push("/") data-testid="rights-back" min-h-12` 高对比度，深浅自适应） |
 | ~~E2~~ | ~~`src/app/demo/page.tsx`（165 行）~~ | ~~组件演示页；引用的 MediaPicker/PriceSlider 同时被 SmartProtocolCard（活跃）消费；`href="/demo"` 0 导航入口~~ | ✅ **已收敛闭环（2026-08-21）**：`demo/page.tsx:1` 增加生产环境守卫 `if (process.env.NODE_ENV === "production") notFound()`（`next/navigation` 404 阻断，开发/测试环境保持可用），防止内部调试页泄漏生产 |
 
@@ -450,7 +450,7 @@
 
 推土机第 1–10 站 + 原创三模块全部落地（`feat/core-realignment` 未推送、未合并 master）。收官扫雷结论：客户端零 `console.log`、TODO 仅剩 vendor 两处、死链接零存量。以下为明确移交发版窗口的债务，不在本批内执行：
 
-1. **遗留 `orders` 双轨彻底退役（单独立项）**：`src/lib/sla-enforcer.ts`、`src/app/api/orders/publish/route.ts`、`src/app/api/orders/[id]/transition/route.ts` 仍直查遗留 `orders` 表并与现行 `demands/contracts` 主干并行（合同页仍有跃迁调用）；退役须先完成跃迁/SLA 两条链切换至现行账本并跑全量回归，不得顺手删。
+1. **遗留 `orders` 双轨彻底退役（单独立项）**：`src/lib/sla-enforcer.ts`、`src/app/api/orders/publish/route.ts`、`src/app/api/orders/[id]/transition/route.ts` 仍直查遗留 `orders` 表并与现行 `demands/contracts` 主干并行（合同页仍有跃迁调用）；退役须先完成跃迁/SLA 两条链切换至现行账本并跑全量回归，不得顺手删。 【2026-12-31 更正】`orders/publish` 与 `[id]/transition` 路由已不存在、ContractWorkspace 对 `/api/orders` 零 fetch，本条前提失效；`/api/orders/[id]` handlers 已于第6批整组删除。
 2. **84 份历史迁移合并基线（发版窗口）**：增量文件（含 20261213 module8/9/10 三份）保留在 `supabase/migrations/`，合并唯一基线须绑定发版/云端同步窗口执行（pg_dump 基线 + 云端对齐 + 本地重建经批准）。
 3. **云端 DDL 同步（发版窗口）**：20261210–20261213 全系列仅本地增量执行，云端须按文件名顺序在 SQL Editor 补齐（含 `live_usage_quotas`、`ammo_templates` 结构化列、`compliance_whitelist`），补齐后重跑 `npm run db:seed:local` 同步种子模板配置。
 4. **第三方真渠道 vendor 对接（商务窗口）**：实名三要素/人脸核身（`src/base/platform/realname-verify.ts` 两处 TODO）、短信网关、保险持牌机构、支付宝/微信退款适配器实现——均为商务对接项，代码钩子位已备齐。
@@ -463,8 +463,8 @@
 - [x] E1/E2 补 `/rights`、`/demo` 导航入口或转 dev-only 路由 ✅ **2026-08-21（边缘收口战役）**：E1 `/rights` 隐私抽屉挂载入口 + 返回导航补齐（合规公示 6 项完整）+ E2 `/demo` 生产守卫 `notFound()` 404 隔离，2 项 100% 闭环，门禁 1567/1567 全绿、tsc 0、build exit 0
 
 ## 保留观察区（不进任何批次）
-- B1-B9 全部基础设施路由（cron ×3 / webhook ×3 / gateway / health / wechat-callback）
-- A22 `api/v1/agent/protocols/bid` + L4 `lib/agent-gateway.ts`（对外 Agent 契约候选，等创始人专项裁决）
+- B1-B6、B8-B9 基础设施路由（cron ×3 / webhook ×3 / health / wechat-callback；B7 gateway 已于第6批删除）
+- A22 `api/v1/agent/protocols/bid` + L4 `lib/agent-gateway.ts`（对外 Agent 契约候选，等创始人专项裁决）【2026-12-31 更正】`lib/agent-gateway.ts` 磁盘已不存在，保留观察前提失效（待 git log 定性）
 - M14 `modules/mM02-mM13`（微前端拆分镜像注册）
 - M9 `modules/m10-sos`、M10 `modules/m11-evidence-log`、M6 `modules/m07-credit`（活跃资金/证据链）
 
@@ -472,7 +472,7 @@
 
 ## 附录：本轮审计方法记录（可复现）
 
-1. **路由盘点**：`Get-ChildItem src/app/api -Recurse -Filter route.ts` → 99 条。
+1. **路由盘点**：`Get-ChildItem src/app/api -Recurse -Filter route.ts` → 99 条（建档时点；2026-12-31 第6批实测 181 条）。
 2. **引用检索**：全仓 `src/**/*.ts/.tsx`（排除 `app/api` 自身与测试）逐文件 `-Raw` 全文匹配：
    - 静态路由：`[regex]::Escape("/api/<path>")` 精确串；
    - 动态路由：`[id]` 段替换为 `[^/"' ]+` 正则通配（消除 `${id}`/`${demandId}`/`${order.id}` 变量名差异）；
@@ -491,9 +491,9 @@
 
 ## 2026-12-28 云端迁移待办补登（工程治理 P0 · 裁决 A）
 
-> **云端事实裁决（2026-12-28）**：云端 Supabase 自会话初期暂停至今从未解冻，`supabase/migrations/` 下 `20261210`–`20261230` 全部 45 份新增迁移在云端均为【未上云待执行】。既有登记（本台账云端 DDL 同步两处范围表述）覆盖 `20261210`–`20261213` 共 32 份；本节补登 `20261214`–`20261229` 共 12 份逐文件状态。执行通道：云端解冻后在 SQL Editor 按文件名顺序手工执行，或合并 master 后经 `.github/workflows/db-migration.yml`（Management API 应用）；**严禁裸 `supabase db push`**（`package.json` 的 `db:migrate` 脚本已于工程治理批准移除）。`20261214` 起新增迁移文件必须先登记入本节清单再提交，由 `scripts/check-migrations-registered.mjs` 物理拦截（check:quick + pre-commit 同步执行）。
+> **云端事实裁决（2026-12-28）**：云端 Supabase 自会话初期暂停至今从未解冻，`supabase/migrations/` 下 `20261210`–`20270104` 全部 50 份新增迁移（含全站重整第1~5批的 20261231 与 20270101–20270104）均为【未上云待执行】。既有登记（本台账云端 DDL 同步两处范围表述）覆盖 `20261210`–`20261213` 共 32 份；本节补登 `20261214`–`20261229` 共 12 份逐文件状态。执行通道：云端解冻后在 SQL Editor 按文件名顺序手工执行，或合并 master 后经 `.github/workflows/db-migration.yml`（Management API 应用）；**严禁裸 `supabase db push`**（`package.json` 的 `db:migrate` 脚本已于工程治理批准移除）。`20261214` 起新增迁移文件必须先登记入本节清单再提交，由 `scripts/check-migrations-registered.mjs` 物理拦截（check:quick + pre-commit 同步执行）。
 
-### 云端迁移待办清单（补登 12 份）
+### 云端迁移待办清单（补登，共 18 份 ≥20261214 逐行在册）
 
 | 迁移文件 | 云端状态 |
 |---|---|

@@ -100,7 +100,7 @@ export const POST = withAuth(async (req, user, ...args) => {
     .select("id, demander_id, title, description, price, protocol_id, timeslot_start, timeslot_end, pre_authorized_channel, target_provider_id, created_at, topology_mode, demander_slots, provider_slots, is_zero_commission_buddy, matched_provider_id, account_group_id, is_direct_contract, demand_partner_org_id, supply_partner_org_id")
     .eq("id", demandId)
     .single()
-  const demand = demandRow as {
+  let demand = demandRow as {
     demander_id?: string; title?: string; description?: string | null;
     price?: number | null; protocol_id?: string | null;
     timeslot_start?: string | null; timeslot_end?: string | null;
@@ -110,6 +110,17 @@ export const POST = withAuth(async (req, user, ...args) => {
     account_group_id?: string | null; is_direct_contract?: boolean | null;
     demand_partner_org_id?: string | null; supply_partner_org_id?: string | null;
   } | null
+  // 全站重整第6批收口修复：第1批 demands SELECT 收紧后，非当事方读不到已 ASSIGNED 的多席位单，
+  // 第二席 topoMode 回落 one_to_one 必撞单人 CAS 400。路由读为空时以 service 客户端兜底读行
+  // （本端点已鉴权且下方自接/席位/撞单/持证门禁全量执行，不改变任何放行口径）。
+  if (!demand) {
+    const { data: svcDemandRow } = await svc
+      .from("demands")
+      .select("id, demander_id, title, description, price, protocol_id, timeslot_start, timeslot_end, pre_authorized_channel, target_provider_id, created_at, topology_mode, demander_slots, provider_slots, is_zero_commission_buddy, matched_provider_id, account_group_id, is_direct_contract, demand_partner_org_id, supply_partner_org_id")
+      .eq("id", demandId)
+      .maybeSingle()
+    demand = svcDemandRow as typeof demand
+  }
   const topoMode = demand?.topology_mode ?? "one_to_one"
   const providerSlots = Math.max(1, Number(demand?.provider_slots ?? 1) || 1)
   // 批19C 审计修正：one_to_many 首席已占位时，后续服务方只能走 additional-seat 路径。
@@ -297,7 +308,7 @@ export const POST = withAuth(async (req, user, ...args) => {
 
   if (!updated || updated.length === 0) {
     return NextResponse.json(
-      { reason: "�����ˣ������ѱ�����ʦ���ӵ�" },
+      { reason: "该单已被其他师傅接单" },
       { status: 400 },
     )
   }

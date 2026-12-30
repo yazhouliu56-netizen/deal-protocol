@@ -130,65 +130,6 @@ describe('LLM Integration - Contract Builder', () => {
   })
 })
 
-// ─────────────────────────────────────────────
-// 2. Semantic Matcher
-// ─────────────────────────────────────────────
-
-describe('LLM Integration - Semantic Matcher', () => {
-  beforeEach(() => {
-    vi.clearAllMocks()
-  })
-
-  it('getCachedSemanticScore returns 0-100 and caches results', async () => {
-    vi.mocked(callLLM).mockResolvedValue('85')
-    const { getCachedSemanticScore, clearSemanticCache } = await import('../src/lib/semantic-matcher')
-    clearSemanticCache()
-
-    const score = await getCachedSemanticScore('p1', 'prov-1', '家政')
-    expect(score).toBe(85)
-    expect(callLLM).toHaveBeenCalledTimes(1)
-
-    const score2 = await getCachedSemanticScore('p1', 'prov-1', '家政')
-    expect(score2).toBe(85)
-    expect(callLLM).toHaveBeenCalledTimes(1)
-  })
-
-  it('getCachedSemanticScore returns 0 for non-numeric LLM response', async () => {
-    vi.mocked(callLLM).mockResolvedValue('not-a-number')
-    const { getCachedSemanticScore, clearSemanticCache } = await import('../src/lib/semantic-matcher')
-    clearSemanticCache()
-
-    const score = await getCachedSemanticScore('p2', 'prov-2', '按摩')
-    expect(score).toBe(0)
-  })
-
-  it('getCachedSemanticScore returns 0 when LLM throws', async () => {
-    vi.mocked(callLLM).mockRejectedValue(new Error('LLM error'))
-    const { getCachedSemanticScore, clearSemanticCache } = await import('../src/lib/semantic-matcher')
-    clearSemanticCache()
-
-    const score = await getCachedSemanticScore('p3', 'prov-3', '家政')
-    expect(score).toBe(0)
-  })
-
-  it('semanticMultiplier is 1 + score/200 (score 50 → 1.25x)', () => {
-    const score = 50
-    const multiplier = 1 + score / 200
-    expect(multiplier).toBe(1.25)
-  })
-
-  it('semanticMultiplier caps at 1.5x (score 100 → 1.5x)', () => {
-    const score = 100
-    const multiplier = 1 + score / 200
-    expect(multiplier).toBe(1.5)
-  })
-
-  it('semanticMultiplier minimum at 1.0x (score 0)', () => {
-    const score = 0
-    const multiplier = 1 + score / 200
-    expect(multiplier).toBe(1.0)
-  })
-})
 
 // ─────────────────────────────────────────────
 // 3. Fulfillment Summarizer
@@ -251,20 +192,6 @@ describe('LLM Integration - Fulfillment Summarizer', () => {
     expect(result!.sentiment).toBe('neutral')
   })
 
-  it('semantic score is wired into processCandidates (matcher.ts integration)', async () => {
-    vi.mocked(callLLM).mockResolvedValue('90')
-    const { getCachedSemanticScore, clearSemanticCache } = await import('../src/lib/semantic-matcher')
-    clearSemanticCache()
-
-    const score = await getCachedSemanticScore('p-match', 'prov-match', '家政')
-    const multiplier = 1 + score / 200
-    const baseScore = 70
-    const boostedScore = Math.round(baseScore * multiplier * 100) / 100
-
-    expect(score).toBe(90)
-    expect(multiplier).toBe(1.45)
-    expect(boostedScore).toBe(101.5)
-  })
 })
 
 // ─────────────────────────────────────────────
