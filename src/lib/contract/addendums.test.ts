@@ -9,6 +9,7 @@ vi.mock("@/adapters/ai/gateway/engine", () => ({
 import {
   AddendumError,
   cleanPhotoList,
+  confirmAddendumPaid,
   createAddendum,
   normalizeMaterialMode,
   priceCheckReceipts,
@@ -21,7 +22,7 @@ import { emptyDraft } from "@/base/order/publish-draft";
 
 type Row = Record<string, unknown>;
 
-function makeSvc(seed: Record<string, Row[]>) {
+function makeSvc(seed: Record<string, Row[]>, opts?: { rpcMissing?: boolean }) {
   const stores: Record<string, Row[]> = {};
   for (const [k, v] of Object.entries(seed)) stores[k] = v.map((r) => ({ ...r }));
   let seq = 100;
@@ -101,6 +102,61 @@ function makeSvc(seed: Record<string, Row[]>) {
       return b;
     },
   };
+  // 原子确认 RPC 内存模拟（锁行语义：同步查改、幂等判重、库内值递增）；rpcMissing 时整键缺席走 fail-closed 路径。
+  (svc as { rpc?: unknown }).rpc = opts?.rpcMissing
+    ? undefined
+    : async (fn: string, args: Record<string, unknown>) => {
+        if (fn !== "confirm_addendum_paid_once") {
+          return { data: null, error: { code: "PGRST202", message: `${fn} not found` } };
+        }
+        const add = (stores.contract_addendums ?? []).find((r) => r.id === args.p_addendum_id);
+        if (!add) {
+          return { data: { confirmed: false, already_confirmed: false, reason: "addendum_not_found", contract_id: null, total_cents: 0, new_contract_amount_cents: 0 }, error: null };
+        }
+        const contract = (stores.contracts ?? []).find((r) => r.id === add.contract_id);
+        const totalCents = Math.round(Number(add.total_extra_yuan ?? 0) * 100);
+        if (add.status === "accepted_paid") {
+          return { data: { confirmed: true, already_confirmed: true, reason: "already_confirmed", contract_id: add.contract_id, total_cents: totalCents, new_contract_amount_cents: Math.round(Number(contract?.amount ?? 0) * 100) }, error: null };
+        }
+        if (add.status !== "accepted_unpaid") {
+          return { data: { confirmed: false, already_confirmed: false, reason: "unexpected_status", contract_id: add.contract_id, total_cents: totalCents, new_contract_amount_cents: 0 }, error: null };
+        }
+        if (args.p_paid_cents != null && Number(args.p_paid_cents) !== totalCents) {
+          return { data: { confirmed: false, already_confirmed: false, reason: "amount_mismatch", contract_id: add.contract_id, total_cents: totalCents, new_contract_amount_cents: 0 }, error: null };
+        }
+        let payment = args.p_payment_id
+          ? (stores.payments ?? []).find((p) => p.id === args.p_payment_id)
+          : (stores.payments ?? []).find((p) => p.provider_payment_id === args.p_provider_payment_id);
+        if (args.p_payment_id && !payment) {
+          return { data: { confirmed: false, already_confirmed: false, reason: "payment_not_found", contract_id: add.contract_id, total_cents: totalCents, new_contract_amount_cents: 0 }, error: null };
+        }
+        if (payment && Math.round(Number(payment.amount ?? 0) * 100) !== totalCents) {
+          return { data: { confirmed: false, already_confirmed: false, reason: "payment_amount_mismatch", contract_id: add.contract_id, total_cents: totalCents, new_contract_amount_cents: 0 }, error: null };
+        }
+        if (!payment) {
+          payment = {
+            id: `pay-add-${String(add.id)}`,
+            contract_id: add.contract_id,
+            channel: (args.p_channel as string) ?? "mock",
+            provider: (args.p_channel as string) ?? "mock",
+            amount: add.total_extra_yuan,
+            status: "PENDING",
+            provider_payment_id: args.p_provider_payment_id ?? null,
+          };
+          (stores.payments ??= []).push(payment);
+        }
+        payment.status = "SUCCEEDED";
+        payment.addendum_id = add.id;
+        if (args.p_provider_payment_id) payment.provider_payment_id = args.p_provider_payment_id;
+        if (args.p_channel) { payment.channel = args.p_channel; payment.provider = args.p_channel; }
+        const msRows = (stores.milestone_schedules ?? []).filter((r) => r.contract_id === add.contract_id)
+          .sort((x, y) => Number(y.step_number ?? 0) - Number(x.step_number ?? 0));
+        if (msRows[0]) msRows[0].amount = Math.round((Number(msRows[0].amount ?? 0) + Number(add.total_extra_yuan ?? 0)) * 100) / 100;
+        if (contract) contract.amount = Math.round((Number(contract.amount ?? 0) + Number(add.total_extra_yuan ?? 0)) * 100) / 100;
+        add.status = "accepted_paid";
+        add.resolved_at = new Date().toISOString();
+        return { data: { confirmed: true, already_confirmed: false, reason: "ok", contract_id: add.contract_id, total_cents: totalCents, new_contract_amount_cents: Math.round(Number(contract?.amount ?? 0) * 100) }, error: null };
+      };
   return { svc: svc as never, stores };
 }
 
@@ -238,7 +294,7 @@ describe("批19B 增项服务三路处置", () => {
     expect(stores.contract_addendums[0].inspection_fee_yuan).toBe(50);
   });
 
-  it("同意增项：补托管增额（合同额/末期/新流水）", async () => {
+  it("同意增项两步第一步：只翻 accepted_unpaid，合同额不变、无新流水", async () => {
     const { svc, stores } = makeSvc(baseStores());
     const created = await createAddendum(svc, "ct1", "prov1", {
       extraLaborYuan: 80,
@@ -247,12 +303,85 @@ describe("批19B 增项服务三路处置", () => {
       damagePhotos: [IMG],
     });
     const res = await respondAddendum(svc, "ct1", created.addendumId, "cust1", "accept");
-    expect(res).toMatchObject({ status: "accepted_paid", newContractAmountYuan: 400 });
+    expect(res).toMatchObject({ status: "accepted_unpaid", totalExtraYuan: 200 });
+    expect(res.newContractAmountYuan).toBeUndefined();
+    expect(stores.contracts[0].amount).toBe(200);
+    expect(stores.milestone_schedules[0].amount).toBe(200);
+    expect(stores.payments).toHaveLength(1);
+    expect(stores.contract_addendums[0].status).toBe("accepted_unpaid");
+  });
+
+  it("统一确认：原子增额400+末期400+流水带addendum_id，重复确认不重加", async () => {
+    const { svc, stores } = makeSvc(baseStores());
+    const created = await createAddendum(svc, "ct1", "prov1", {
+      extraLaborYuan: 80,
+      extraMaterialYuan: 120,
+      reason: "压缩机损坏",
+      damagePhotos: [IMG],
+    });
+    await respondAddendum(svc, "ct1", created.addendumId, "cust1", "accept");
+    stores.payments.push({
+      id: "pay-add-1", contract_id: "ct1", channel: "mock", provider: "mock",
+      amount: 200, status: "PENDING", provider_payment_id: "mock_addendum_1", addendum_id: created.addendumId,
+    });
+    const conf = await confirmAddendumPaid(svc, {
+      addendumId: created.addendumId, paymentId: "pay-add-1", channel: "mock",
+      providerPaymentId: "mock_addendum_1", paidAmountYuan: 200,
+    });
+    expect(conf).toMatchObject({ confirmed: true, alreadyConfirmed: false, newContractAmountYuan: 400 });
     expect(stores.contracts[0].amount).toBe(400);
     expect(stores.milestone_schedules[0].amount).toBe(400);
-    const extraPay = stores.payments.find((p) => p.amount === 200 && p.status === "SUCCEEDED" && p.id !== "pay1");
-    expect(extraPay).toBeTruthy();
+    const paid = stores.payments.find((p) => p.id === "pay-add-1");
+    expect(paid?.status).toBe("SUCCEEDED");
+    expect(paid?.addendum_id).toBe(created.addendumId);
     expect(String(stores.contracts[0].contract_doc_markdown ?? "")).toContain("400");
+    expect(stores.contract_addendums[0].status).toBe("accepted_paid");
+
+    const replay = await confirmAddendumPaid(svc, {
+      addendumId: created.addendumId, paymentId: "pay-add-1", channel: "mock",
+      providerPaymentId: "mock_addendum_1", paidAmountYuan: 200,
+    });
+    expect(replay.alreadyConfirmed).toBe(true);
+    expect(stores.contracts[0].amount).toBe(400);
+    expect(stores.milestone_schedules[0].amount).toBe(400);
+  });
+
+  it("双增项并发确认全部原子累加不丢更新（200+50 → 450）", async () => {
+    const { svc, stores } = makeSvc(baseStores());
+    const a = await createAddendum(svc, "ct1", "prov1", { extraLaborYuan: 80, extraMaterialYuan: 120, reason: "增项甲", damagePhotos: [IMG] });
+    const b = await createAddendum(svc, "ct1", "prov1", { extraLaborYuan: 50, extraMaterialYuan: 0, reason: "增项乙", damagePhotos: [IMG] });
+    await respondAddendum(svc, "ct1", a.addendumId, "cust1", "accept");
+    await respondAddendum(svc, "ct1", b.addendumId, "cust1", "accept");
+    stores.payments.push(
+      { id: "pay-a", contract_id: "ct1", channel: "mock", provider: "mock", amount: 200, status: "PENDING", provider_payment_id: "mock_a", addendum_id: a.addendumId },
+      { id: "pay-b", contract_id: "ct1", channel: "mock", provider: "mock", amount: 50, status: "PENDING", provider_payment_id: "mock_b", addendum_id: b.addendumId },
+    );
+    const [ra, rb] = await Promise.all([
+      confirmAddendumPaid(svc, { addendumId: a.addendumId, paymentId: "pay-a", channel: "mock", providerPaymentId: "mock_a", paidAmountYuan: 200 }),
+      confirmAddendumPaid(svc, { addendumId: b.addendumId, paymentId: "pay-b", channel: "mock", providerPaymentId: "mock_b", paidAmountYuan: 50 }),
+    ]);
+    expect(ra.confirmed && rb.confirmed).toBe(true);
+    expect(stores.contracts[0].amount).toBe(450);
+    expect(stores.milestone_schedules[0].amount).toBe(450);
+    expect(stores.contract_addendums.every((r) => r.status === "accepted_paid")).toBe(true);
+  });
+
+  it("RPC 缺席 fail-closed：抛 ADDENDUM_RPC_MISSING 且不增额不翻状态", async () => {
+    const { svc, stores } = makeSvc(baseStores(), { rpcMissing: true });
+    const created = await createAddendum(svc, "ct1", "prov1", {
+      extraLaborYuan: 80, extraMaterialYuan: 120, reason: "压缩机损坏", damagePhotos: [IMG],
+    });
+    await respondAddendum(svc, "ct1", created.addendumId, "cust1", "accept");
+    stores.payments.push({
+      id: "pay-add-1", contract_id: "ct1", channel: "mock", provider: "mock",
+      amount: 200, status: "PENDING", provider_payment_id: "mock_addendum_1", addendum_id: created.addendumId,
+    });
+    await expect(
+      confirmAddendumPaid(svc, { addendumId: created.addendumId, paymentId: "pay-add-1", channel: "mock", providerPaymentId: "mock_addendum_1", paidAmountYuan: 200 }),
+    ).rejects.toMatchObject({ code: "ADDENDUM_RPC_MISSING" });
+    expect(stores.contracts[0].amount).toBe(200);
+    expect(stores.contract_addendums[0].status).toBe("accepted_unpaid");
+    expect(stores.payments.find((p) => p.id === "pay-add-1")?.status).toBe("PENDING");
   });
 
   it("不修仅结检测费：放款 ¥50 入钱包 + 余款 ¥150 经退款通道退回 + 结案", async () => {

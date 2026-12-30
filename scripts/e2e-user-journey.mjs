@@ -839,6 +839,8 @@ try {
   await C.page.getByText("¥10.00").first().waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
   await C.page.getByText("¥10.00").first().click().catch(() => {});
   await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w41", { timeout: 5000 }).catch(() => {});
+  // 全站重整第2A批：批准打款强制流水号，终审前先回填打款流水号
+  await C.page.getByTestId("withdraw-payout-ref").fill("M7FIX" + Date.now()).catch(() => {});
   await C.page.getByRole("button", { name: /确认打款已核销/ }).first().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
   await C.page.getByRole("button", { name: /确认打款已核销/ }).first().click().catch(() => {});
   await C.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w42", { timeout: 5000 }).catch(() => {});
@@ -4350,15 +4352,26 @@ if (runModule("m19b")) {
     const acceptBtn1 = C.page.locator(`[data-testid^="addendum-accept-"]`).first();
     await acceptBtn1.waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
     await acceptBtn1.click().catch(() => {});
-    await C.page.locator("button", { hasText: "同意补充项目并补足平台暂存差额" }).last().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
-    await C.page.locator("button", { hasText: "同意补充项目并补足平台暂存差额" }).last().click().catch(() => {});
+    await C.page.locator("button", { hasText: "同意补充项目 ¥" }).last().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    await C.page.locator("button", { hasText: "同意补充项目 ¥" }).last().click().catch(() => {});
+    // 全站重整第2B批两步独立：同意仅翻 accepted_unpaid，随后「去支付补充费用」真实付款才增额
+    const unpaidRow1 = await waitDb(async () => {
+      const { data } = await svc.from("contract_addendums").select("id, status").eq("id", addRow1.id).maybeSingle();
+      return data?.status === "accepted_unpaid" ? data : null;
+    }, 30000);
+    step("模块19B 同意仅翻 accepted_unpaid 待补款", !!unpaidRow1, `status=${unpaidRow1?.status}`);
+    const payBtn1 = C.page.locator(`[data-testid^="addendum-pay-"]`).first();
+    await payBtn1.waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    await payBtn1.click().catch(() => {});
+    await C.page.locator("button", { hasText: "去支付补充费用 ¥" }).last().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    await C.page.locator("button", { hasText: "去支付补充费用 ¥" }).last().click().catch(() => {});
     const afterAccept1 = await waitDb(async () => {
       const { data } = await svc.from("contracts").select("amount").eq("id", ctrB1).maybeSingle();
       return data && Number(data.amount) === 300 ? data : null;
     }, 30000);
-    const { data: extraPay1 } = await svc.from("payments").select("id, amount, status").eq("contract_id", ctrB1).eq("amount", 200).eq("status", "SUCCEEDED");
+    const { data: extraPay1 } = await svc.from("payments").select("id, amount, status, addendum_id").eq("contract_id", ctrB1).eq("amount", 200).eq("status", "SUCCEEDED").eq("addendum_id", addRow1.id);
     step(
-      "模块19B 同意增项补足托管差额（合同额 ¥100→¥300 + 增量流水）",
+      "模块19B 同意+付款补足差额（合同额 ¥100→¥300 + 增量流水带addendum_id）",
       !!afterAccept1 && (extraPay1 ?? []).length >= 1,
       `amount=${afterAccept1?.amount} pays=${(extraPay1 ?? []).length}`,
     );

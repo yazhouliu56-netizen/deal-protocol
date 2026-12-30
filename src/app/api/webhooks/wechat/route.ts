@@ -6,15 +6,18 @@ import {
 import { addContractEvent } from "@/lib/contract/events";
 import { writeSystemEvent } from "@/lib/chat/system-event";
 import { emitEvent } from "@/lib/event-bus";
+import { confirmAddendumPaid, findAddendumPaymentCandidate } from "@/lib/contract/addendums";
+import { findProxyPayerForContract } from "@/lib/household/proxy-pay";
 
 function parseWechatXml(xml: string): Record<string, string> {
   const result: Record<string, string> = {};
-  const regex = /<(\w+)>.*?<!\[CDATA\[(.*?)\]\]>.*?<\/\1>|<(\w+)>([^<]+)<\/\3>/gs;
+  // 叶子标签匹配（根 <xml> 无直接文本自然跳过）；旧正则会被根标签跨字段吞掉首个 CDATA。
+  const regex = /<(\w+)>(?:<!\[CDATA\[(.*?)\]\]>|([^<]+))<\/\1>/g;
   let match;
   while ((match = regex.exec(xml)) !== null) {
-    const key = match[1] || match[3];
-    const value = match[2] || match[4];
-    result[key] = value;
+    const key = match[1];
+    if (key === "xml") continue;
+    result[key] = (match[2] ?? match[3] ?? "").trim();
   }
   return result;
 }
@@ -58,11 +61,12 @@ export async function POST(request: Request) {
 
   const { data: existingPayment } = await svc
     .from("payments")
-    .select("id, status")
+    .select("id, status, addendum_id")
     .eq("provider_payment_id", transactionId)
     .maybeSingle();
 
-  if (existingPayment) {
+  // 增项 PENDING 台账不可按 duplicate 吞单：放行至下方统一确认（幂等）。
+  if (existingPayment && !(existingPayment as { addendum_id?: string | null }).addendum_id) {
     return new NextResponse(
       `<xml><return_code><![CDATA[SUCCESS]]></return_code></xml>`,
       { status: 200, headers: { "Content-Type": "application/xml" } },
@@ -82,8 +86,39 @@ export async function POST(request: Request) {
     );
   }
 
-  // 模块4：金额核对 + CAS 推进（已作废绝不复活）
+  // 全站重整第2B批：增项补款回调（out_trade_no 仍是合同号，靠台账 addendum_id 识别），
+  // 在金额主校验/CAS 推进前分流统一确认，不记通道费。
   const wxPaidYuan = Number(params.total_fee ?? 0) / 100;
+  const wxCandidate = await findAddendumPaymentCandidate(svc, {
+    contractId, providerPaymentId: transactionId, paidAmountYuan: wxPaidYuan,
+  }).catch(() => null);
+  if (wxCandidate?.addendum_id) {
+    const wxAck = () => new NextResponse(
+      `<xml><return_code><![CDATA[SUCCESS]]></return_code></xml>`,
+      { status: 200, headers: { "Content-Type": "application/xml" } },
+    );
+    if (Math.abs(wxPaidYuan - Number(wxCandidate.amount ?? 0)) > 0.01) {
+      console.error(`[webhooks/wechat] addendum amount mismatch contract=${contractId} paid=${wxPaidYuan} ledger=${wxCandidate.amount}`);
+      return wxAck();
+    }
+    try {
+      const proxyAudit = await findProxyPayerForContract(svc, contractId, wxCandidate.addendum_id).catch(() => null);
+      await confirmAddendumPaid(svc, {
+        addendumId: wxCandidate.addendum_id,
+        paymentId: wxCandidate.id,
+        channel: "wechat",
+        providerPaymentId: transactionId,
+        paidAmountYuan: wxPaidYuan,
+        paidBy: proxyAudit?.paidBy ?? null,
+        proxyPaid: !!proxyAudit,
+      });
+    } catch (e) {
+      console.warn("[webhooks/wechat] addendum confirm failed:", e instanceof Error ? e.message : e);
+    }
+    return wxAck();
+  }
+
+  // 模块4：金额核对 + CAS 推进（已作废绝不复活）
   const wxExpected = Number((contract as { amount?: number | null }).amount ?? 0) || 0;
   if (wxExpected > 0 && Math.abs(wxPaidYuan - wxExpected) > 0.01) {
     console.error(`[webhooks/wechat] amount mismatch contract=${contractId} paid=${wxPaidYuan} expected=${wxExpected}`);

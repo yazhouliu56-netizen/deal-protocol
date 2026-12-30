@@ -6,6 +6,8 @@ import { getServiceClient } from "@/lib/supabase-client";
 import { addContractEvent } from "@/lib/contract/events";
 import { writeSystemEvent } from "@/lib/chat/system-event";
 import { emitEvent } from "@/lib/event-bus";
+import { confirmAddendumPaid, findAddendumPaymentCandidate } from "@/lib/contract/addendums";
+import { findProxyPayerForContract } from "@/lib/household/proxy-pay";
 
 export async function POST(request: Request) {
   const rawBody = await request.text();
@@ -41,11 +43,12 @@ export async function POST(request: Request) {
 
   const { data: existingPayment } = await svc
     .from("payments")
-    .select("id, status")
+    .select("id, status, addendum_id")
     .eq("provider_payment_id", tradeNo)
     .maybeSingle();
 
-  if (existingPayment) {
+  // 增项 PENDING 台账不可按 duplicate 吞单：放行至下方统一确认（幂等）。
+  if (existingPayment && !(existingPayment as { addendum_id?: string | null }).addendum_id) {
     return new Response("success", { status: 200 });
   }
 
@@ -59,6 +62,34 @@ export async function POST(request: Request) {
     .maybeSingle();
   const aliC = aliContract as { fund_status?: string; amount?: number | null; demand_id?: string | null; customer_id?: string | null } | null;
   if (!aliC) return new Response("success", { status: 200 });
+
+  // 全站重整第2B批：增项补款回调（out_trade_no 仍是合同号，靠台账 addendum_id 识别），
+  // 在 HELD 早退前分流统一确认，不记通道费、不走主托管物化。
+  const aliCandidate = await findAddendumPaymentCandidate(svc, {
+    contractId: outTradeNo, providerPaymentId: tradeNo, paidAmountYuan: totalAmount,
+  }).catch(() => null);
+  if (aliCandidate?.addendum_id) {
+    if (Math.abs(totalAmount - Number(aliCandidate.amount ?? 0)) > 0.01) {
+      console.error(`[webhooks/alipay] addendum amount mismatch contract=${outTradeNo} paid=${totalAmount} ledger=${aliCandidate.amount}`);
+      return new Response("success", { status: 200 });
+    }
+    try {
+      const proxyAudit = await findProxyPayerForContract(svc, outTradeNo, aliCandidate.addendum_id).catch(() => null);
+      await confirmAddendumPaid(svc, {
+        addendumId: aliCandidate.addendum_id,
+        paymentId: aliCandidate.id,
+        channel: "alipay",
+        providerPaymentId: tradeNo,
+        paidAmountYuan: totalAmount,
+        paidBy: proxyAudit?.paidBy ?? null,
+        proxyPaid: !!proxyAudit,
+      });
+    } catch (e) {
+      console.warn("[webhooks/alipay] addendum confirm failed:", e instanceof Error ? e.message : e);
+    }
+    return new Response("success", { status: 200 });
+  }
+
   if (aliC.fund_status === "HELD") return new Response("success", { status: 200 });
   const expectedAli = Number(aliC.amount ?? 0) || 0;
   if (expectedAli > 0 && Math.abs(totalAmount - expectedAli) > 0.01) {

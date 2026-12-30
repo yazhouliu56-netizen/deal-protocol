@@ -52,6 +52,7 @@ vi.mock("@/lib/supabase-client", () => ({
   getServiceClient: () => ({
     from: (table: string) => {
       if (table === "protocols") return chain([], { category_fields: { bizParams: protoBiz, ...protoFields } });
+      if (table === "demands") return chain([{ id: "d-1" }], demand);
       if (table === "contract_messages") return chain([], null);
       throw new Error(`unexpected svc table ${table}`);
     },

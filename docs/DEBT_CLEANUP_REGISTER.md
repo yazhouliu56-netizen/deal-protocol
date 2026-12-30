@@ -512,6 +512,7 @@
 | `20261230_notifications_wallet_boost_hardening.sql` | 未上云待执行 |
 | `20261231_privacy_rls_hardening.sql` | 未上云待执行（全站重整第 1 批：demands/protocols SELECT 收紧 authenticated+当事方/家庭/管理员、坐标列级回收、demands 摘 realtime 发布） |
 | `20270101_financial_atomicity_and_ledgers.sql` | 未上云待执行（全站重整第 2A 批：台账去重+幂等唯一、wallet_logs.idempotency_key、payments.addendum_id 与 accepted_unpaid 预留、钱包/里程碑/取消/月封顶原子 RPC） |
+| `20270102_addendum_confirm_paid_once.sql` | 未上云待执行（全站重整第 2B 批：payments.addendum_id 自保+同增项至多一笔 SUCCEEDED 局部唯一、confirm_addendum_paid_once 原子确认增项付款与合同增额） |
 
 > 🔴 **上云顺序红旗（第 3 刀 · 2026-12-28 补记）**：`20261213_provider_payout_accounts.sql`（唯一 CREATE TABLE）**必须先于** `20261213_module7_wallet_reviews.sql`（其 `:10` DELETE / `:18` 唯一索引引用 provider_payout_accounts）执行，**不可按字典序**（m < p，module7 会先撞不存在的表）。`.github/workflows/db-migration.yml` 的 ALL 手工模式按 `ls | sort` 字典序、`scripts/apply-migration-api.mjs` 按传入顺序逐个执行，均无依赖排序——解冻窗口须显式分批：先单独应用 provider_payout_accounts，再应用 module7，其余按序；`20261230` 通知白名单重建兜底全部 20261213 同日文件（contract_expired/pay/sos_alert 不再被后序 DROP 抹除），须最后执行。
 

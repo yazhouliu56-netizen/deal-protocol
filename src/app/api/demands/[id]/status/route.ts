@@ -34,8 +34,9 @@ export const PATCH = withAuth(async (req, user, ...args) => {
   const supabase = await getRouteClient()
   const svc = getServiceClient()
 
-  // 需求行（含坐标/核销码/确认戳）与线上标记（协议行 bizParams）
-  const { data: demandRow } = await supabase
+  // 需求行（含坐标/核销码/确认戳）与线上标记（协议行 bizParams）：
+  // 经纬度列已对 authenticated 列级回收，服务端核验读行走 service 客户端（坐标不回传客户端），权限在下方 matched 校验兜底。
+  const { data: demandRow } = await svc
     .from("demands")
     .select("id, status, title, matched_provider_id, latitude, longitude, arrival_code, arrival_confirmed_at, arrival_distance_m, protocol_id")
     .eq("id", demandId)
@@ -189,7 +190,8 @@ export const PATCH = withAuth(async (req, user, ...args) => {
     .eq("id", demandId)
     .eq("status", demand.status)
     .eq("matched_provider_id", providerId)
-    .select()
+    // 列级 SELECT 回收后裸 select()（*）会 permission denied：只返回白名单列。
+    .select("id, status")
 
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 })

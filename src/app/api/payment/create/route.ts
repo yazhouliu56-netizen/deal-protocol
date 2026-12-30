@@ -8,6 +8,7 @@ import { expireContractIfOverdue } from "@/lib/contract/expire";
 import { addContractEvent } from "@/lib/contract/events";
 import { appendEvidence } from "@/modules/m11-evidence-log/evidence-chain";
 import { resolveProxyPayEligibility, proxyPayDoneContent, PROXY_PAY_DONE_TITLE, type ProxyPayEvaluation } from "@/lib/household/proxy-pay";
+import { confirmAddendumPaid, AddendumError } from "@/lib/contract/addendums";
 import Stripe from "stripe";
 
 function getStripeClient(): Stripe {
@@ -41,11 +42,13 @@ export const POST = withAuth(async (req, user) => {
   const userResult = checkRateLimit(`payment:create:user:${user.id}`, RULE_DEFAULT);
   if (!userResult.allowed) return rateLimitResponse(userResult.resetAt);
   const body = await req.json().catch(() => ({}));
-  const { contractId: rawContractId, orderId, channel: rawChannel, demandId: rawDemandId, voucherId: rawVoucherId, feeWaiverOptOut: rawFeeWaiverOptOut } = body as {
+  const { contractId: rawContractId, orderId, channel: rawChannel, demandId: rawDemandId, voucherId: rawVoucherId, feeWaiverOptOut: rawFeeWaiverOptOut, addendumId: rawAddendumId } = body as {
     contractId?: string;
     orderId?: string;
     channel?: string;
     demandId?: string;
+    /** 全站重整第2B批：增项补款（accepted_unpaid）专用；金额恒取增项单库内额，抵扣券禁用。 */
+    addendumId?: string;
     /** 批19C 抵扣券（可选）：本人可用券在托管时核销，实付 = 合同额 − 券额，平台贴补记账。 */
     voucherId?: string;
     /** 批20 D：收银台勾选「不使用比例免服务费券」→ 落 terms.feeWaiverOptOut，结算跳过券消费。 */
@@ -70,6 +73,201 @@ export const POST = withAuth(async (req, user) => {
   if (!contract) {
     return NextResponse.json({ error: "合同不存在（请先接单生成智能协议）" }, { status: 404 });
   }
+
+  // ── 全站重整第2B批：增项补款分支（必须在主合同 HELD 幂等早退之前）──
+  // 金额强制取增项单 total_extra_yuan（body 金额/抵扣券一律忽略，合同价===实付价、不加通道费）；
+  // 本人或同家庭户主/payer_admin 可代付；真实通道只落 PENDING（带 addendum_id），到账由四回调统一确认；
+  // mock 同步路径直接走同一 confirmAddendumPaid 原子确认。
+  const addendumId = typeof rawAddendumId === "string" && rawAddendumId ? rawAddendumId : null;
+  if (addendumId) {
+    if (contract.fund_status !== "HELD") {
+      return NextResponse.json({ error: "仅已托管履约中合同可补足增项费用", code: "ADDENDUM_NOT_HELD" }, { status: 409 });
+    }
+    const { data: addRow } = await svc
+      .from("contract_addendums")
+      .select("id, contract_id, status, total_extra_yuan")
+      .eq("id", addendumId)
+      .eq("contract_id", contractId)
+      .maybeSingle();
+    const add = addRow as { id: string; status: string; total_extra_yuan: number | null } | null;
+    if (!add) {
+      return NextResponse.json({ error: "增项单不存在", code: "ADDENDUM_NOT_FOUND" }, { status: 404 });
+    }
+    if (add.status === "accepted_paid") {
+      return NextResponse.json({ success: true, channel, contractId, addendumId, addendumStatus: "accepted_paid", idempotent: true });
+    }
+    if (add.status !== "accepted_unpaid") {
+      return NextResponse.json({ error: "增项尚未确认或已处置，暂不可付款", code: "ADDENDUM_NOT_PAYABLE" }, { status: 409 });
+    }
+    const addendumAmount = Math.round(Number(add.total_extra_yuan ?? 0) * 100) / 100;
+    if (!(addendumAmount > 0)) {
+      return NextResponse.json({ error: "增项金额非法（≤0），不可付款", code: "ADDENDUM_INVALID_AMOUNT" }, { status: 400 });
+    }
+    const addIsSelf = contract.customer_id === user.id;
+    let addProxyEval: ProxyPayEvaluation | null = null;
+    if (!addIsSelf) {
+      addProxyEval = await resolveProxyPayEligibility(svc, {
+        actorId: user.id,
+        customerId: contract.customer_id ?? null,
+        accountGroupId: contract.account_group_id ?? null,
+        fundStatus: contract.fund_status ?? null,
+        negotiationStatus: contract.negotiation_status ?? null,
+        payableFundStatuses: ["HELD"],
+      });
+      if (!addProxyEval.eligible) {
+        if (addProxyEval.reason === "NOT_PAYABLE") return NextResponse.json({ error: "增项当前不可代付", code: "HOUSEHOLD_PROXY_PAY_NOT_PAYABLE" }, { status: 409 });
+        if (addProxyEval.reason === "NEGOTIATION_PENDING") return NextResponse.json({ error: "NEGOTIATION_PENDING", code: "NEGOTIATION_PENDING", message: "协议微调待对方确认，确认锁定后才可付款" }, { status: 409 });
+        return NextResponse.json({ error: "无权代付", code: "HOUSEHOLD_PROXY_PAY_DENIED", reason: addProxyEval.reason }, { status: 403 });
+      }
+    }
+    const addIsProxy = !!addProxyEval?.eligible;
+    const addDemandId = rawDemandId ?? contract.demand_id ?? undefined;
+    const recordAddendumPending = async (ch: string, providerPaymentId: string | null): Promise<string | null> => {
+      const { data: ins, error } = await svc
+        .from("payments")
+        .insert({
+          contract_id: contractId,
+          channel: ch,
+          amount: addendumAmount,
+          status: "PENDING",
+          provider: ch,
+          provider_payment_id: providerPaymentId,
+          addendum_id: addendumId,
+        })
+        .select("id")
+        .maybeSingle();
+      if (error) {
+        console.error("[payment/create] addendum pending ledger insert failed:", error.message);
+        return null;
+      }
+      return (ins as { id?: string } | null)?.id ?? null;
+    };
+    const recordAddProxyAuthorized = async (ch: string): Promise<void> => {
+      if (!addIsProxy) return;
+      try {
+        await addContractEvent({
+          contractId: contract.id,
+          actorId: user.id,
+          fromStatus: contract.fund_status ?? "HELD",
+          toStatus: contract.fund_status ?? "HELD",
+          action: "PAYMENT_PROXY_AUTHORIZED",
+          metadata: JSON.stringify({ paidBy: user.id, customerId: contract.customer_id ?? null, groupId: addProxyEval?.groupId ?? null, channel: ch, amount: addendumAmount, addendumId }),
+        });
+      } catch (e) {
+        console.error("[payment/create] addendum proxy audit event failed:", e);
+      }
+    };
+    const addChannelNotConfigured = () =>
+      NextResponse.json({ error: "该支付通道暂未配置，请稍后再试或联系平台", code: "CHANNEL_NOT_CONFIGURED" }, { status: 400 });
+    const addSandboxVariant = process.env.PAYMENT_SANDBOX === "true" ? "sandbox" : undefined;
+
+    if (channel === "stripe") {
+      if (!process.env.STRIPE_SECRET_KEY) return addChannelNotConfigured();
+      let stripeClient: Stripe;
+      try {
+        stripeClient = getStripeClient();
+      } catch {
+        return addChannelNotConfigured();
+      }
+      const paymentIntent = await stripeClient.paymentIntents.create({
+        amount: Math.round(addendumAmount * 100),
+        currency: "cny",
+        metadata: {
+          contract_id: contractId,
+          addendum_id: addendumId,
+          customer_id: contract.customer_id ?? user.id,
+          payer_user_id: user.id,
+          proxy_pay: addIsProxy ? "1" : "0",
+          demand_id: addDemandId || "",
+        },
+      });
+      await recordAddendumPending("stripe", paymentIntent.id ?? null);
+      await recordAddProxyAuthorized("stripe");
+      return NextResponse.json({ success: true, channel: "stripe", clientSecret: paymentIntent.client_secret, contractId, addendumId, proxyPaid: addIsProxy });
+    }
+
+    if (channel === "alipay") {
+      let provider: ReturnType<ReturnType<typeof getPaymentRegistry>["get"]>;
+      try {
+        provider = getPaymentRegistry().get("alipay", addSandboxVariant);
+      } catch {
+        return addChannelNotConfigured();
+      }
+      if (!provider.isConfigured()) return addChannelNotConfigured();
+      const result = await provider.createPayment({
+        orderId: contract.id,
+        amount: addendumAmount,
+        description: `补充项目付款: ${contract.id.slice(0, 8)}...`,
+      });
+      if (!result.success) {
+        return NextResponse.json({ error: result.error || "支付通道暂不可用", code: "CHANNEL_UNAVAILABLE" }, { status: 400 });
+      }
+      await recordAddendumPending("alipay", result.providerPaymentId ?? null);
+      await recordAddProxyAuthorized("alipay");
+      return NextResponse.json({ success: true, channel: "alipay", payUrl: result.payUrl, contractId: contract.id, addendumId, proxyPaid: addIsProxy });
+    }
+
+    if (channel === "wechat") {
+      let provider: ReturnType<ReturnType<typeof getPaymentRegistry>["get"]>;
+      try {
+        provider = getPaymentRegistry().get("wechat", addSandboxVariant);
+      } catch {
+        return addChannelNotConfigured();
+      }
+      if (!provider.isConfigured()) return addChannelNotConfigured();
+      const prepayId = `mock_${crypto.randomUUID()}`;
+      const created = await provider.createPayment({
+        orderId: contract.id,
+        amount: addendumAmount,
+        description: `补充项目付款: ${contract.id.slice(0, 8)}...`,
+        metadata: { prepayId },
+      });
+      if (!created.success) {
+        return NextResponse.json({ error: created.error || "支付通道暂不可用", code: "CHANNEL_UNAVAILABLE" }, { status: 400 });
+      }
+      await recordAddendumPending("wechat", created.providerPaymentId ?? prepayId);
+      await recordAddProxyAuthorized("wechat");
+      return NextResponse.json({ success: true, channel: "wechat", jsapiParams: created.extra?.jsapiParams, contractId: contract.id, addendumId, proxyPaid: addIsProxy });
+    }
+
+    if (channel === "mock") {
+      const providerPaymentId = `mock_addendum_${crypto.randomUUID()}`;
+      const pendingId = await recordAddendumPending("mock", providerPaymentId);
+      if (!pendingId) {
+        return NextResponse.json({ error: "支付台账写入失败" }, { status: 500 });
+      }
+      await recordAddProxyAuthorized("mock");
+      try {
+        const confirmed = await confirmAddendumPaid(svc, {
+          addendumId,
+          paymentId: pendingId,
+          channel: "mock",
+          providerPaymentId,
+          paidAmountYuan: addendumAmount,
+          paidBy: user.id,
+          proxyPaid: addIsProxy,
+        });
+        return NextResponse.json({
+          success: true,
+          channel: "mock",
+          contractId,
+          addendumId,
+          addendumStatus: "accepted_paid",
+          newContractAmountYuan: confirmed.newContractAmountYuan,
+          proxyPaid: addIsProxy,
+        });
+      } catch (e) {
+        await svc.from("payments").update({ status: "FAILED" }).eq("id", pendingId).then(() => {}, () => {});
+        if (e instanceof AddendumError) {
+          return NextResponse.json({ error: e.message, code: e.code }, { status: e.status });
+        }
+        return NextResponse.json({ error: e instanceof Error ? e.message : "增项付款确认失败" }, { status: 500 });
+      }
+    }
+
+    return NextResponse.json({ error: "不支持的支付方式" }, { status: 400 });
+  }
+
   // 第 2 刀家庭代付：本人付款不变；非本人须同家庭 payer_admin/户主资格（resolveProxyPayEligibility 严格判定）。
   const isSelfPay = contract.customer_id === user.id;
   let proxyEval: ProxyPayEvaluation | null = null;

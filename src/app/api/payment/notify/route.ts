@@ -4,6 +4,7 @@ import { getPaymentRegistry } from "@/adapters/payment/registry";
 import { addContractEvent } from "@/lib/contract/events";
 import { emitEvent } from "@/lib/event-bus";
 import { findProxyPayerForContract, proxyPayDoneContent, PROXY_PAY_DONE_TITLE } from "@/lib/household/proxy-pay";
+import { confirmAddendumPaid, findAddendumPaymentCandidate, AddendumError } from "@/lib/contract/addendums";
 
 export async function POST(request: Request) {
   const rawBody = await request.text();
@@ -50,6 +51,40 @@ export async function POST(request: Request) {
   if (contractError || !contract) {
     console.warn(`Payment notify: contract ${result.orderId} not found`);
     return NextResponse.json({ error: "Contract not found" }, { status: 404 });
+  }
+
+  // 全站重整第2B批：增项补款回调（合同已 HELD，必须在下方 HELD 早退之前分流）；
+  // 金额核对后与 mock 路径共用 confirmAddendumPaid 原子确认，不收通道费。
+  const notifyCbAmount = (result as unknown as { amount?: number }).amount;
+  const addendumCandidate = await findAddendumPaymentCandidate(svc, {
+    contractId: notifyOrderId, providerPaymentId: notifyTradeNo || null,
+    paidAmountYuan: typeof notifyCbAmount === "number" ? notifyCbAmount : null,
+  }).catch(() => null);
+  if (addendumCandidate?.addendum_id) {
+    if (typeof notifyCbAmount === "number" && Math.abs(notifyCbAmount - Number(addendumCandidate.amount ?? 0)) > 0.01) {
+      console.warn(`[payment/notify] addendum amount mismatch order=${notifyOrderId} cb=${notifyCbAmount} ledger=${addendumCandidate.amount}`);
+      return NextResponse.json({ error: "Amount mismatch" }, { status: 400 });
+    }
+    try {
+      const proxyAudit = await findProxyPayerForContract(svc, notifyOrderId, addendumCandidate.addendum_id).catch(() => null);
+      await confirmAddendumPaid(svc, {
+        addendumId: addendumCandidate.addendum_id,
+        paymentId: addendumCandidate.id,
+        channel,
+        providerPaymentId: notifyTradeNo || addendumCandidate.provider_payment_id,
+        paidAmountYuan: typeof notifyCbAmount === "number" ? notifyCbAmount : addendumCandidate.amount,
+        paidBy: proxyAudit?.paidBy ?? null,
+        proxyPaid: !!proxyAudit,
+      });
+    } catch (e) {
+      console.warn("[payment/notify] addendum confirm failed:", e instanceof Error ? e.message : e);
+      if (e instanceof AddendumError) {
+        return NextResponse.json({ error: e.message, code: e.code }, { status: e.status });
+      }
+      return NextResponse.json({ error: "Addendum confirm failed" }, { status: 500 });
+    }
+    if (channel === "alipay") return new NextResponse("success", { status: 200 });
+    return NextResponse.json({ code: "SUCCESS", message: "成功" });
   }
 
   if (contract.fund_status === "HELD") {

@@ -54,6 +54,12 @@ function setupMockContract(contract: Record<string, unknown> | null) {
   const eqPaymentsFn = vi.fn().mockReturnValue({ maybeSingle: maybeSingleFn })
   const selectPaymentsFn = vi.fn().mockReturnValue({ eq: eqPaymentsFn })
 
+  const rpcFn = vi.fn(async (fn: string, args: Record<string, unknown>) => {
+    if (fn !== "confirm_addendum_paid_once") return { data: null, error: { code: "PGRST202", message: "not found" } }
+    return { data: { confirmed: true, already_confirmed: false, reason: "ok", contract_id: args.p_addendum_id ? "c-add" : null, total_cents: 20000, new_contract_amount_cents: 30000 }, error: null }
+  })
+  ;(mockSupabase as unknown as { rpc: unknown }).rpc = rpcFn
+
   mockSupabase.from.mockImplementation((table: string) => {
     if (table === "contracts") return { select: selectFn, update: updateFn }
     if (table === "payments") return { select: selectPaymentsFn, insert: insertFn, update: updateFn }
@@ -61,7 +67,7 @@ function setupMockContract(contract: Record<string, unknown> | null) {
     return { select: vi.fn(), update: vi.fn(), insert: insertFn }
   })
 
-  return { updateFn, insertFn }
+  return { updateFn, insertFn, rpcFn }
 }
 
 beforeEach(() => {
@@ -131,6 +137,27 @@ describe("POST /api/webhooks/stripe", () => {
       expect(resp.status).toBe(200)
       const heldUpdates = updateFn.mock.calls.filter(
 (c: unknown[]) => (c[0] as Record<string, string>)?.fund_status === "HELD")
+      expect(heldUpdates.length).toBe(0)
+    })
+
+    it("第2B增项：metadata.addendum_id 分流统一确认（HELD合同不走主CAS、金额200）", async () => {
+      mockConstructEvent.mockReturnValue({
+        type: "payment_intent.succeeded",
+        data: { object: { id: "pi_add_1", amount: 20000, metadata: { contractId: "c-add", addendum_id: "ad-1" } } },
+      })
+      const { updateFn, rpcFn } = setupMockContract({ id: "c-add", fund_status: "HELD", customer_id: "u1", provider_id: "u2", amount: 100 })
+      const req = new Request("https://example.com/api/webhooks/stripe", {
+        method: "POST",
+        headers: { "stripe-signature": "valid" },
+        body: JSON.stringify({}),
+      })
+      const resp = await POST(req)
+      expect(resp.status).toBe(200)
+      expect(rpcFn).toHaveBeenCalledWith("confirm_addendum_paid_once", expect.objectContaining({
+        p_addendum_id: "ad-1", p_channel: "stripe", p_paid_cents: 20000, p_provider_payment_id: "pi_add_1",
+      }))
+      const heldUpdates = updateFn.mock.calls.filter(
+        (c: unknown[]) => (c[0] as Record<string, string>)?.fund_status === "HELD")
       expect(heldUpdates.length).toBe(0)
     })
 

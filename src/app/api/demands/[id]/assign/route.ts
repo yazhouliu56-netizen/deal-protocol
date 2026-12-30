@@ -275,7 +275,8 @@ export const POST = withAuth(async (req, user, ...args) => {
       })
       .eq("id", demandId)
       .in("status", [DEMAND_STATUSES.OPEN, DEMAND_STATUSES.BOOKED])
-      .select()
+      // 列级 SELECT 回收后裸 select()（*）会 permission denied：只返回白名单列（city_tier 供 ETA 快照读）。
+      .select("id, status, matched_provider_id, city_tier")
 
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 })

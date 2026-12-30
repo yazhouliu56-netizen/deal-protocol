@@ -39,6 +39,11 @@ describe("evaluateProxyPay 纯判定", () => {
     expect(evaluateProxyPay(base({ actorRole: null })).reason).toBe("ACTOR_NOT_PAYER");
     expect(evaluateProxyPay(base({ actorRole: null, actorIsOwner: true })).eligible).toBe(true);
   });
+  it("第2B增项：payableFundStatuses=['HELD'] 时已托管合同可代付补款，主托管口径不变", () => {
+    expect(evaluateProxyPay(base({ fundStatus: "HELD", payableFundStatuses: ["HELD"] })).eligible).toBe(true);
+    expect(evaluateProxyPay(base({ fundStatus: "PENDING_HELD", payableFundStatuses: ["HELD"] })).reason).toBe("NOT_PAYABLE");
+    expect(evaluateProxyPay(base({ fundStatus: "HELD", payableFundStatuses: ["HELD"], actorRole: "co_manager" })).reason).toBe("ACTOR_NOT_PAYER");
+  });
   it("已托管/已结算/待确认/作废 → 状态拦截（不可重复代付）", () => {
     expect(evaluateProxyPay(base({ fundStatus: "HELD" })).reason).toBe("NOT_PAYABLE");
     expect(evaluateProxyPay(base({ fundStatus: "SETTLED" })).reason).toBe("NOT_PAYABLE");
@@ -106,5 +111,15 @@ describe("resolveProxyPayEligibility 服务端解析", () => {
     expect(await findProxyPayerForContract(svc, "c-1")).toEqual({ paidBy: "child-1", customerId: "elder-1", groupId: "g1" });
     expect(await findProxyPayerForContract(svc, "c-2")).toBeNull();
     expect(await findProxyPayerForContract(svc, "ghost")).toBeNull();
+  });
+  it("第2B增项反查：按addendumId严格过滤审计（主托管审计不串单）", async () => {
+    const svc = makeSvc({
+      contract_events: [
+        { contract_id: "c-1", action: "PAYMENT_PROXY_AUTHORIZED", actor_id: "child-1", metadata: JSON.stringify({ paidBy: "child-1", customerId: "elder-1", groupId: "g1" }) },
+        { contract_id: "c-1", action: "PAYMENT_PROXY_AUTHORIZED", actor_id: "child-9", metadata: JSON.stringify({ paidBy: "child-9", customerId: "elder-1", groupId: "g1", addendumId: "ad-1" }) },
+      ],
+    });
+    expect(await findProxyPayerForContract(svc, "c-1", "ad-1")).toEqual({ paidBy: "child-9", customerId: "elder-1", groupId: "g1", addendumId: "ad-1" });
+    expect(await findProxyPayerForContract(svc, "c-1", "ad-other")).toBeNull();
   });
 });

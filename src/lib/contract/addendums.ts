@@ -7,7 +7,8 @@ type Svc = SupabaseClient;
 /**
  * 批19B 合同增项单服务（Change Order 2.0）：
  * - 发起：仅 HELD 履约中合同的服务方；金额明细 + 至少 1 张故障实况照（小票照可选，AI 初核合理性提示）；
- * - 同意：落增量 payments 流水 + 原子增额（合同额/末期额/全文同步）；
+ * - 同意两步：accept 只翻 accepted_unpaid；真实支付到账后经 confirmAddendumPaid
+ *   原子增额（合同额/末期额/全文同步，RPC 单事务，缺 RPC fail-closed）；
  * - 不修仅结检测费：放款检测费入钱包 + 余款经统一 refundEscrow 原路退回 + 结案；
  * - 拒绝：仅标记，带全套照片/小票可入争议。
  * 状态推进一律 CAS（pending → 终态），防重复处置双花。
@@ -347,80 +348,195 @@ export async function respondAddendum(
     return { status: "declined_inspection_settled", totalExtraYuan: round2(Number(a.total_extra_yuan)), inspectionFeeYuan: fee, refundYuan };
   }
 
-  // accept：同意补充费用并付到平台暂存差额
+  // accept（两步第一步）：只翻 accepted_unpaid 待补款；合同额/全文此时不变，真实到账经 confirmAddendumPaid 原子增额。
   const total = round2(Number(a.total_extra_yuan));
   const { data: flipped } = await svc
     .from("contract_addendums")
-    .update({ status: "accepted_paid", resolved_at: new Date().toISOString() })
+    .update({ status: "accepted_unpaid" })
     .eq("id", addendumId)
     .eq("status", "pending")
     .select("id");
   if (!flipped || (flipped as unknown[]).length === 0) throw new AddendumError("ALREADY_RESOLVED", 409, "该增项已处置");
 
-  // 通道：取最近成功付款渠道（本地 mock 恒成功；真实通道回落 mock 记账位并标注）
-  let channel = "mock";
-  try {
-    const { data: lastPay } = await svc
-      .from("payments")
-      .select("channel, provider")
-      .eq("contract_id", contractId)
-      .eq("status", "SUCCEEDED")
-      .order("created_at", { ascending: false })
-      .limit(1)
-      .maybeSingle();
-    const ch = (lastPay as { channel?: string | null; provider?: string | null } | null);
-    channel = (ch?.channel || ch?.provider || "mock").toLowerCase();
-  } catch {
-    /* 通道探测失败回落 mock */
-  }
-  const payRef = channel === "mock" ? `mock_addendum_${crypto.randomUUID()}` : `addendum_${addendumId.slice(0, 12)}_${crypto.randomUUID().slice(0, 8)}`;
-  await svc.from("payments").insert({
-    contract_id: contractId,
-    channel,
-    amount: total,
-    status: "SUCCEEDED",
-    provider: channel,
-    provider_payment_id: payRef,
-  });
-
-  const newAmount = round2(contractAmount + total);
-  // 末期金额同步增额（验收期口径与合同额一致）
-  try {
-    const { data: lastRow } = await svc
-      .from("milestone_schedules")
-      .select("id, amount")
-      .eq("contract_id", contractId)
-      .order("step_number", { ascending: false })
-      .limit(1)
-      .maybeSingle();
-    const lr = lastRow as { id: string; amount: number | null } | null;
-    if (lr) {
-      await svc.from("milestone_schedules").update({ amount: round2(Number(lr.amount ?? 0) + total) }).eq("id", lr.id);
-    }
-  } catch {
-    /* 无分期行时合同额即权威 */
-  }
-  const newTerms = { ...terms, amountYuan: newAmount };
-  let markdown = "";
-  try {
-    markdown = buildContractMarkdownFromTerms(newTerms as never, typeof terms.description === "string" ? terms.description : null);
-  } catch {
-    markdown = "";
-  }
-  await svc
-    .from("contracts")
-    .update(markdown ? { amount: newAmount, terms: JSON.stringify(newTerms), contract_doc_markdown: markdown } : { amount: newAmount, terms: JSON.stringify(newTerms) })
-    .eq("id", contractId);
-
   await notifyParties(svc, c, "下单人已确认补充费用", (isCustomer) =>
     isCustomer
-      ? `补充费用 ¥${total} 已确认并付到平台暂存，合同金额更新为 ¥${newAmount}，服务方继续服务。`
-      : `下单人已确认补充费用 ¥${total} 并付到平台暂存，请继续服务。`,
+      ? `您已确认补充费用 ¥${total}，请补足差额到平台暂存后服务方继续服务。`
+      : `下单人已确认补充费用 ¥${total}，待补足平台暂存差额后继续服务。`,
   );
   try {
-    await writeSystemEvent(contractId, `✓ 下单人已确认补充费用 ¥${total} 并付到平台暂存，合同金额更新为 ¥${newAmount}。`, svc);
+    await writeSystemEvent(contractId, `✓ 下单人已确认补充费用 ¥${total}，待补足平台暂存差额后继续服务。`, svc);
   } catch {
     /* best-effort */
   }
-  return { status: "accepted_paid", totalExtraYuan: total, newContractAmountYuan: newAmount };
+  return { status: "accepted_unpaid", totalExtraYuan: total };
+}
+
+export interface ConfirmAddendumPaidInput {
+  addendumId: string;
+  /** PENDING 台账行 id（发起支付时落行；回调反查得到时传入）。 */
+  paymentId?: string | null;
+  channel?: string | null;
+  providerPaymentId?: string | null;
+  /** 回调/通道实收金额（元）；与库内增项额不一致 RPC 直接拒绝。 */
+  paidAmountYuan?: number | null;
+  paidBy?: string | null;
+  proxyPaid?: boolean;
+}
+
+export interface ConfirmAddendumPaidResult {
+  confirmed: true;
+  alreadyConfirmed: boolean;
+  contractId: string;
+  addendumId: string;
+  totalExtraYuan: number;
+  newContractAmountYuan: number;
+}
+
+/**
+ * 增项付款统一确认（两步第二步）：mock 同步路径与四回调共用。
+ * 金额权威在库内增项单；RPC 单事务翻台账+增合同额/末期额+翻增项状态，幂等重放不重加。
+ * RPC 缺席严格 fail-closed 抛错（绝不回落读-算-覆写）。
+ */
+export async function confirmAddendumPaid(
+  svc: Svc,
+  input: ConfirmAddendumPaidInput,
+): Promise<ConfirmAddendumPaidResult> {
+  if (typeof svc.rpc !== "function") {
+    throw new AddendumError("ADDENDUM_RPC_MISSING", 500, "增项确认服务不可用（原子确认 RPC 缺席），请先执行迁移后重试");
+  }
+  const paidCents = input.paidAmountYuan == null ? null : Math.round(Number(input.paidAmountYuan) * 100);
+  const { data, error } = await svc.rpc("confirm_addendum_paid_once", {
+    p_addendum_id: input.addendumId,
+    p_payment_id: input.paymentId ?? null,
+    p_channel: input.channel ?? null,
+    p_provider_payment_id: input.providerPaymentId ?? null,
+    p_paid_cents: paidCents,
+  });
+  if (error) {
+    const e = error as { code?: string; message?: string };
+    const msg = String(e.message ?? "");
+    if (e.code === "PGRST202" || e.code === "42883" || (msg.includes("confirm_addendum_paid_once") && /not find|does not exist|schema cache|Could not find/i.test(msg))) {
+      throw new AddendumError("ADDENDUM_RPC_MISSING", 500, "增项确认服务不可用（原子确认 RPC 缺席），请先执行迁移后重试");
+    }
+    throw new AddendumError("ADDENDUM_CONFIRM_FAILED", 500, `增项付款确认失败：${msg || "unknown"}`);
+  }
+  const r = (data ?? {}) as {
+    confirmed?: boolean; already_confirmed?: boolean; reason?: string;
+    contract_id?: string; total_cents?: number; new_contract_amount_cents?: number;
+  };
+  if (r.confirmed !== true) {
+    const reason = String(r.reason ?? "unknown");
+    if (reason.includes("mismatch")) {
+      throw new AddendumError("AMOUNT_MISMATCH", 400, "增项付款金额与增项单金额不一致");
+    }
+    throw new AddendumError("ADDENDUM_NOT_CONFIRMABLE", 409, `增项当前不可确认付款（${reason}）`);
+  }
+  const contractId = String(r.contract_id ?? "");
+  const totalExtraYuan = round2(Number(r.total_cents ?? 0) / 100);
+  const newContractAmountYuan = round2(Number(r.new_contract_amount_cents ?? 0) / 100);
+  const base: ConfirmAddendumPaidResult = {
+    confirmed: true,
+    alreadyConfirmed: r.already_confirmed === true,
+    contractId,
+    addendumId: input.addendumId,
+    totalExtraYuan,
+    newContractAmountYuan,
+  };
+  if (base.alreadyConfirmed) return base;
+
+  // terms.amountYuan + 全文同步：以库内合同额为条件回写（并发第二单已增额时重读重试，金额列始终权威）。
+  let contractRow: ContractRow | null = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const { data: crow } = await svc
+      .from("contracts")
+      .select("id, customer_id, provider_id, amount, fund_status, terms")
+      .eq("id", contractId)
+      .maybeSingle();
+    contractRow = crow as ContractRow | null;
+    if (!contractRow) break;
+    const currentAmount = round2(Number(contractRow.amount ?? 0));
+    const termsObj = parseTerms(contractRow.terms);
+    if (round2(Number(termsObj.amountYuan ?? Number.NaN)) === currentAmount) break;
+    const newTerms = { ...termsObj, amountYuan: currentAmount };
+    let markdown = "";
+    try {
+      markdown = buildContractMarkdownFromTerms(newTerms as never, typeof termsObj.description === "string" ? termsObj.description : null);
+    } catch {
+      markdown = "";
+    }
+    const patch = markdown
+      ? { terms: JSON.stringify(newTerms), contract_doc_markdown: markdown }
+      : { terms: JSON.stringify(newTerms) };
+    const { data: updated } = await svc
+      .from("contracts")
+      .update(patch)
+      .eq("id", contractId)
+      .eq("amount", currentAmount)
+      .select("id");
+    if (updated && (updated as unknown[]).length > 0) break;
+  }
+
+  if (contractRow) {
+    await notifyParties(svc, contractRow, "下单人已确认补充费用", (isCustomer) =>
+      isCustomer
+        ? input.proxyPaid
+          ? `家人已帮您补足补充费用 ¥${totalExtraYuan} 到平台暂存，合同金额更新为 ¥${newContractAmountYuan}，服务方继续服务。`
+          : `补充费用 ¥${totalExtraYuan} 已确认并付到平台暂存，合同金额更新为 ¥${newContractAmountYuan}，服务方继续服务。`
+        : `下单人已确认补充费用 ¥${totalExtraYuan} 并付到平台暂存，请继续服务。`,
+    );
+    try {
+      await writeSystemEvent(contractId, `✓ 下单人已确认补充费用 ¥${totalExtraYuan} 并付到平台暂存，合同金额更新为 ¥${newContractAmountYuan}。`, svc);
+    } catch {
+      /* best-effort */
+    }
+  }
+  return base;
+}
+
+export interface AddendumPaymentCandidate {
+  id: string;
+  contract_id: string;
+  amount: number | null;
+  status: string;
+  addendum_id: string | null;
+  provider_payment_id: string | null;
+}
+
+/**
+ * 回调侧增项台账反查：先按通道交易号精确查，查不到再取该合同最新 PENDING 增项行。
+ * 查不到返回 null（按主合同付款继续既有路径）；查询形态异常同样回 null 不阻断主流程判定。
+ */
+export async function findAddendumPaymentCandidate(
+  svc: Svc,
+  input: { contractId: string; providerPaymentId?: string | null; paidAmountYuan?: number | null },
+): Promise<AddendumPaymentCandidate | null> {
+  const cols = "id, contract_id, amount, status, addendum_id, provider_payment_id";
+  if (input.providerPaymentId) {
+    try {
+      const { data } = await svc
+        .from("payments")
+        .select(cols)
+        .eq("provider_payment_id", input.providerPaymentId)
+        .eq("contract_id", input.contractId)
+        .maybeSingle();
+      const row = data as AddendumPaymentCandidate | null;
+      if (row?.addendum_id) return row;
+    } catch { /* 回落 PENDING 反查 */ }
+  }
+  try {
+    const { data } = await svc
+      .from("payments")
+      .select(cols)
+      .eq("contract_id", input.contractId)
+      .eq("status", "PENDING")
+      .order("created_at", { ascending: false })
+      .limit(5);
+    const rows = (data ?? []) as AddendumPaymentCandidate[];
+    // 回落反查须金额吻合才认领，防主合同付款回调被误路由到无关增项单。
+    return rows.find((r) => !!r.addendum_id && (
+      input.paidAmountYuan == null || Math.abs(Number(r.amount ?? 0) - Number(input.paidAmountYuan)) <= 0.01
+    )) ?? null;
+  } catch {
+    return null;
+  }
 }

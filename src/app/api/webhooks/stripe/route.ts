@@ -4,6 +4,8 @@ import { getServiceClient } from "@/lib/supabase-client"
 import { addContractEvent } from "@/lib/contract/events";
 import { writeSystemEvent } from "@/lib/chat/system-event";
 import { emitEvent } from "@/lib/event-bus"
+import { confirmAddendumPaid, findAddendumPaymentCandidate } from "@/lib/contract/addendums"
+import { findProxyPayerForContract } from "@/lib/household/proxy-pay"
 
 function getStripe(): Stripe {
   const key = process.env.STRIPE_SECRET_KEY
@@ -30,7 +32,39 @@ async function handlePaymentSuccess(
     .eq("id", contractId)
     .single()
 
-  if (!contract || contract.fund_status === "HELD") return
+  if (!contract) return
+
+  // 全站重整第2B批：增项补款（metadata.addendum_id 或台账反查命中）必须在 HELD 早退前分流，
+  // 与 mock 路径共用 confirmAddendumPaid 原子确认，金额以增项单为准，不记通道费。
+  const stripePaidYuan = intent.amount / 100
+  const stripeMetaAddendumId = intent.metadata?.addendum_id ?? intent.metadata?.addendumId ?? null
+  const stripeCandidate = await findAddendumPaymentCandidate(svc, {
+    contractId, providerPaymentId: intent.id, paidAmountYuan: stripePaidYuan,
+  }).catch(() => null)
+  const stripeAddendumId = stripeCandidate?.addendum_id ?? stripeMetaAddendumId
+  if (stripeAddendumId) {
+    if (stripeCandidate && Math.abs(stripePaidYuan - Number(stripeCandidate.amount ?? 0)) > 0.01) {
+      console.error(`[webhooks/stripe] addendum amount mismatch contract=${contractId} paid=${stripePaidYuan} ledger=${stripeCandidate.amount}`)
+      return
+    }
+    try {
+      const proxyAudit = await findProxyPayerForContract(svc, contractId, stripeAddendumId).catch(() => null)
+      await confirmAddendumPaid(svc, {
+        addendumId: stripeAddendumId,
+        paymentId: stripeCandidate?.id ?? null,
+        channel: "stripe",
+        providerPaymentId: intent.id,
+        paidAmountYuan: stripePaidYuan,
+        paidBy: proxyAudit?.paidBy ?? null,
+        proxyPaid: !!proxyAudit,
+      })
+    } catch (e) {
+      console.warn("[webhooks/stripe] addendum confirm failed:", e instanceof Error ? e.message : e)
+    }
+    return
+  }
+
+  if (contract.fund_status === "HELD") return
 
   // 模块4：金额严格等于合同价 + CAS 推进（已作废合同绝不复活）
   const paidYuan = intent.amount / 100
@@ -140,12 +174,14 @@ async function handlePaymentFailed(
   const contractId = await getContractId(intent.metadata)
   if (!contractId) return
 
+  const failedAddendumId = intent.metadata?.addendum_id ?? intent.metadata?.addendumId ?? null
   await svc.from("payments").insert({
     contract_id: contractId,
     status: "FAILED",
     provider: "stripe",
     provider_payment_id: intent.id,
     amount: intent.amount / 100,
+    ...(failedAddendumId ? { addendum_id: failedAddendumId } : {}),
   })
 
   await svc.from("notifications").insert({
@@ -182,11 +218,12 @@ export async function POST(request: Request) {
 
   const { data: existingPayment } = await svc
     .from("payments")
-    .select("id, status")
+    .select("id, status, addendum_id")
     .eq("provider_payment_id", intent.id)
     .maybeSingle()
 
-  if (existingPayment) {
+  // 增项 PENDING 台账先行存在时不可按 duplicate 吞单：放行至 handlePaymentSuccess 走统一确认（幂等）。
+  if (existingPayment && !(existingPayment as { addendum_id?: string | null }).addendum_id) {
     return NextResponse.json({ received: true, duplicate: true })
   }
 

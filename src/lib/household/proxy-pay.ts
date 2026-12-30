@@ -4,7 +4,7 @@
  * - 金额仍强制取 contracts.amount（本模块不碰金额面，杜绝篡改）；
  * - 资格：同属一个家庭空间（合同 account_group_id）、代付人具 payer_admin（或家庭户主 owner）、
  *   下单长辈本人也是该家庭成员（或户主）；陌生人/已离组/普通成员（elder_member/co_manager）一律拒绝；
- * - 状态：仅待托管（PENDING/PENDING_HELD）且协议非待对方确认/非作废时可代付，已托管不可重复代付。
+ * - 状态：主托管仅待托管（PENDING/PENDING_HELD）；增项补款（payableFundStatuses=["HELD"]）仅已托管合同的 accepted_unpaid 增项；协议非待对方确认/非作废。
  * 纯判定 evaluateProxyPay + 服务端解析 resolveProxyPayEligibility（IO 经注入 svc）。
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -32,6 +32,8 @@ export interface ProxyPayInput {
   customerIsOwner: boolean;
   fundStatus: string | null;
   negotiationStatus?: string | null;
+  /** 可代付的合同资金状态白名单（缺省主托管 PENDING/PENDING_HELD；增项补款传 ["HELD"]）。 */
+  payableFundStatuses?: string[];
 }
 
 export interface ProxyPayEvaluation {
@@ -50,7 +52,9 @@ export function evaluateProxyPay(input: ProxyPayInput): ProxyPayEvaluation {
   }
   if (!groupId || !input.customerId) return { ...base, eligible: false, reason: "NO_GROUP" };
   const fund = String(input.fundStatus ?? "").toUpperCase();
-  if (fund !== "PENDING" && fund !== "PENDING_HELD") return { ...base, eligible: false, reason: "NOT_PAYABLE" };
+  const payable = (input.payableFundStatuses?.length ? input.payableFundStatuses : ["PENDING", "PENDING_HELD"])
+    .map((s) => String(s).toUpperCase());
+  if (!payable.includes(fund)) return { ...base, eligible: false, reason: "NOT_PAYABLE" };
   const neg = String(input.negotiationStatus ?? "").toUpperCase();
   if (neg === "PENDING_COUNTERPARTY_CONFIRM") return { ...base, eligible: false, reason: "NEGOTIATION_PENDING" };
   if (neg === "VOIDED") return { ...base, eligible: false, reason: "VOIDED" };
@@ -66,6 +70,7 @@ export interface ProxyPayResolveInput {
   accountGroupId: string | null;
   fundStatus: string | null;
   negotiationStatus?: string | null;
+  payableFundStatuses?: string[];
 }
 
 /** 服务端解析：只读合同所示家庭的成员行 + 户主行，判定结果供支付链与横幅资格端点共用。 */
@@ -76,6 +81,7 @@ export async function resolveProxyPayEligibility(svc: Svc, input: ProxyPayResolv
       actorId: input.actorId, customerId: input.customerId, accountGroupId: groupId,
       actorRole: null, actorIsOwner: false, customerIsMember: false, customerIsOwner: false,
       fundStatus: input.fundStatus, negotiationStatus: input.negotiationStatus,
+      payableFundStatuses: input.payableFundStatuses,
     });
   }
   const [{ data: memberRows }, { data: groupRow }] = await Promise.all([
@@ -95,6 +101,7 @@ export async function resolveProxyPayEligibility(svc: Svc, input: ProxyPayResolv
     customerIsOwner: ownerId === input.customerId,
     fundStatus: input.fundStatus,
     negotiationStatus: input.negotiationStatus,
+    payableFundStatuses: input.payableFundStatuses,
   });
 }
 
@@ -103,10 +110,14 @@ export interface ProxyPayAudit {
   customerId: string;
   /** 代付所用家庭组（合同 account_group_id）。 */
   groupId: string;
+  addendumId?: string;
 }
 
-/** 回调侧反查：取该合同最近一笔代付授权审计（contract_events PAYMENT_PROXY_AUTHORIZED）。查不到回 null（按本人支付）。 */
-export async function findProxyPayerForContract(svc: Svc, contractId: string): Promise<ProxyPayAudit | null> {
+/**
+ * 回调侧反查：取该合同最近一笔代付授权审计（contract_events PAYMENT_PROXY_AUTHORIZED）。查不到回 null（按本人支付）。
+ * 传 addendumId 时严格只认元数据带同一增项单的审计（增项付款与主托管审计分开，防串单误判代付）。
+ */
+export async function findProxyPayerForContract(svc: Svc, contractId: string, addendumId?: string): Promise<ProxyPayAudit | null> {
   try {
     const { data } = await svc
       .from("contract_events")
@@ -114,15 +125,21 @@ export async function findProxyPayerForContract(svc: Svc, contractId: string): P
       .eq("contract_id", contractId)
       .eq("action", "PAYMENT_PROXY_AUTHORIZED")
       .order("created_at", { ascending: false })
-      .limit(1);
-    const row = ((data ?? []) as Array<{ actor_id?: string; metadata?: string | null }>)[0];
+      .limit(addendumId ? 20 : 1);
+    const rows = (data ?? []) as Array<{ actor_id?: string; metadata?: string | null }>;
+    const parse = (row: { metadata?: string | null }) => {
+      try { return row.metadata ? (JSON.parse(row.metadata) as Record<string, unknown>) : {}; } catch { return {}; }
+    };
+    const row = addendumId
+      ? rows.find((r) => r.actor_id && parse(r).addendumId === addendumId)
+      : rows[0];
     if (!row?.actor_id) return null;
-    let meta: Record<string, unknown> = {};
-    try { meta = row.metadata ? (JSON.parse(row.metadata) as Record<string, unknown>) : {}; } catch { meta = {}; }
+    const meta = parse(row);
     return {
       paidBy: typeof meta.paidBy === "string" && meta.paidBy ? meta.paidBy : row.actor_id,
       customerId: typeof meta.customerId === "string" ? meta.customerId : "",
       groupId: typeof meta.groupId === "string" ? meta.groupId : "",
+      ...(typeof meta.addendumId === "string" && meta.addendumId ? { addendumId: meta.addendumId } : {}),
     };
   } catch {
     return null;
