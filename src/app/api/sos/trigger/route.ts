@@ -37,7 +37,8 @@ export const POST = withAuth(async (request: Request, user) => {
 
     // 有单场景再验当事方：协议行 demander 或需求行 matched_provider 与会话不一致 → 403。
     // 注：protocols.provider_id 现行建约不写（恒空），服务方身份以需求行 matched_provider_id 为准；
-    // 查询异常不阻断报警本身（宪法 #10）。
+    // 查询异常不阻断报警本身（宪法 #10）。第1A刀：同次读取捕获真实接单人透传 triggerSOS 停单。
+    let matchedProviderId: string | null = null;
     if (protocolId) {
       try {
         const svc0 = getServiceClient();
@@ -53,6 +54,7 @@ export const POST = withAuth(async (request: Request, user) => {
           .eq("protocol_id", protocolId)
           .maybeSingle();
         const d = dem as { demander_id?: string | null; matched_provider_id?: string | null } | null;
+        matchedProviderId = d?.matched_provider_id ?? null;
         const parties = [p?.demander_id, p?.provider_id, d?.demander_id, d?.matched_provider_id].filter(Boolean);
         if (parties.length > 0 && !parties.includes(user.id)) {
           return NextResponse.json({ error: "forbidden-not-party" }, { status: 403 });
@@ -72,7 +74,10 @@ export const POST = withAuth(async (request: Request, user) => {
     let contactNotice: { contactsFound: number; smsDelivered: boolean; cardText: string } | null = null;
     const silent = (body as { silent?: unknown }).silent === true;
     if (protocolId) {
-      const result = await triggerSOS({ userId, protocolId, latitude: lat, longitude: lng, silent });
+      const result = await triggerSOS({
+        userId, protocolId, latitude: lat, longitude: lng, silent,
+        ...(matchedProviderId ? { providerId: matchedProviderId } : {}),
+      });
       frozenAt = result.frozenAt;
       // 批15：未真实递达亲友时回标准求助短信卡片（前端一键复制手动发出）
       if (!result.smsDelivered) {

@@ -28,16 +28,23 @@ export const POST = withAuth(async (req, user, ...args) => {
   // 缺列降级：迁移未应用时回落旧 approved 口径（部署偏斜期不断流）。
   {
     const { checkVerificationGate } = await import("@/base/safe/verification")
-    const FULL_COLS = "verification_status, phone_verified_at, verification_id_number, face_verified_at, created_at"
+    const FULL_COLS = "verification_status, phone_verified_at, verification_id_number, face_verified_at, created_at, is_online"
     const full = await supabase.from("profiles").select(FULL_COLS).eq("id", providerId).single()
     if (full.error && (full.error.code === "42703")) {
-      const base = await supabase.from("profiles").select("verification_status").eq("id", providerId).single()
+      const base = await supabase.from("profiles").select("verification_status, is_online").eq("id", providerId).single()
       if (base.error) {
         return NextResponse.json({ error: "查询用户信息失败" }, { status: 500 })
       }
       if ((base.data as { verification_status?: string } | null)?.verification_status !== "approved") {
         return NextResponse.json(
           { reason: "抢单失败：请先完成实名身份验证！", code: "VERIFICATION_REQUIRED" },
+          { status: 403 },
+        )
+      }
+      // 第1A刀离线门（缺列回落口径同判）：档案 is_online===false → fail-closed（未显式设值 undefined 不误伤）
+      if ((base.data as { is_online?: unknown } | null)?.is_online === false) {
+        return NextResponse.json(
+          { reason: "抢单失败：当前账号已暂停接单或离线，请先确认安全后重新开启接单", code: "PROVIDER_OFFLINE" },
           { status: 403 },
         )
       }
@@ -55,7 +62,30 @@ export const POST = withAuth(async (req, user, ...args) => {
           { status: 403 },
         )
       }
+      // 第1A刀离线门：档案 is_online===false（SOS 双表停单口径）→ fail-closed 403；未显式设值不误伤
+      if ((full.data as { is_online?: unknown } | null)?.is_online === false) {
+        return NextResponse.json(
+          { reason: "抢单失败：当前账号已暂停接单或离线，请先确认安全后重新开启接单", code: "PROVIDER_OFFLINE" },
+          { status: 403 },
+        )
+      }
     }
+  }
+
+  // 第1A刀离线门（供给池口径）：任一类目行 is_online===false 同判停单；查询异常不误拦（档案门已前置）
+  try {
+    const { data: catRows } = await svc
+      .from("provider_categories")
+      .select("is_online")
+      .eq("user_id", providerId)
+    if (((catRows ?? []) as Array<{ is_online?: unknown }>).some((r) => r.is_online === false)) {
+      return NextResponse.json(
+        { reason: "抢单失败：当前账号已暂停接单或离线，请先确认安全后重新开启接单", code: "PROVIDER_OFFLINE" },
+        { status: 403 },
+      )
+    }
+  } catch {
+    /* 类目池查询异常不误拦已通过档案门的账号 */
   }
 
   // 第 5 批收严：预审标 high 且无「已审核」证照 → 409。已审核 = ADMIN_APPROVED 标记 /

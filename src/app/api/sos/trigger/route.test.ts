@@ -15,8 +15,25 @@ vi.mock("@/modules/m10-sos/sos-service", () => ({
 }))
 
 const insertMock = vi.fn()
+// 第1A刀：当事方核验读 protocols/demands（select+eq+maybeSingle），order_state_logs 走 insert
 const mockSupabase = {
-  from: vi.fn(() => ({ insert: insertMock })),
+  from: vi.fn((table: string) => {
+    const chain = {
+      insert: insertMock,
+      select: () => chain,
+      eq: () => chain,
+      maybeSingle: async () => ({
+        data:
+          table === "demands"
+            ? { demander_id: "u-e2e", matched_provider_id: "prov-9" }
+            : table === "protocols"
+              ? { demander_id: "u-e2e", provider_id: null }
+              : null,
+        error: null,
+      }),
+    }
+    return chain
+  }),
 }
 vi.mock("@/lib/supabase-client", () => ({
   getServiceClient: () => mockSupabase,
@@ -180,6 +197,7 @@ describe("/api/sos/trigger · P1-3 权威存证路由", () => {
       latitude: 30.5,
       longitude: 120.5,
       silent: false,
+      providerId: "prov-9",
     })
     expect(json.frozenAt).toBe("2026-08-25T10:00:00.000Z")
   })

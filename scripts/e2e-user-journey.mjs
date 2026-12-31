@@ -1578,6 +1578,43 @@ if (runModule("m5")) {
     });
     step("模块5 SOS 触发并解除且不误扣服务方信用", creditAfterSos?.credit_score === creditBeforeSos?.credit_score && (sosResolvedRows ?? []).length > 0, `before=${creditBeforeSos?.credit_score} after=${creditAfterSos?.credit_score}`);
 
+    // 第1A刀收尾（方案1：守住单方不可自解冻结）：SOS 解除仅恢复警报态，合同安灯冻结须对方（买家 A）确认恢复
+    const apiM5 = async (page, path, method, body) =>
+      page.evaluate(async ({ path: p, method: m, body: b }) => {
+        const r = await fetch(p, {
+          method: m,
+          headers: { "content-type": "application/json" },
+          body: b === undefined ? undefined : JSON.stringify(b),
+        });
+        return { status: r.status, json: await r.json().catch(() => null) };
+      }, { path, method, body }).catch(() => null);
+    const pausedRow5 = await waitDb(async () => {
+      const { data } = await svc.from("contracts").select("paused_at").eq("id", m5ContractId).maybeSingle();
+      return data?.paused_at ? data : null;
+    }, 15000);
+    step("模块5 SOS 触发后合同安灯冻结落戳（paused_at 非空）", !!pausedRow5?.paused_at, `paused_at=${pausedRow5?.paused_at ?? ""}`);
+    const { data: msPauseRows5 } = await svc.from("milestone_schedules").select("id").eq("contract_id", m5ContractId).order("step_number", { ascending: true }).limit(1);
+    const midPause5 = (msPauseRows5 ?? [])[0]?.id ?? "";
+    const submitPaused5 = midPause5 ? await apiM5(B.page, `/api/milestones/${midPause5}/submit`, "POST", {}) : null;
+    step(
+      "模块5 对方恢复前重新交验被硬冻结拦住（409 CONTRACT_PAUSED）",
+      submitPaused5?.status === 409 && String(submitPaused5?.json?.error ?? "").includes("CONTRACT_PAUSED"),
+      `status=${submitPaused5?.status} err=${submitPaused5?.json?.error ?? ""}`,
+    );
+    const resumeAsk5 = await apiM5(B.page, `/api/contracts/${m5ContractId}/pause`, "POST", { action: "resume" });
+    const { data: stillPausedRow5 } = await svc.from("contracts").select("paused_at").eq("id", m5ContractId).maybeSingle();
+    step(
+      "模块5 发起方单方请求恢复仅登记待确认（仍暂停）",
+      resumeAsk5?.status === 200 && resumeAsk5?.json?.awaitingConfirm === true && !!stillPausedRow5?.paused_at,
+      `status=${resumeAsk5?.status} awaiting=${resumeAsk5?.json?.awaitingConfirm}`,
+    );
+    const resumeRes5 = await apiM5(A.page, `/api/contracts/${m5ContractId}/pause`, "POST", { action: "resume" });
+    const resumedRow5 = await waitDb(async () => {
+      const { data } = await svc.from("contracts").select("paused_at").eq("id", m5ContractId).maybeSingle();
+      return data && !data.paused_at ? data : null;
+    }, 15000);
+    step("模块5 买家确认恢复清暂停戳后可正常重交验放款", resumeRes5?.status === 200 && resumeRes5?.json?.paused === false && !!resumedRow5, `status=${resumeRes5?.status} minutes=${resumeRes5?.json?.pauseMinutes}`);
+
     // 重交验 → 到期自动放款（有 CRON_SECRET 走真 cron，否则手动放款兜底断言）
     await B.page.locator('input[placeholder*="交付说明"]').first().fill("已按意见整改完成").catch(() => {});
     await B.page.locator('input[type="file"][aria-label*="完工照片"]').first().setInputFiles({ name: "proof5b.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});

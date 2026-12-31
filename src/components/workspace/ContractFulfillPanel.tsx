@@ -7,7 +7,7 @@ import ContractAddendumPanel from "./ContractAddendumPanel";
 import Batch21ContractPanel from "./Batch21ContractPanel";
 import EldercareArrivalHealthCheck from "./EldercareArrivalHealthCheck";
 import { RevisionScopeAdviceNote } from "./RevisionScopeHint";
-import { SafetyHotlines } from "@/components/guard/GuardStrip";
+import { SafetyHotlines, ELDER_FALL_SOP_TIP } from "@/components/guard/GuardStrip";
 import { inputCls, primaryBtn, ghostBtn } from "./contract-workspace-shared";
 import { useContractBag } from "./contract-workspace-shared";
 
@@ -51,6 +51,9 @@ export default function ContractFulfillPanel() {
                 <span className="ml-2 text-[11px] font-medium text-[var(--color-duo-hare)]">{sopGuide.source === "template" ? "模板规则版" : "AI 生成 · 已缓存"}</span>
               </summary>
               <div className="mt-3 space-y-3">
+                <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs leading-5 font-semibold text-amber-900" data-testid="provider-sop-elder-fall-tip">
+                  {ELDER_FALL_SOP_TIP}
+                </p>
                 <div>
                   <p className="text-xs font-bold text-[var(--color-duo-wolf)]">出发前必带工具与耗材（点击打勾自检）</p>
                   <ul className="mt-1.5 space-y-1">

@@ -17,6 +17,10 @@ const EMERGENCY_TEL = process.env.NEXT_PUBLIC_EMERGENCY_TEL || "110";
 const PSYCH_HOTLINE = process.env.NEXT_PUBLIC_PSYCH_HOTLINE || "12356";
 const LEGAL_AID_HOTLINE = process.env.NEXT_PUBLIC_LEGAL_AID_HOTLINE || "12348";
 
+/** 第1A刀 老人跌倒/突发不适现场应急提示（守护区与服务方 SOP 卡共用单源，纯大白话文案）。 */
+export const ELDER_FALL_SOP_TIP =
+  "如遇长辈跌倒或突发不适，严禁私自搀扶搬动以防二次骨折，请第一时间拨打 120 急救并长按求救同步家属";
+
 /** 批19A 公益援助热线入口（工具箱与 SOS 结果区共用；温和直拨，不阻断任何既有动作）。 */
 export function SafetyHotlines({ compact = false }: { compact?: boolean }) {
   return (
@@ -418,6 +422,10 @@ export default function GuardStrip({
       )}
       </>
       )}
+      {/* 第1A刀：老人跌倒应急提示（常驻安全守卫区，长按 SOS 入口不变） */}
+      <p className="mt-2 text-[11px] leading-4 font-semibold opacity-90" data-testid="guard-elder-fall-tip">
+        {ELDER_FALL_SOP_TIP}
+      </p>
       {/* 批19A：事后公益热线（心理援助/法律援助，温和直拨入口） */}
       <SafetyHotlines compact />
     </section>

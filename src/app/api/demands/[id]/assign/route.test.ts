@@ -79,6 +79,8 @@ let protoDuration: number | null = null;
 let skillTierState: string | null = null;
 let certsState: unknown = undefined;
 let qualRowsState: Array<Record<string, unknown>> = [];
+let profileOnlineState: boolean | undefined = undefined;
+let categoryOnlineRowsState: Array<Record<string, unknown>> = [];
 
 function makeReq(body?: Record<string, unknown>): Request {
   return new Request("http://localhost:3000/api/demands/d-1/assign", {
@@ -97,7 +99,7 @@ function mockAll() {
   routeFrom.mockImplementation((table: string) => {
     if (table === "profiles") {
       return {
-        select: () => ({ eq: () => ({ single: async () => ({ data: FULL_PROFILE, error: null }) }) }),
+        select: () => ({ eq: () => ({ single: async () => ({ data: { ...FULL_PROFILE, ...(profileOnlineState !== undefined ? { is_online: profileOnlineState } : {}) }, error: null }) }) }),
       };
     }
     if (table !== "demands") throw new Error(`route unexpected table ${table}`);
@@ -130,7 +132,7 @@ function mockAll() {
         select: () => ({
           eq: () => ({
             single: async () => ({ data: FULL_PROFILE, error: null }),
-            maybeSingle: async () => ({ data: { ...FULL_PROFILE, name: "阿强", skills_risk_tier: skillTierState, verification_certificates: certsState }, error: null }),
+            maybeSingle: async () => ({ data: { ...FULL_PROFILE, name: "阿强", skills_risk_tier: skillTierState, verification_certificates: certsState, ...(profileOnlineState !== undefined ? { is_online: profileOnlineState } : {}) }, error: null }),
           }),
         }),
       };
@@ -159,6 +161,13 @@ function mockAll() {
             }),
           }),
           in: async () => ({ data: [], error: null }),
+        }),
+      };
+    }
+    if (table === "provider_categories") {
+      return {
+        select: () => ({
+          eq: () => Promise.resolve({ data: categoryOnlineRowsState, error: null }),
         }),
       };
     }
@@ -225,6 +234,8 @@ beforeEach(() => {
   skillTierState = null;
   certsState = undefined;
   qualRowsState = [];
+  profileOnlineState = undefined;
+  categoryOnlineRowsState = [];
   mockAll();
 });
 
@@ -334,6 +345,29 @@ describe("POST assign · 撞单保护（R-0928-12）", () => {
     mockAll();
     const res = await POST(makeReq());
     expect(res.status).toBe(200);
+  });
+
+  it("第1A刀离线门：profiles.is_online=false（SOS 停单）→ 403 PROVIDER_OFFLINE 不写库", async () => {
+    profileOnlineState = false;
+    mockAll();
+    const res = await POST(makeReq());
+    const json = (await res.json()) as { reason?: string; code?: string };
+    expect(res.status).toBe(403);
+    expect(json.code).toBe("PROVIDER_OFFLINE");
+    expect(json.reason).toContain("暂停接单");
+    expect(updateCalls).toBe(0);
+    profileOnlineState = undefined;
+  });
+
+  it("第1A刀离线门：任一类目行 is_online=false → 403 PROVIDER_OFFLINE 不写库", async () => {
+    categoryOnlineRowsState = [{ is_online: true }, { is_online: false }];
+    mockAll();
+    const res = await POST(makeReq());
+    const json = (await res.json()) as { code?: string };
+    expect(res.status).toBe(403);
+    expect(json.code).toBe("PROVIDER_OFFLINE");
+    expect(updateCalls).toBe(0);
+    categoryOnlineRowsState = [];
   });
 
   it("3B 禁接己单：demander 即接单者 → 403 SELF_GRAB_FORBIDDEN 不写库", async () => {

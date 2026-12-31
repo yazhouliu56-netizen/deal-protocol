@@ -1,6 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import GuardStrip, { describeGuard } from "./GuardStrip";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import GuardStrip, { describeGuard, ELDER_FALL_SOP_TIP } from "./GuardStrip";
 import type { GuardSideState } from "@/hooks/useGuardWatch";
 
 const NOW = 1_800_000_000_000;
@@ -104,5 +106,28 @@ describe("GuardStrip 静态渲染", () => {
     const html = renderToStaticMarkup(<GuardStrip demandId="d-1" />);
     expect(html).not.toContain('data-testid="guard-checkin"');
     expect(html).not.toContain('data-testid="guard-record"');
+  });
+});
+
+describe("第1A刀 老人跌倒急救 SOP 文案", () => {
+  it("ELDER_FALL_SOP_TIP 为大白话应急提示且无象形 Emoji", () => {
+    expect(ELDER_FALL_SOP_TIP).toBe(
+      "如遇长辈跌倒或突发不适，严禁私自搀扶搬动以防二次骨折，请第一时间拨打 120 急救并长按求救同步家属",
+    );
+    expect(ELDER_FALL_SOP_TIP).not.toMatch(/[\u{1F300}-\u{1FAFF}\u2600-\u27BF]/u);
+  });
+
+  it("GuardStrip 源码含跌倒提示 testid 且保留长按 SOS testid", () => {
+    const src = readFileSync(join(process.cwd(), "src/components/guard/GuardStrip.tsx"), "utf8");
+    expect(src).toContain('data-testid="guard-elder-fall-tip"');
+    expect(src).toContain('data-testid="guard-silent-sos"');
+    expect(src).toContain("ELDER_FALL_SOP_TIP");
+  });
+
+  it("ContractFulfillPanel 服务方 SOP 卡含同一跌倒提示", () => {
+    const src = readFileSync(join(process.cwd(), "src/components/workspace/ContractFulfillPanel.tsx"), "utf8");
+    expect(src).toContain('data-testid="provider-sop-elder-fall-tip"');
+    expect(src).toContain("ELDER_FALL_SOP_TIP");
+    expect(src).toContain('data-testid="provider-sop-card"');
   });
 });
