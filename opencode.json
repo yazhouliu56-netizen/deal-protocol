@@ -7,5 +7,10 @@
     { "action": "edit", "resource": "**/.env*", "effect": "deny" },
     { "action": "edit", "resource": "*.env", "effect": "deny" }
   ],
+  "policies": [
+    { "action": "tool.use", "resource": "shell:*supabase db push*", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:*db:migrate*", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:*git push*master*", "effect": "deny" }
+  ],
   "plugins": []
 }

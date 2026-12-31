@@ -1,7 +1,7 @@
 # 项目状态档案 — deal-protocol（单一真相源 · 快照卡）
 
 <!-- STATUS-AUTO:BEGIN -->
-> 自动刷新头（sync-status-header.mjs 生成，勿手改）：日期 2026-12-30 ｜ HEAD `91fc8ec`（feat(match): 全站重整第5批 撮合确定性化+波次持久化+撞单持证大厅收口——切断串行语义LLM/扩圈看合格数/波次CAS防重/startsAt统一撞单/已审证照门/真距离排序）｜ 分支 feat/core-realignment ｜ 声明用例 vitest 1385 条（265 文件）+ node:test 1559 条（171 文件）
+> 自动刷新头（sync-status-header.mjs 生成，勿手改）：日期 2026-12-31 ｜ HEAD `abfb146`（docs(archive): 补登全站重整第6批宪法收敛登记行（条文 #1/#2））｜ 分支 feat/core-realignment ｜ 声明用例 vitest 1385 条（265 文件）+ node:test 1559 条（171 文件）
 <!-- STATUS-AUTO:END -->
 
 > 管辖范围：`deal-protocol/` 单体仓库。技术债唯一事实源 → [`docs/DEBT_CLEANUP_REGISTER.md`](DEBT_CLEANUP_REGISTER.md)。
