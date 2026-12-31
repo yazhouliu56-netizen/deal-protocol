@@ -58,6 +58,13 @@ export interface HallDemandOut {
   /** 批12 定向邀约：本单正指向我（且在保护期内）。 */
   isTargetedForMe?: boolean;
   targetProtected?: boolean;
+  /** 批20 家庭归因与严选固定标记（组装对象既有字段，接口同步声明）。 */
+  accountGroupId?: string | null;
+  isHouseholdFixedForMe?: boolean;
+  /** 第1B刀：当前用户是否在首波派单名单且波次未过（仅布尔面，零候选 ID 泄漏）。 */
+  isWave1Candidate?: boolean;
+  /** 第1B刀：当前用户是否已对本单首波拒单。 */
+  hasDeclinedWave1?: boolean;
   /** 批19B 顺路好单：距在手订单 ≤3.5km 且时段衔接缓冲 ≥30 分钟（冲突绝不标）。 */
   enroute?: { distanceKm: number; bufferMinutes: number; label: string } | null;
   demander: {
@@ -87,6 +94,18 @@ function skillsOverlap(viewerSkills: unknown, haystack: string): boolean {
       : [];
   const h = haystack.toLowerCase();
   return list.some((s) => s.trim().length >= 2 && h.includes(s.trim().toLowerCase()));
+}
+
+/** 波次 jsonb 名单解析（数组直读 / 字符串 JSON 兜底），仅服务端判定用、不下发。 */
+function asWaveIdList(v: unknown): string[] {
+  if (Array.isArray(v)) return v.map(String);
+  if (typeof v === "string" && v) {
+    try {
+      const parsed = JSON.parse(v) as unknown;
+      return Array.isArray(parsed) ? parsed.map(String) : [];
+    } catch { return []; }
+  }
+  return [];
 }
 
 export const GET = withAuth(async (_req, user) => {
@@ -355,10 +374,35 @@ export const GET = withAuth(async (_req, user) => {
     } catch { /* 名片缺席按无渲染 */ }
     return map;
   };
-  const [multiProviderSeatCounts, protoById, demanderById] = await Promise.all([
+  // 第1B刀：本页需求的波次标记（仅当前用户布尔面）。波次表仅 service_role 可读，
+  // 本路由 svc 即服务客户端；未登录/查不到/异常一律回落空表（双标记 false），不阻断大厅。
+  const loadWaveFlags = async (): Promise<Map<string, { isWave1Candidate: boolean; hasDeclinedWave1: boolean }>> => {
+    const map = new Map<string, { isWave1Candidate: boolean; hasDeclinedWave1: boolean }>();
+    if (!user?.id) return map;
+    const ids = allDemands.map((d) => String(d.id)).filter(Boolean);
+    if (ids.length === 0) return map;
+    try {
+      const { data: waveRows } = await svc
+        .from("demand_dispatch_waves")
+        .select("demand_id, status, wave1_ids, declined_ids")
+        .in("demand_id", ids);
+      const me = String(user.id);
+      for (const row of (waveRows ?? []) as Array<Record<string, unknown>>) {
+        const did = String(row.demand_id ?? "");
+        if (!did) continue;
+        map.set(did, {
+          isWave1Candidate: row.status === "wave1_sent" && asWaveIdList(row.wave1_ids).includes(me),
+          hasDeclinedWave1: asWaveIdList(row.declined_ids).includes(me),
+        });
+      }
+    } catch { /* 波次表缺席/查询异常回落无标记 */ }
+    return map;
+  };
+  const [multiProviderSeatCounts, protoById, demanderById, waveFlagByDemand] = await Promise.all([
     loadSeatCounts(),
     loadProtos(),
     loadDemanderProfiles(),
+    loadWaveFlags(),
   ]);
 
   // 批19C 审计修正：ASSIGNED 仅 one_to_many 未满席时回大厅；其余 ASSIGNED 保持原大厅不可见口径。
@@ -476,6 +520,8 @@ export const GET = withAuth(async (_req, user) => {
       isTargetedForMe: !!d.target_provider_id && String(d.target_provider_id) === String(user.id),
       accountGroupId: d.account_group_id ? String(d.account_group_id) : null,
       isHouseholdFixedForMe: !!d.account_group_id && myFixedGroupIds.has(String(d.account_group_id)),
+      isWave1Candidate: waveFlagByDemand.get(String(d.id))?.isWave1Candidate ?? false,
+      hasDeclinedWave1: waveFlagByDemand.get(String(d.id))?.hasDeclinedWave1 ?? false,
       targetProtected: !!d.target_provider_id && isTargetProtected(typeof d.created_at === "string" ? d.created_at : null, Date.now()),
       enroute: enrouteHit
         ? {

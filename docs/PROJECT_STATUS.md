@@ -1,7 +1,7 @@
 # 项目状态档案 — deal-protocol（单一真相源 · 快照卡）
 
 <!-- STATUS-AUTO:BEGIN -->
-> 自动刷新头（sync-status-header.mjs 生成，勿手改）：日期 2026-12-31 ｜ HEAD `93238f4`（chore(opencode): 硬策略拦截 + 按需技能 + 清理死依赖）｜ 分支 feat/core-realignment ｜ 声明用例 vitest 1396 条（265 文件）+ node:test 1559 条（171 文件）
+> 自动刷新头（sync-status-header.mjs 生成，勿手改）：日期 2026-12-31 ｜ HEAD `9096102`（feat(sos): 第1梯队1A刀 SOS真停权+安灯冻结+家庭告警+assign离线门+跌倒SOP）｜ 分支 feat/core-realignment ｜ 声明用例 vitest 1409 条（267 文件）+ node:test 1559 条（171 文件）
 <!-- STATUS-AUTO:END -->
 
 > 管辖范围：`deal-protocol/` 单体仓库。技术债唯一事实源 → [`docs/DEBT_CLEANUP_REGISTER.md`](DEBT_CLEANUP_REGISTER.md)。

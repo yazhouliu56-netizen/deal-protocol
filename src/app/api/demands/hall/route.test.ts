@@ -8,6 +8,7 @@ const state = vi.hoisted(() => ({
   profiles: [] as Array<Record<string, unknown>>,
   viewer: {} as Record<string, unknown>,
   booked: [] as Array<Record<string, unknown>>,
+  waves: [] as Array<Record<string, unknown>>,
 }));
 
 vi.mock("@/lib/api-auth", () => ({
@@ -39,6 +40,7 @@ function makeChain(rows: unknown[], singleRow: unknown) {
 
 const svcFrom = vi.fn((table: string) => {
   if (table === "demands") return makeChain(state.demands, null);
+  if (table === "demand_dispatch_waves") return makeChain(state.waves, null);
   if (table === "protocols") return makeChain(state.protos, null);
   if (table === "profiles") {
     // viewer 查询走 eq+maybeSingle；需求方批量走 in+await 列表——用可区分的链
@@ -66,6 +68,7 @@ beforeEach(() => {
     skills: ["家电维修"],
   };
   state.booked = [];
+  state.waves = [];
   state.demands = [
     {
       id: "d1", title: "空调维修上门", description: "在幸福家园3号楼2单元802室，电话13800138000",
@@ -167,5 +170,42 @@ describe("GET /api/demands/hall（模块2）", () => {
   it("未登录 401", async () => {
     const res = await call(null);
     expect(res.status).toBe(401);
+  });
+
+  it("第1B刀波次标记：wave1_sent 且本人在 wave1_ids → isWave1Candidate=true，未拒=false，且零泄漏候选 ID", async () => {
+    state.waves = [{ demand_id: "d1", status: "wave1_sent", wave1_ids: ["user-b", "other-pro-1"], declined_ids: [] }];
+    const res = await call("user-b");
+    expect(res.status).toBe(200);
+    const j = (await res.json()) as { demands: Array<Record<string, unknown>> };
+    const d = j.demands[0] as { isWave1Candidate?: boolean; hasDeclinedWave1?: boolean };
+    expect(d.isWave1Candidate).toBe(true);
+    expect(d.hasDeclinedWave1).toBe(false);
+    const raw = JSON.stringify(j);
+    expect(raw).not.toContain("other-pro-1");
+    expect(raw).not.toContain("wave1_ids");
+    expect(raw).not.toContain("declined_ids");
+  });
+
+  it("第1B刀波次标记：本人在 declined_ids → hasDeclinedWave1=true", async () => {
+    state.waves = [{ demand_id: "d1", status: "wave1_sent", wave1_ids: ["user-b"], declined_ids: ["user-b"] }];
+    const res = await call("user-b");
+    const j = (await res.json()) as { demands: Array<Record<string, unknown>> };
+    const d = j.demands[0] as { isWave1Candidate?: boolean; hasDeclinedWave1?: boolean };
+    expect(d.hasDeclinedWave1).toBe(true);
+  });
+
+  it("第1B刀波次标记隔离：非本人波次/波次已过/无波次行 → 双标记 false", async () => {
+    state.waves = [{ demand_id: "d1", status: "wave2_sent", wave1_ids: ["someone-else"], declined_ids: ["someone-else"] }];
+    const res = await call("user-b");
+    const j = (await res.json()) as { demands: Array<Record<string, unknown>> };
+    const d = j.demands[0] as { isWave1Candidate?: boolean; hasDeclinedWave1?: boolean };
+    expect(d.isWave1Candidate).toBe(false);
+    expect(d.hasDeclinedWave1).toBe(false);
+    state.waves = [];
+    const res2 = await call("user-b");
+    const j2 = (await res2.json()) as { demands: Array<Record<string, unknown>> };
+    const d2 = j2.demands[0] as { isWave1Candidate?: boolean; hasDeclinedWave1?: boolean };
+    expect(d2.isWave1Candidate).toBe(false);
+    expect(d2.hasDeclinedWave1).toBe(false);
   });
 });
