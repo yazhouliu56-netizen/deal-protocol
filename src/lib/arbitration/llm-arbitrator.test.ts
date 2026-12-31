@@ -29,6 +29,23 @@ describe("singleArbitrate 整数分守恒", () => {
     expect(v.providerAmount + v.customerAmount).toBeCloseTo(200, 2);
   });
 
+  it("第1C刀双向质证：提示词含双方归一证据、PII 掩码、无对象串", async () => {
+    callLLMMock.mockResolvedValue(JSON.stringify({
+      resolution: "裁决", providerAmount: 100, customerAmount: 100, loser: "none", confidence: 0.9,
+    }));
+    await singleArbitrate({
+      ...req,
+      evidence: { text: "未交付，联系13800138000", photos: ["a.jpg"] } as unknown,
+      responderEvidence: { text: "已交付", photos: [] } as unknown,
+    });
+    const prompt = String(callLLMMock.mock.calls.at(-1)?.[1] ?? "");
+    expect(prompt).toContain("发起方证据陈述：未交付");
+    expect(prompt).toContain("被投诉方反证陈述：已交付");
+    expect(prompt).toContain("图片凭证 1 张");
+    expect(prompt).not.toContain("13800138000");
+    expect(prompt).not.toContain("[object Object]");
+  });
+
   it("正常比例 → 分守恒精确到分", async () => {
     callLLMMock.mockResolvedValue(JSON.stringify({
       resolution: "裁决", providerAmount: 66.666, customerAmount: 133.334, loser: "provider", confidence: 0.85,

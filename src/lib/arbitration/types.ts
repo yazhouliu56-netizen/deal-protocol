@@ -4,7 +4,10 @@ export interface ArbitrationRequest {
   disputeId: string
   tier: DisputeTier
   reason: string
-  evidence: string
+  /** 发起方证据（第1C刀：放宽为 unknown，字符串/JSONB 对象均可，仲裁侧统一归一脱敏注入）。 */
+  evidence: unknown
+  /** 被投诉方反证（第1C刀新增：双向质证平等喂入；缺席即无反证段）。 */
+  responderEvidence?: unknown
   contractAmount: number
   serviceTitle: string
   initiatorId: string

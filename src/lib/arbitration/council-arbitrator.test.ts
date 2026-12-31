@@ -111,6 +111,42 @@ describe("councilArbitrate 4A 真投票", () => {
     expect(v.source).toBe("council");
   });
 
+  it("第1C刀双向质证：三视角与协调员提示词同时含双方归一证据、脱敏掩码、无对象串", async () => {
+    wireMock({
+      strict: outcome({ resolution: "留五成", providerAmount: 100, customerAmount: 100, loser: "none", confidence: 0.9, reasoning: "双方已质证" }),
+      consumer: outcome({ resolution: "全退", providerAmount: 0, customerAmount: 200, loser: "provider", confidence: 0.9, reasoning: "未交付" }),
+      practical: outcome({ resolution: "留五成", providerAmount: 100, customerAmount: 100, loser: "none", confidence: 0.9, reasoning: "折中" }),
+      coordinator: outcome({ resolution: "终裁五成", providerAmount: 100, customerAmount: 100, loser: "none" }),
+    });
+    const req2 = {
+      ...REQ,
+      evidence: { text: "未交付，电话13800138000", photos: ["a.jpg", "b.jpg"] } as unknown,
+      responderEvidence: { text: "已交付完成，身份证110101199001011234", photos: ["c.jpg"] } as unknown,
+    };
+    await councilArbitrate(req2);
+    const userPromptsOf = (needle: string) =>
+      complete.mock.calls
+        .map((c) => c[0] as { messages?: Array<{ content?: unknown }>; system?: string })
+        .filter((o) => String(o.messages?.[0]?.content ?? "").includes(needle))
+        .map((o) => String(o.messages?.[1]?.content ?? ""));
+    const personaPrompts = userPromptsOf("严格依法");
+    expect(personaPrompts.length).toBeGreaterThan(0);
+    for (const p of personaPrompts) {
+      expect(p).toContain("发起方证据陈述：未交付");
+      expect(p).toContain("被投诉方反证陈述：已交付完成");
+      expect(p).toContain("图片凭证 2 张");
+      expect(p).toContain("图片凭证 1 张");
+      expect(p).not.toContain("13800138000");
+      expect(p).not.toContain("110101199001011234");
+      expect(p).not.toContain("[object Object]");
+    }
+    const coordinatorPrompts = userPromptsOf("协调员");
+    expect(coordinatorPrompts.length).toBe(1);
+    expect(coordinatorPrompts[0]).toContain("发起方证据陈述：未交付");
+    expect(coordinatorPrompts[0]).toContain("被投诉方反证陈述：已交付完成");
+    expect(coordinatorPrompts[0]).not.toContain("13800138000");
+  });
+
   it("无可用模型：诚实回落规则引擎（rule-engine 标注、守恒、loser 由份额推导）", async () => {
     complete.mockResolvedValue({ ok: false, content: "", detail: "no providers" });
     const v = await councilArbitrate(REQ);

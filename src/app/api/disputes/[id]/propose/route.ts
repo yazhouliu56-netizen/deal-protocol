@@ -3,6 +3,7 @@ import { withAuth } from "@/lib/api-auth";
 import { getServiceClient } from "@/lib/supabase-client";
 import { proposalCapForReason, mapReasonEnum } from "@/lib/dispute/proposal-settle";
 import { ruleJudge } from "@/base/ai/judge";
+import { normalizeEvidenceText } from "@/base/ai/evidence-normalize";
 
 /**
  * 13A 和解提议：争议任一方可提（OPEN 且无待响应方案）；比例按 base 规则上限钳制；
@@ -63,8 +64,8 @@ export const POST = withAuth(async (req: Request, user, ...rest: unknown[]) => {
   try {
     const verdict = ruleJudge({
       reason: mapReasonEnum(String(d.reason ?? "")),
-      evidence: typeof d.evidence === "string" ? d.evidence : JSON.stringify(d.evidence ?? ""),
-      responderText: typeof d.responder_evidence === "string" ? d.responder_evidence : "",
+      evidence: normalizeEvidenceText(d.evidence),
+      responderText: normalizeEvidenceText(d.responder_evidence),
       amountYuan: total,
       promiseHints: [],
     });

@@ -12,6 +12,7 @@ import {
   resolvePolicy,
   type IssuanceVerdict,
 } from "@/lib/arbitration/policy"
+import { normalizeEvidenceText } from "@/base/ai/evidence-normalize"
 import type { DisputeDef } from "@/base/order/protocol-types"
 // D-5 Phase E：协议定义资产归位 Base
 import { getProtocol } from "@/base/order/protocol-definitions"
@@ -78,7 +79,8 @@ export async function resolveDispute(
   const contractAmount = contract.amount
   const evidenceState = classifyEvidence(dispute.evidence);
   const tier = determineTierWithPolicy(contractAmount, policy)
-  // 被发起侧举证实读（侧归属：responder_evidence 非空即转人工）。
+  // 被发起侧举证实读（侧归属：responder_evidence）。第1C刀：反证归一后与发起方证据一并喂入仲裁双向质证；
+  // 布尔面仍保留供门禁审计输入（policy 已不再仅因存在反证转人工）。
   const responderCounterEvidence = hasResponderCounterEvidence(
     (dispute as { responder_evidence?: unknown }).responder_evidence,
   );
@@ -106,7 +108,10 @@ export async function resolveDispute(
     disputeId: dispute.id,
     tier,
     reason: dispute.reason,
-    evidence: dispute.evidence ?? "无证据",
+    evidence: normalizeEvidenceText(dispute.evidence),
+    responderEvidence: normalizeEvidenceText(
+      (dispute as { responder_evidence?: unknown }).responder_evidence,
+    ),
     contractAmount,
     serviceTitle,
     initiatorId: dispute.initiator_id,

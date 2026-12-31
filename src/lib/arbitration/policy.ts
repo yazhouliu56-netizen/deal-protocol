@@ -106,7 +106,7 @@ export interface IssuanceInput {
   evidence: EvidenceState;
   /** 协议预置争议条款已勾选（先行赔付前提①）。 */
   agreementSigned: boolean;
-  /** 被发起侧已提交反驳举证（双方各执一词 → 转人工/议会）。 */
+  /** 被发起侧已提交反驳举证（第1C刀起不再单独转人工：反证进双向质证，风控靠置信/证据/HARD 门）。 */
   responderCounterEvidence: boolean;
 }
 
@@ -138,7 +138,8 @@ export function evaluateIssuance(
   }
   if (!(input.confidence >= policy.autoConfidence)) reasons.push("low-confidence");
   if (input.evidence === "NONE") reasons.push("no-evidence");
-  if (input.responderCounterEvidence) reasons.push("counter-evidence-manual");
+  // 第1C刀：反证已进入 AI 双向质证（双方证据平等喂入仲裁），不再仅因存在反证无条件转人工；
+  // responderCounterEvidence 仅保留为审计输入面，真实风控仍靠置信/证据/HARD 三门（见 evaluateIssuance 上方）。
   if (!input.agreementSigned) {
     // 先行赔付前提①：严格门禁未开前只审计留痕，不阻塞（防自动链路猝死）。
     if (STRICT_AGREEMENT_GATE) reasons.push("no-agreement");

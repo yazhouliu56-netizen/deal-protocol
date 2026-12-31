@@ -1,5 +1,6 @@
 import { completeText } from "@/adapters/ai/gateway/engine";
 import { extractJsonObject } from "@/base/ai/json-extract";
+import { normalizeEvidenceText } from "@/base/ai/evidence-normalize";
 import type { ArbitrationRequest, ArbitrationVerdict, CouncilVote } from "./types";
 import { civilCodePromptBlock, precedentsPromptBlock } from "./civil-code";
 
@@ -88,13 +89,16 @@ function loserIdFor(side: LoserSide, req: ArbitrationRequest): string {
 
 function buildPrompt(req: ArbitrationRequest): string {
   const precedentBlock = precedentsPromptBlock(req.precedents ?? []);
+  const initiatorEvidence = normalizeEvidenceText(req.evidence);
+  const responderEvidence = normalizeEvidenceText(req.responderEvidence);
   return `请裁决以下争议：
 
 服务: ${req.serviceTitle}
 合同金额: ¥${req.contractAmount}
 发起方: ${req.initiatorId} 发起争议
 争议原因: ${req.reason}
-证据: ${req.evidence}
+发起方证据陈述：${initiatorEvidence || "暂未提交"}
+被投诉方反证陈述：${responderEvidence || "暂未提交"}
 ${precedentBlock ? `\n${precedentBlock}\n` : ""}
 请按以下JSON格式返回裁决（不要任何额外文字）：
 {
@@ -161,7 +165,7 @@ const PROVIDER_SIGNALS = ["已交付", "已完成", "已验收", "完工", "好�
 /** 无可用模型时的诚实规则回落：按争议文本信号确定性分摊，如实标注 rule-engine。 */
 function ruleFallbackVerdict(req: ArbitrationRequest): ArbitrationVerdict {
   const totalCents = totalCentsOf(req);
-  const text = `${req.reason ?? ""} ${req.evidence ?? ""}`;
+  const text = `${req.reason ?? ""} ${normalizeEvidenceText(req.evidence)} ${normalizeEvidenceText(req.responderEvidence)}`;
   const buyerHits = BUYER_SIGNALS.filter((s) => text.includes(s)).length;
   const providerHits = PROVIDER_SIGNALS.filter((s) => text.includes(s)).length;
   const providerPct = Math.max(0, Math.min(100, 50 + (providerHits - buyerHits) * 15));
@@ -219,6 +223,8 @@ ${votes.map((v) => `【${PERSONAS.find((p) => p.id === v.persona)?.label ?? v.pe
 服务: ${req.serviceTitle}
 合同金额: ¥${req.contractAmount}
 争议原因: ${req.reason}
+发起方证据陈述：${normalizeEvidenceText(req.evidence) || "暂未提交"}
+被投诉方反证陈述：${normalizeEvidenceText(req.responderEvidence) || "暂未提交"}
 
 请按JSON格式返回最终裁决：
 {

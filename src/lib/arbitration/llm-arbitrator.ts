@@ -1,5 +1,6 @@
 import { callLLM } from "@/lib/llm"
 import { extractJsonObject } from "@/base/ai/json-extract"
+import { normalizeEvidenceText } from "@/base/ai/evidence-normalize"
 import type { ArbitrationRequest, ArbitrationVerdict } from "./types"
 import { civilCodePromptBlock } from "./civil-code"
 
@@ -18,7 +19,8 @@ function buildPrompt(req: ArbitrationRequest): string {
 合同金额: ¥${req.contractAmount}
 发起方: 发起方 发起争议
 争议原因: ${req.reason}
-证据: ${req.evidence}
+发起方证据陈述：${normalizeEvidenceText(req.evidence) || "暂未提交"}
+被投诉方反证陈述：${normalizeEvidenceText(req.responderEvidence) || "暂未提交"}
 
 请按以下JSON格式返回裁决（不要任何额外文字）：
 {

@@ -113,10 +113,17 @@ describe("evaluateIssuance 签发门禁", () => {
     expect(v.reasons).toContain("no-evidence");
   });
 
-  it("被发起侧已反驳举证 → REVIEW（双方各执一词转人工）", () => {
+  it("第1C刀：存在反证不再无条件转人工（已双向质证，按置信正常 AUTO）", () => {
     const v = evaluateIssuance({ ...ok, responderCounterEvidence: true });
+    expect(v.decision).toBe("AUTO");
+    expect(v.reasons).not.toContain("counter-evidence-manual");
+  });
+
+  it("第1C刀：存在反证但低置信仍转人工（真实风控门保留）", () => {
+    const v = evaluateIssuance({ ...ok, confidence: 0.5, responderCounterEvidence: true });
     expect(v.decision).toBe("REVIEW");
-    expect(v.reasons).toContain("counter-evidence-manual");
+    expect(v.reasons).toContain("low-confidence");
+    expect(v.reasons).not.toContain("counter-evidence-manual");
   });
 
   it("多拦截原因全部收集（审计完备）", () => {
