@@ -283,7 +283,7 @@ try {
     const restored = await gWait(async () => {
       const t = await gText();
       const stillGuest = await gp.getByTestId("guest-login-btn").count().catch(() => 0);
-      return t.includes("国贸") && stillGuest === 0;
+      return t.includes("家政保洁") && stillGuest === 0;
     }, "guest-draft-restored", 45000);
     step("模块1 登录后草案完整保留（sessionStorage 续接）", restored);
     // 游客态 /api/profile 的 401 是未登录预期响应（抽屉温柔提示的代价），只剔该类控制台资源错误；pageerror/其他 console 仍全额计入
