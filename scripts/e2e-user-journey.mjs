@@ -3529,6 +3529,24 @@ if (runModule("m15")) {
     await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w204", { timeout: 5000 }).catch(() => {});
     const silentText = await silentBtn.textContent().catch(() => "");
     step("批15 长按 3 秒隐蔽静默 SOS 已发出", silentVisible && String(silentText || "").includes("已发出"), `text=${String(silentText || "").slice(0, 40)}`);
+    // 第1A刀续：静默 SOS 已真实停单（双表 is_online=false），须由触发方 B 经真实解除口恢复在线，
+    // 否则后续模块（m17b 起）接单会被 assign 离线门 403 拦住并耗尽看门狗
+    const { data: tbDem } = await svc.from("demands").select("protocol_id").eq("id", tbDemandId).maybeSingle();
+    const sosResolveStatus = tbDem?.protocol_id
+      ? await B.page.evaluate(async (pid) => {
+          const r = await fetch("/api/sos/resolve", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ protocolId: pid }),
+          });
+          return r.status;
+        }, tbDem.protocol_id).catch(() => 0)
+      : 0;
+    const bOnlineRow = await waitDb(async () => {
+      const { data } = await svc.from("profiles").select("is_online").eq("id", userBId).maybeSingle();
+      return data?.is_online === true ? data : null;
+    }, 15000).catch(() => null);
+    step("批15 静默 SOS 解除后服务方恢复在线（不影响后续接单）", sosResolveStatus === 200 && !!bOnlineRow, `resolve=${sosResolveStatus} online=${bOnlineRow?.is_online}`);
     // 清理测试紧急联系人
     if (ecRes?.id) {
       try { await svc.from("emergency_contacts").delete().eq("id", ecRes.id); } catch {}
