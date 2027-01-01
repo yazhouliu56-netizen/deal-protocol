@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/api-auth";
 import { getServiceClient } from "@/lib/supabase-client";
 import { checkContentCompliance, COMPLIANCE_MESSAGE } from "@/base/safe/content-compliance";
+import { maskEvidencePii } from "@/base/ai/evidence-normalize";
+import { autoFlag } from "@/base/risk/moderation";
 import { loadComplianceContext } from "@/lib/compliance/context";
 import { logComplianceHit } from "@/lib/compliance/audit-log";
 import {
@@ -71,6 +73,10 @@ export const POST = withAuth(async (req: Request, user, ...args: unknown[]) => {
       return NextResponse.json({ error: COMPLIANCE_MESSAGE, code: "COMPLIANCE_BLOCKED" }, { status: 400 });
     }
   }
+  // 第3B刀：公开评语脱敏后落库（手机号/证件/银行卡/邮箱掩码）；moderation 命中仅审计留痕不新拦
+  // （中性提及如「提醒我妈吃保健品」不粗暴 400；硬拦仍只认既有合规三级 hard）
+  let maskedComment = comment;
+  let moderationFlag: string | null = null;
   if (comment) {
     const comp = checkContentCompliance(comment, await loadComplianceContext());
     if (comp.tier !== "ok") {
@@ -82,6 +88,11 @@ export const POST = withAuth(async (req: Request, user, ...args: unknown[]) => {
         { status: 400 },
       );
     }
+    moderationFlag = autoFlag(comment);
+    if (moderationFlag) {
+      await logComplianceHit({ userId: user.id, source: "contracts.review.moderation", tier: "soft", reasons: [moderationFlag], text: comment });
+    }
+    maskedComment = maskEvidencePii(comment);
   }
 
   const svc = getServiceClient();
@@ -127,7 +138,7 @@ export const POST = withAuth(async (req: Request, user, ...args: unknown[]) => {
       reviewer_id: user.id,
       reviewee_id: revieweeId,
       rating,
-      comment,
+      comment: maskedComment,
       private_feedback: privateFeedback,
       passed_count: starToPassedCount(rating),
       // 批18 三维分项：1–5 整数校验后落库（内部定档不读此列，仅批次聚合展示）
@@ -154,6 +165,7 @@ export const POST = withAuth(async (req: Request, user, ...args: unknown[]) => {
     revealed: mine?.blind_state === "revealed",
     peerSubmitted: rows.some((r) => r.reviewer_id !== user.id),
     reviewId: (inserted as { id?: string } | null)?.id ?? mine?.id ?? null,
+    ...(moderationFlag ? { moderationFlag } : {}),
   });
 });
 

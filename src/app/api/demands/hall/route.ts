@@ -17,6 +17,7 @@ import { jitterPoint } from "@/lib/demand/geo-jitter";
 import { deriveDemandWindow } from "@/base/dispatch/timeslot-conflict";
 import { hasVerifiedCertification } from "@/base/dispatch/cert-gate";
 import { getMaskedHouseholdTaboosMap } from "@/lib/household/service";
+import { loadBlockedPairIds } from "@/lib/safety/blocks";
 
 /**
  * 模块2 服务方大厅数据面：GET /api/demands/hall
@@ -411,16 +412,30 @@ export const GET = withAuth(async (_req, user) => {
       return new Map();
     }
   };
-  const [multiProviderSeatCounts, protoById, demanderById, waveFlagByDemand, householdTaboosByGroup] = await Promise.all([
+  // 第3B刀双向拉黑：本页需求发布者与当前用户互黑集合批量单查（零 N+1）；未登录/异常回落空集不阻断大厅
+  const loadBlockedDemanders = async (): Promise<Set<string>> => {
+    if (!user?.id) return new Set();
+    const ids = [...new Set(allDemands.map((d) => d.demander_id).filter(Boolean))] as string[];
+    if (ids.length === 0) return new Set();
+    try {
+      return await loadBlockedPairIds(svc, String(user.id), ids);
+    } catch {
+      return new Set();
+    }
+  };
+  const [multiProviderSeatCounts, protoById, demanderById, waveFlagByDemand, householdTaboosByGroup, blockedDemanderIds] = await Promise.all([
     loadSeatCounts(),
     loadProtos(),
     loadDemanderProfiles(),
     loadWaveFlags(),
     loadHouseholdTaboos(),
+    loadBlockedDemanders(),
   ]);
 
   // 批19C 审计修正：ASSIGNED 仅 one_to_many 未满席时回大厅；其余 ASSIGNED 保持原大厅不可见口径。
   const demands = allDemands.filter((d) => {
+    // 第3B刀：与我互黑的需求方单据不进大厅（组装输出前过滤）
+    if (d.demander_id && blockedDemanderIds.has(String(d.demander_id))) return false;
     if (d.status === "ASSIGNED") {
       if (d.topology_mode !== "one_to_many") return false;
       const slots = Math.max(1, Number(d.provider_slots ?? 1) || 1);

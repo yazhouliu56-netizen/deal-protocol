@@ -20,6 +20,12 @@ import { subjectiveGoodRate } from "@/base/trust/bayesian-rating";
 import { getObjectiveRates } from "@/lib/matching/objective-rate";
 // 批15：明细墙只认已生效批次（乱序+月份桶），与公开名片同口径
 import { loadVisibleBatchIds, monthBucketLabel, shuffleDeterministic } from "@/lib/review/display-batch";
+// 第3B刀遗留入口加固：与现役互评同口径（合规 hard 拦截 + 公开评语掩码 + moderation 审计打标）
+import { checkContentCompliance, COMPLIANCE_MESSAGE } from "@/base/safe/content-compliance";
+import { loadComplianceContext } from "@/lib/compliance/context";
+import { logComplianceHit } from "@/lib/compliance/audit-log";
+import { autoFlag } from "@/base/risk/moderation";
+import { maskEvidencePii } from "@/base/ai/evidence-normalize";
 
 /** 三勾→星翻译表（默认锁定：3→5 / 2→4 / 1→2 / 0→1，改一行即换）。 */
 const CHECKS_TO_STARS = [1, 2, 4, 5] as const;
@@ -41,6 +47,29 @@ export const POST = withAuth(async (req, user) => {
 
   if (!contractId) {
     return NextResponse.json({ error: "缺少订单" }, { status: 400 });
+  }
+
+  // 第3B刀：公开评语先合规三级检（hard→400）+ moderation 审计打标（命中不新拦）+ 脱敏后落库；
+  // 三勾翻译仍消费原文（effectiveSubjectivePass），掩码只作用于落库面。
+  const commentText = typeof comment === "string" ? comment.slice(0, 500) : null;
+  let moderationFlag: string | null = null;
+  let maskedComment = commentText;
+  if (commentText) {
+    const comp = checkContentCompliance(commentText, await loadComplianceContext());
+    if (comp.tier === "hard") {
+      return NextResponse.json(
+        { error: COMPLIANCE_MESSAGE, code: "COMPLIANCE_BLOCKED", tier: comp.tier, reasons: comp.reasons },
+        { status: 400 },
+      );
+    }
+    if (comp.tier !== "ok") {
+      await logComplianceHit({ userId: user.id, source: "reviews.legacy", tier: comp.tier, reasons: comp.reasons, text: commentText });
+    }
+    moderationFlag = autoFlag(commentText);
+    if (moderationFlag) {
+      await logComplianceHit({ userId: user.id, source: "reviews.legacy.moderation", tier: "soft", reasons: [moderationFlag], text: commentText });
+    }
+    maskedComment = maskEvidencePii(commentText);
   }
 
   // 新轨三勾 / 老轨 1-5 星二选一（老客户端兼容）
@@ -119,7 +148,7 @@ export const POST = withAuth(async (req, user) => {
       reviewer_id: user.id,
       reviewee_id: revieweeId,
       rating: stars,
-      comment: comment || null,
+      comment: maskedComment,
       checks: effective ?? null,
       tags: tags ?? null,
       has_after_photo: hasAfterPhoto === true,
@@ -146,7 +175,10 @@ export const POST = withAuth(async (req, user) => {
 
   // 模块7：标签提取与信用老链已随三表合一退役——信用统一在揭晓时由 reveal 助手应用（上），
   // 不再走 evidence_chain + credit-engine 的旧双轨（防同一评价双计分）。
-  return NextResponse.json({ review, blind: mineRow?.blind_state !== "revealed", revealed: mineRow?.blind_state === "revealed" }, { status: 201 });
+  return NextResponse.json(
+    { review, blind: mineRow?.blind_state !== "revealed", revealed: mineRow?.blind_state === "revealed", ...(moderationFlag ? { moderationFlag } : {}) },
+    { status: 201 },
+  );
 });
 
 /**

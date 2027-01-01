@@ -140,6 +140,32 @@ describe("POST /api/contracts/[id]/review · 模块7 双盲互评", () => {
     expect(rows.length).toBe(1);
   });
 
+  it("第3B刀：公开评语手机号/身份证自动掩码后落库（原文不入公开面）", async () => {
+    const res = await POST(
+      makeReq({ rating: 5, comment: "服务不错，联系电话13800138000，证件110101199001011234" }),
+      ctx,
+    );
+    expect(res.status).toBe(200);
+    const saved = String(rows[0].comment ?? "");
+    expect(saved).toContain("138****8000");
+    expect(saved).not.toContain("13800138000");
+    expect(saved).not.toContain("110101199001011234");
+  });
+
+  it("第3B刀：公开评语命中合规 hard 词 → 400 且不落库", async () => {
+    const res = await POST(makeReq({ rating: 5, comment: "提供性服务包夜" }), ctx);
+    expect(res.status).toBe(400);
+    expect(rows).toHaveLength(0);
+  });
+
+  it("第3B刀：中性提及保健品不粗暴拦死（200 落库）但回 moderationFlag 审计标记", async () => {
+    const res = await POST(makeReq({ rating: 5, comment: "帮阿姨评价，提醒我妈吃保健品" }), ctx);
+    const json = (await res.json()) as { moderationFlag?: string };
+    expect(res.status).toBe(200);
+    expect(rows).toHaveLength(1);
+    expect(json.moderationFlag).toBe("违规推销或借贷");
+  });
+
   it("负向：未结算 → 409；非当事方 → 403；非法评分 → 400", async () => {
     contractRow = { ...contractRow, fund_status: "HELD" };
     const r1 = await POST(makeReq({ rating: 5 }), ctx);

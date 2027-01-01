@@ -287,7 +287,9 @@ describe("AiDemandCabin 对话舱", () => {
     expect(callBtn).toBeTruthy();
     await act(async () => {
       callBtn.click();
-      await wait(80);
+      // 收官期治本：固定 80ms 等待在全量并行负载下偶发不足（懒加载桥挂载未完成）；
+      // 改轮询就绪（最长 2s），文本出现即停，不再赌固定时延。
+      for (let i = 0; i < 40 && !c.textContent?.includes("正在聆听"); i++) await wait(50);
     });
     expect(liveMockState.connect).toHaveBeenCalled();
     expect(c.textContent).toContain("正在聆听");

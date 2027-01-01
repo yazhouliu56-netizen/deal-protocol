@@ -106,6 +106,8 @@ export const SENSITIVE_PATTERNS: Array<{ re: RegExp; tag: string }> = [
   { re: /枪支|弹药|毒品|冰毒|气枪/i, tag: "违禁品" },
   { re: /私下转账|先转[钱款]|红包先|绕开平台|不走平台/i, tag: "诱导站外交易" },
   { re: /人肉|开盒|曝光隐私/i, tag: "人肉搜索" },
+  // 第3B刀新增第 6 组：违规推销/借贷（置于末尾保既有首命中优先级；私下转账仍归站外交易组不重复）
+  { re: /保健品|理财投资|借钱|高息返利|包治百病|代购处方药/i, tag: "违规推销或借贷" },
 ];
 
 /** Keyword filter: returns the first matched tag, or null when clean. */

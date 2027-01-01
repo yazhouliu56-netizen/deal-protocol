@@ -8,6 +8,7 @@ import { loadComplianceContext } from "@/lib/compliance/context";
 import { detectBypassRisk, ANTI_BYPASS_NOTICE } from "@/lib/chat/anti-bypass";
 import { logComplianceHit } from "@/lib/compliance/audit-log";
 import { isAdminProfile } from "@/lib/role";
+import { autoFlag } from "@/base/risk/moderation";
 import { isBlockedEither } from "@/lib/safety/blocks";
 import { isChatLocked } from "@/lib/safety/policy";
 
@@ -181,6 +182,16 @@ export const POST = withAuth(async (req: Request, user, ...rest: unknown[]) => {
   // 防逃单温柔检测：只打标不阻断（正常留电话/门牌不在打击面）。
   const bypass = msgType === "text" ? detectBypassRisk(content) : { flagged: false, reasons: [] as string[] };
 
+  // 第3B刀软提示：命中违规推销/借贷词只审计+回防骗提示，消息照常落库（单发联系方式不打标口径不变）。
+  const promoFlag = msgType === "text" ? autoFlag(content) : null;
+  const antiFraudNotice =
+    promoFlag === "违规推销或借贷"
+      ? "提示：平台严禁推销保健品、理财或私下借钱，如遇异常请使用投诉举报"
+      : undefined;
+  if (antiFraudNotice) {
+    await logComplianceHit({ userId: user.id, source: "contract_im.promo_soft", tier: "soft", reasons: [promoFlag as string], text: content, categoryKey: contractId });
+  }
+
   const attachmentMeta =
     msgType === "image"
       ? {
@@ -223,6 +234,7 @@ export const POST = withAuth(async (req: Request, user, ...rest: unknown[]) => {
     {
       message: inserted,
       antiBypass: bypass.flagged ? { flagged: true, reasons: bypass.reasons, notice: ANTI_BYPASS_NOTICE } : null,
+      ...(antiFraudNotice ? { antiFraudNotice } : {}),
     },
     { status: 201 },
   );

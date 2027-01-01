@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
   booked: [] as Array<Record<string, unknown>>,
   waves: [] as Array<Record<string, unknown>>,
   groups: [] as Array<Record<string, unknown>>,
+  blocks: [] as Array<Record<string, unknown>>,
 }));
 
 vi.mock("@/lib/api-auth", () => ({
@@ -43,6 +44,7 @@ const svcFrom = vi.fn((table: string) => {
   if (table === "demands") return makeChain(state.demands, null);
   if (table === "demand_dispatch_waves") return makeChain(state.waves, null);
   if (table === "account_groups") return makeChain(state.groups, null);
+  if (table === "user_blocks") return makeChain(state.blocks, null);
   if (table === "protocols") return makeChain(state.protos, null);
   if (table === "profiles") {
     // viewer 查询走 eq+maybeSingle；需求方批量走 in+await 列表——用可区分的链
@@ -72,6 +74,7 @@ beforeEach(() => {
   state.booked = [];
   state.waves = [];
   state.groups = [];
+  state.blocks = [];
   state.demands = [
     {
       id: "d1", title: "空调维修上门", description: "在幸福家园3号楼2单元802室，电话13800138000",
@@ -228,5 +231,30 @@ describe("GET /api/demands/hall（模块2）", () => {
     const res2 = await call("user-b");
     const j2 = (await res2.json()) as { demands: Array<Record<string, unknown>> };
     expect((j2.demands[0] as { householdTaboos?: string[] }).householdTaboos).toEqual([]);
+  });
+
+  it("第3B刀拉黑过滤：我拉黑的需求方需求被过滤，未拉黑的正常展示", async () => {
+    state.demands.push({
+      id: "d2", title: "日常保洁", description: "保洁", status: "OPEN", price: 150, budget: null,
+      demander_id: "a2", protocol_id: "p1", timeslot_start: null, created_at: "2026-12-12T09:00:00Z",
+      latitude: 30.5828, longitude: 104.0668,
+    });
+    state.blocks = [{ blocker_id: "user-b", blocked_id: "a1" }];
+    const res = await call("user-b");
+    expect(res.status).toBe(200);
+    const j = (await res.json()) as { demands: Array<{ id: string }> };
+    expect(j.demands.map((d) => d.id)).toEqual(["d2"]);
+  });
+
+  it("第3B刀拉黑过滤：对方拉黑我时其需求同样被过滤；无拉黑记录时全部展示", async () => {
+    state.blocks = [{ blocker_id: "a1", blocked_id: "user-b" }];
+    const res = await call("user-b");
+    const j = (await res.json()) as { demands: Array<{ id: string }> };
+    expect(j.demands).toHaveLength(0);
+
+    state.blocks = [];
+    const res2 = await call("user-b");
+    const j2 = (await res2.json()) as { demands: Array<{ id: string }> };
+    expect(j2.demands.map((d) => d.id)).toContain("d1");
   });
 });

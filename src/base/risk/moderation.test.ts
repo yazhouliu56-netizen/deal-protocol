@@ -34,6 +34,15 @@ test("autoFlag hits the sensitive-word library", () => {
   assert.equal(autoFlag(""), null);
 });
 
+test("autoFlag 第3B刀第6组：违规推销或借贷（保健品/借钱/理财等）", () => {
+  assert.equal(autoFlag("推荐保健品，包治百病"), "违规推销或借贷");
+  assert.equal(autoFlag("手头紧可以借钱给你，利息很低"), "违规推销或借贷");
+  assert.equal(autoFlag("这个理财投资高息返利，月入过万"), "违规推销或借贷");
+  assert.equal(autoFlag("可以代购处方药，量大管够"), "违规推销或借贷");
+  // 既有 5 组优先级不变：同含私下转账时仍归诱导站外交易（首命中序）
+  assert.equal(autoFlag("保健品私下转账给你"), "诱导站外交易");
+});
+
 test("submitReport is idempotent per open (reporter, target)", () => {
   const { report } = submitReport([], {
     targetId: "w1",

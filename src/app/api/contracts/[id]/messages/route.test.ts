@@ -131,4 +131,30 @@ describe("POST /messages 通知深链（模块6）", () => {
     expect(state.notifPayloads[0].link_url).toBe("/workspace/contracts/c1?chat=open");
     expect(state.notifPayloads[0].metadata).toMatchObject({ contractId: "c1", category: "chat" });
   });
+
+  it("第3B刀：命中保健品推销词 → 消息照常落库放行，回传软防骗提示（非阻断）", async () => {
+    const req = new Request("http://x/api/contracts/c1/messages", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ msgType: "text", content: "我妈日常吃保健品，你那款也推荐下呗" }),
+    });
+    const res = await POST(req, me, ctx);
+    const j = (await res.json()) as { antiFraudNotice?: string; antiBypass?: unknown };
+    expect(res.status).toBe(201);
+    expect(state.insertedRow).toBeTruthy();
+    expect(j.antiFraudNotice).toContain("推销保健品");
+  });
+
+  it("第3B刀：单发手机号不打标、不加防骗提示（既有克制口径不变）", async () => {
+    const req = new Request("http://x/api/contracts/c1/messages", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ msgType: "text", content: "我电话13800138000，到了打给我" }),
+    });
+    const res = await POST(req, me, ctx);
+    const j = (await res.json()) as { antiFraudNotice?: string; antiBypass?: unknown };
+    expect(res.status).toBe(201);
+    expect(j.antiBypass).toBeNull();
+    expect(j.antiFraudNotice).toBeUndefined();
+  });
 });
