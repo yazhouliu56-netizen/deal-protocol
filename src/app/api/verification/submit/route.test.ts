@@ -114,4 +114,35 @@ describe("POST verification/submit verified_gender 派生（第2-4A刀）", () =
     expect("verified_gender" in updatePayloads[1]).toBe(false);
     expect(updatePayloads[1].verification_status).toBe("approved");
   });
+
+  it("verified_gender 列缺失（真实 PostgREST PGRST204）时降级重试不阻断实名主流程", async () => {
+    updateErrorQueue = [
+      { code: "PGRST204", message: "Could not find the 'verified_gender' column of 'profiles' in the schema cache" },
+      null,
+    ];
+    const idNumber = "110101199001011237";
+    const res = (await POST(req({
+      realName: "张三", idNumber, faceImageUrl: "https://example.com/face.jpg",
+    }))) as { status: number; json: () => Promise<Record<string, unknown>> };
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.status).toBe("approved");
+    expect(updatePayloads).toHaveLength(2);
+    expect(updatePayloads[0].verified_gender).toBe("male");
+    expect("verified_gender" in updatePayloads[1]).toBe(false);
+    expect(updatePayloads[1].verification_status).toBe("approved");
+  });
+
+  it("其他列 PGRST204 缺失不误吞（不重试、如实 500）", async () => {
+    updateErrorQueue = [
+      { code: "PGRST204", message: "Could not find the 'avatar_url' column of 'profiles' in the schema cache" },
+    ];
+    const idNumber = "110101199001011237";
+    const res = (await POST(req({
+      realName: "张三", idNumber, faceImageUrl: "https://example.com/face.jpg",
+    }))) as { status: number; json: () => Promise<Record<string, unknown>> };
+    expect(res.status).toBe(500);
+    expect(updatePayloads).toHaveLength(1);
+    expect(updatePayloads[0].verified_gender).toBe("male");
+  });
 });

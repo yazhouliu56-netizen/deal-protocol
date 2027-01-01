@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { weekOfMs } from "./core";
 import {
   assistBoost,
@@ -334,6 +334,14 @@ describe("需求侧周结终态收口与续跑", () => {
 });
 
 describe("72h 助力防刷与并发预锁", () => {
+  // 确定性钉随机数：assistBoost 经 Math.random 掷暴击（全单免费约 1% 会一次清零并 settled，
+  // 使重复助力断言漂移为 SESSION_CLOSED）；钉 0.5 走常规砍减路径，afterEach 必还原防污染其他用例。
+  let restoreRandom: (() => void) | null = null;
+  beforeEach(() => {
+    const spy = vi.spyOn(Math, "random").mockReturnValue(0.5);
+    restoreRandom = () => spy.mockRestore();
+  });
+  afterEach(() => { restoreRandom?.(); restoreRandom = null; });
   it("本单服务方给本单买家助力被拒；买家本人自助被拒", async () => {
     const h = boostSeed();
     await expectBoostError(assistBoost(h.svc, "tok1", "prov1"), "PROVIDER_ASSIST_FORBIDDEN");

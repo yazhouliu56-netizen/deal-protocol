@@ -168,8 +168,12 @@ export const POST = withAuth(async (req, user) => {
     .update(updates)
     .eq("id", user.id)
 
-  // 第2-4A刀列缺失降级：20270105 未应用（verified_gender 列缺失 42703）时剔除该列重试一次，绝不阻断实名主流程。
-  if (updateError && (updateError as { code?: string }).code === "42703" && "verified_gender" in updates) {
+  // 第2-4A刀列缺失降级：20270105 未应用时剔除 verified_gender 重试一次，绝不阻断实名主流程。
+  // 真库缺列经 PostgREST 为 PGRST204（schema cache）而非裸 PG 42703，须双认；PGRST204 再限定信息含 verified_gender，防误吞其他列缺失。
+  const upErrCode = (updateError as { code?: string } | null)?.code;
+  const upErrMsg = String((updateError as { message?: string } | null)?.message ?? "");
+  const missingVerifiedGender = upErrCode === "42703" || (upErrCode === "PGRST204" && upErrMsg.includes("verified_gender"));
+  if (updateError && missingVerifiedGender && "verified_gender" in updates) {
     const retryUpdates = { ...updates }
     delete retryUpdates.verified_gender
     const retry = await svc.from("profiles").update(retryUpdates).eq("id", user.id)
