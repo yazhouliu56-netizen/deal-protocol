@@ -51,10 +51,49 @@ export interface MemorySuggestion {
   value: string;
 }
 
-/** SSE action 事件负载：需求动作与记忆建议可并行出现。 */
+/** 代谈候选（服务端脱敏：仅昵称/头像预设/布尔资质/信用/报价，绝无证件与联系方式）。 */
+export interface CandidateQuoteLite {
+  quoteId: string;
+  providerId: string;
+  displayName: string;
+  avatarPreset?: string;
+  quoteAmount: number;
+  verified: boolean;
+  hasPoliceClearance: boolean;
+  verifiedGender?: "male" | "female" | null;
+  creditScore: number;
+  isFixedProvider: boolean;
+  householdServiceCount: number;
+  note?: string;
+  score: number;
+  reasons: string[];
+}
+
+/** 后台代谈候选审批卡负载（ranked[0] 为主推，candidates 为全序对比列表）。 */
+export interface CandidateApprovalPayload {
+  demandId: string;
+  demandTitle: string;
+  candidates: CandidateQuoteLite[];
+  topQuoteId: string;
+  quoteCount: number;
+}
+
+/** 待托管付款合同卡负载（覆盖 Mode A 直签与 Mode B 选标成约）。 */
+export interface ContractReadyPayload {
+  contractId: string;
+  demandId?: string | null;
+  demandTitle: string;
+  amountYuan: number;
+  paymentDeadline?: string | null;
+  counterpartyName: string;
+}
+
+/** SSE action 事件负载：需求动作与记忆建议可并行出现（第 2 切片增两类后台卡）。 */
 export interface ConciergeActionPayload {
   demand?: DemandActionPayload | null;
   memorySuggestion?: MemorySuggestion | null;
+  candidateApproval?: CandidateApprovalPayload | null;
+  contractReady?: ContractReadyPayload | null;
 }
 
 export interface ConciergeMessage {
@@ -71,6 +110,8 @@ export interface SideTopic {
   sourceMessageId: string | null;
   messages: ConciergeMessage[];
   createdAt: number;
+  /** 云端线程 id（登录同步后回填，游客本地话题为 null）。 */
+  cloudThreadId?: string | null;
 }
 
 export interface ConciergeChatRequest {
@@ -90,6 +131,44 @@ export interface ConciergePersistedState {
   currentDraft: TalkDraft;
   guidedFields: GuidedField[];
   householdGroupId: string | null;
+  /** 第 2 切片：优先匹配家庭固定熟人开关（云端 concierge_workspaces 同名列真源）。 */
+  preferFixedProvider: boolean;
+  /** 云端主线线程 id（登录水合后回填，游客为 null）。 */
+  mainThreadId: string | null;
+}
+
+/** 云端消息行（GET /api/concierge/state 下发形；system_event 为后台事件卡）。 */
+export interface ConciergeCloudMessage {
+  id: string;
+  threadId: string;
+  role: "user" | "assistant" | "system_event";
+  content: string;
+  cardType: string | null;
+  cardPayload: ConciergeActionPayload | CandidateApprovalPayload | ContractReadyPayload | Record<string, unknown> | null;
+  sourceEventKey: string | null;
+  createdAt: string;
+}
+
+/** 云端线程行（含其消息记录，按时间升序）。 */
+export interface ConciergeCloudThread {
+  id: string;
+  kind: "main" | "side";
+  title: string;
+  sourceDemandId: string | null;
+  createdAt: string;
+  updatedAt: string;
+  messages: ConciergeCloudMessage[];
+}
+
+/** 云端完整工作台状态（GET /api/concierge/state 响应）。 */
+export interface ConciergeCloudState {
+  butlerName: string;
+  preferFixedProvider: boolean;
+  householdGroupId: string | null;
+  currentDraft: TalkDraft | null;
+  guidedFields: GuidedField[];
+  mainThreadId: string | null;
+  threads: ConciergeCloudThread[];
 }
 
 export const DEFAULT_BUTLER_NAME = "小肥肥";

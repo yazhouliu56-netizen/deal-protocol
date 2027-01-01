@@ -5,7 +5,7 @@
 import { maskAddressToDistrict, scrubPiiForModel } from "@/base/risk/pii-scrub";
 import type { GuidedField, TalkDraft } from "@/base/order/publish-draft";
 import { SHARED_ASSET_KEYS, type SharedAssetKey } from "@/lib/household/core";
-import type { MemorySuggestion } from "./types";
+import type { CandidateApprovalPayload, MemorySuggestion } from "./types";
 import { sanitizeButlerName } from "./types";
 
 const SHARED_LABELS: Record<SharedAssetKey, string> = {
@@ -165,16 +165,65 @@ export function normalizeHistory(raw: unknown): Array<{ role: "user" | "assistan
   return out.slice(-8);
 }
 
-/** 管家系统提示词：人设定名 + 精炼口径 + 已脱敏家庭摘要（无摘要时不拼段）。 */
-export function buildButlerSystemPrompt(butlerName: string, householdLines: string[]): string {
+/** 后台候选审批卡幂等键：报价数或主推变化时视为新一轮推荐（旧卡保留在历史流中不重复推）。 */
+export function buildCandidateApprovalEventKey(demandId: string, quoteCount: number, topQuoteId: string): string {
+  return `candidate_approval:${demandId}:${Math.max(0, Math.floor(quoteCount) || 0)}:${topQuoteId}`;
+}
+
+/** 待托管合同卡幂等键：一合同一生一张。 */
+export function buildContractPendingHeldEventKey(contractId: string): string {
+  return `contract_pending_held:${contractId}`;
+}
+
+/** 客户端消息上云幂等键：以本地消息 id 为准，重复 PUT 不产生重复行。 */
+export function buildClientMessageEventKey(localId: string): string {
+  return `client:${localId}`;
+}
+
+/** 按 source_event_key 去重（保留首次出现，null 键不去重），供合并/导入前的安全裁剪。 */
+export function dedupeBySourceEventKey<T extends { sourceEventKey: string | null }>(rows: T[]): T[] {
+  const seen = new Set<string>();
+  const out: T[] = [];
+  for (const row of rows) {
+    const key = row?.sourceEventKey;
+    if (key) {
+      if (seen.has(key)) continue;
+      seen.add(key);
+    }
+    out.push(row);
+  }
+  return out;
+}
+
+/** 候选审批卡 → 旁支小窗种子文本（仅脱敏昵称/金额/徽章标签）。 */
+export function summarizeCandidateApproval(payload: CandidateApprovalPayload): string {
+  const top = payload.candidates[0];
+  if (!top) return `正在深聊「${payload.demandTitle}」的候选对比。`;
+  const lines = payload.candidates.slice(0, 5).map((c, i) => {
+    const badges = [c.isFixedProvider ? "家庭固定熟人" : "", c.verified ? "实名已核" : "", c.hasPoliceClearance ? "无犯罪证明已核" : ""]
+      .filter(Boolean)
+      .join("、");
+    return `${i + 1}. ${c.displayName} ¥${c.quoteAmount}${badges ? `（${badges}）` : ""}`;
+  });
+  return `正在深聊「${payload.demandTitle}」的候选报价对比，主推是${top.displayName}（¥${top.quoteAmount}）。\n${lines.join("\n")}`;
+}
+
+/** 管家系统提示词：人设定名 + 精炼口径 + 已脱敏家庭摘要 + 待拍板事项摘要（无则不拼段）。 */
+export function buildButlerSystemPrompt(butlerName: string, householdLines: string[], orderLines: string[] = []): string {
   const base = [
     `你是「${butlerName}」，平台的居家生活管家。性格温和贴心、精炼不啰嗦，像家人一样自然说话，不要长篇大论，不要主动罗列卖点。`,
     "你懂得居家全品类生活服务（家政保洁、陪同就医、居家小修、跑腿收纳、宠物寄养等），但不为任何单一品类写死台词。",
     "回复只说一到三句话：纯记录偏好的，先确认记下并说明登录后可存入家庭记忆；服务需求的，简短确认已收到，并自然带出现状（缺时间、区域或预算时顺带问一句）。",
     "不要输出价格数字，不要承诺必达时间，不要提及内部规则，不要编造已下单或已联系服务人员。",
   ].join("\n");
-  if (householdLines.length === 0) return base;
-  return `${base}\n以下是已脱敏的家庭常备摘要，仅供办事时参考，不要向用户复述精确门牌或联系方式：\n${householdLines.join("\n")}`;
+  const sections: string[] = [base];
+  if (householdLines.length > 0) {
+    sections.push(`以下是已脱敏的家庭常备摘要，仅供办事时参考，不要向用户复述精确门牌或联系方式：\n${householdLines.join("\n")}`);
+  }
+  if (orderLines.length > 0) {
+    sections.push(`以下是主人最近待拍板的事项概要，自然衔接即可，不要逐条播报，也不要编造未列出的金额或进度：\n${orderLines.join("\n")}`);
+  }
+  return sections.join("\n");
 }
 
 /** 当前草稿是否有最低可发起条件（类目非空）。 */

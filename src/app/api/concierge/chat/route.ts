@@ -40,6 +40,8 @@ import {
 import type { ConciergeActionPayload } from "@/lib/concierge/types";
 import { sanitizeButlerName } from "@/lib/concierge/types";
 import { conciergeClientIp, loadServerHouseholdSummary, resolveOptionalUser } from "@/lib/concierge/server";
+import { getPendingOrderSummary } from "@/lib/concierge/cloud-sync-snapshot";
+import { getServiceClient } from "@/lib/supabase-client";
 
 configureLlmCompleteText(completeText);
 
@@ -125,6 +127,8 @@ export async function POST(req: Request) {
   const serverSummary = authedUserId ? await loadServerHouseholdSummary(authedUserId) : {};
   const householdSummary = { ...clientSummary, ...serverSummary };
   const householdLines = buildHouseholdPromptLines(householdSummary);
+  // 第 2 切片：登录用户把待拍板报价数/待托管合同概要（非敏感摘要）喂进管家上下文，语气自然衔接。
+  const orderLines = authedUserId ? await getPendingOrderSummary(authedUserId, getServiceClient()).catch(() => [] as string[]) : [];
   const memorySuggestion = detectMemorySuggestion(message);
   const serviceInitial = isServiceIntent(message, prev.category);
 
@@ -204,7 +208,7 @@ export async function POST(req: Request) {
         // 人话回复：流式优先，失败依次回落 jsonChat 与本地模板，保证接口永不挂死。
         let yielded = false;
         const chatMessages: unknown[] = [
-          { role: "system", content: buildButlerSystemPrompt(butlerName, householdLines) },
+          { role: "system", content: buildButlerSystemPrompt(butlerName, householdLines, orderLines) },
           ...history.map((h) => ({ role: h.role, content: h.content })),
           { role: "user", content: message },
         ];

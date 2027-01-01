@@ -6,7 +6,7 @@
  * 色彩只用 Duo 变量，动效统一 0.3s cubic-bezier(0.16,1,0.3,1)（呼吸/打字为循环功能动效）。
  */
 import { useState } from "react";
-import { Check, ChevronDown, Circle, Loader2, Pencil, RotateCcw } from "lucide-react";
+import { Check, ChevronDown, Circle, Loader2, Pencil, RotateCcw, Star } from "lucide-react";
 import type { ButlerMood, ConciergeTab } from "@/lib/concierge/types";
 
 export interface ButlerStep {
@@ -120,6 +120,9 @@ export interface ButlerAvatarStageProps {
   onTabChange: (tab: ConciergeTab) => void;
   onRename: (name: string) => void;
   onResetDraft: () => void;
+  /** 第 2 切片：优先匹配家庭固定熟人开关（登录后持久化云端，游客本地保存）。 */
+  preferFixedProvider?: boolean;
+  onTogglePreferFixed?: () => void;
 }
 
 export default function ButlerAvatarStage({
@@ -131,6 +134,8 @@ export default function ButlerAvatarStage({
   onTabChange,
   onRename,
   onResetDraft,
+  preferFixedProvider = true,
+  onTogglePreferFixed,
 }: ButlerAvatarStageProps) {
   const [editing, setEditing] = useState(false);
   const [draftName, setDraftName] = useState(butlerName);
@@ -234,6 +239,23 @@ export default function ButlerAvatarStage({
               <RotateCcw className="size-3.5" aria-hidden="true" />
               暂停并重置当前草稿
             </button>
+            {onTogglePreferFixed && (
+              <button
+                type="button"
+                data-testid="concierge-prefer-fixed-toggle"
+                aria-pressed={preferFixedProvider}
+                onClick={onTogglePreferFixed}
+                className={`inline-flex min-h-[36px] items-center gap-1 rounded-full border px-3 text-xs font-bold ${
+                  preferFixedProvider
+                    ? "border-[var(--color-duo-green)] bg-[var(--color-duo-green-light)] text-[var(--color-duo-green-ink)]"
+                    : "border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-wolf)]"
+                }`}
+                style={{ transition: TRANSITION }}
+              >
+                <Star className="size-3.5" aria-hidden="true" />
+                优先匹配家庭固定熟人 · {preferFixedProvider ? "开" : "关"}
+              </button>
+            )}
           </div>
         </div>
       </div>

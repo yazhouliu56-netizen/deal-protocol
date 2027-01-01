@@ -1,7 +1,7 @@
 # 项目状态档案 — deal-protocol（单一真相源 · 快照卡）
 
 <!-- STATUS-AUTO:BEGIN -->
-> 自动刷新头（sync-status-header.mjs 生成，勿手改）：日期 2027-01-01 ｜ HEAD `17f4b0e`（docs(register): 对齐 DEBT_CLEANUP_REGISTER 顶部迁移计数口径(21份)）｜ 分支 feat/core-realignment ｜ 声明用例 vitest 1610 条（299 文件）+ node:test 1590 条（175 文件）
+> 自动刷新头（sync-status-header.mjs 生成，勿手改）：日期 2027-01-01 ｜ HEAD `56e9d94`（feat(concierge): 小肥肥 AI 管家工作台第 1 切片落地 (/concierge)）｜ 分支 feat/core-realignment ｜ 声明用例 vitest 1622 条（300 文件）+ node:test 1590 条（175 文件）
 <!-- STATUS-AUTO:END -->
 
 > 管辖范围：`deal-protocol/` 单体仓库。技术债唯一事实源 → [`docs/DEBT_CLEANUP_REGISTER.md`](DEBT_CLEANUP_REGISTER.md)。

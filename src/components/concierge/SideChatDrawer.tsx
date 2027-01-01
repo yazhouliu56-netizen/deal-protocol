@@ -30,6 +30,8 @@ export interface SideChatDrawerProps {
   onDeleteTopic: (topicId: string) => void;
   onAppendMessages: (topicId: string, updater: (msgs: ConciergeMessage[]) => ConciergeMessage[]) => void;
   onBringBack: (topicId: string) => void;
+  /** 第 2 切片：旁支消息上云回调（线程已有云端 id 时以本地 id 幂等追加）。 */
+  onSyncMessage?: (topicId: string, message: ConciergeMessage) => void;
 }
 
 export default function SideChatDrawer({
@@ -45,6 +47,7 @@ export default function SideChatDrawer({
   onDeleteTopic,
   onAppendMessages,
   onBringBack,
+  onSyncMessage,
 }: SideChatDrawerProps) {
   const [input, setInput] = useState("");
   const abortRef = useRef<AbortController | null>(null);
@@ -69,16 +72,20 @@ export default function SideChatDrawer({
     // eslint-disable-next-line react-hooks/purity -- 发送手势内生成消息时间戳，不参与 render 输出
     const userMsg: ConciergeMessage = { id: newId("side-user"), role: "user", content: text, ts: Date.now() };
     onAppendMessages(topicId, (msgs) => [...msgs, userMsg]);
+    onSyncMessage?.(topicId, userMsg);
 
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
     let assistantId: string | null = null;
+    let assistantTs = 0;
+    let finalContent = "";
     const ensureAssistant = () => {
       if (!assistantId) {
         assistantId = newId("side-ai");
         const id = assistantId;
-        onAppendMessages(topicId as string, (msgs) => [...msgs, { id, role: "assistant", content: "", ts: Date.now() }]);
+        assistantTs = Date.now();
+        onAppendMessages(topicId as string, (msgs) => [...msgs, { id, role: "assistant", content: "", ts: assistantTs }]);
       }
       return assistantId;
     };
@@ -93,6 +100,7 @@ export default function SideChatDrawer({
       },
       {
         onDelta: (delta) => {
+          finalContent += delta;
           const id = ensureAssistant();
           onAppendMessages(topicId as string, (msgs) =>
             msgs.map((m) => (m.id === id ? { ...m, content: m.content + delta } : m)),
@@ -106,6 +114,10 @@ export default function SideChatDrawer({
       onAppendMessages(topicId as string, (msgs) =>
         msgs.map((m) => (m.id === id && !m.content ? { ...m, content: result.error || "这条没回上，请再说一次。" } : m)),
       );
+      return;
+    }
+    if (result.ok && assistantId && finalContent) {
+      onSyncMessage?.(topicId, { id: assistantId, role: "assistant", content: finalContent, ts: assistantTs });
     }
   };
 

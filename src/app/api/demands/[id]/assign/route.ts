@@ -595,6 +595,21 @@ export const POST = withAuth(async (req, user, ...args) => {
     /* 安全包失败不阻断接单 */
   }
 
+  // 第 2 切片轻触发（非阻塞，吞错）：合同已生成时提醒需求方并同步管家待托管卡；原返回体不变。
+  if (contractId && demand?.demander_id) {
+    try {
+      const { triggerConciergeForDemander } = await import("@/lib/concierge/cloud-sync")
+      void triggerConciergeForDemander(svc, demand.demander_id, {
+        kind: "contract",
+        demandTitle: String(demand?.title ?? "委托"),
+        amountYuan: Number(demand?.price ?? 0) || undefined,
+        contractId,
+      }).catch(() => {})
+    } catch {
+      /* 管家同步失败不影响接单结论 */
+    }
+  }
+
   return NextResponse.json(
     {
       success: true,

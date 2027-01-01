@@ -47,6 +47,8 @@ function sampleState(overrides: Partial<ConciergePersistedState> = {}): Concierg
     currentDraft: emptyDraft(),
     guidedFields: [],
     householdGroupId: null,
+    preferFixedProvider: true,
+    mainThreadId: null,
     ...overrides,
   };
 }

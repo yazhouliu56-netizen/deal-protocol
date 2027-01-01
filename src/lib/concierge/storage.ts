@@ -47,7 +47,20 @@ export function defaultPersistedState(): ConciergePersistedState {
     currentDraft: emptyDraft(),
     guidedFields: [],
     householdGroupId: null,
+    preferFixedProvider: true,
+    mainThreadId: null,
   };
+}
+
+/** 本地态是否有可合并内容（登录导入判定：消息/话题/草稿类目/改名任一非默认）。 */
+export function hasPersistedContent(st: ConciergePersistedState | null | undefined): boolean {
+  if (!st) return false;
+  return (
+    st.messages.length > 0 ||
+    st.sideTopics.length > 0 ||
+    st.currentDraft.category.trim().length > 0 ||
+    st.butlerName !== DEFAULT_BUTLER_NAME
+  );
 }
 
 /** 防御式归一化：任何历史脏数据一律回落默认空态，绝不抛。 */
@@ -72,6 +85,8 @@ export function normalizePersistedState(raw: unknown): ConciergePersistedState {
     currentDraft: draft,
     guidedFields: (Array.isArray(obj.guidedFields) ? obj.guidedFields : []) as GuidedField[],
     householdGroupId: typeof obj.householdGroupId === "string" && obj.householdGroupId ? obj.householdGroupId : null,
+    preferFixedProvider: obj.preferFixedProvider !== false,
+    mainThreadId: typeof obj.mainThreadId === "string" && obj.mainThreadId ? obj.mainThreadId : null,
   };
 }
 

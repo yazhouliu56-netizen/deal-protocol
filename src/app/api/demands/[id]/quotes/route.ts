@@ -252,6 +252,17 @@ export const POST = withAuth(async (req, user, ...args: unknown[]) => {
     .select("id, demand_id, provider_id, amount, message, status, created_at, updated_at")
     .single();
   if (error) return NextResponse.json({ error: "报价保存失败" }, { status: 500 });
+  // 第 2 切片轻触发（非阻塞，吞错）：提醒需求方并同步管家候选审批卡；原返回体/状态码不变。
+  try {
+    const { triggerConciergeForDemander } = await import("@/lib/concierge/cloud-sync");
+    void triggerConciergeForDemander(svc, demand.demander_id, {
+      kind: "quote",
+      demandTitle: demand.title ?? "委托",
+      amountYuan: amount,
+    }).catch(() => {});
+  } catch {
+    /* 管家同步失败不影响报价结论 */
+  }
   return NextResponse.json({ quote: saved }, { status: ex ? 200 : 201 });
 });
 
