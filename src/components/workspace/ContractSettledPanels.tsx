@@ -17,6 +17,7 @@ import {
   type WarrantyClaimStatus,
 } from "@/lib/warranty/core";
 import { Ban, Camera, RefreshCw, ShieldCheck, Star } from "lucide-react";
+import ComplaintReportButton from "@/components/safety/ComplaintReportButton";
 
 export interface EscrowReceiptLike {
   channel: string | null;
@@ -128,6 +129,8 @@ export function ContractSettledActions(props: {
           </button>
         )
       )}
+      {/* 第3A刀：拉黑旁投诉入口（对方 ID 由父组件 customer/provider 按 isCustomer 推导） */}
+      <ComplaintReportButton targetUserId={(isCustomer ? providerId : customerId) ?? null} contractId={contractId} testId="settled-complaint-btn" />
     </div>
   );
 }

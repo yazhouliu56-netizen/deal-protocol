@@ -10,6 +10,7 @@ import { useSession } from "@/components/SessionProvider";
 import { downscalePhotoToDataUrl } from "@/lib/photo";
 import ConfirmDialog from "./ConfirmDialog";
 import { Ban, Camera, Scale, Sparkles } from "lucide-react";
+import ComplaintReportButton from "@/components/safety/ComplaintReportButton";
 
 interface ProposalView {
   ratio: number | null;
@@ -312,6 +313,8 @@ export default function DisputeCenter({
             拉黑对方
           </button>
         )}
+        {/* 第3A刀：拉黑旁投诉入口（otherUserId 由父层按双方身份算出） */}
+        <ComplaintReportButton targetUserId={otherUserId ?? null} contractId={contractId} testId="dispute-complaint-btn" />
         <span className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-bold text-amber-800 border border-amber-200">
           {dispute.status === "OPEN" ? "协商/举证中（款项冻结）" : dispute.status === "RESOLVED" ? "已结案" : dispute.status}
         </span>

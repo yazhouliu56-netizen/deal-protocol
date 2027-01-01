@@ -7,6 +7,7 @@ import { useSession } from "@/components/SessionProvider";
 import { ModalShell } from "@/components/shared/ModalShell";
 import ShareQrPoster from "@/components/shared/ShareQrPoster";
 import { ColdStartStrip, PortfolioGallery, ReviewDimsBars } from "@/components/shared/TrustSignals";
+import ComplaintReportButton from "@/components/safety/ComplaintReportButton";
 
 interface TrustProfileData {
   id: string;
@@ -456,6 +457,8 @@ export default function TrustProfileModal({
                     拉黑 / 不再匹配
                   </button>
                 )}
+                {/* 第3A刀：拉黑旁投诉入口（目标即本名片用户） */}
+                <ComplaintReportButton targetUserId={userId} testId="trust-complaint-btn" />
               </div>
             )}
 

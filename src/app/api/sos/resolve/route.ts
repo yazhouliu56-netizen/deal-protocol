@@ -55,10 +55,39 @@ export const POST = withAuth(async (req, user) => {
   }
 
   await svc.from("protocols").update({ status: "pending_confirm" }).eq("id", protocolId).eq("status", "disputed");
+  // 第3A刀防绕过：存在未决高危投诉先封（auto_frozen 且无 admin_verdict 结案）时，SOS 解除照常但拒绝恢复在线。
+  let onlineRestored = false;
+  let freezeReason: string | undefined;
   if (p.provider_id) {
-    // 第 5 批双在线统一：解除后双表同置在线并刷新心跳（档案/pc/RPC 三口径一致复活）
-    await svc.from("provider_categories").update({ is_online: true }).eq("user_id", p.provider_id);
-    await svc.from("profiles").update({ is_online: true, last_seen_at: new Date().toISOString() }).eq("id", p.provider_id);
+    let hasPendingFrozen = false;
+    try {
+      const [{ data: complaintRows }, { data: verdictRows }] = await Promise.all([
+        svc.from("evidence_log").select("id, payload").eq("event_type", "complaint"),
+        svc.from("evidence_log").select("payload").eq("event_type", "admin_verdict"),
+      ]);
+      const closedIds = new Set(
+        ((verdictRows ?? []) as Array<{ payload?: Record<string, unknown> }>).flatMap((r) =>
+          typeof r.payload?.complaint_id === "string" ? [r.payload.complaint_id] : [],
+        ),
+      );
+      hasPendingFrozen = ((complaintRows ?? []) as Array<{ id?: string; payload?: Record<string, unknown> }>).some(
+        (r) =>
+          r.payload?.target_user_id === p.provider_id &&
+          r.payload?.severity === "high" &&
+          r.payload?.auto_frozen === true &&
+          !(r.id && closedIds.has(r.id)),
+      );
+    } catch {
+      /* 查验异常按无未决处理，保持原恢复行为（可用性优先） */
+    }
+    if (hasPendingFrozen) {
+      freezeReason = "该账号存在未决的高危安全投诉，复核结案前暂停恢复接单";
+    } else {
+      // 第 5 批双在线统一：解除后双表同置在线并刷新心跳（档案/pc/RPC 三口径一致复活）
+      await svc.from("provider_categories").update({ is_online: true }).eq("user_id", p.provider_id);
+      await svc.from("profiles").update({ is_online: true, last_seen_at: new Date().toISOString() }).eq("id", p.provider_id);
+      onlineRestored = true;
+    }
   }
   await appendEvidence({
     protocolId,
@@ -82,5 +111,11 @@ export const POST = withAuth(async (req, user) => {
       .then(() => {}, () => {});
   }
 
-  return NextResponse.json({ ok: true, resolvedBy: user.id, byAdmin: admin });
+  return NextResponse.json({
+    ok: true,
+    resolvedBy: user.id,
+    byAdmin: admin,
+    onlineRestored,
+    ...(freezeReason ? { freezeReason } : {}),
+  });
 });
