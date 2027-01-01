@@ -10,6 +10,7 @@ import EldercareArrivalHealthCheck from "./EldercareArrivalHealthCheck";
 import SafetyBriefingComposer from "./SafetyBriefingComposer";
 import SafetyBriefingCard, { type SafetyBriefingData } from "./SafetyBriefingCard";
 import PreVisitConfirmCard from "./PreVisitConfirmCard";
+import SafetyAbortCard from "./SafetyAbortCard";
 import { RevisionScopeAdviceNote } from "./RevisionScopeHint";
 import { SafetyHotlines, ELDER_FALL_SOP_TIP } from "@/components/guard/GuardStrip";
 import { inputCls, primaryBtn, ghostBtn } from "./contract-workspace-shared";
@@ -159,6 +160,8 @@ export default function ContractFulfillPanel() {
           {isProvider && <SafetyBriefingComposer contractId={contractId} onSubmitted={setBriefing} />}
           {/* 第2-2B刀：行前确认与破冰边界卡（仅留痕展示，不硬拦出发） */}
           <PreVisitConfirmCard contractId={contractId} isProvider={isProvider} />
+          {/* 第2-4B刀：服务者安全撤离（仅服务方，行前卡后/SOS 前） */}
+          {isProvider && <SafetyAbortCard contractId={contractId} />}
 
           {/* 批18 买家轻 ETA 时间线：线下单在途档位与预计到达（无地图针点/无坐标，只出步骤与公里档） */}
           {isCustomer && fund === "HELD" && !onlineOnlyShow && etaInfo && etaInfo.steps.length > 0 && (

@@ -771,6 +771,9 @@ export const POST = withAuth(async (req, user) => {  const userResult = checkRat
       if (seatError) throw seatError
     }
 
+    const { checkBuyerSanctionForDemand } = await import("@/lib/safety/buyer-sanctions")
+    const buyerSanction = await checkBuyerSanctionForDemand(svc, user.id, body)
+    if (buyerSanction.blocked) return NextResponse.json({ error: buyerSanction.code === "BUYER_ORDER_SUSPENDED" ? "您的账号因多次安全投诉核查已暂停发单，请联系平台复核" : "您的账号当前仅可发布纯线上订单，上门订单已受限，请联系平台复核", code: buyerSanction.code }, { status: 403 })
     if (body.text && !body.title) {
       const { classifyDemand } = await import("@/lib/demand/classifier")
       const info = await classifyDemand(body.text)
