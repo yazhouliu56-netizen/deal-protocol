@@ -105,6 +105,9 @@ const BASES: Array<{ test: RegExp; range: BaseRange }> = [
   { test: /装机|电脑维修|主机组装|清灰换硅脂|系统重装/, range: { min: 80, max: 500, rec: 150, label: "电脑装机维修" } },
   { test: /宠物寄养|上门喂猫|遛狗|宠物喂养|猫狗寄养/, range: { min: 60, max: 300, rec: 120, label: "宠物寄养喂养", unitMinutes: 60 } },
   { test: /跑腿|取送|代买|同城配送/, range: { min: 30, max: 80, rec: 45, label: "同城跑腿" } },
+  // 第4A刀陪伴专属行（¥100/小时起，与 companion 弹药时薪口径对齐；置于看护行前防「养老看护」误归半天档）
+  { test: /养老陪伴|养老看护|上门养老|陪老人|老人陪伴/, range: { min: 100, max: 300, rec: 180, label: "养老陪伴（¥100/小时起）", unitMinutes: 60 } },
+  { test: /聊天陪伴|线上陪聊|视频陪伴|陪聊/, range: { min: 100, max: 300, rec: 150, label: "聊天陪伴（¥100/小时起）", unitMinutes: 60 } },
   { test: /陪诊|护工|看护|照护|陪护/, range: { min: 180, max: 380, rec: 240, label: "看护陪诊（半天起）", unitMinutes: 240 } },
   { test: /装修|施工|水电|刷墙|吊顶/, range: { min: 800, max: 20000, rec: 3000, label: "装修维修" } },
   { test: /按摩|推拿|理疗/, range: { min: 120, max: 240, rec: 160, label: "上门按摩", unitMinutes: 60 } },

@@ -2,8 +2,8 @@
  * 标杆弹药 companion-v1 全流程测试（Phase 3 · 同城陪玩/交友 · 纯 📡 近炸引信）：
  * 发布陪玩（PUBLISHED）→ 匹配锁定（MATCHED，近炸引信前置核验）→
  * 隐私盾三闸挂载进入服务（IN_SERVICE，PrivacyShieldHook BLOCK）→
- * 验收（INSPECTED）→ 300m 离开自动结账停表（SETTLED，DepartureFinishHook
- * 含超时 ×1.2 与信用分奖励），含骚扰违约终止事件与注册表全键解析。
+ * 验收（INSPECTED）→ 300m 离开停表（SETTLED，DepartureFinishHook 只停表并如实提示
+ * 超时须增项确认，不自动计费），含骚扰违约终止事件与注册表全键解析。
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -12,7 +12,6 @@ import {
   COMPANION_HOLOGRAPHIC_CONFIG,
   COMPANION_HOURLY_RATE,
   COMPANION_MIN_HOURS,
-  COMPANION_OVERTIME_RATE,
   COMPANION_SAFETY_GATES,
   companionAmmo,
   departureFinishHook,
@@ -67,8 +66,8 @@ test("8D 全息出厂：D1 准入 / D2 计价护栏 / D4 传感降级 / D6 违�
   assert.deepEqual(c.pricingParams, {
     baseRate: COMPANION_HOURLY_RATE,
     minHours: COMPANION_MIN_HOURS,
-    overtimeMultiplier: COMPANION_OVERTIME_RATE,
   });
+  assert.ok(!("overtimeMultiplier" in (c.pricingParams ?? {})), "第4A刀：未通电的超时自动计费系数已清理");
   assert.equal(c.minFloorPrice, 10000);
   assert.equal(c.maxCeilingPrice, 300000);
   assert.deepEqual(c.requiredSensors, ["GPS_GEOFENCE", "REAL_TIME_AUDIO"]);
@@ -90,10 +89,9 @@ test("8D 全息出厂：D1 准入 / D2 计价护栏 / D4 传感降级 / D6 违�
   assert.equal(companionAmmo.holographic, COMPANION_HOLOGRAPHIC_CONFIG);
 });
 
-test("领域常量：¥100/h 起步 1h / 超时 ×1.2 / 离开 300m / 隐私盾三闸", () => {
+test("领域常量：¥100/h 起步 1h / 离开 300m / 隐私盾三闸（超时系数幽灵规则已清理）", () => {
   assert.equal(COMPANION_HOURLY_RATE, 100);
   assert.equal(COMPANION_MIN_HOURS, 1);
-  assert.equal(COMPANION_OVERTIME_RATE, 1.2);
   assert.equal(COMPANION_DEPARTURE_METERS, 300);
   assert.deepEqual(
     COMPANION_SAFETY_GATES.map((g) => g.gate),
@@ -226,7 +224,7 @@ test("富钩子直测：离开停表——≥300m 自动结账停表（1h 内按
   assert.equal(r.data?.credit?.bonus, 5);
 });
 
-test("富钩子直测：离开停表——超时 2.5h → 起步 1h + 超出 1.5h ×1.2（100 + 180 = 280）", () => {
+test("富钩子直测：离开停表——超时 2.5h 只停表不自动计费（billedYuan=起步价 100 + 增项提示）", () => {
   const r = departureFinishHook.run({
     ammoId: companionAmmo.ammoId,
     orderId: "cp-6",
@@ -239,10 +237,12 @@ test("富钩子直测：离开停表——超时 2.5h → 起步 1h + 超出 1.5
         startedAt: NOW - 150 * 60_000,
       },
     },
-  }) as { ok: boolean; data?: { elapsedMinutes?: number; billedYuan?: number } };
+  }) as { ok: boolean; data?: { elapsedMinutes?: number; billedYuan?: number; overtimeRate?: number; overtimeNote?: string } };
   assert.equal(r.ok, true);
   assert.equal(r.data?.elapsedMinutes, 150);
-  assert.equal(r.data?.billedYuan, 280);
+  assert.equal(r.data?.billedYuan, 100);
+  assert.equal(r.data?.overtimeRate, undefined);
+  assert.ok(r.data?.overtimeNote?.includes("增项确认"), r.data?.overtimeNote);
 });
 
 test("富钩子直测：离开停表——缺载荷 → 记 reason（SKIP 降级不阻塞）", () => {

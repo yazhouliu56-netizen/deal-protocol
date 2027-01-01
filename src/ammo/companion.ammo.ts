@@ -7,8 +7,8 @@
  *
  * 8D 全息化（人类创始人注入 2026-08-16 · 方案 A 三大标杆弹药全量流水线化归一）：
  *   - D1 供给准入：C1_MOBILITY 同城移动轻履约（实名 + 安全背调分 ≥65）。
- *   - D2 计价与护栏：HOURLY ¥100/h 起步 1h 超时 ×1.2；地板 100 元 /
- *     天花板 3000 元（10000/300000 分）。
+ *   - D2 计价与护栏：HOURLY ¥100/h 起步 1h；超时/加钟系统不自动计费，
+ *     须双方在合同内发起线上增项确认后付款；地板 100 元 / 天花板 3000 元。
  *   - D3 风控引信：📡 PROXIMITY_FUZE_TEMPLATE（近炸：STANDARD 背调 +
  *     虚拟号 + 模糊定位 + 敏感词干预 + SOS 四联动）。
  *   - D4 传感降级：GPS 围栏 + 实时录音；围栏失效回退离开人工确认。
@@ -36,8 +36,8 @@ import { assembleAmmo, deepFreeze } from "./factory.ts";
 export const COMPANION_HOURLY_RATE = 100;
 export const COMPANION_MIN_HOURS = 1;
 
-/** 超时计费系数（超出起步时长的部分 ×1.2）。 */
-export const COMPANION_OVERTIME_RATE = 1.2;
+/** 第4A刀清理幽灵规则：超时/加钟不自动计费的诚实口径文案（停表钩子回执与前端共用）。 */
+export const COMPANION_OVERTIME_NOTE = "超时部分须由双方在合同内发起线上增项确认后付款，系统不自动计费";
 
 /**
  * 离开安全距离（米）：双方离开 300m 视为服务安全结束，
@@ -84,8 +84,6 @@ export interface CompanionDeparturePayload {
   endedAt?: number;
   /** 实际时薪覆盖（缺省 = COMPANION_HOURLY_RATE）。 */
   rateYuan?: number;
-  /** 超时系数覆盖（缺省 = COMPANION_OVERTIME_RATE）。 */
-  overtimeRate?: number;
 }
 
 /**
@@ -129,8 +127,8 @@ export const privacyShieldHook: ISubEventHook = {
  * 语义（白皮书 §5.7 陪玩列 5：300m 脱离安全距离自动停表）：
  *   - 核验双方离开 COMPANION_DEPARTURE_METERS 安全距离：不满足 → 记
  *     reason（AFTER 副作用不阻断终局，资金仍可结算，违规留痕待争议）；
- *   - 满足 → 自动结账停表：起步时长按时薪计费，超出部分 ×超时系数，
- *     生成守约信用分奖励载荷（credit.bonus，L2-M6 飞轮）。
+ *   - 满足 → 停表：仅起步时长按时薪计费（billedYuan），超时部分不自动计费，
+ *     回执附 COMPANION_OVERTIME_NOTE 提示须走合同增项确认；守约信用载荷不变。
  * 载荷：payload.departure = CompanionDeparturePayload。
  */
 export const departureFinishHook: ISubEventHook = {
@@ -150,15 +148,14 @@ export const departureFinishHook: ISubEventHook = {
       };
     }
     const rate = departure.rateYuan ?? COMPANION_HOURLY_RATE;
-    const overtimeRate = departure.overtimeRate ?? COMPANION_OVERTIME_RATE;
     const startedAt = departure.startedAt;
     const fallbackAt = typeof ctx.payload?.at === "number" ? ctx.payload.at : Date.now();
     const endedAt = departure.endedAt ?? fallbackAt;
     const elapsedMinutes = Math.max(0, Math.round((endedAt - startedAt) / 60_000));
     const elapsedHours = elapsedMinutes / 60;
     const baseYuan = COMPANION_MIN_HOURS * rate;
-    const overtimeHours = Math.max(0, elapsedHours - COMPANION_MIN_HOURS);
-    const billedYuan = Math.round((baseYuan + overtimeHours * rate * overtimeRate) * 100) / 100;
+    const billedYuan = Math.round(baseYuan * 100) / 100;
+    const hasOvertime = elapsedHours > COMPANION_MIN_HOURS;
     return {
       ok: true,
       data: {
@@ -167,7 +164,7 @@ export const departureFinishHook: ISubEventHook = {
         safeDistanceMeters: departure.distanceMeters,
         billedYuan,
         rateYuan: rate,
-        overtimeRate,
+        ...(hasOvertime ? { overtimeNote: COMPANION_OVERTIME_NOTE } : {}),
         credit: { bonus: 5, note: "安全结束 · 守信奖励（L2-M6 飞轮）" },
       },
     };
@@ -191,12 +188,11 @@ export const COMPANION_HOLOGRAPHIC_CONFIG: IHolographicAmmoConfig = {
     minSafetyScore: 65,
   },
 
-  /* D2 计价与护栏（HOURLY ¥100/h 起步 1h 超时 ×1.2 · 地板 100 / 天花板 3000 元） */
+  /* D2 计价与护栏（HOURLY ¥100/h 起步 1h；超时不自动计费走增项确认 · 地板 100 / 天花板 3000 元） */
   pricingModel: { kind: "HOURLY", rateYuan: COMPANION_HOURLY_RATE, minHours: COMPANION_MIN_HOURS },
   pricingParams: {
     baseRate: COMPANION_HOURLY_RATE,
     minHours: COMPANION_MIN_HOURS,
-    overtimeMultiplier: COMPANION_OVERTIME_RATE,
   },
   minFloorPrice: 10000,
   maxCeilingPrice: 300000,

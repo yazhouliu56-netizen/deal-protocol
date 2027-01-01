@@ -16,6 +16,18 @@ test("看护：基础价 + 术后 +20% + 卧床 +50% 逐项叠加且依据可读
   assert.ok(s.maxYuan >= s.recommendedYuan && s.minYuan < s.recommendedYuan);
 });
 
+test("第4A刀：养老陪伴/聊天陪伴专属价行（¥100/小时起，60 分钟基准等比）", () => {
+  const elder = suggestPrice({ category: "养老陪伴", guidedValues: { duration: "60分钟" } });
+  assert.equal(elder.recommendedYuan, 180);
+  assert.ok(elder.basis[0].includes("养老陪伴（¥100/小时起）"), elder.basis[0]);
+  const elder2h = suggestPrice({ category: "养老陪伴", guidedValues: { duration: "2小时" } });
+  assert.equal(elder2h.recommendedYuan, 360);
+  assert.ok(elder2h.basis.some((b) => b.includes("120 分钟（2 小时）")));
+  const chat = suggestPrice({ category: "聊天陪伴", guidedValues: { duration: "60分钟" } });
+  assert.equal(chat.recommendedYuan, 150);
+  assert.ok(chat.basis[0].includes("聊天陪伴（¥100/小时起）"), chat.basis[0]);
+});
+
 test("跑腿：超重 +30% 与易碎备注；无条件时回落基础区间", () => {
   const plain = suggestPrice({ category: "同城跑腿", guidedValues: {} });
   assert.equal(plain.recommendedYuan, 45);

@@ -3,6 +3,8 @@ import { buildContractMarkdownFromTerms } from "@/lib/contract-builder";
 import { writeSystemEvent } from "@/lib/chat/system-event";
 import { extractJsonObject } from "@/base/ai/json-extract";
 import { scrubPiiForModel } from "@/base/risk/pii-scrub";
+import { resolveProxyPayEligibility } from "@/lib/household/proxy-pay";
+import { selectPayerAdminIds } from "@/lib/household/core";
 
 type Svc = SupabaseClient;
 
@@ -68,6 +70,8 @@ interface ContractRow {
   amount: number | null;
   fund_status: string | null;
   terms?: unknown;
+  /** 第4A刀：家庭归属（代付响应/通知经 proxy-pay 判定）。 */
+  account_group_id?: string | null;
 }
 
 function parseTerms(raw: unknown): Record<string, unknown> {
@@ -236,7 +240,7 @@ export async function createAddendum(
   contractId: string,
   providerId: string,
   input: CreateAddendumInput,
-): Promise<{ addendumId: string; totalExtraYuan: number; aiPriceCheck: { verdict: string; note: string } }> {
+): Promise<{ addendumId: string; totalExtraYuan: number; aiPriceCheck: { verdict: string; note: string }; highRatio: boolean; addendumRatio: number }> {
   const { labor, material, total } = validateAddendumAmounts(input.extraLaborYuan, input.extraMaterialYuan);
   const damagePhotos = cleanPhotoList(input.damagePhotos, 4);
   if (damagePhotos.length === 0) {
@@ -248,13 +252,38 @@ export async function createAddendum(
 
   const { data: contract } = await svc
     .from("contracts")
-    .select("id, customer_id, provider_id, amount, fund_status, terms")
+    .select("id, customer_id, provider_id, amount, fund_status, terms, account_group_id")
     .eq("id", contractId)
     .maybeSingle();
   const c = contract as ContractRow | null;
   if (!c) throw new AddendumError("CONTRACT_NOT_FOUND", 404, "合同不存在");
   if (c.provider_id !== providerId) throw new AddendumError("FORBIDDEN", 403, "仅合同服务方可发起增项");
   if (c.fund_status !== "HELD") throw new AddendumError("NOT_HELD", 409, "仅托管履约中（HELD）合同可发起增项");
+
+  // 第4A刀比例风控（对齐 runner 50% 熔断思想；存量合法场景达 200%）：
+  // 累计有效增项÷原合同额 >50% 标 highRatio 预警落库并回执；>200% 极端场景硬拦截，绝不静默绕过。
+  const contractAmount = round2(Number(c.amount ?? 0));
+  let existingEffective = 0;
+  try {
+    const { data: existingRows } = await svc
+      .from("contract_addendums")
+      .select("total_extra_yuan, status")
+      .eq("contract_id", contractId);
+    existingEffective = ((existingRows ?? []) as Array<{ total_extra_yuan?: unknown; status?: unknown }>)
+      .filter((r) => !["rejected", "cancelled", "declined_inspection_settled"].includes(String(r.status ?? "")))
+      .reduce((sum, r) => sum + round2(Number(r.total_extra_yuan ?? 0) || 0), 0);
+  } catch {
+    existingEffective = 0;
+  }
+  const addendumRatio = contractAmount > 0 ? Math.round(((existingEffective + total) / contractAmount) * 10000) / 10000 : 0;
+  const highRatio = contractAmount > 0 && addendumRatio > 0.5;
+  if (contractAmount > 0 && addendumRatio > 2) {
+    throw new AddendumError(
+      "ADDENDUM_RATIO_EXCEEDED",
+      400,
+      `增项累计已达原合同金额的 ${Math.round(addendumRatio * 100)}%，超过平台上限（200%），请拆分增项或联系平台说明后再发起`,
+    );
+  }
 
   const terms = parseTerms(c.terms);
   const inspectionFeeYuan = round2(Number(terms.inspectionFeeYuan ?? 0) || 0);
@@ -278,7 +307,7 @@ export async function createAddendum(
       reason,
       damage_photos: damagePhotos,
       receipt_photos: receiptPhotos,
-      ai_price_check: aiPriceCheck,
+      ai_price_check: { ...aiPriceCheck, ...(highRatio ? { highRatio: true, addendumRatio } : {}) },
       status: "pending",
     })
     .select("id")
@@ -291,12 +320,42 @@ export async function createAddendum(
       ? `服务方申请补充费用 ¥${total}（人工费 ¥${labor} + 材料费 ¥${material}）：${reason}。请在合同页查看现场照片后确认。`
       : `您申请的补充费用 ¥${total} 已提交，等下单人确认。`,
   );
+  // 第4A刀：家庭代付人同步待确认通知（best-effort，不阻断增项创建）
+  if (c.account_group_id) {
+    try {
+      const { data: members } = await svc
+        .from("group_members")
+        .select("user_id, member_role")
+        .eq("group_id", c.account_group_id);
+      const payerIds = selectPayerAdminIds(
+        ((members ?? []) as Array<{ user_id: string; member_role: string }>),
+        providerId,
+      );
+      if (payerIds.length > 0) {
+        await svc
+          .from("notifications")
+          .insert(
+            payerIds.map((uid) => ({
+              user_id: uid,
+              title: "家人订单有一笔待确认的补充费用",
+              content: `服务方申请补充费用 ¥${total}：${reason}。请在合同页查看现场照片后代为确认或拒绝。`,
+              type: "contract_update",
+              link_url: `/workspace/contracts/${contractId}`,
+              metadata: { contractId, category: "order" },
+            })),
+          )
+          .then(() => {}, () => {});
+      }
+    } catch {
+      /* 代付通知失败不阻断创建 */
+    }
+  }
   try {
     await writeSystemEvent(contractId, `🔧 服务方申请补充费用：+¥${total}（人工费 ¥${labor} + 材料费 ¥${material}）——${reason}`, svc);
   } catch {
     /* 系统气泡 best-effort */
   }
-  return { addendumId, totalExtraYuan: total, aiPriceCheck };
+  return { addendumId, totalExtraYuan: total, aiPriceCheck, highRatio, addendumRatio };
 }
 
 export type AddendumResponseAction = "accept" | "decline_inspection" | "reject";
@@ -311,12 +370,23 @@ export async function respondAddendum(
 ): Promise<{ status: string; totalExtraYuan: number; newContractAmountYuan?: number; inspectionFeeYuan?: number; refundYuan?: number }> {
   const { data: contract } = await svc
     .from("contracts")
-    .select("id, customer_id, provider_id, amount, fund_status, terms")
+    .select("id, customer_id, provider_id, amount, fund_status, terms, account_group_id")
     .eq("id", contractId)
     .maybeSingle();
   const c = contract as ContractRow | null;
   if (!c) throw new AddendumError("CONTRACT_NOT_FOUND", 404, "合同不存在");
-  if (c.customer_id !== customerId) throw new AddendumError("FORBIDDEN", 403, "仅合同买家可响应增项");
+  // 第4A刀：除合同买家外，本家庭合法 payer_admin（或户主）可代为 accept/reject；
+  // reject 与买家口径一致不卡 HELD（payable 传当前资金状态），accept/检测费路仍要求 HELD。
+  if (c.customer_id !== customerId) {
+    const elig = await resolveProxyPayEligibility(svc, {
+      actorId: customerId,
+      customerId: c.customer_id ?? null,
+      accountGroupId: c.account_group_id ?? null,
+      fundStatus: c.fund_status,
+      payableFundStatuses: action === "reject" ? [String(c.fund_status ?? "")] : ["HELD"],
+    });
+    if (!elig.eligible) throw new AddendumError("FORBIDDEN", 403, "仅合同买家或其家庭代付人可响应增项");
+  }
   if (c.fund_status !== "HELD" && action !== "reject") {
     throw new AddendumError("NOT_HELD", 409, "合同不在托管履约中，无法处置增项");
   }

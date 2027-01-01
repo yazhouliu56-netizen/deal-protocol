@@ -19,7 +19,7 @@ export const POST = withAuth(async (req, user, ...args) => {
 
   const { data: demand } = await svc
     .from("demands")
-    .select("id, status, demander_id, client_id, customer_id, matched_provider_id, fee_status, city_tier, estimated_arrival_min, assigned_at, timeslot_start, account_group_id")
+    .select("id, status, demander_id, client_id, customer_id, matched_provider_id, fee_status, city_tier, estimated_arrival_min, assigned_at, timeslot_start, account_group_id, price, budget")
     .eq("id", id)
     .single();
   const d = demand as {
@@ -27,6 +27,7 @@ export const POST = withAuth(async (req, user, ...args) => {
     customer_id: string; matched_provider_id: string | null; fee_status?: string;
     city_tier?: number; estimated_arrival_min?: number | null; assigned_at?: string | null;
     timeslot_start?: string | null; account_group_id?: string | null;
+    price?: number | null; budget?: number | null;
   } | null;
   if (!d) return NextResponse.json({ error: "需求不存在" }, { status: 404 });
   const isOwner = d.demander_id === user.id || d.client_id === user.id || d.customer_id === user.id;
@@ -70,6 +71,8 @@ export const POST = withAuth(async (req, user, ...args) => {
     etaMin: d.estimated_arrival_min ?? bench.etaMin,
     hourlyRate: vehicle === "fourWheel" ? bench.fourWheel : bench.twoWheel,
     arrived: d.status === "ARRIVED",
+    // 第4A刀：补偿封顶入参（预算 50% 上限由纯核执行）
+    budgetYuan: d.price ?? d.budget ?? null,
   });
 
   // 3B H9：有合同时补偿额改走统一规则核（与合同取消/争议终止同核）；

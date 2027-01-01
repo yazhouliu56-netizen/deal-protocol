@@ -483,3 +483,78 @@ describe("批19B 增项服务三路处置", () => {
     expect(stores.contracts[0].fund_status).toBe("HELD");
   });
 });
+
+describe("第4A刀 增项比例风控 + 家庭代付响应", () => {
+  function familyStores() {
+    const seed = baseStores();
+    seed.contracts[0] = { ...seed.contracts[0], account_group_id: "fam1" };
+    seed.group_members = [
+      { group_id: "fam1", user_id: "cust1", member_role: "elder_member" },
+      { group_id: "fam1", user_id: "payer1", member_role: "payer_admin" },
+      { group_id: "fam1", user_id: "owner1", member_role: "payer_admin" },
+    ];
+    seed.account_groups = [{ id: "fam1", owner_user_id: "owner1" }];
+    return seed;
+  }
+
+  it("比例 ≤50% 放行且不标 highRatio；>50% 放行但 highRatio 预警落 ai_price_check", async () => {
+    const { svc, stores } = makeSvc(baseStores());
+    const low = await createAddendum(svc, "ct1", "prov1", {
+      extraLaborYuan: 80, extraMaterialYuan: 0, reason: "加装支架", damagePhotos: [IMG],
+    });
+    expect(low.highRatio).toBe(false);
+    const lowRow = stores.contract_addendums.find((r) => r.id === low.addendumId);
+    expect((lowRow?.ai_price_check as Record<string, unknown>).highRatio).toBeUndefined();
+
+    const high = await createAddendum(svc, "ct1", "prov1", {
+      extraLaborYuan: 80, extraMaterialYuan: 120, reason: "压缩机损坏需更换", damagePhotos: [IMG],
+    });
+    // 累计 (80+200)/200=140% → 放行但预警
+    expect(high.highRatio).toBe(true);
+    const highRow = stores.contract_addendums.find((r) => r.id === high.addendumId);
+    const check = highRow?.ai_price_check as Record<string, unknown>;
+    expect(check.highRatio).toBe(true);
+    expect(Number(check.addendumRatio)).toBeGreaterThan(0.5);
+  });
+
+  it("累计恰 200% 放行、超 200% 硬拦截 ADDENDUM_RATIO_EXCEEDED 400 不落库", async () => {
+    const { svc, stores } = makeSvc(baseStores());
+    await createAddendum(svc, "ct1", "prov1", {
+      extraLaborYuan: 200, extraMaterialYuan: 0, reason: "整机更换", damagePhotos: [IMG],
+    });
+    await createAddendum(svc, "ct1", "prov1", {
+      extraLaborYuan: 200, extraMaterialYuan: 0, reason: "整机更换二期", damagePhotos: [IMG],
+    });
+    // 累计 400/200=200% 整放行；再加 ¥1 → 200.5% 硬拦截
+    await expect(
+      createAddendum(svc, "ct1", "prov1", {
+        extraLaborYuan: 1, extraMaterialYuan: 0, reason: "零星补件", damagePhotos: [IMG],
+      }),
+    ).rejects.toMatchObject({ code: "ADDENDUM_RATIO_EXCEEDED", status: 400 });
+    expect(stores.contract_addendums).toHaveLength(2);
+  });
+
+  it("payer_admin 可 accept/reject 本家庭增项，无关第三方 403，创建时通知代付人", async () => {
+    const { svc, stores } = makeSvc(familyStores());
+    const created = await createAddendum(svc, "ct1", "prov1", {
+      extraLaborYuan: 50, extraMaterialYuan: 0, reason: "更换阀门", damagePhotos: [IMG],
+    });
+    const payerNotifs = stores.notifications.filter((n) => n.user_id === "payer1");
+    expect(payerNotifs.some((n) => String(n.title).includes("待确认"))).toBe(true);
+
+    const accepted = await respondAddendum(svc, "ct1", created.addendumId, "payer1", "accept");
+    expect(accepted.status).toBe("accepted_unpaid");
+
+    const second = await createAddendum(svc, "ct1", "prov1", {
+      extraLaborYuan: 40, extraMaterialYuan: 0, reason: "加装支架", damagePhotos: [IMG],
+    });
+    const rejected = await respondAddendum(svc, "ct1", second.addendumId, "owner1", "reject");
+    expect(rejected.status).toBe("rejected");
+
+    const third = await createAddendum(svc, "ct1", "prov1", {
+      extraLaborYuan: 30, extraMaterialYuan: 0, reason: "补漏", damagePhotos: [IMG],
+    });
+    await expect(respondAddendum(svc, "ct1", third.addendumId, "stranger1", "accept"))
+      .rejects.toMatchObject({ code: "FORBIDDEN", status: 403 });
+  });
+});
