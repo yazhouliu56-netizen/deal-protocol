@@ -383,17 +383,55 @@ export async function loadFamiliarProviderIds(
   return { fixed, favorites };
 }
 
-/** 稳定三档排序：家庭固定(0) > 个人收藏(1) > 原序(2)；档内保持入参相对序。 */
-function rankFamiliar<T>(
+/** 第2-4A刀：从协议 category_fields.bizParams.domainFocus.guided 识别同性别优先请求（home_rules「优先同性别服务者」/ preference「同性别优先」）。 */
+export function demandRequestsSameGender(categoryFields: unknown): boolean {
+  const cf = (categoryFields && typeof categoryFields === "object" ? categoryFields : {}) as Record<string, unknown>;
+  const bp = ((cf.bizParams ?? {}) as Record<string, unknown>) ?? {};
+  const guidedSources: unknown[] = [
+    ((bp.domainFocus ?? {}) as Record<string, unknown>).guided,
+    ((cf.domainFocus ?? {}) as Record<string, unknown>).guided,
+    cf.guided,
+  ];
+  const values: string[] = [];
+  for (const guided of guidedSources) {
+    if (!Array.isArray(guided)) continue;
+    for (const g of guided as Array<Record<string, unknown>>) {
+      if ((g.key === "home_rules" || g.key === "preference") && typeof g.value === "string") values.push(g.value);
+    }
+  }
+  if (typeof bp.homeRules === "string") values.push(bp.homeRules);
+  if (typeof cf.homeRules === "string") values.push(cf.homeRules as string);
+  return values.some((v) => v.includes("优先同性别服务者") || v.includes("同性别优先"));
+}
+
+/** 第2-4A刀：批量读 verified_gender（列缺失/异常回空 Map），仅 male/female 计入；绝不抛错阻断派单。 */
+export async function loadVerifiedGenders(svc: Svc, userIds: string[]): Promise<Map<string, "male" | "female">> {
+  const result = new Map<string, "male" | "female">();
+  const ids = [...new Set(userIds.filter((v): v is string => typeof v === "string" && !!v))];
+  if (ids.length === 0) return result;
+  try {
+    const { data, error } = await svc.from("profiles").select("id, verified_gender").in("id", ids);
+    if (error) return result;
+    for (const r of (data ?? []) as Array<{ id?: unknown; verified_gender?: unknown }>) {
+      if (typeof r.id === "string" && (r.verified_gender === "male" || r.verified_gender === "female")) {
+        result.set(r.id, r.verified_gender);
+      }
+    }
+  } catch { return new Map(); }
+  return result;
+}
+
+/** 第2-4A刀四档字典序：家庭固定(0) > 个人收藏(1) > 同性别(2) > 原序(3)，档内保序（池内重排，不删人不引入池外人）。 */
+function rankWaveOrder<T>(
   items: T[],
   fixed: ReadonlySet<string>,
   favorites: ReadonlySet<string>,
+  sameGender: ReadonlySet<string>,
   getId: (x: T) => string,
 ): T[] {
-  if (fixed.size === 0 && favorites.size === 0) return items;
   const rank = (x: T) => {
     const id = getId(x);
-    return fixed.has(id) ? 0 : favorites.has(id) ? 1 : 2;
+    return fixed.has(id) ? 0 : favorites.has(id) ? 1 : sameGender.has(id) ? 2 : 3;
   };
   return items
     .map((x, i) => ({ x, i }))
@@ -403,7 +441,7 @@ function rankFamiliar<T>(
 
 /**
  * 波次分发主编排（demands/route autoMatch 调用）：B 单直推 Top8；A 单 Top3 首波 +
- * 持久化/提前合并/60s 定时器/CAS 防重。落库失败回落旧进程内定时器（行为等价）。
+ * 持久化/提前合并/60s 定时器/CAS 防重。落行失败回落旧进程内定时器（行为等价）。
  */
 export async function dispatchMatchedWaves(
   svc: Svc,
@@ -433,10 +471,25 @@ export async function dispatchMatchedWaves(
       const buyerId = d?.customer_id ?? d?.demander_id ?? null;
       if (buyerId) {
         const { fixed, favorites } = await loadFamiliarProviderIds(svc, buyerId, d?.account_group_id ?? null);
-        ordered = rankFamiliar(
+        // 第2-4A刀同性别软加权（第三档）：需求含「优先同性别服务者」且买家性别可得时，
+        // 与买家 verified_gender 同性别的池内候选列为第三档；无性别/无同性别候选时第三档为空集回落原序。
+        const sameGender = new Set<string>();
+        try {
+          const { data: pRow } = await svc.from("protocols").select("category_fields").eq("id", protocolId).maybeSingle();
+          const cf = (pRow as { category_fields?: unknown } | null)?.category_fields;
+          if (demandRequestsSameGender(cf)) {
+            const genders = await loadVerifiedGenders(svc, [buyerId, ...infos.map((i) => i.providerId)]);
+            const buyerGender = genders.get(buyerId);
+            if (buyerGender) {
+              for (const i of infos) if (genders.get(i.providerId) === buyerGender) sameGender.add(i.providerId);
+            }
+          }
+        } catch { /* 性别软序异常不阻断派单，sameGender 保持空集回落固定/收藏/静态序 */ }
+        ordered = rankWaveOrder(
           sortByHouseholdFixed(infos, fixed, (i) => i.providerId),
           fixed,
           favorites,
+          sameGender,
           (i) => i.providerId,
         );
       }

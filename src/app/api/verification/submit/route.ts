@@ -5,6 +5,7 @@ import { encryptPII } from "@/base/safe/pii-crypto"
 import { ensurePiiKeyConfigured } from "@/lib/pii-key"
 import { verifyFaceLiveness, verifyThreeElements } from "@/base/platform/realname-verify"
 import { checkRateLimit, rateLimitResponse } from "@/lib/rate-limit"
+import { validateChineseId } from "@/lib/id-validator"
 import { createHash } from "crypto"
 
 /**
@@ -73,6 +74,9 @@ export const POST = withAuth(async (req, user) => {
     return NextResponse.json({ error: "证书须为非空数组" }, { status: 400 })
   }
 
+  // 第2-4A刀：身份证第17位派生性别仅服务端内存持有（male/female），随 profiles 更新写入 verified_gender；
+  // 派生失败（本地校验码不符等）置空不阻断三要素主流程；绝不回传/落日志身份证原号。
+  let derivedGender: "male" | "female" | null = null
   if (wantName && wantId) {
     // 批11 前置完整性检查：加密密钥缺失/不合规必须在调 vendor 与写库前显式拒绝（结构化配置错误，不留通用 500 黑盒）。
     if (!ensurePiiKeyConfigured()) {
@@ -120,10 +124,16 @@ export const POST = withAuth(async (req, user) => {
         { status: 503 },
       )
     }
+    // 性别内存派生：复用既有 validateChineseId（第17位奇=male/偶=female），原号不入日志/响应。
+    try {
+      const parsed = validateChineseId(String(idNumber).trim().toUpperCase())
+      if (parsed.valid && parsed.parsed) derivedGender = parsed.parsed.gender
+    } catch { derivedGender = null }
     // 模块1：提交时同步生成安全脱敏串（明文头尾掩码），状态读口只回显此列，绝不截取密文。
     const idPlain = String(idNumber).trim().toUpperCase();
     updates.verification_id_masked = `${idPlain.slice(0, 4)}********${idPlain.slice(-4)}`;
     updates.id_number_hash = idHash;
+    if (derivedGender) updates.verified_gender = derivedGender;
   }
   if (wantFace) {
     const v = await verifyFaceLiveness({ imageRef: String(faceImageUrl) });
@@ -153,10 +163,19 @@ export const POST = withAuth(async (req, user) => {
     updates.verification_reviewed_at = new Date().toISOString();
   }
 
-  const { error: updateError } = await svc
+  let { error: updateError } = await svc
     .from("profiles")
     .update(updates)
     .eq("id", user.id)
+
+  // 第2-4A刀列缺失降级：20270105 未应用（verified_gender 列缺失 42703）时剔除该列重试一次，绝不阻断实名主流程。
+  if (updateError && (updateError as { code?: string }).code === "42703" && "verified_gender" in updates) {
+    const retryUpdates = { ...updates }
+    delete retryUpdates.verified_gender
+    const retry = await svc.from("profiles").update(retryUpdates).eq("id", user.id)
+    updateError = retry.error
+    if (!updateError) return NextResponse.json({ success: true, status: updates.verification_status })
+  }
 
   if (updateError) {
     const code = (updateError as { code?: string } | null)?.code;

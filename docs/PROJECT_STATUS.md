@@ -1,7 +1,7 @@
 # 项目状态档案 — deal-protocol（单一真相源 · 快照卡）
 
 <!-- STATUS-AUTO:BEGIN -->
-> 自动刷新头（sync-status-header.mjs 生成，勿手改）：日期 2027-01-01 ｜ HEAD `93deb2f`（feat(safety): 第2梯队2-3A刀 5题红线必考+3分钟AI共情面试+养老陪诊双证门禁）｜ 分支 feat/core-realignment ｜ 声明用例 vitest 1564 条（294 文件）+ node:test 1580 条（174 文件）
+> 自动刷新头（sync-status-header.mjs 生成，勿手改）：日期 2027-01-01 ｜ HEAD `d784935`（feat(safety): 第2梯队2-3B刀 无犯罪证明AI验真+每日复核停权+透明违约淘汰）｜ 分支 feat/core-realignment ｜ 声明用例 vitest 1571 条（295 文件）+ node:test 1580 条（174 文件）
 <!-- STATUS-AUTO:END -->
 
 > 管辖范围：`deal-protocol/` 单体仓库。技术债唯一事实源 → [`docs/DEBT_CLEANUP_REGISTER.md`](DEBT_CLEANUP_REGISTER.md)。

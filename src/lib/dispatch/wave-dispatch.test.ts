@@ -278,3 +278,93 @@ describe("第2-2A刀 收藏/家庭固定进波次（仅合格池内重排）", (
     expect(stores.demand_dispatch_waves[0].wave1_ids).toEqual(["a", "b", "c"]);
   });
 });
+
+describe("第2-4A刀 波次同性别软加权（池内重排）", () => {
+  function genderStores(homeRulesValue: string | null): Record<string, Row[]> {
+    const nowIso = new Date().toISOString();
+    const genderOf: Record<string, string> = {
+      buyer1: "female", fixedOpp: "male", favOpp: "male", same1: "female", opp1: "male", same2: "female", opp2: "male",
+    };
+    const ids = Object.keys(genderOf);
+    return {
+      demand_dispatch_waves: [],
+      notifications: [],
+      demands: [{ id: "dem1", status: "OPEN", demander_id: "buyer1", customer_id: "buyer1", account_group_id: "fam1" }],
+      protocols: [{
+        id: "proto1",
+        category_fields: homeRulesValue == null ? { bizParams: {} } : {
+          bizParams: { domainFocus: { guided: [{ key: "home_rules", value: homeRulesValue }] } },
+        },
+      }],
+      profiles: ids.map((id) => ({ id, is_online: true, last_seen_at: nowIso, verified_gender: genderOf[id] })),
+      provider_categories: ids.map((user_id) => ({ user_id, is_online: true })),
+      metric_events: [],
+      household_fixed_providers: [{ group_id: "fam1", provider_id: "fixedOpp" }],
+      favorite_providers: [{ user_id: "buyer1", provider_id: "favOpp" }],
+    };
+  }
+
+  it("请求优先同性别：家庭固定 > 个人收藏 > 同性别 > 静态分序切 Wave1 Top3", async () => {
+    const stores = genderStores("优先同性别服务者；家中有宠物");
+    const svc = makeSvc(stores);
+    await dispatchMatchedWaves(svc, {
+      demandId: "dem1", protocolId: "proto1", title: "陪伴单", isMultiQuote: false,
+      infos: [info("opp1"), info("same1"), info("opp2"), info("favOpp"), info("same2"), info("fixedOpp")],
+    });
+    expect(stores.demand_dispatch_waves[0].wave1_ids).toEqual(["fixedOpp", "favOpp", "same1"]);
+    expect(stores.demand_dispatch_waves[0].wave2_ids).toEqual(["same2", "opp1", "opp2"]);
+  });
+
+  it("未请求同性别优先：不改序（仅固定/收藏软序）", async () => {
+    const stores = genderStores("家中有宠物");
+    const svc = makeSvc(stores);
+    await dispatchMatchedWaves(svc, {
+      demandId: "dem1", protocolId: "proto1", title: "保洁单", isMultiQuote: false,
+      infos: [info("opp1"), info("same1"), info("opp2"), info("favOpp")],
+    });
+    expect(stores.demand_dispatch_waves[0].wave1_ids).toEqual(["favOpp", "opp1", "same1"]);
+  });
+
+  it("买家无性别或池内无同性别候选：优雅兜底不空单、回落原序", async () => {
+    const stores = genderStores("优先同性别服务者");
+    (stores.profiles.find((p) => p.id === "buyer1") as Row).verified_gender = null;
+    const svc = makeSvc(stores);
+    await dispatchMatchedWaves(svc, {
+      demandId: "dem1", protocolId: "proto1", title: "保洁单", isMultiQuote: false,
+      infos: [info("opp1"), info("same1"), info("opp2")],
+    });
+    expect(stores.demand_dispatch_waves[0].wave1_ids).toEqual(["opp1", "same1", "opp2"]);
+
+    const stores2 = genderStores("优先同性别服务者");
+    for (const p of stores2.profiles) if (p.id !== "buyer1") p.verified_gender = "male";
+    const svc2 = makeSvc(stores2);
+    await dispatchMatchedWaves(svc2, {
+      demandId: "dem1", protocolId: "proto1", title: "保洁单", isMultiQuote: false,
+      infos: [info("opp1"), info("opp2"), info("fixedOpp")],
+    });
+    // 无同性别在线候选：固定优先序不变且三人全进 Wave1（绝不死锁/空单）
+    expect(stores2.demand_dispatch_waves[0].wave1_ids).toEqual(["fixedOpp", "opp1", "opp2"]);
+  });
+
+  it("池外同性别绝不入池；性别列缺失异常回落不阻断", async () => {
+    const stores = genderStores("优先同性别服务者");
+    // ghost-same 不在合格 infos 内（即便 profiles 有同性别行也不得引入）
+    (stores.profiles as Row[]).push({ id: "ghost-same", is_online: true, verified_gender: "female" });
+    const svc = makeSvc(stores);
+    await dispatchMatchedWaves(svc, {
+      demandId: "dem1", protocolId: "proto1", title: "保洁单", isMultiQuote: false,
+      infos: [info("opp1"), info("opp2"), info("same1")],
+    });
+    expect(stores.demand_dispatch_waves[0].wave1_ids).toEqual(["same1", "opp1", "opp2"]);
+    expect(JSON.stringify(stores.demand_dispatch_waves[0].wave1_ids)).not.toContain("ghost");
+
+    const stores2 = genderStores("优先同性别服务者");
+    for (const p of stores2.profiles) delete p.verified_gender;
+    const svc2 = makeSvc(stores2);
+    await dispatchMatchedWaves(svc2, {
+      demandId: "dem1", protocolId: "proto1", title: "保洁单", isMultiQuote: false,
+      infos: [info("opp1"), info("same1"), info("opp2")],
+    });
+    expect(stores2.demand_dispatch_waves[0].wave1_ids).toEqual(["opp1", "same1", "opp2"]);
+  });
+});
