@@ -706,6 +706,19 @@ export const POST = withAuth(async (req, user) => {  const userResult = checkRat
       if (b20DirectWanted && !b20TargetRaw) {
         return NextResponse.json({ error: "自带直签通道须指定受邀服务方（targetProviderId）", code: "DIRECT_PROVIDER_REQUIRED" }, { status: 400 })
       }
+      // 第2-2A刀防历史套利：双方此前已有平台撮合/成交（非直签）记录时禁走 4% 直签，逼回常规复约/定向。
+      if (b20DirectWanted && b20TargetRaw) {
+        try {
+          const { normalizeUuid } = await import("@/lib/demand/targeted")
+          const targetUuid = normalizeUuid(typeof body.targetProviderId === "string" ? body.targetProviderId : b20TargetRaw)
+          if (targetUuid) {
+            const { findDirectHistoryBlock } = await import("@/lib/demand/direct-contract-eligibility")
+            if (await findDirectHistoryBlock(svc, { buyerId: user.id, providerId: targetUuid })) {
+              return NextResponse.json({ error: "双方已有平台撮合记录，请直接发起常规复约或定向单", code: "DIRECT_CONTRACT_NOT_ELIGIBLE" }, { status: 409 })
+            }
+          }
+        } catch { /* 历史核查异常不阻断直签创建（降级放行与家庭校验同口径） */ }
+      }
       const b20GroupRaw =
         typeof body.accountGroupId === "string" ? body.accountGroupId
         : typeof b20Biz.accountGroupId === "string" ? (b20Biz.accountGroupId as string)

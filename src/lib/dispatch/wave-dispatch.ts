@@ -7,6 +7,8 @@
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { triggerDemandWakeup } from "@/lib/notifications/dispatch-wakeup";
+import { getFixedProviderIds } from "@/lib/household/service";
+import { sortByHouseholdFixed } from "@/lib/household/core";
 
 type Svc = SupabaseClient;
 
@@ -360,6 +362,46 @@ export async function sweepDueWaves(
 }
 
 /**
+ * 第2-2A刀：买家个人收藏 + 所属家庭固定服务人员集合（仅排序优先，绝不引入池外人员）。
+ * 任一查询异常回落空集，排序退回原静态分顺序，不阻断派单。
+ */
+export async function loadFamiliarProviderIds(
+  svc: Svc,
+  buyerId: string,
+  groupId: string | null,
+): Promise<{ fixed: Set<string>; favorites: Set<string> }> {
+  const fixed = groupId ? await getFixedProviderIds(svc, groupId).catch(() => new Set<string>()) : new Set<string>();
+  let favorites = new Set<string>();
+  try {
+    const { data } = await svc.from("favorite_providers").select("provider_id").eq("user_id", buyerId).limit(100);
+    favorites = new Set(
+      ((data ?? []) as Array<{ provider_id?: string }>).map((r) => r.provider_id).filter((v): v is string => typeof v === "string"),
+    );
+  } catch {
+    favorites = new Set<string>();
+  }
+  return { fixed, favorites };
+}
+
+/** 稳定三档排序：家庭固定(0) > 个人收藏(1) > 原序(2)；档内保持入参相对序。 */
+function rankFamiliar<T>(
+  items: T[],
+  fixed: ReadonlySet<string>,
+  favorites: ReadonlySet<string>,
+  getId: (x: T) => string,
+): T[] {
+  if (fixed.size === 0 && favorites.size === 0) return items;
+  const rank = (x: T) => {
+    const id = getId(x);
+    return fixed.has(id) ? 0 : favorites.has(id) ? 1 : 2;
+  };
+  return items
+    .map((x, i) => ({ x, i }))
+    .sort((a, b) => rank(a.x) - rank(b.x) || a.i - b.i)
+    .map((d) => d.x);
+}
+
+/**
  * 波次分发主编排（demands/route autoMatch 调用）：B 单直推 Top8；A 单 Top3 首波 +
  * 持久化/提前合并/60s 定时器/CAS 防重。落库失败回落旧进程内定时器（行为等价）。
  */
@@ -378,8 +420,32 @@ export async function dispatchMatchedWaves(
     await notifyWaveCandidates(svc, { infos: infos.slice(0, 8), title, protocolId, demandId, wave: 1, isMultiQuote: true });
     return;
   }
-  const wave1 = infos.slice(0, 3);
-  const wave2 = infos.slice(3, 8);
+  // 第2-2A刀：切分前在合格候选池内按「家庭固定 → 个人收藏 → 原静态分」稳定重排（池外熟人不引入）。
+  let ordered = infos;
+  if (demandId) {
+    try {
+      const { data: dRow } = await svc
+        .from("demands")
+        .select("demander_id, customer_id, account_group_id")
+        .eq("id", demandId)
+        .maybeSingle();
+      const d = dRow as { demander_id?: string | null; customer_id?: string | null; account_group_id?: string | null } | null;
+      const buyerId = d?.customer_id ?? d?.demander_id ?? null;
+      if (buyerId) {
+        const { fixed, favorites } = await loadFamiliarProviderIds(svc, buyerId, d?.account_group_id ?? null);
+        ordered = rankFamiliar(
+          sortByHouseholdFixed(infos, fixed, (i) => i.providerId),
+          fixed,
+          favorites,
+          (i) => i.providerId,
+        );
+      }
+    } catch {
+      ordered = infos;
+    }
+  }
+  const wave1 = ordered.slice(0, 3);
+  const wave2 = ordered.slice(3, 8);
   // 先落行后推 wave1：落行失败回落旧路径（推 wave1 + 进程内定时器推 wave2）
   const waveRow = demandId
     ? await createDispatchWave(svc, { demandId, protocolId, title, isMultiQuote: false, wave1, wave2 })

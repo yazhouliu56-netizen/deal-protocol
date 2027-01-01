@@ -5302,34 +5302,34 @@ if (runModule("m20")) {
         });
         return { status: r.status, json: await r.json().catch(() => null) };
       }, { path, method, body }).catch(() => null);
-    const grab20 = async (demandId) => {
-      await B.page.goto(BASE + "/?view=provider", { waitUntil: "domcontentloaded", timeout: 90000 });
-      await B.page.locator(`#hall-card-${demandId}`).waitFor({ state: "visible", timeout: 45000 }).catch(async () => {
-        await B.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
-        await B.page.locator(`#hall-card-${demandId}`).waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+    const grab20 = async (demandId, providerPage = B.page) => {
+      await providerPage.goto(BASE + "/?view=provider", { waitUntil: "domcontentloaded", timeout: 90000 });
+      await providerPage.locator(`#hall-card-${demandId}`).waitFor({ state: "visible", timeout: 45000 }).catch(async () => {
+        await providerPage.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+        await providerPage.locator(`#hall-card-${demandId}`).waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
       });
-      const fixedBadge = await B.page.getByTestId(`hall-household-fixed-badge-${demandId}`).isVisible().catch(() => false);
-      await B.page.locator(`#hall-card-${demandId}`).getByTestId("hall-grab-btn").click().catch(() => {});
-      await B.page.getByRole("button", { name: /确认接单并生成协议/ }).first().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
-      await B.page.getByRole("button", { name: /确认接单并生成协议/ }).first().click().catch(() => {});
-      await B.page.waitForFunction(() => location.pathname.includes("/workspace/contracts/"), null, { timeout: 45000 }).catch(() => {});
-      let cid = B.page.url().split("/workspace/contracts/")[1]?.split(/[?#/]/)[0] ?? "";
+      const fixedBadge = await providerPage.getByTestId(`hall-household-fixed-badge-${demandId}`).isVisible().catch(() => false);
+      await providerPage.locator(`#hall-card-${demandId}`).getByTestId("hall-grab-btn").click().catch(() => {});
+      await providerPage.getByRole("button", { name: /确认接单并生成协议/ }).first().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+      await providerPage.getByRole("button", { name: /确认接单并生成协议/ }).first().click().catch(() => {});
+      await providerPage.waitForFunction(() => location.pathname.includes("/workspace/contracts/"), null, { timeout: 45000 }).catch(() => {});
+      let cid = providerPage.url().split("/workspace/contracts/")[1]?.split(/[?#/]/)[0] ?? "";
       if (!cid) {
         const { data: ctr } = await svc.from("contracts").select("id").eq("demand_id", demandId).order("created_at", { ascending: false }).limit(1);
         cid = (ctr ?? [])[0]?.id ?? "";
       }
       return { contractId: cid, fixedBadge };
     };
-    const settleOnline20 = async (customerPage, contractId, tag) => {
-      await B.page.goto(BASE + "/workspace/contracts/" + contractId, { waitUntil: "domcontentloaded", timeout: 90000 });
-      const startBtn = B.page.getByRole("button", { name: /开始办理|开始服务/ }).first();
+    const settleOnline20 = async (customerPage, contractId, tag, providerPage = B.page) => {
+      await providerPage.goto(BASE + "/workspace/contracts/" + contractId, { waitUntil: "domcontentloaded", timeout: 90000 });
+      const startBtn = providerPage.getByRole("button", { name: /开始办理|开始服务/ }).first();
       await startBtn.waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
       if (await startBtn.count().catch(() => 0)) await startBtn.click().catch(() => {});
-      await B.page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w20" + tag + "a", { timeout: 5000 }).catch(() => {});
-      await B.page.locator('input[placeholder*="交付说明"]').first().fill("模块20完工交付").catch(() => {});
-      await B.page.locator('input[type="file"][aria-label*="完工照片"]').first().setInputFiles({ name: "proof20.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
-      await B.page.getByRole("button", { name: "提交交付验收" }).first().click().catch(() => {});
-      await waitText(B.page, "已交验（待放款）", 30000).catch(() => false);
+      await providerPage.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w20" + tag + "a", { timeout: 5000 }).catch(() => {});
+      await providerPage.locator('input[placeholder*="交付说明"]').first().fill("模块20完工交付").catch(() => {});
+      await providerPage.locator('input[type="file"][aria-label*="完工照片"]').first().setInputFiles({ name: "proof20.png", mimeType: "image/png", buffer: PNG_1x1 }).catch(() => {});
+      await providerPage.getByRole("button", { name: "提交交付验收" }).first().click().catch(() => {});
+      await waitText(providerPage, "已交验（待放款）", 30000).catch(() => false);
       await customerPage.goto(BASE + "/workspace/contracts/" + contractId, { waitUntil: "domcontentloaded", timeout: 90000 });
       await customerPage.getByText("确认验收并放款本期").first().waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
       await customerPage.getByText("确认验收并放款本期").first().click().catch(() => {});
@@ -5575,8 +5575,9 @@ if (runModule("m20")) {
     step("模块20 B 退出团队恢复单体（left_at 落戳）", bLeave20?.status === 200 && !!pmAfterLeave20?.left_at, `status=${bLeave20?.status}`);
 
     // ── 场景3：自带直签 4%（禁补贴 + 三本账仅底座 + 无券消费）──
-    const directPub = await publishViaApi(A.page, {
-      title: "8B验收单-模块20直签单",
+    // 第2-2A刀防历史套利：A↔B 老对已有平台撮合/成交记录，直签必须被 409 拦截；正例改用全新外部师傅账号（零历史配对）。
+    const directOldPub = await publishViaApi(A.page, {
+      title: "8B验收单-模块20直签老对单",
       budget: 200,
       category: "日常保洁",
       ammoId: "housekeeping-v1",
@@ -5585,8 +5586,56 @@ if (runModule("m20")) {
       isDirectContract: true,
       targetProviderId: userBId,
     });
+    step(
+      "模块20 第2-2A刀：老账号对(A↔B已有平台撮合)直签被拦409",
+      directOldPub.status === 409 && directOldPub.code === "DIRECT_CONTRACT_NOT_ELIGIBLE",
+      `status=${directOldPub.status} code=${directOldPub.code}`,
+    );
+    const stampD20 = String(Date.now());
+    const dEmail20 = `direct-ext-${stampD20}@oto.test`;
+    const dPhone20 = `1320000${stampD20.slice(-4)}`;
+    const regD20 = await A.page.evaluate(async ({ email, phone }) => {
+      const r = await fetch("/api/register", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name: "直签新师傅", email, password: "DirectExtPass1!", phone, role: "provider" }),
+      });
+      return { status: r.status, j: await r.json().catch(() => null) };
+    }, { email: dEmail20, phone: dPhone20 }).catch(() => null);
+    const userDId20 = regD20?.j?.user?.id ?? null;
+    step("模块20 第2-2A刀：全新外部师傅注册成功", regD20?.status === 201 && !!userDId20, `status=${regD20?.status}`);
+    let ctxD20 = null;
+    let pageD20 = null;
+    if (userDId20) {
+      const errorsD20 = [];
+      ctxD20 = await browser.newContext();
+      pageD20 = await ctxD20.newPage();
+      attachErrorCollectors(pageD20, errorsD20);
+      await pageD20.goto(BASE + "/?auth=open", { waitUntil: "domcontentloaded", timeout: 90000 });
+      await pageD20.getByTestId("email-input").fill(dEmail20).catch(() => {});
+      await pageD20.getByTestId("password-input").fill("DirectExtPass1!").catch(() => {});
+      await pageD20.locator('[data-action="email-login"]').click().catch(() => {});
+      await pageD20.waitForFunction(() => !location.search.includes("auth=open"), null, { timeout: 45000 }).catch(() => {});
+      const nowIsoD20 = new Date().toISOString();
+      try { await svc.from("profiles").update({ verification_status: "approved", phone_verified_at: nowIsoD20, verification_id_number: `11010119900101${stampD20.slice(-4)}`, face_verified_at: nowIsoD20, is_online: true }).eq("id", userDId20); } catch { /* 种子更新失败由后续登录/接单断言暴露 */ }
+      try { await svc.from("provider_categories").upsert({ user_id: userDId20, category: "家政保洁", is_online: true, current_location: "POINT(116.4712 39.99)" }, { onConflict: "user_id,category" }); } catch { /* 同上 */ }
+      await pageD20.evaluate(async () => {
+        await fetch("/api/profile", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ is_online: true, skills: ["日常保洁", "家电维修"] }) }).catch(() => {});
+        await fetch("/api/provider/location", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ latitude: 39.99, longitude: 116.4712 }) }).catch(() => {});
+      }).catch(() => {});
+    }
+    const directPub = userDId20 ? await publishViaApi(A.page, {
+      title: "8B验收单-模块20直签单",
+      budget: 200,
+      category: "日常保洁",
+      ammoId: "housekeeping-v1",
+      bizParams: { area: "望京街区", onlineOnly: true },
+      stages: [{ title: "整单一次交付", weightPct: 100, acceptance: "整体完工确认" }],
+      isDirectContract: true,
+      targetProviderId: userDId20,
+    }) : { status: 0, code: null };
     const directDemandId = await demandIdByTitle("8B验收单-模块20直签单");
-    const grabDirect = directDemandId ? await grab20(directDemandId) : { contractId: "", fixedBadge: false };
+    const grabDirect = directDemandId && pageD20 ? await grab20(directDemandId, pageD20) : { contractId: "", fixedBadge: false };
     let directTerms20 = {};
     let directComm20 = {};
     if (grabDirect.contractId) {
@@ -5600,12 +5649,13 @@ if (runModule("m20")) {
       directPub.status === 201 && !!grabDirect.contractId && directRateOk,
       `pub=${directPub.status} rate=${directComm20.effectiveRate} comm=${directComm20.commissionYuan}`,
     );
-    const balBBeforeDirect = userBId ? await balOf20(userBId) : 0;
+    const balBBeforeDirect = userDId20 ? await balOf20(userDId20) : 0;
     const directPaid = grabDirect.contractId ? await payEscrow20(A.page, grabDirect.contractId) : null;
-    const directSettled = grabDirect.contractId ? await settleOnline20(A.page, grabDirect.contractId, "dc") : null;
+    const directSettled = grabDirect.contractId && pageD20 ? await settleOnline20(A.page, grabDirect.contractId, "dc", pageD20) : null;
+    if (ctxD20) await ctxD20.close().catch(() => {});
     const { data: directLedger20 } = grabDirect.contractId ? await svc.from("commission_ledger_entries").select("ledger_kind, amount_yuan").eq("contract_id", grabDirect.contractId) : { data: [] };
     const { data: directVoucher20 } = grabDirect.contractId ? await svc.from("user_vouchers").select("id").eq("status", "used").eq("used_contract_id", grabDirect.contractId) : { data: [] };
-    const balBAfterDirect = userBId ? await balOf20(userBId) : 0;
+    const balBAfterDirect = userDId20 ? await balOf20(userDId20) : 0;
     const ledgerKinds20 = (directLedger20 ?? []).map((l) => l.ledger_kind);
     const ledgerSum20 = (directLedger20 ?? []).reduce((s, l) => s + Number(l.amount_yuan ?? 0), 0);
     step(

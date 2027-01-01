@@ -41,7 +41,8 @@ export const GET = withAuth(async (_req, user, ...args) => {
     waiverCardAvailable: false,
     isDirectContract: fields?.isDirectContract ?? false,
   };
-  if (!c.provider_id || fields?.isDirectContract || fields?.isZeroCommissionBuddy) {
+  // 第2-2A刀：定向单/复约建单禁叠免服务费券（与直签/搭子同走 available=false 空预读，豁免卡仍单独判定）。
+  if (!c.provider_id || fields?.isDirectContract || fields?.isZeroCommissionBuddy || fields?.isTargetedOrRepeat) {
     // 豁免卡可用性与直签无关，单独判定
     try {
       const members = await resolveHouseholdMemberIds(svc, groupId);

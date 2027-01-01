@@ -7,6 +7,7 @@ vi.mock("@/lib/notifications/dispatch-wakeup", () => ({
 import {
   countActiveOnlineProviders,
   createDispatchWave,
+  dispatchMatchedWaves,
   maybeAdvanceWave2,
   recordDispatchDecline,
   sendWave2ForRow,
@@ -222,5 +223,58 @@ describe("第 5 批 wave-dispatch CAS 与提前推进", () => {
     ];
     const svc = makeSvc(stores);
     expect(await countActiveOnlineProviders(svc, ["fresh", "stale", "off", "pc-off"], now)).toBe(1);
+  });
+});
+
+describe("第2-2A刀 收藏/家庭固定进波次（仅合格池内重排）", () => {
+  function familiarStores(): Record<string, Row[]> {
+    const nowIso = new Date().toISOString();
+    return {
+      demand_dispatch_waves: [],
+      notifications: [],
+      demands: [{ id: "dem1", status: "OPEN", demander_id: "buyer1", customer_id: "buyer1", account_group_id: "fam1" }],
+      profiles: ["other1", "fav1", "other2", "fixed1", "other3", "a", "b", "c"].map((id) => ({ id, is_online: true, last_seen_at: nowIso })),
+      provider_categories: ["other1", "fav1", "other2", "fixed1", "other3", "a", "b", "c"].map((user_id) => ({ user_id, is_online: true })),
+      metric_events: [],
+      household_fixed_providers: [{ group_id: "fam1", provider_id: "fixed1" }],
+      favorite_providers: [{ user_id: "buyer1", provider_id: "fav1" }],
+    };
+  }
+
+  it("家庭固定 > 个人收藏 > 原静态分序，截取 Wave1 Top3", async () => {
+    const stores = familiarStores();
+    const svc = makeSvc(stores);
+    await dispatchMatchedWaves(svc, {
+      demandId: "dem1", protocolId: "proto1", title: "保洁单", isMultiQuote: false,
+      infos: [info("other1"), info("fav1"), info("other2"), info("fixed1"), info("other3")],
+    });
+    expect(stores.demand_dispatch_waves).toHaveLength(1);
+    expect(stores.demand_dispatch_waves[0].wave1_ids).toEqual(["fixed1", "fav1", "other1"]);
+    expect(stores.demand_dispatch_waves[0].wave2_ids).toEqual(["other2", "other3"]);
+  });
+
+  it("门禁外熟人绝不入池：固定/收藏者不在合格 infos 内则不出现（不绕过安全门）", async () => {
+    const stores = familiarStores();
+    (stores.household_fixed_providers[0] as Row).provider_id = "ghost-fixed";
+    (stores.favorite_providers[0] as Row).provider_id = "ghost-fav";
+    const svc = makeSvc(stores);
+    await dispatchMatchedWaves(svc, {
+      demandId: "dem1", protocolId: "proto1", title: "保洁单", isMultiQuote: false,
+      infos: [info("a"), info("b"), info("c")],
+    });
+    expect(stores.demand_dispatch_waves[0].wave1_ids).toEqual(["a", "b", "c"]);
+  });
+
+  it("无家庭/无收藏异常时回落原顺序不阻断派单", async () => {
+    const stores = familiarStores();
+    stores.demands = [{ id: "dem1", status: "OPEN" }];
+    stores.household_fixed_providers = [];
+    stores.favorite_providers = [];
+    const svc = makeSvc(stores);
+    await dispatchMatchedWaves(svc, {
+      demandId: "dem1", protocolId: "proto1", title: "保洁单", isMultiQuote: false,
+      infos: [info("a"), info("b"), info("c"), info("other1")],
+    });
+    expect(stores.demand_dispatch_waves[0].wave1_ids).toEqual(["a", "b", "c"]);
   });
 });

@@ -234,4 +234,23 @@ describe("批20 结算佣金减免（保底钳制 + 免券 + 直签禁补贴）"
     expect(res.membershipDiscountCents).toBe(0);
     expect(stores.user_vouchers).toHaveLength(0);
   });
+
+  it("第2-2A刀：定向单/复约单禁叠免服务费券（会员付费减免照常，券不消费）", async () => {
+    const { svc, stores } = makeSvc(memberSeed());
+    const res = await applyCommissionBenefits(svc, {
+      providerId: "provider1",
+      demanderId: "customer1",
+      isTargetedOrRepeat: true,
+      commissionableYuan: 1000,
+      grossCommissionCents: 9000,
+      contractId: "contract-targeted",
+      nowMs: NOW,
+    });
+    // 会员 2.5% 减免（保底后 ¥87.75）照常生效，比例免服务费券被禁止叠加
+    expect(res.membershipDiscountCents).toBeGreaterThan(0);
+    expect(res.payableCommissionCents).toBe(8775);
+    expect(res.voucherId).toBeNull();
+    expect(res.voucherDiscountCents).toBe(0);
+    expect(stores.user_vouchers).toHaveLength(0);
+  });
 });

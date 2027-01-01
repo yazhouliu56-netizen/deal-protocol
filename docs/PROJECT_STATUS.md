@@ -1,7 +1,7 @@
 # 项目状态档案 — deal-protocol（单一真相源 · 快照卡）
 
 <!-- STATUS-AUTO:BEGIN -->
-> 自动刷新头（sync-status-header.mjs 生成，勿手改）：日期 2027-01-01 ｜ HEAD `701e978`（feat(household): 第2梯队2-1A刀 节点直推代付子女+家属安心视图代取消+双向健康互认）｜ 分支 feat/core-realignment ｜ 声明用例 vitest 1508 条（283 文件）+ node:test 1574 条（173 文件）
+> 自动刷新头（sync-status-header.mjs 生成，勿手改）：日期 2027-01-01 ｜ HEAD `fbe9b6e`（feat(briefing): 第2梯队2-1B刀 服务端交验凭证校验+20秒语音AI安心简报）｜ 分支 feat/core-realignment ｜ 声明用例 vitest 1523 条（285 文件）+ node:test 1574 条（173 文件）
 <!-- STATUS-AUTO:END -->
 
 > 管辖范围：`deal-protocol/` 单体仓库。技术债唯一事实源 → [`docs/DEBT_CLEANUP_REGISTER.md`](DEBT_CLEANUP_REGISTER.md)。

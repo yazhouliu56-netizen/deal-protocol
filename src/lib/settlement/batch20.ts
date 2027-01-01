@@ -45,6 +45,8 @@ export interface ContractBatch20Fields {
   isZeroCommissionBuddy: boolean;
   /** 批20 D：收银台未勾选免服务费券 → terms.feeWaiverOptOut（结算跳过券消费，会员 2.5% 减免不受影响）。 */
   feeWaiverOptOut: boolean;
+  /** 第2-2A刀：定向单（target_provider_id 非空）或复约建单（rebook 来源）→ 禁叠平台补贴券（会员付费减免不受影响）。 */
+  isTargetedOrRepeat: boolean;
 }
 
 function parseTerms(raw: unknown): Record<string, unknown> {
@@ -71,16 +73,33 @@ export async function loadContractBatch20Fields(svc: Svc, contractId: string, te
     supplyPartnerOrgId: typeof terms.supplyPartnerOrgId === "string" ? terms.supplyPartnerOrgId : null,
     isZeroCommissionBuddy: terms.isZeroCommissionBuddy === true,
     feeWaiverOptOut: terms.feeWaiverOptOut === true,
+    isTargetedOrRepeat:
+      (typeof terms.targetProviderId === "string" && terms.targetProviderId !== "") ||
+      (typeof terms.rebookFromContractId === "string" && terms.rebookFromContractId !== ""),
   };
   try {
     const { data, error } = await svc
       .from("contracts")
-      .select("account_group_id, is_direct_contract, demand_partner_org_id, supply_partner_org_id, is_zero_commission_buddy")
+      .select("account_group_id, is_direct_contract, demand_partner_org_id, supply_partner_org_id, is_zero_commission_buddy, demand_id")
       .eq("id", contractId)
       .maybeSingle();
     if (error || !data) return fallback;
     const row = data as Record<string, unknown>;
     const str = (v: unknown) => (typeof v === "string" && v ? v : null);
+    // 第2-2A刀：定向/复约口径以需求行为准（target_provider_id 非空或 rebook 建单来源）。
+    let targetedOrRepeat = fallback.isTargetedOrRepeat;
+    const demandId = str(row.demand_id);
+    if (demandId) {
+      try {
+        const { data: dRow } = await svc
+          .from("demands")
+          .select("target_provider_id, rebook_from_contract_id")
+          .eq("id", demandId)
+          .maybeSingle();
+        const d = dRow as { target_provider_id?: string | null; rebook_from_contract_id?: string | null } | null;
+        if (d?.target_provider_id || d?.rebook_from_contract_id) targetedOrRepeat = true;
+      } catch { /* 需求行缺席按 terms 回落口径 */ }
+    }
     return {
       accountGroupId: str(row.account_group_id) ?? fallback.accountGroupId,
       isDirectContract: row.is_direct_contract === true || fallback.isDirectContract,
@@ -88,6 +107,7 @@ export async function loadContractBatch20Fields(svc: Svc, contractId: string, te
       supplyPartnerOrgId: str(row.supply_partner_org_id) ?? fallback.supplyPartnerOrgId,
       isZeroCommissionBuddy: row.is_zero_commission_buddy === true || fallback.isZeroCommissionBuddy,
       feeWaiverOptOut: fallback.feeWaiverOptOut,
+      isTargetedOrRepeat: targetedOrRepeat,
     };
   } catch {
     return fallback;
@@ -127,6 +147,8 @@ export async function applyCommissionBenefits(
     accountGroupId?: string | null;
     isDirectContract?: boolean;
     isZeroCommissionBuddy?: boolean;
+    /** 第2-2A刀：定向单/复约建单禁叠比例免服务费券（会员付费减免照常）；缺省经 contractId 回落 loader 判定。 */
+    isTargetedOrRepeat?: boolean;
     isHighRisk?: boolean;
     category?: string | null;
     /** 计佣基数（元，合同额 − 材料实票同口径），保底线以此为锚 */
@@ -197,8 +219,15 @@ export async function applyCommissionBenefits(
         base.payableCommissionCents = Math.max(0, grossCents - accrued);
       }
     }
+    // 第2-2A刀：定向单/复约建单禁叠平台补贴券（会员减免已在上文照常生效；调用方未显式传标记时按合同回落判定）。
+    let subsidyBanned = input.isTargetedOrRepeat === true;
+    if (!subsidyBanned && input.contractId) {
+      try {
+        subsidyBanned = (await loadContractBatch20Fields(svc, input.contractId)).isTargetedOrRepeat;
+      } catch { /* 判定异常按不禁叠继续（与直签列缺席回落同口径） */ }
+    }
     // 比例免服务费券：惰性确保当月券存在后消费（不开卡成员不发；熔断/自撮合已在上文跳过）。
-    if (!input.skipFeeWaiver && input.contractId && base.payableCommissionCents > 0) {
+    if (!input.skipFeeWaiver && !subsidyBanned && input.contractId && base.payableCommissionCents > 0) {
       try {
         await ensureMonthlyFeeWaiverVoucher(svc, eff.holderUserId, nowMs);
         const consumed = await consumeFeeWaiverVoucher(svc, eff.holderUserId, input.contractId, nowMs);
