@@ -10,6 +10,12 @@ import {
   formatDurationMinutes,
   parseDurationMinutes,
 } from "../order/publish-draft.ts";
+import {
+  resolvePricingDifficultyTier,
+  type DifficultyFactors,
+  type PricingBillingStyle,
+  type PricingDifficultyTier,
+} from "./difficulty-tiers.ts";
 
 export interface PricingContext {
   category?: string | null;
@@ -51,6 +57,8 @@ export interface PricingContext {
   } | null;
   /** 批19A 恶劣天气信号：暴雨/暴雪/台风/极寒高温标识或布尔（预留天气适配口，命中追加 +20% 出勤补贴）。 */
   weatherSeverity?: string | boolean | null;
+  /** 第3-2刀四维难度因子（长尾非标需求动态定档用，0–5；缺省不臆测）。 */
+  difficultyFactors?: DifficultyFactors | null;
 }
 
 const SEVERE_WEATHER_LABELS: Array<{ test: RegExp; label: string }> = [
@@ -88,6 +96,12 @@ export interface PriceSuggestion {
   weatherSubsidyYuan?: number;
   /** 批19A 命中的恶劣天气标签（暴雨/暴雪/台风/极寒高温）。 */
   weatherLabel?: string;
+  /** 第3-2刀四维统一定价档位（L1–L4；16 标准品类精确映射，长尾按四维因子动态定档）。 */
+  difficultyTier?: PricingDifficultyTier;
+  /** 档位中文标签（如「L2 专注 · 标准套餐」，供前端小标签展示）。 */
+  tierLabel?: string;
+  /** 计费方式：时长套餐锁总价 / 按项或综合一口价。 */
+  billingStyle?: PricingBillingStyle;
 }
 
 interface BaseRange {
@@ -107,8 +121,14 @@ const BASES: Array<{ test: RegExp; range: BaseRange }> = [
   { test: /跑腿|取送|代买|同城配送/, range: { min: 30, max: 80, rec: 45, label: "同城跑腿" } },
   // 第4A刀陪伴专属行（¥100/小时起，与 companion 弹药时薪口径对齐；置于看护行前防「养老看护」误归半天档）
   { test: /养老陪伴|养老看护|上门养老|陪老人|老人陪伴/, range: { min: 100, max: 300, rec: 180, label: "养老陪伴（¥100/小时起）", unitMinutes: 60 } },
-  { test: /聊天陪伴|线上陪聊|视频陪伴|陪聊/, range: { min: 100, max: 300, rec: 150, label: "聊天陪伴（¥100/小时起）", unitMinutes: 60 } },
+  { test: /聊天陪伴|线上陪聊|视频陪伴|陪聊|陪伴交友|陪玩|约拍/, range: { min: 100, max: 300, rec: 150, label: "聊天陪伴（¥100/小时起）", unitMinutes: 60 } },
   { test: /陪诊|护工|看护|照护|陪护/, range: { min: 180, max: 380, rec: 240, label: "看护陪诊（半天起）", unitMinutes: 240 } },
+  // 第3-2刀补全标准品类专属行（16/16 全覆盖；置于装修/维修行前防「适老维修」误归通用维修档）
+  { test: /适老|扶手安装|防滑改造|无障碍改造/, range: { min: 300, max: 2000, rec: 800, label: "适老改造安装", unitMinutes: 120 } },
+  { test: /设计服务|平面设计|海报设计|视觉设计|品牌设计|包装设计|logo设计/i, range: { min: 200, max: 2000, rec: 600, label: "设计服务", unitMinutes: 120 } },
+  { test: /组局|约局|拼桌|剧本杀|桌游|团建/, range: { min: 80, max: 300, rec: 160, label: "组局社交", unitMinutes: 120 } },
+  { test: /视频剪辑|剪辑短视频|短视频剪辑|视频制作|剪辑/, range: { min: 150, max: 1500, rec: 400, label: "视频剪辑", unitMinutes: 120 } },
+  { test: /文案写作|写文案|品牌文案|文案策划/, range: { min: 100, max: 1000, rec: 300, label: "文案写作", unitMinutes: 120 } },
   { test: /装修|施工|水电|刷墙|吊顶/, range: { min: 800, max: 20000, rec: 3000, label: "装修维修" } },
   { test: /按摩|推拿|理疗/, range: { min: 120, max: 240, rec: 160, label: "上门按摩", unitMinutes: 60 } },
   { test: /维修|空调|洗衣机|冰箱|热水器/, range: { min: 120, max: 400, rec: 180, label: "上门维修" } },
@@ -310,10 +330,12 @@ export function suggestPrice(ctx: PricingContext): PriceSuggestion {
     minYuan = Math.min(minYuan, Math.max(5, round5(calib.p25)));
   }
 
-  // 模板地板价（按时长等比缩放后与引擎地板取高，永不跌破）
+  // 地板价统一口径（第3-2刀）：静态地板 = 基准 min × 0.5（与种子 floorYuan=min×0.5 对齐，
+  // 消除旧口径 min×0.9 再 ×0.5 的 0.45 漂移）；模板地板按时长等比缩放后取高，永不跌破。
   const templateFloor = ctx.templateBase?.floorYuan;
   const templateFloorScaled = templateFloor ? round5(templateFloor * durationRatio) : 0;
-  const floorYuan = Math.max(5, round5(minYuan * 0.5), templateFloorScaled);
+  const staticFloor = round5((base.min * factor + flat) * 0.5);
+  const floorYuan = Math.max(5, staticFloor, templateFloorScaled);
 
   // 模块9 情绪/混合价值三档体验价（模板三档按整体因子缩放；最低不低于地板价）
   let experientialTiers: PriceSuggestion["experientialTiers"];
@@ -337,12 +359,23 @@ export function suggestPrice(ctx: PricingContext): PriceSuggestion {
     basis.push(`恶劣天气出勤补贴 +20%（${weatherLabel}，+¥${weatherSubsidyYuan}，全额归出勤服务方）`);
   }
 
+  // 第3-2刀四维统一定档：模板标签优先于类目文本解析；长尾无命中走四维因子动态定档
+  const difficulty = resolvePricingDifficultyTier({
+    category: ctx.templateBase?.label ?? ctx.category,
+    factors: ctx.difficultyFactors,
+    riskTier: ctx.riskTier,
+  });
+  basis.push(`难度档位 ${difficulty.tierLabel}`);
+
   return {
     minYuan,
     maxYuan: Math.max(maxYuan, recommendedYuan),
     recommendedYuan,
     floorYuan,
     basis,
+    difficultyTier: difficulty.tier,
+    tierLabel: difficulty.tierLabel,
+    billingStyle: difficulty.billingStyle,
     ...(experientialTiers ? { experientialTiers } : {}),
     ...(marketNote ? { marketNote } : {}),
     ...(marketReferenceYuan != null ? { marketReferenceYuan } : {}),

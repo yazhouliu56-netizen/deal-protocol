@@ -347,6 +347,33 @@ async function main(): Promise<void> {
       fundingMode: "full_prepay",
       aliases: ["宠物寄养", "上门喂猫", "遛狗", "宠物喂养", "猫狗寄养"],
     },
+    // 第3-2刀补入陪伴双模板（此前仅静态词表行；模板数组与下方配置对象同补，ammo_id upsert 幂等）
+    {
+      ammoId: "elder-companion-v1",
+      category: "居家轻养老陪伴",
+      version: "1.0.0",
+      supplyCluster: "C2_IN_HOME",
+      pricingModel: { kind: "HOURLY", rateYuan: 100, minHours: 1 },
+      fuzePolicy: { kind: "IMPACT_INHOME" },
+      forwardHooks: [],
+      transferPolicy: { riskTier: "R1" },
+      requiredSensors: ["GPS_GEOFENCE", "WATERMARK_CAMERA"],
+      fundingMode: "full_prepay",
+      aliases: ["养老陪伴", "陪老人", "长辈陪伴", "居家养老", "轻养老"],
+    },
+    {
+      ammoId: "companion-v1",
+      category: "陪伴交友",
+      version: "1.0.0",
+      supplyCluster: "C1_MOBILITY",
+      pricingModel: { kind: "HOURLY", rateYuan: 100, minHours: 1 },
+      fuzePolicy: { kind: "IMPACT" },
+      forwardHooks: [],
+      transferPolicy: { riskTier: "R1" },
+      requiredSensors: ["GPS_GEOFENCE"],
+      fundingMode: "full_prepay",
+      aliases: ["聊天陪伴", "陪伴交友", "线上陪聊", "陪玩", "陪逛"],
+    },
   ];
   // 模块9 结构化配置（全站规则/引导/定价唯一权威源；与静态词表初始同口径，后台改库即生效）
   const TEMPLATE_CONFIGS: Record<string, { value_type: string; pricing_config: Record<string, unknown>; guide_questions: unknown[]; aliases: string[] }> = {
@@ -361,7 +388,7 @@ async function main(): Promise<void> {
     },
     "meetup-social-v1": {
       value_type: "experiential",
-      pricing_config: { minYuan: 80, maxYuan: 300, recYuan: 160, floorYuan: 40, experientialTiers: { comfort: 160, premium: 220, bespoke: 320 } },
+      pricing_config: { minYuan: 80, maxYuan: 300, recYuan: 160, floorYuan: 40, unitMinutes: 120, experientialTiers: { comfort: 160, premium: 220, bespoke: 320 } },
       aliases: ["组局", "社交", "约局", "拼桌"],
       guide_questions: [
         { key: "activityType", question: "想组什么局？", options: ["桌游", "剧本杀", "观影", "饭局"], required: true, widget: "chips", step: 1 },
@@ -370,7 +397,7 @@ async function main(): Promise<void> {
     },
     "appliance-repair-v1": {
       value_type: "functional",
-      pricing_config: { minYuan: 120, maxYuan: 400, recYuan: 180, floorYuan: 60, warrantyDays: 15, maintenanceCycleDays: 180 },
+      pricing_config: { minYuan: 120, maxYuan: 400, recYuan: 180, floorYuan: 60, unitMinutes: 120, warrantyDays: 15, maintenanceCycleDays: 180 },
       aliases: ["维修", "空调", "洗衣机", "冰箱", "热水器", "故障"],
       guide_questions: [
         { key: "fault", question: "是什么故障现象？", options: [], required: true, step: 1 },
@@ -379,7 +406,7 @@ async function main(): Promise<void> {
     },
     "errand-v1": {
       value_type: "functional",
-      pricing_config: { minYuan: 30, maxYuan: 80, recYuan: 45, floorYuan: 15 },
+      pricing_config: { minYuan: 30, maxYuan: 80, recYuan: 45, floorYuan: 15, unitMinutes: 120 },
       aliases: ["跑腿", "代买", "取送", "帮取", "同城配送"],
       guide_questions: [
         { key: "pickupAddress", question: "从哪里取件？", options: [], required: true, step: 3 },
@@ -403,7 +430,7 @@ async function main(): Promise<void> {
     },
     "renovation-v1": {
       value_type: "functional",
-      pricing_config: { minYuan: 800, maxYuan: 20000, recYuan: 3000, floorYuan: 400, warrantyDays: 30, maintenanceCycleDays: 365 },
+      pricing_config: { minYuan: 800, maxYuan: 20000, recYuan: 3000, floorYuan: 400, unitMinutes: 120, warrantyDays: 30, maintenanceCycleDays: 365 },
       aliases: ["装修", "施工", "水电改造", "刷墙", "吊顶"],
       guide_questions: [
         { key: "workArea", question: "施工部位和面积大概多大？", options: [], required: true, step: 2 },
@@ -426,7 +453,7 @@ async function main(): Promise<void> {
     },
     "pc-assembly-v1": {
       value_type: "functional",
-      pricing_config: { minYuan: 80, maxYuan: 500, recYuan: 150, floorYuan: 40, warrantyDays: 15, maintenanceCycleDays: 180 },
+      pricing_config: { minYuan: 80, maxYuan: 500, recYuan: 150, floorYuan: 40, unitMinutes: 120, warrantyDays: 15, maintenanceCycleDays: 180 },
       aliases: ["电脑装机", "装机", "主机组装", "电脑维修", "清灰换硅脂", "系统重装"],
       guide_questions: [
         { key: "deviceType", question: "装机还是维修？设备类型是什么？", options: ["台式机装机", "笔记本维修", "清灰换硅脂", "系统重装"], required: true, widget: "chips", step: 1 },
@@ -452,6 +479,26 @@ async function main(): Promise<void> {
         { key: "petType", question: "是哪种宠物？", options: ["猫", "狗", "其他"], required: true, widget: "chips", step: 1 },
         { key: "careMode", question: "寄养还是上门？", options: ["寄养到师傅家", "上门喂养", "遛狗"], required: true, widget: "chips", step: 1 },
         { key: "feedingInfo", question: "喂养注意事项（如忌口/用药）？", options: [], required: false, step: 2 },
+      ],
+    },
+    "elder-companion-v1": {
+      value_type: "experiential",
+      pricing_config: { minYuan: 100, maxYuan: 300, recYuan: 180, floorYuan: 50, unitMinutes: 60 },
+      aliases: ["养老陪伴", "陪老人", "长辈陪伴", "居家养老", "轻养老"],
+      guide_questions: [
+        { key: "careType", question: "想要哪种陪伴？", options: ["聊天散步", "陪同外出", "日常照护协助"], required: true, widget: "chips", step: 1 },
+        { key: "duration", question: "服务时长多久？", options: ["1小时", "2小时", "半天"], required: true, widget: "chips", step: 1 },
+        { key: "note", question: "长辈的注意事项（如行动、饮食禁忌）？", options: [], required: false, step: 2 },
+      ],
+    },
+    "companion-v1": {
+      value_type: "experiential",
+      pricing_config: { minYuan: 100, maxYuan: 300, recYuan: 150, floorYuan: 50, unitMinutes: 60 },
+      aliases: ["聊天陪伴", "陪伴交友", "线上陪聊", "陪玩", "陪逛"],
+      guide_questions: [
+        { key: "playType", question: "想进行哪种陪伴？", options: ["线上聊天", "陪逛街", "陪看展", "运动搭子"], required: true, widget: "chips", step: 1 },
+        { key: "duration", question: "服务时长多久？", options: ["1小时", "2小时", "半天"], required: true, widget: "chips", step: 1 },
+        { key: "topic", question: "想聊的话题或活动偏好？", options: [], required: false, step: 2 },
       ],
     },
   };

@@ -197,6 +197,9 @@ export default function ProtocolAdvancedDrawer(props: ProtocolAdvancedDrawerProp
                   <Sparkles className="mr-1 inline size-4" aria-hidden="true" />AI 参考价：¥{priceSuggestion.minYuan} ~ ¥{priceSuggestion.maxYuan}
                   <span aria-hidden>{showBasis ? "▴" : "▾"}</span>
                 </button>
+                {priceSuggestion.tierLabel && (
+                  <span className="ml-2 inline-flex min-h-[28px] items-center rounded-full bg-[var(--color-duo-blue-mist)] px-2.5 text-xs font-bold text-[var(--color-duo-blue-ink)]" data-testid="drawer-tier-label">{priceSuggestion.tierLabel}</span>
+                )}
                 {showBasis && (
                   <ul className="duo-rise mt-1.5 space-y-0.5 rounded-2xl bg-[var(--color-duo-polar)] px-3 py-2 text-xs leading-5 text-[var(--color-duo-wolf)]" data-testid="price-basis">
                     {priceSuggestion.basis.map((b, i) => (

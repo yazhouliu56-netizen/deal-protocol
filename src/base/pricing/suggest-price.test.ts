@@ -179,8 +179,58 @@ test("批19A 恶劣天气：+20% 出勤补贴透明追加且全额归服务方�
 test("低预算分级：地板下拦截、地板上低价预警、充裕柔和提示", () => {
   const s = suggestPrice({ category: "看护陪诊", guidedValues: {} });
   assert.equal(classifyBudget(s.floorYuan - 1, s).kind, "belowFloor");
-  assert.equal(classifyBudget(Math.floor(s.minYuan * 0.5), s).kind, "belowRange");
+  // 第3-2刀地板统一 min×0.5 后等于 minYuan×0.5 量级，取地板价本身验证 belowRange 分级
+  assert.equal(classifyBudget(s.floorYuan, s).kind, "belowRange");
   assert.equal(classifyBudget(s.maxYuan * 2, s).kind, "aboveRange");
   assert.equal(classifyBudget(s.recommendedYuan, s).kind, "ok");
   assert.equal(classifyBudget(0, s).kind, "ok");
+});
+
+test("第3-2刀：16 标准品类均命中专属价行，地板统一 min×0.5 且档位字段齐全", () => {
+  // [canonical 标准名, 期望基准 min, 期望地板（min×0.5）, 期望档位, 期望计费方式]
+  const cases: Array<[string, number, number, string, string]> = [
+    ["居家轻养老陪伴", 100, 50, "L1", "duration_package"],
+    ["家政保洁", 120, 60, "L2", "duration_package"],
+    ["看护陪诊", 180, 90, "L2", "duration_package"],
+    ["适老维修", 300, 150, "L3", "fixed_project"],
+    ["家电维修", 120, 60, "L3", "fixed_project"],
+    ["装修维修", 800, 400, "L4", "fixed_project"],
+    ["设计服务", 200, 100, "L3", "fixed_project"],
+    ["同城跑腿", 30, 15, "L1", "duration_package"],
+    ["电脑装机维修", 80, 40, "L3", "fixed_project"],
+    ["全屋整理收纳", 180, 90, "L2", "duration_package"],
+    ["宠物寄养喂养", 60, 30, "L2", "duration_package"],
+    ["上门按摩", 120, 60, "L2", "duration_package"],
+    ["组局社交", 80, 40, "L2", "duration_package"],
+    ["陪伴交友", 100, 50, "L1", "duration_package"],
+    ["视频剪辑", 150, 75, "L3", "fixed_project"],
+    ["文案写作", 100, 50, "L3", "fixed_project"],
+  ];
+  assert.equal(cases.length, 16);
+  for (const [name, min, floor, tier, billing] of cases) {
+    const s = suggestPrice({ category: name, guidedValues: {} });
+    assert.ok(!s.basis[0].includes("通用服务"), `${name} 应命中专属行，实际 basis=${s.basis[0]}`);
+    assert.equal(s.floorYuan, floor, `${name} 地板应为 min(${min})×0.5`);
+    assert.equal(s.difficultyTier, tier, `${name} 档位`);
+    assert.ok(s.tierLabel?.startsWith(tier), `${name} tierLabel=${s.tierLabel}`);
+    assert.equal(s.billingStyle, billing, `${name} 计费方式`);
+  }
+});
+
+test("第3-2刀：长尾未知需求经四维因子动态定档并回出档位标签", () => {
+  const hi = suggestPrice({
+    category: "陌生的全屋定制改造",
+    guidedValues: {},
+    difficultyFactors: { complexity: 5, effort: 5, risk: 4, customization: 5 },
+  });
+  assert.equal(hi.difficultyTier, "L4");
+  assert.equal(hi.billingStyle, "fixed_project");
+  assert.ok(hi.basis.some((b) => b.includes("难度档位 L4")));
+  const lo = suggestPrice({
+    category: "陌生的陪聊散步",
+    guidedValues: {},
+    difficultyFactors: { complexity: 1, effort: 1, risk: 1, customization: 1 },
+  });
+  assert.equal(lo.difficultyTier, "L1");
+  assert.equal(lo.billingStyle, "duration_package");
 });

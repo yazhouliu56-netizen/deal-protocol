@@ -82,4 +82,30 @@ describe("ProtocolAdvancedDrawer 多选禁忌（第2A刀）", () => {
     );
     expect(c.querySelector('[data-testid="drawer-multi-guided"]')).toBeNull();
   });
+
+  it("第3-2刀：参考价区旁展示四维档位小标签", () => {
+    const c = mount(
+      <ProtocolAdvancedDrawer
+        sceneKind="home"
+        open
+        liveProtocolPreview={null}
+        budgetYuan={180}
+        onBudgetChange={vi.fn()}
+        staged={false}
+        stages={[]}
+        stageSum={0}
+        stagesValid={false}
+        onStagesChange={vi.fn()}
+        guidedFields={[]}
+        onGuidedChange={vi.fn()}
+        priceSuggestion={{
+          minYuan: 120, maxYuan: 330, recommendedYuan: 180, floorYuan: 60,
+          basis: ["基础家政保洁 ¥180"],
+          difficultyTier: "L2", tierLabel: "L2 专注 · 标准套餐", billingStyle: "duration_package",
+        }}
+      />,
+    );
+    expect(c.querySelector('[data-testid="drawer-tier-label"]')?.textContent).toContain("L2 专注 · 标准套餐");
+    expect(c.querySelector('[data-testid="price-suggestion"]')?.textContent).toContain("AI 参考价");
+  });
 });

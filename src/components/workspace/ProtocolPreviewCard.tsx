@@ -459,6 +459,9 @@ export default function ProtocolPreviewCard({
               <div className="mt-2 rounded-2xl bg-[var(--color-duo-polar)] px-3 py-2.5" data-testid="card-price-hint">
                 <p className="text-xs font-bold text-[var(--color-duo-blue-ink)]">
                   AI 参考价：¥{priceSuggestion.minYuan} ~ ¥{priceSuggestion.maxYuan}
+                  {priceSuggestion.tierLabel && (
+                    <span className="ml-1.5 inline-flex items-center rounded-full bg-white px-2 py-0.5 text-[11px] font-bold text-[var(--color-duo-blue-ink)]" data-testid="price-tier-label">{priceSuggestion.tierLabel}</span>
+                  )}
                   <span className="ml-1 font-medium text-[var(--color-duo-wolf)]">填好预算后可查看依据明细</span>
                 </p>
                 {priceSuggestion.experientialTiers && (

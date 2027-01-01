@@ -3,7 +3,7 @@
  * - 场景基础费率：纯线上低风险 12% / 常规功能上门 13% / 高保障复杂·情绪照护 15% / 搭子 0%；
  * - 金额边际阶梯：¥0–500 场景率 → ¥500–2,000 边际 6.5%（高敏 R3 7%）→ ¥2,000+ 边际 3.5%（R3 4%）；
  *   常规封顶 ¥450，大型工程（≥¥20,000）封顶 ¥3,000；材料实票（extraMaterialYuan）不入佣金基数、0 抽佣；
- * - 熟客平滑：同双方复约第 2–3 单有效费率封顶 7.5%，第 4+ 单向 5% 保底靠拢（R3 7%）；高纠纷风险户不降；
+ * - 熟客平滑：同双方复约第 2–3 单有效费率封顶 10%（R3 同线不低于其 10% 保底），第 4+ 单向 8% 靠拢（R3 10%），与会员保底同线绝不跌穿；高纠纷风险户不降；
  * - 自带关系直签通道（isDirectContract）：固定 6%（可配 3%~8%）、封顶 ¥250，禁叠加一切平台补贴；
  * - 会员减免保底线：经 applyCommissionFloor 钳制，最终实收有效费率不得跌破 8%（R3 10%），搭子/直签豁免；
  * - 内部三本账：实收服务费按 50% 平台底座 / 25% 供给侧绩效 / 25% 需求侧回馈拆分（直签 100% 归底座）。
@@ -20,7 +20,7 @@ export interface CommissionPolicy {
   functionalRate: number;
   /** 高保障复杂 / 情绪照护基础费率（可配 10%~18%） */
   experientialRate: number;
-  /** 混合型基础费率（可配 8%~10%） */
+  /** 混合型基础费率（可配 8%~16%，与功能上门档对齐） */
   hybridRate: number;
   /** ¥500–2,000 边际费率（6%~7%）；R3 同档 7% */
   midTierRate: number;
@@ -34,9 +34,9 @@ export interface CommissionPolicy {
   capYuanPerOrder: number;
   largeProjectThresholdYuan: number;
   largeProjectCapYuan: number;
-  /** 复约第 2–3 单有效费率封顶（7%~8%） */
+  /** 复约第 2–3 单有效费率封顶（8%~12%，默认 10%） */
   repeatMidCapRate: number;
-  /** 复约第 4+ 单保底靠拢费率（5%；R3 7%） */
+  /** 复约第 4+ 单保底靠拢费率（默认 8%；R3 10%，下限即会员保底线） */
   repeatFloorRate: number;
   repeatFloorRateR3: number;
   /** 自带直签托管费率（3%~8%）与低封顶 */
@@ -58,7 +58,7 @@ export const DEFAULT_COMMISSION_POLICY: CommissionPolicy = {
   onlineRate: 0.12,
   functionalRate: 0.13,
   experientialRate: 0.15,
-  hybridRate: 0.09,
+  hybridRate: 0.13,
   midTierRate: 0.065,
   midTierRateR3: 0.07,
   largeTierRate: 0.035,
@@ -68,9 +68,9 @@ export const DEFAULT_COMMISSION_POLICY: CommissionPolicy = {
   capYuanPerOrder: 450,
   largeProjectThresholdYuan: 20000,
   largeProjectCapYuan: 3000,
-  repeatMidCapRate: 0.075,
-  repeatFloorRate: 0.05,
-  repeatFloorRateR3: 0.07,
+  repeatMidCapRate: 0.1,
+  repeatFloorRate: 0.08,
+  repeatFloorRateR3: 0.1,
   directRate: 0.06,
   directCapYuan: 250,
   ledgerBaseShare: 0.5,
@@ -159,7 +159,7 @@ export function normalizeCommissionPolicy(raw: Partial<CommissionPolicy> | null 
     onlineRate: num(raw?.onlineRate, d.onlineRate, 0.06, 0.15),
     functionalRate: num(raw?.functionalRate, d.functionalRate, 0.08, 0.16),
     experientialRate: num(raw?.experientialRate, d.experientialRate, 0.1, 0.18),
-    hybridRate: num(raw?.hybridRate, d.hybridRate, 0.08, 0.1),
+    hybridRate: num(raw?.hybridRate, d.hybridRate, 0.08, 0.16),
     midTierRate: num(raw?.midTierRate, d.midTierRate, 0.06, 0.07),
     midTierRateR3: num(raw?.midTierRateR3, d.midTierRateR3, 0.06, 0.07),
     largeTierRate: num(raw?.largeTierRate, d.largeTierRate, 0.03, 0.04),
@@ -169,9 +169,9 @@ export function normalizeCommissionPolicy(raw: Partial<CommissionPolicy> | null 
     capYuanPerOrder: num(raw?.capYuanPerOrder, d.capYuanPerOrder, 0, 1_000_000),
     largeProjectThresholdYuan: num(raw?.largeProjectThresholdYuan, d.largeProjectThresholdYuan, 0, 10_000_000),
     largeProjectCapYuan: num(raw?.largeProjectCapYuan, d.largeProjectCapYuan, 0, 10_000_000),
-    repeatMidCapRate: num(raw?.repeatMidCapRate, d.repeatMidCapRate, 0.07, 0.08),
-    repeatFloorRate: num(raw?.repeatFloorRate, d.repeatFloorRate, 0.04, 0.06),
-    repeatFloorRateR3: num(raw?.repeatFloorRateR3, d.repeatFloorRateR3, 0.06, 0.08),
+    repeatMidCapRate: num(raw?.repeatMidCapRate, d.repeatMidCapRate, 0.08, 0.12),
+    repeatFloorRate: num(raw?.repeatFloorRate, d.repeatFloorRate, 0.08, 0.1),
+    repeatFloorRateR3: num(raw?.repeatFloorRateR3, d.repeatFloorRateR3, 0.1, 0.12),
     directRate: num(raw?.directRate, d.directRate, 0.03, 0.08),
     directCapYuan: num(raw?.directCapYuan, d.directCapYuan, 0, 1_000_000),
     ledgerBaseShare: shares.base,
@@ -271,9 +271,12 @@ export function computeCommission(
     commission = slice1Amt * firstRate + slice2Amt * midRate + slice3Amt * largeRate;
     const repeat = Math.floor(Number(opts.repeatCount ?? 0) || 0);
     if (repeat >= 2 && opts.highDisputeRisk !== true) {
+      // 复约封顶与会员保底同线（第3-2刀）：常规最低 8%、R3 最低 10%，高敏第 2–3 单亦不低于其保底
       const capRate = repeat >= 4
         ? (highRisk ? policy.repeatFloorRateR3 : policy.repeatFloorRate)
-        : policy.repeatMidCapRate;
+        : highRisk
+          ? Math.max(policy.repeatMidCapRate, policy.repeatFloorRateR3)
+          : policy.repeatMidCapRate;
       const cappedByRepeat = commissionable * capRate;
       if (commission > cappedByRepeat) {
         commission = cappedByRepeat;

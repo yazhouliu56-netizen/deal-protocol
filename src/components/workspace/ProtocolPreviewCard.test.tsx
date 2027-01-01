@@ -236,4 +236,29 @@ describe("ProtocolPreviewCard 80/20", () => {
     expandAdvanced(c);
     expect(c.querySelector('[data-testid="stage-row"]')).toBeNull();
   });
+
+  it("第3-2刀：预算未填时参考价旁展示四维档位小标签；无标签时不渲染", () => {
+    const suggestion = {
+      minYuan: 120, maxYuan: 330, recommendedYuan: 180, floorYuan: 60,
+      basis: ["基础家政保洁 ¥180"],
+      difficultyTier: "L2" as const, tierLabel: "L2 专注 · 标准套餐", billingStyle: "duration_package" as const,
+    };
+    const c = mount(
+      <ProtocolPreviewCard
+        {...props}
+        draft={{ ...props.draft, budgetYuan: 0 }}
+        priceSuggestion={suggestion}
+      />,
+    );
+    expect(c.querySelector('[data-testid="price-tier-label"]')?.textContent).toContain("L2 专注 · 标准套餐");
+    expect(c.querySelector('[data-testid="card-price-hint"]')?.textContent).toContain("AI 参考价");
+    const c2 = mount(
+      <ProtocolPreviewCard
+        {...props}
+        draft={{ ...props.draft, budgetYuan: 0 }}
+        priceSuggestion={{ ...suggestion, tierLabel: undefined }}
+      />,
+    );
+    expect(c2.querySelector('[data-testid="price-tier-label"]')).toBeNull();
+  });
 });
