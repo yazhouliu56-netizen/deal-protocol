@@ -9,8 +9,11 @@
  */
 import { useState } from "react";
 import {
+  appendGuidedCustomValue,
   formatGuidedAnswer,
   resolveGuidedWidget,
+  splitGuidedMultiValue,
+  toggleGuidedMultiValue,
   type GuidedField,
 } from "@/base/order/publish-draft";
 
@@ -35,6 +38,88 @@ export default function GuidedWidget({ field, disabled, onAnswer, onVoiceAnswer 
   const [selected, setSelected] = useState<string | null>(null);
   const [draftText, setDraftText] = useState("");
   const [showCustom, setShowCustom] = useState(false);
+  // 第2A刀多选本地态：勾选只改本地，点「确认多选」才按统一口径回送；自定义段与预设段不互顶。
+  const [multiParts, setMultiParts] = useState<string[]>(() => splitGuidedMultiValue(field.value));
+  const [prevFieldValue, setPrevFieldValue] = useState(field.value);
+  if (field.value !== prevFieldValue) {
+    setPrevFieldValue(field.value);
+    setMultiParts(splitGuidedMultiValue(field.value));
+  }
+
+  if (field.multiple) {
+    const customParts = multiParts.filter((p) => !field.options.includes(p));
+    const submitMulti = () => {
+      const joined = multiParts.join("；");
+      if (!joined || disabled) return;
+      onAnswer(answerText(field, joined));
+    };
+    const addCustom = () => {
+      const t = draftText.trim();
+      if (!t || disabled) return;
+      setMultiParts(splitGuidedMultiValue(appendGuidedCustomValue(multiParts.join("；"), t)));
+      setDraftText("");
+    };
+    return (
+      <div data-widget="chips" data-testid={`guided-multi-${field.key}`}>
+        <div className="mt-2 flex flex-wrap gap-1.5" role="group" aria-label={field.question}>
+          {field.options.map((o) => {
+            const on = multiParts.includes(o);
+            return (
+              <button
+                key={o}
+                type="button"
+                disabled={disabled}
+                aria-pressed={on}
+                onClick={() => setMultiParts(splitGuidedMultiValue(toggleGuidedMultiValue(multiParts.join("；"), o)))}
+                className={`${chipBtn} ${on ? "bg-[var(--color-duo-blue-mist)] font-bold" : ""}`}
+              >
+                {o}
+              </button>
+            );
+          })}
+          {customParts.map((p) => (
+            <button
+              key={p}
+              type="button"
+              disabled={disabled}
+              aria-pressed="true"
+              onClick={() => setMultiParts(splitGuidedMultiValue(toggleGuidedMultiValue(multiParts.join("；"), p)))}
+              className={`${chipBtn} bg-[var(--color-duo-blue-mist)] font-bold`}
+            >
+              {p}
+            </button>
+          ))}
+        </div>
+        <div className="mt-2 flex items-center gap-1.5">
+          <input
+            value={draftText}
+            disabled={disabled}
+            onChange={(e) => setDraftText(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) addCustom(); }}
+            placeholder="补充自定义禁忌，回车加入"
+            aria-label={`自定义补充：${field.question}`}
+            className="min-h-[44px] min-w-0 flex-1 rounded-full border border-[var(--color-duo-swan)] bg-white px-3.5 text-base text-[var(--color-duo-eel)] outline-none focus:border-[var(--color-duo-blue)] disabled:opacity-50"
+          />
+          <button
+            type="button"
+            disabled={disabled || !draftText.trim()}
+            onClick={addCustom}
+            className="inline-flex min-h-[44px] shrink-0 items-center rounded-full border border-[var(--color-duo-blue)] bg-white px-3.5 text-sm font-bold text-[var(--color-duo-blue-ink)] shadow-sm disabled:opacity-40"
+          >
+            加入自定义
+          </button>
+          <button
+            type="button"
+            disabled={disabled || multiParts.length === 0}
+            onClick={submitMulti}
+            className="inline-flex min-h-[44px] shrink-0 items-center rounded-full bg-[var(--color-duo-green)] px-3.5 text-sm font-bold text-neutral-900 shadow-sm disabled:opacity-40"
+          >
+            确认多选
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   if (field.value) {
     return <p className="mt-1 text-sm text-[var(--color-duo-blue-ink)]">已确认：{field.value}</p>;

@@ -67,6 +67,8 @@ export interface ProtocolPreviewCardProps {
   privacyOnlineOnly?: boolean;
   /** 批20：家庭归因/直签摘要行（发单面板状态同步展示，缺省不渲染）。 */
   batch20Summary?: string;
+  /** 第2A刀：家庭共享禁忌脱敏提示（缺省回落 home_rules 引导值；皆空不渲染）。 */
+  householdTaboos?: string[];
   /** 22A：地点操作区插槽（定位/地图/常用地址/纯线上，渲染于时间与地点约定区内，单一数据源）。 */
   locationSlot?: ReactNode;
   /** 22A：卡片底部高级约定抽屉插槽（低频选项统一收纳，缺省不渲染）。 */
@@ -212,6 +214,7 @@ export default function ProtocolPreviewCard({
   focusSignal,
   privacyOnlineOnly,
   batch20Summary,
+  householdTaboos,
   locationSlot,
   advancedSlot,
 }: ProtocolPreviewCardProps) {
@@ -223,6 +226,10 @@ export default function ProtocolPreviewCard({
   const stageSum = stages.reduce((s, x) => s + (Number(x.weightPct) || 0), 0);
   const stagesValid = stages.length > 0 && stageSum === 100;
   const gathered = guidedFields.filter((g) => g.value);
+  // 第2A刀：家庭禁忌展示源——显式 prop 优先，缺省回落居家禁忌引导值（「；」分段）。
+  const displayTaboos = (householdTaboos ?? []).filter(Boolean).length > 0
+    ? (householdTaboos ?? []).filter(Boolean)
+    : (guidedFields.find((g) => g.key === "home_rules")?.value ?? "").split("；").map((s) => s.trim()).filter(Boolean);
   const facts = (photoFacts ?? []).filter(Boolean);
   // 11 批隐私红线：上门按摩等身体隐私品类强制禁用完工对比照片（开关隐藏，改时间打卡/完成确认）。
   const privacySensitive = isPrivacySensitiveText(`${draft.category} ${domainProfile?.scene ?? ""}`);
@@ -506,6 +513,11 @@ export default function ProtocolPreviewCard({
                 {batch20Summary}
               </p>
             )}
+            {displayTaboos.length > 0 && (
+              <p className="mt-1 rounded-2xl bg-[var(--color-duo-blue-mist)] px-3 py-2 text-xs leading-5 text-[var(--color-duo-blue-ink)]" data-testid="preview-household-taboos">
+                家庭共享禁忌与居家约定：{displayTaboos.join("；")}
+              </p>
+            )}
             {liveProtocolPreview && liveProtocolPreview.breachNotes.length > 0 ? (
               <ul className="mt-1 space-y-1.5 text-sm leading-6 text-[var(--color-duo-wolf)]">
                 {liveProtocolPreview.breachNotes.map((b, i) => (
@@ -523,7 +535,7 @@ export default function ProtocolPreviewCard({
             </p>
           </section>
 
-          <ProtocolAdvancedDrawer sceneKind={resolvedSceneKind} open={ppcAdvancedOpen ?? drawerOpenLocal} onOpenChange={setDrawerOpen} showBasis={priceBasisOpen} onShowBasisChange={onPriceBasisOpenChange} liveProtocolPreview={liveProtocolPreview} onPreviewChange={onPreviewChange} priceSuggestion={priceSuggestion} hidePriceBlock={showPriceOnCard} budgetGap={budgetGap} budgetYuan={draft.budgetYuan} onBudgetChange={(v) => onDraftChange?.({ budgetYuan: v })} allowProviderQuote={allowProviderQuote} onToggleAllowProviderQuote={onToggleAllowProviderQuote} showProfessionalQuoteModes={showProfessionalQuoteModes} staged={staged} stages={stages} stageSum={stageSum} stagesValid={stagesValid} onStagesChange={onStagesChange} onToggleStaged={onToggleStaged} aiRecommendedStaged={aiRecommendedStaged} quoteMode={quoteMode} onQuoteModeChange={onQuoteModeChange} />
+          <ProtocolAdvancedDrawer sceneKind={resolvedSceneKind} open={ppcAdvancedOpen ?? drawerOpenLocal} onOpenChange={setDrawerOpen} showBasis={priceBasisOpen} onShowBasisChange={onPriceBasisOpenChange} liveProtocolPreview={liveProtocolPreview} onPreviewChange={onPreviewChange} priceSuggestion={priceSuggestion} hidePriceBlock={showPriceOnCard} budgetGap={budgetGap} budgetYuan={draft.budgetYuan} onBudgetChange={(v) => onDraftChange?.({ budgetYuan: v })} allowProviderQuote={allowProviderQuote} onToggleAllowProviderQuote={onToggleAllowProviderQuote} showProfessionalQuoteModes={showProfessionalQuoteModes} staged={staged} stages={stages} stageSum={stageSum} stagesValid={stagesValid} onStagesChange={onStagesChange} onToggleStaged={onToggleStaged} aiRecommendedStaged={aiRecommendedStaged} quoteMode={quoteMode} onQuoteModeChange={onQuoteModeChange} guidedFields={guidedFields} onGuidedChange={onGuidedChange} />
         </div>
       )}
 

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   createHousehold,
+  getMaskedHouseholdTaboos,
+  getMaskedHouseholdTaboosMap,
   inviteByPhone,
   joinHouseholdByInviteCode,
   leaveHousehold,
@@ -222,5 +224,24 @@ describe("批20 家庭服务", () => {
     const count = await notifyHouseholdOrderCreated(svc, { accountGroupId: "g1", actorId: "elder1", demandId: "d1", title: "保洁" });
     expect(count).toBe(2);
     expect(stores.notifications.map((n) => n.user_id).sort()).toEqual(["payer1", "payer2"]);
+  });
+
+  it("第2A刀：读取家庭禁忌脱敏分段（手机号掩码）且批量映射同口径", async () => {
+    const tabooGroup = {
+      ...groupRow,
+      shared_assets: { taboos: "忌油漆味；怕猫毛，联系13800138000" },
+    };
+    const { svc } = makeSvc({ account_groups: [tabooGroup], group_members: [member("owner", "payer_admin")] });
+    const tabs = await getMaskedHouseholdTaboos(svc, "g1");
+    expect(tabs).toEqual(["忌油漆味", "怕猫毛，联系138****8000"]);
+    expect(JSON.stringify(tabs)).not.toContain("13800138000");
+    const map = await getMaskedHouseholdTaboosMap(svc, ["g1", "missing-group"]);
+    expect(map.get("g1")).toEqual(tabs);
+    expect(map.get("missing-group")).toEqual([]);
+  });
+
+  it("第2A刀：无禁忌家庭读出空数组不抛错", async () => {
+    const { svc } = makeSvc({ account_groups: [groupRow], group_members: [member("owner", "payer_admin")] });
+    await expect(getMaskedHouseholdTaboos(svc, "g1")).resolves.toEqual([]);
   });
 });

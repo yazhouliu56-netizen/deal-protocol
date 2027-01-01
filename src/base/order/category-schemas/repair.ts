@@ -1,5 +1,5 @@
 /** 维修装修域 Canonical Schema 分片：适老维修/家电维修/装修维修/电脑装机。 */
-import type { CategorySchemaDef } from "./types";
+import { HOME_RULES_OPTIONS, type CategorySchemaDef } from "./types";
 
 export const AGING_RETROFIT_SCHEMA: CategorySchemaDef = {
   categoryId: "aging_retrofit",
@@ -9,6 +9,7 @@ export const AGING_RETROFIT_SCHEMA: CategorySchemaDef = {
     { key: "safety_needs", label: "安全需求", widget: "chips", required: true, options: ["防滑扶手", "无障碍通道", "紧急呼叫", "防跌倒照明"], step: 2 },
     { key: "door_circuit", label: "门窗电路", widget: "chips", required: true, options: ["门把手更换", "电路增容", "照明改造", "暂不涉及"], step: 2 },
     { key: "deadline", label: "工期要求", widget: "time_slot", required: false, options: ["1天内", "3天内", "一周内"], step: 3 },
+    { key: "home_rules", label: "居家禁忌", widget: "chips", required: false, options: [...HOME_RULES_OPTIONS], multiple: true, step: 5 },
   ],
 };
 
@@ -18,6 +19,7 @@ export const APPLIANCE_REPAIR_SCHEMA: CategorySchemaDef = {
     { key: "applianceType", label: "故障设备", widget: "chips", required: true, options: ["空调", "洗衣机", "冰箱", "油烟机", "燃气灶", "其他"], step: 1 },
     { key: "fault", label: "故障现象", widget: "text", required: true, options: [], step: 1 },
     { key: "parts", label: "配件方式", widget: "chips", required: false, options: ["师傅带配件", "对方购配件"], step: 2 },
+    { key: "home_rules", label: "居家禁忌", widget: "chips", required: false, options: [...HOME_RULES_OPTIONS], multiple: true, step: 5 },
   ],
 };
 

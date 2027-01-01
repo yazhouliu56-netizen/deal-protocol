@@ -11,6 +11,7 @@
  */
 import { completeText } from "@/adapters/ai/gateway/engine";
 import { scrubPiiForModel } from "@/base/risk/pii-scrub";
+import { maskEvidencePii } from "@/base/ai/evidence-normalize";
 import { extractJsonObject } from "@/base/ai/json-extract";
 import { renderRefundMarkdown } from "@/lib/contract/refund-display";
 import { appendEvidence } from "@/modules/m11-evidence-log/evidence-chain";
@@ -92,6 +93,8 @@ export interface SmartTerms {
   /** 批20 家庭护航快照：质保 +30 天加成与双倍保障标识（建约锁，老单缺席为无加成）。 */
   householdWarrantyBonusDays?: number;
   householdMemberDoubleProtection?: boolean;
+  /** 第2A刀：家庭共享禁忌脱敏快照（建约时自 bizParams 摘取，入合同边界条款；缺席不渲染该行）。 */
+  householdTaboos?: string[];
   /** 批21 纯线上保护快照：建约写 isRemote 与免费修改轮次（默认 3 次，退回整改递减）。 */
   isRemote?: boolean;
   maxFreeRevisions?: number;
@@ -169,6 +172,49 @@ async function resolveProtocolDef(
   return { defId };
 }
 
+/** bizParams 中家庭禁忌摘取（数组/单串归一；仅作合同条款素材，脱敏在条款组装时统一做）。 */
+function taboosFromBizParams(bp: Record<string, unknown> | null | undefined): string[] {
+  const v = bp?.householdTaboos;
+  if (Array.isArray(v)) return v.filter((x): x is string => typeof x === "string" && !!x.trim());
+  return typeof v === "string" && v.trim() ? [v] : [];
+}
+
+/** bizParams 中居家禁忌（home_rules）摘取：domainFocus.guided 优先，其次顶层 homeRules。 */
+function homeRulesFromBizParams(bp: Record<string, unknown> | null | undefined): string | null {
+  const guided = (bp?.domainFocus as { guided?: unknown } | undefined)?.guided;
+  if (Array.isArray(guided)) {
+    const hit = guided.find((g) => (g as { key?: string })?.key === "home_rules") as { value?: unknown } | undefined;
+    if (typeof hit?.value === "string" && hit.value.trim()) return hit.value.trim();
+  }
+  return typeof bp?.homeRules === "string" && bp.homeRules.trim() ? bp.homeRules.trim() : null;
+}
+
+/**
+ * 第2A刀服务边界与禁垫资条款（线下入户默认；纯线上不适用）。
+ * 静态正文刻意不写阿拉伯数字与金额标注，避免误触 validateContractMarkdownNumbers 围栏；
+ * 家庭禁忌/居家约定为脱敏后单行文本（每项 ≤180 字）。
+ */
+export function safetyBoundaryClause(opts?: {
+  onlineOnly?: boolean;
+  householdTaboos?: readonly string[];
+  homeRules?: string | null;
+}): string {
+  if (opts?.onlineOnly) return "";
+  const clean = (s: string) => maskEvidencePii(s.replace(/[\n\r]+/g, " ")).trim().slice(0, 180);
+  const taboos = [...new Set((opts?.householdTaboos ?? []).map(clean).filter(Boolean))];
+  const homeRules = opts?.homeRules ? clean(opts.homeRules) : "";
+  return `\n## 服务边界与禁垫资（上门服务默认要求）\n严禁服务方私自垫付药费、买菜或购物等任何款项；确需购买须由需求方线上自付或先走增项，服务方不得先垫后结。本单不含洗浴、扶抱、如厕及触碰分装药物等侵入性医疗行为，不含高空爬梯及超重搬运；超出约定范围的须另行协商增项。${taboos.length ? `\n家庭共享禁忌（脱敏提示）：${taboos.join("；")}` : ""}${homeRules ? `\n居家特别约定：${homeRules}` : ""}\n`;
+}
+
+function safetyClauseForTerms(terms: SmartTerms): string {
+  const bp = (terms.bizParams ?? null) as Record<string, unknown> | null;
+  if (bp?.onlineOnly === true) return "";
+  return safetyBoundaryClause({
+    householdTaboos: [...(terms.householdTaboos ?? []), ...taboosFromBizParams(bp)],
+    homeRules: homeRulesFromBizParams(bp),
+  });
+}
+
 function buildTerms(
   input: SmartAgreementInput,
   defId: string,
@@ -178,6 +224,7 @@ function buildTerms(
 ): SmartTerms {
   const stages = validateStagePlan(input.stages).length === 0 ? input.stages : defaultSingleStage();
   const amounts = stageAmounts(input.amountYuan, stages);
+  const householdTaboos = taboosFromBizParams(input.bizParams);
   return {
     title: input.demandTitle,
     category: input.category ?? null,
@@ -201,6 +248,8 @@ function buildTerms(
     generatedBy,
     ammoId: input.ammoId ?? null,
     protocolDefId: defId,
+    // 第2A刀：家庭禁忌快照入 terms（合同边界条款素材；bizParams 原样仍保留）
+    ...(householdTaboos.length > 0 ? { householdTaboos } : {}),
     // 批21 纯线上单建约快照：onlineOnly 即远程单，写入免费修改轮次（默认 3 次）
     ...(input.bizParams?.onlineOnly === true
       ? { isRemote: true, maxFreeRevisions: 3, revisionsUsed: 0 }
@@ -296,7 +345,7 @@ ${renderRefundLines(terms.refundRules, terms.amountYuan)}
 
 ## 履约证据
 ${evidenceLines}
-${materialClause}${cleanupClause}${remoteClause}
+${materialClause}${cleanupClause}${safetyClauseForTerms(terms)}${remoteClause}
 ${Number(terms.warrantyDays ?? 0) > 0 ? `\n## 质保期（售后保障）\n自合同结算之日起 ${Math.floor(Number(terms.warrantyDays))} 天为质保期。质保期内，原交付范围内出现不符合约定情形的，需求方可凭问题照片发起免费返修（每合同最多 2 次、同一时间仅 1 张在途），服务方应在 48 小时内响应；服务方认为超出原合同范围的，可传图申辩并经平台复核认定。\n` : ""}
 ## 争议处理
 发生争议时，平台依据本协议、履约证据与双方约定进行裁决；双方确认本协议即视为同意平台仲裁条款。
@@ -446,10 +495,8 @@ export async function generateSmartAgreement(
       } else {
         terms = { ...terms, generatedBy: "llm" };
       }
-      // 批21：LLM 正文不改数，纯线上保护条款由模板确定性尾部追加（四项保护必含）
-      const markdown = terms.isRemote === true
-        ? `${llm.markdown}${remoteProtectionClause(Number(terms.maxFreeRevisions ?? 3))}`
-        : llm.markdown;
+      // 批21+第2A刀：LLM 正文不改数，纯线上保护与线下服务边界条款由模板确定性尾部追加
+      const markdown = `${llm.markdown}${terms.isRemote === true ? remoteProtectionClause(Number(terms.maxFreeRevisions ?? 3)) : ""}${safetyClauseForTerms(terms)}`;
       return { markdown, terms, source: "llm", latencyMs: Date.now() - startedAt };
     }
   } catch {

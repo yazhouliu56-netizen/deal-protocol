@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { maskEvidencePii } from "@/base/ai/evidence-normalize";
 import {
   canJoinHousehold,
   HOUSEHOLD_MAX_MEMBERS,
@@ -330,6 +331,39 @@ export async function removeFixedProvider(svc: Svc, groupId: string, userId: str
   });
   const { error } = await svc.from("household_fixed_providers").delete().eq("group_id", groupId).eq("provider_id", providerId);
   if (error) throw new HouseholdError("FIXED_PROVIDER_REMOVE_FAILED", 500, "固定服务人员移除失败");
+}
+
+/** 第2A刀：家庭共享禁忌脱敏分段（白名单清洗 → PII 掩码 → 按「；」/换行分段，每段 ≤180 字）。 */
+function splitMaskedTaboos(raw: unknown): string[] {
+  const cleaned = sanitizeSharedAssets({ taboos: raw }).taboos ?? "";
+  if (!cleaned) return [];
+  return maskEvidencePii(cleaned).split(/[；;\n]/).map((s) => s.trim().slice(0, 180)).filter(Boolean);
+}
+
+/** 第2A刀：读取单个家庭的脱敏禁忌（家庭缺席/无禁忌回落空数组，绝不抛给发单与大厅主流程）。 */
+export async function getMaskedHouseholdTaboos(svc: Svc, groupId: string): Promise<string[]> {
+  if (!groupId) return [];
+  try {
+    const group = await loadGroup(svc, groupId);
+    return splitMaskedTaboos((group.shared_assets as Record<string, unknown> | undefined)?.taboos);
+  } catch {
+    return [];
+  }
+}
+
+/** 第2A刀：批量读取多个家庭的脱敏禁忌（单次 .in 查询，供大厅按页批量透出）。 */
+export async function getMaskedHouseholdTaboosMap(svc: Svc, groupIds: readonly string[]): Promise<Map<string, string[]>> {
+  const map = new Map<string, string[]>();
+  const ids = [...new Set(groupIds.filter(Boolean))];
+  for (const id of ids) map.set(id, []);
+  if (ids.length === 0) return map;
+  try {
+    const { data } = await svc.from("account_groups").select("id, shared_assets").in("id", ids);
+    for (const row of (data ?? []) as Array<{ id?: unknown; shared_assets?: Record<string, unknown> }>) {
+      if (row.id) map.set(String(row.id), splitMaskedTaboos(row.shared_assets?.taboos));
+    }
+  } catch { /* 家庭表缺席按无禁忌回落 */ }
+  return map;
 }
 
 /** 家庭固定服务人员集合（大厅/周期单匹配优先置顶的数据源）。 */

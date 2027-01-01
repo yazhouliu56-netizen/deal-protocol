@@ -1,7 +1,7 @@
 # 项目状态档案 — deal-protocol（单一真相源 · 快照卡）
 
 <!-- STATUS-AUTO:BEGIN -->
-> 自动刷新头（sync-status-header.mjs 生成，勿手改）：日期 2026-12-31 ｜ HEAD `1c3c490`（feat(hall): 第1梯队1B刀 前端拒单接入(大厅wave标记+暂不接子组件)）｜ 分支 feat/core-realignment ｜ 声明用例 vitest 1415 条（269 文件）+ node:test 1565 条（172 文件）
+> 自动刷新头（sync-status-header.mjs 生成，勿手改）：日期 2027-01-01 ｜ HEAD `5871105`（fix(e2e): 批15静默SOS后经真实解除口恢复在线(1A停单后续模块接单门)）｜ 分支 feat/core-realignment ｜ 声明用例 vitest 1427 条（271 文件）+ node:test 1569 条（173 文件）
 <!-- STATUS-AUTO:END -->
 
 > 管辖范围：`deal-protocol/` 单体仓库。技术债唯一事实源 → [`docs/DEBT_CLEANUP_REGISTER.md`](DEBT_CLEANUP_REGISTER.md)。

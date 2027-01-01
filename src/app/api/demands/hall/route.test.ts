@@ -9,6 +9,7 @@ const state = vi.hoisted(() => ({
   viewer: {} as Record<string, unknown>,
   booked: [] as Array<Record<string, unknown>>,
   waves: [] as Array<Record<string, unknown>>,
+  groups: [] as Array<Record<string, unknown>>,
 }));
 
 vi.mock("@/lib/api-auth", () => ({
@@ -41,6 +42,7 @@ function makeChain(rows: unknown[], singleRow: unknown) {
 const svcFrom = vi.fn((table: string) => {
   if (table === "demands") return makeChain(state.demands, null);
   if (table === "demand_dispatch_waves") return makeChain(state.waves, null);
+  if (table === "account_groups") return makeChain(state.groups, null);
   if (table === "protocols") return makeChain(state.protos, null);
   if (table === "profiles") {
     // viewer 查询走 eq+maybeSingle；需求方批量走 in+await 列表——用可区分的链
@@ -69,6 +71,7 @@ beforeEach(() => {
   };
   state.booked = [];
   state.waves = [];
+  state.groups = [];
   state.demands = [
     {
       id: "d1", title: "空调维修上门", description: "在幸福家园3号楼2单元802室，电话13800138000",
@@ -207,5 +210,23 @@ describe("GET /api/demands/hall（模块2）", () => {
     const d2 = j2.demands[0] as { isWave1Candidate?: boolean; hasDeclinedWave1?: boolean };
     expect(d2.isWave1Candidate).toBe(false);
     expect(d2.hasDeclinedWave1).toBe(false);
+  });
+
+  it("第2A刀家庭禁忌：家庭单批量透出脱敏 householdTaboos，无家庭单为空数组且零 PII", async () => {
+    state.groups = [{ id: "g1", shared_assets: { taboos: "忌油漆味；怕猫毛，电话13800138000" } }];
+    state.demands[0].account_group_id = "g1";
+    const res = await call("user-b");
+    expect(res.status).toBe(200);
+    const j = (await res.json()) as { demands: Array<Record<string, unknown>> };
+    const d = j.demands[0] as { householdTaboos?: string[] };
+    expect(d.householdTaboos).toEqual(["忌油漆味", "怕猫毛，电话138****8000"]);
+    const raw = JSON.stringify(j);
+    expect(raw).not.toContain("13800138000");
+    expect(raw).not.toContain("shared_assets");
+    // 无家庭归因 → 空数组
+    delete state.demands[0].account_group_id;
+    const res2 = await call("user-b");
+    const j2 = (await res2.json()) as { demands: Array<Record<string, unknown>> };
+    expect((j2.demands[0] as { householdTaboos?: string[] }).householdTaboos).toEqual([]);
   });
 });

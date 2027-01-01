@@ -1,5 +1,5 @@
 /** 居家域 Canonical Schema 分片：家政保洁/居家轻养老/同城跑腿/全屋收纳/宠物寄养。 */
-import type { CategorySchemaDef } from "./types";
+import { HOME_RULES_OPTIONS, type CategorySchemaDef } from "./types";
 
 export const HOUSEKEEPING_SCHEMA: CategorySchemaDef = {
   categoryId: "housekeeping",
@@ -7,6 +7,7 @@ export const HOUSEKEEPING_SCHEMA: CategorySchemaDef = {
     { key: "scope", label: "保洁范围", widget: "chips", required: true, options: ["厨房深度保洁", "全屋保洁", "收纳整理"], step: 1 },
     { key: "duration", label: "服务时长", widget: "time_slot", required: true, options: ["2小时", "半天", "一天"], step: 1 },
     { key: "tools", label: "工具准备", widget: "toggle", required: false, options: ["自带工具", "对方提供"], step: 5 },
+    { key: "home_rules", label: "居家禁忌", widget: "chips", required: false, options: [...HOME_RULES_OPTIONS], multiple: true, step: 5 },
   ],
 };
 
@@ -17,7 +18,7 @@ export const ELDER_COMPANION_SCHEMA: CategorySchemaDef = {
     { key: "elder_mobility", label: "行动情况", widget: "chips", required: true, options: ["可自理", "需搀扶", "坐轮椅", "卧床"], step: 1 },
     { key: "care_focus", label: "照护重点", widget: "chips", required: true, options: ["陪聊天散步", "协助起居", "陪诊陪检", "提醒吃药"], step: 2 },
     { key: "companionship", label: "陪伴方式", widget: "chips", required: false, options: ["聊天陪伴", "散步活动", "读书看报", "陪逛买菜"], step: 2 },
-    { key: "home_rules", label: "居家禁忌", widget: "text", required: false, options: [], step: 5 },
+    { key: "home_rules", label: "居家禁忌", widget: "chips", required: false, options: [...HOME_RULES_OPTIONS], multiple: true, step: 5 },
   ],
 };
 

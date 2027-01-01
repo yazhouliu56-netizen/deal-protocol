@@ -1,5 +1,5 @@
 /** 人身服务域 Canonical Schema 分片：看护陪诊/上门按摩/组局社交/陪伴交友。 */
-import type { CategorySchemaDef } from "./types";
+import { HOME_RULES_OPTIONS, type CategorySchemaDef } from "./types";
 
 export const CARE_COMPANION_SCHEMA: CategorySchemaDef = {
   categoryId: "care_companion",
@@ -9,6 +9,7 @@ export const CARE_COMPANION_SCHEMA: CategorySchemaDef = {
     { key: "preference", label: "人员偏好", widget: "chips", required: false, options: ["不限性别", "同性别优先", "有经验优先"], step: 2 },
     { key: "hospital", label: "就诊医院", widget: "text", required: true, options: [], step: 3 },
     { key: "duration", label: "服务时长", widget: "time_slot", required: true, options: ["半天", "一天", "连续几天"], step: 3 },
+    { key: "home_rules", label: "居家禁忌", widget: "chips", required: false, options: [...HOME_RULES_OPTIONS], multiple: true, step: 5 },
   ],
 };
 

@@ -19,7 +19,7 @@ vi.mock("@/modules/m11-evidence-log/evidence-chain", () => ({
   appendEvidence: async () => null,
 }));
 
-import { generateSmartAgreement, deriveProtocolDefId, validateContractMarkdownNumbers } from "./contract-builder";
+import { buildContractMarkdownFromTerms, generateSmartAgreement, deriveProtocolDefId, validateContractMarkdownNumbers, type SmartTerms } from "./contract-builder";
 
 const BASE_INPUT = {
   demandTitle: "厨房深度保洁",
@@ -126,5 +126,44 @@ describe("generateSmartAgreement 双保险", () => {
     expect(r.terms.evidence.some((e) => e.type === "before_photo")).toBe(true);
     expect(r.terms.commission.platform).toBeGreaterThan(0);
     expect(r.terms.stages).toHaveLength(2);
+  });
+
+  it("第2A刀：线下单注入服务边界与禁垫资条款，家庭禁忌与居家约定脱敏入文且数字围栏通过", async () => {
+    holder.current = { ok: false, content: "", detail: "no providers" };
+    const r = await generateSmartAgreement({
+      ...BASE_INPUT,
+      bizParams: {
+        householdTaboos: ["忌油漆味，电话13800138000"],
+        domainFocus: { guided: [{ key: "home_rules", value: "优先同性别服务者；家中有宠物" }] },
+      },
+    });
+    expect(r.markdown).toContain("严禁服务方私自垫付药费、买菜或购物等任何款项");
+    expect(r.markdown).toContain("不含洗浴、扶抱、如厕");
+    expect(r.markdown).toContain("不含高空爬梯及超重搬运");
+    expect(r.markdown).toContain("家庭共享禁忌");
+    expect(r.markdown).toContain("忌油漆味");
+    expect(r.markdown).toContain("优先同性别服务者");
+    expect(r.markdown).not.toContain("13800138000");
+    expect(validateContractMarkdownNumbers(r.markdown, { amountYuan: 200, warrantyDays: 0 })).toBe(true);
+  });
+
+  it("第2A刀：纯线上单不注入线下服务边界条款；重生成路径同样带条款", () => {
+    const baseTerms: SmartTerms = {
+      title: "保洁服务", category: "家政保洁", amountYuan: 200, startsAt: null,
+      bizParams: { householdTaboos: ["忌油漆味"] },
+      stages: [{ title: "完工", weightPct: 100, acceptance: "确认", amountYuan: 200 }],
+      refundRules: [], evidence: [],
+      commission: { platform: 0.1, satisfactionHold: 0 },
+      deliveryStandards: [], customNotes: null, arbitrationAgreement: false,
+      generatedBy: "structured-fallback", ammoId: "housekeeping-v1", protocolDefId: "protocol_housekeeping",
+    };
+    const offlineMd = buildContractMarkdownFromTerms(baseTerms, null);
+    expect(offlineMd).toContain("严禁服务方私自垫付");
+    expect(validateContractMarkdownNumbers(offlineMd, { amountYuan: 200, warrantyDays: 0 })).toBe(true);
+    const onlineMd = buildContractMarkdownFromTerms(
+      { ...baseTerms, bizParams: { onlineOnly: true, householdTaboos: ["忌油漆味"] } },
+      null,
+    );
+    expect(onlineMd).not.toContain("严禁服务方私自垫付药费");
   });
 });

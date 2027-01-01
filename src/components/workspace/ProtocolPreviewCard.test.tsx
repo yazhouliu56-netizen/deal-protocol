@@ -162,6 +162,21 @@ describe("ProtocolPreviewCard 80/20", () => {
     expect((confirm as HTMLButtonElement).disabled).toBe(false);
   });
 
+  it("第2A刀：家庭共享禁忌脱敏提示条渲染；缺省回落 home_rules 引导值", () => {
+    const c = mount(<ProtocolPreviewCard {...props} householdTaboos={["忌油漆味", "怕猫毛"]} />);
+    expandAdvanced(c);
+    const el = c.querySelector('[data-testid="preview-household-taboos"]');
+    expect(el?.textContent).toContain("家庭共享禁忌与居家约定");
+    expect(el?.textContent).toContain("忌油漆味；怕猫毛");
+    const c2 = mount(
+      <ProtocolPreviewCard
+        {...props}
+        guidedFields={[{ key: "home_rules", question: "居家禁忌", options: [], required: false, value: "优先同性别服务者；家中有宠物", widget: "chips" as const, multiple: true }]}
+      />,
+    );
+    expect(c2.querySelector('[data-testid="preview-household-taboos"]')?.textContent).toContain("优先同性别服务者");
+  });
+
   it("缺项时确认按钮禁用并提示还差什么", () => {
     const c = mount(<ProtocolPreviewCard {...props} missingLabels={["预算"]} />);
     const confirm = [...c.querySelectorAll("button")].find((b) => b.textContent?.includes("确认协议草案并发布匹配"))!;

@@ -71,6 +71,7 @@ export function projectCategoryToGuidedFields(
       required: slot.required,
       value: slot.key === "duration" && translated ? normalizeDurationValue(translated) : translated,
       widget: slot.widget,
+      ...(slot.multiple ? { multiple: true } : {}),
       ...(slot.step != null ? { step: slot.step } : {}),
     };
   });

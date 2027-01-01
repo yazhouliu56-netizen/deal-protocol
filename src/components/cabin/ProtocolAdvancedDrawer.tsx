@@ -9,7 +9,7 @@
  */
 import { useState } from "react";
 import { Sparkles, TrendingUp } from "lucide-react";
-import type { LiveProtocolPreview, SuggestedStage } from "@/base/order/publish-draft";
+import { appendGuidedCustomValue, splitGuidedMultiValue, toggleGuidedMultiValue, type GuidedField, type LiveProtocolPreview, type SuggestedStage } from "@/base/order/publish-draft";
 import type { BudgetGap, PriceSuggestion } from "@/base/pricing/suggest-price";
 import type { SceneKind } from "./SceneCategoryCards";
 
@@ -44,6 +44,9 @@ export interface ProtocolAdvancedDrawerProps {
   /** 参考价依据展开受控（同上口径，缺省退回内态）。 */
   showBasis?: boolean;
   onShowBasisChange?: (v: boolean) => void;
+  /** 第2A刀：引导字段透传——multiple 槽位（如居家禁忌）在此支持预设多选+自定义叠加，缺省不渲染。 */
+  guidedFields?: GuidedField[];
+  onGuidedChange?: (key: string, value: string) => void;
 }
 
 function AdvTitle({ children }: { children: string }) {
@@ -51,7 +54,7 @@ function AdvTitle({ children }: { children: string }) {
 }
 
 export default function ProtocolAdvancedDrawer(props: ProtocolAdvancedDrawerProps) {
-  const { sceneKind, liveProtocolPreview, onPreviewChange, priceSuggestion, hidePriceBlock, budgetGap, budgetYuan, onBudgetChange, allowProviderQuote, onToggleAllowProviderQuote, showProfessionalQuoteModes, staged, stages, stageSum, stagesValid, onStagesChange, onToggleStaged, aiRecommendedStaged, quoteMode = "A1", onQuoteModeChange, open: openProp, onOpenChange, showBasis: showBasisProp, onShowBasisChange } = props;
+  const { sceneKind, liveProtocolPreview, onPreviewChange, priceSuggestion, hidePriceBlock, budgetGap, budgetYuan, onBudgetChange, allowProviderQuote, onToggleAllowProviderQuote, showProfessionalQuoteModes, staged, stages, stageSum, stagesValid, onStagesChange, onToggleStaged, aiRecommendedStaged, quoteMode = "A1", onQuoteModeChange, open: openProp, onOpenChange, showBasis: showBasisProp, onShowBasisChange, guidedFields, onGuidedChange } = props;
   // 受控优先、内态兜底：信号展开由 PPC 在 effect 内回调 onOpenChange（不在子组件渲染期回写父级）
   const [internalOpen, setInternalOpen] = useState(false);
   const [internalShowBasis, setInternalShowBasis] = useState(false);
@@ -60,6 +63,7 @@ export default function ProtocolAdvancedDrawer(props: ProtocolAdvancedDrawerProp
   const setOpen = (u: boolean | ((p: boolean) => boolean)) => { const next = typeof u === "function" ? u(open) : u; setInternalOpen(next); onOpenChange?.(next); };
   const setShowBasis = (u: boolean | ((p: boolean) => boolean)) => { const next = typeof u === "function" ? u(showBasis) : u; setInternalShowBasis(next); onShowBasisChange?.(next); };
   const [showFull, setShowFull] = useState(false);
+  const [multiCustom, setMultiCustom] = useState("");
 
   const setStage = (idx: number, patch: Partial<SuggestedStage>) =>
     onStagesChange(stages.map((s, i) => (i === idx ? { ...s, ...patch } : s)));
@@ -140,6 +144,45 @@ export default function ProtocolAdvancedDrawer(props: ProtocolAdvancedDrawerProp
               </button>
             </section>
           )}
+
+          {(guidedFields ?? []).filter((f) => f.multiple).map((f) => (
+            <section key={f.key} data-testid="drawer-multi-guided">
+              <AdvTitle>{`${f.question}（可多选）`}</AdvTitle>
+              <div className="mt-1.5 flex flex-wrap gap-1.5" role="group" aria-label={f.question}>
+                {f.options.map((o) => {
+                  const on = splitGuidedMultiValue(f.value).includes(o);
+                  return (
+                    <button
+                      key={o}
+                      type="button"
+                      aria-pressed={on}
+                      onClick={() => onGuidedChange?.(f.key, toggleGuidedMultiValue(f.value, o))}
+                      className={`inline-flex min-h-[44px] items-center rounded-full border border-[var(--color-duo-blue)] bg-white px-3.5 py-1.5 text-sm text-[var(--color-duo-blue-ink)] shadow-sm ${on ? "bg-[var(--color-duo-blue-mist)] font-bold" : ""}`}
+                    >
+                      {o}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="mt-2 flex items-center gap-1.5">
+                <input
+                  aria-label="自定义居家禁忌"
+                  value={multiCustom}
+                  onChange={(e) => setMultiCustom(e.target.value)}
+                  placeholder="补充自定义禁忌"
+                  className="min-h-[44px] min-w-0 flex-1 rounded-full border border-[var(--color-duo-swan)] bg-white px-3.5 text-base text-[var(--color-duo-eel)] outline-none focus:border-[var(--color-duo-blue)]"
+                />
+                <button
+                  type="button"
+                  disabled={!multiCustom.trim()}
+                  onClick={() => { onGuidedChange?.(f.key, appendGuidedCustomValue(f.value, multiCustom)); setMultiCustom(""); }}
+                  className="inline-flex min-h-[44px] shrink-0 items-center rounded-full bg-[var(--color-duo-green)] px-3.5 text-sm font-bold text-neutral-900 shadow-sm disabled:opacity-40"
+                >
+                  加入自定义
+                </button>
+              </div>
+            </section>
+          ))}
 
           {priceSuggestion && !hidePriceBlock && (
             <section>

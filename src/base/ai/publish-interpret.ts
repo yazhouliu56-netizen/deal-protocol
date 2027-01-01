@@ -111,7 +111,11 @@ function extractGuidedValuesByKey(raw: unknown): Map<string, string> {
     if (!item || typeof item !== "object") continue;
     const it = item as Record<string, unknown>;
     const key = typeof it.key === "string" ? it.key.trim().slice(0, 32) : "";
-    const value = typeof it.value === "string" ? it.value.trim().slice(0, 60) : "";
+    const rawValue = Array.isArray(it.value)
+      ? it.value.filter((v): v is string => typeof v === "string").join("；")
+      : it.value;
+    // 第2A刀：home_rules 多选拼接放宽至 180 字，避免勾选几个禁忌就被砍掉一半；其余仍 60 字。
+    const value = typeof rawValue === "string" ? rawValue.trim().slice(0, key === "home_rules" ? 180 : 60) : "";
     if (key && value) out.set(key, value);
   }
   return out;

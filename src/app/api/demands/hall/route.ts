@@ -16,6 +16,7 @@ import { evaluateEnroute, type EnrouteWindow } from "@/lib/demand/enroute";
 import { jitterPoint } from "@/lib/demand/geo-jitter";
 import { deriveDemandWindow } from "@/base/dispatch/timeslot-conflict";
 import { hasVerifiedCertification } from "@/base/dispatch/cert-gate";
+import { getMaskedHouseholdTaboosMap } from "@/lib/household/service";
 
 /**
  * 模块2 服务方大厅数据面：GET /api/demands/hall
@@ -65,6 +66,8 @@ export interface HallDemandOut {
   isWave1Candidate?: boolean;
   /** 第1B刀：当前用户是否已对本单首波拒单。 */
   hasDeclinedWave1?: boolean;
+  /** 第2A刀：该单所属家庭的脱敏共享禁忌（无家庭/无禁忌为空数组，不泄 PII）。 */
+  householdTaboos?: string[];
   /** 批19B 顺路好单：距在手订单 ≤3.5km 且时段衔接缓冲 ≥30 分钟（冲突绝不标）。 */
   enroute?: { distanceKm: number; bufferMinutes: number; label: string } | null;
   demander: {
@@ -398,11 +401,22 @@ export const GET = withAuth(async (_req, user) => {
     } catch { /* 波次表缺席/查询异常回落无标记 */ }
     return map;
   };
-  const [multiProviderSeatCounts, protoById, demanderById, waveFlagByDemand] = await Promise.all([
+  // 第2A刀：本页家庭单的脱敏禁忌批量读取（按 account_group_id 去重单查；异常回落空表不阻断大厅）
+  const loadHouseholdTaboos = async (): Promise<Map<string, string[]>> => {
+    const groupIds = [...new Set(allDemands.map((d) => (d.account_group_id ? String(d.account_group_id) : "")).filter(Boolean))];
+    if (groupIds.length === 0) return new Map();
+    try {
+      return await getMaskedHouseholdTaboosMap(svc, groupIds);
+    } catch {
+      return new Map();
+    }
+  };
+  const [multiProviderSeatCounts, protoById, demanderById, waveFlagByDemand, householdTaboosByGroup] = await Promise.all([
     loadSeatCounts(),
     loadProtos(),
     loadDemanderProfiles(),
     loadWaveFlags(),
+    loadHouseholdTaboos(),
   ]);
 
   // 批19C 审计修正：ASSIGNED 仅 one_to_many 未满席时回大厅；其余 ASSIGNED 保持原大厅不可见口径。
@@ -520,6 +534,7 @@ export const GET = withAuth(async (_req, user) => {
       isTargetedForMe: !!d.target_provider_id && String(d.target_provider_id) === String(user.id),
       accountGroupId: d.account_group_id ? String(d.account_group_id) : null,
       isHouseholdFixedForMe: !!d.account_group_id && myFixedGroupIds.has(String(d.account_group_id)),
+      householdTaboos: d.account_group_id ? (householdTaboosByGroup.get(String(d.account_group_id)) ?? []) : [],
       isWave1Candidate: waveFlagByDemand.get(String(d.id))?.isWave1Candidate ?? false,
       hasDeclinedWave1: waveFlagByDemand.get(String(d.id))?.hasDeclinedWave1 ?? false,
       targetProtected: !!d.target_provider_id && isTargetProtected(typeof d.created_at === "string" ? d.created_at : null, Date.now()),

@@ -118,6 +118,30 @@ describe("GuidedWidget", () => {
     expect(onAnswer).toHaveBeenCalledWith("面积：2");
   });
 
+  it("第2A刀 multiple：预设多选可切换、自定义叠加不互顶，确认才回送拼接值", () => {
+    const onAnswer = vi.fn();
+    const field: GuidedField = {
+      key: "home_rules", question: "居家禁忌", required: false, value: "", widget: "chips", multiple: true,
+      options: ["优先同性别服务者", "家中有宠物", "不接受推销"],
+    };
+    const c = mount(<GuidedWidget field={field} onAnswer={onAnswer} />);
+    clickBtn(c, "优先同性别服务者");
+    clickBtn(c, "家中有宠物");
+    clickBtn(c, "优先同性别服务者"); // 再次点击取消勾选
+    const input = c.querySelector('input[aria-label="自定义补充：居家禁忌"]') as HTMLInputElement;
+    expect(input).toBeTruthy();
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(input, "怕油漆味");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    clickBtn(c, "加入自定义");
+    expect(onAnswer).not.toHaveBeenCalled();
+    clickBtn(c, "确认多选");
+    expect(onAnswer).toHaveBeenCalledTimes(1);
+    expect(onAnswer).toHaveBeenCalledWith("居家禁忌：家中有宠物；怕油漆味");
+  });
+
   it("已有值时只显示已确认、无可点按钮", () => {
     const onAnswer = vi.fn();
     const c = mount(<GuidedWidget field={{ ...base, value: "易碎品", widget: "chips" }} onAnswer={onAnswer} />);

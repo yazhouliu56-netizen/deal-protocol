@@ -251,6 +251,22 @@ async function createProtocolWithDemand(
       })
     } catch { /* 通知失败不阻断发单 */ }
   }
+  // 第2A刀：家庭共享禁忌脱敏注入预览上下文（best-effort 回写分类字段，失败不阻断发单）
+  if (b20AccountGroupId) {
+    try {
+      const { getMaskedHouseholdTaboos } = await import("@/lib/household/service")
+      const tabs = await getMaskedHouseholdTaboos(svc, b20AccountGroupId)
+      if (tabs.length > 0) {
+        const { data: cur } = await svc.from('protocols').select('category_fields').eq('id', protocol.id).maybeSingle()
+        const cf = { ...(((cur?.category_fields ?? {}) as Record<string, unknown>)) }; const bp = { ...(((cf.bizParams ?? {}) as Record<string, unknown>)) }; bp.householdTaboos = tabs
+        const prev = (bp.protocolPreview && typeof bp.protocolPreview === "object" ? { ...(bp.protocolPreview as Record<string, unknown>) } : null); if (prev) {
+          const resp = Array.isArray(prev.responsibilities) ? [...(prev.responsibilities as string[])] : []; const line = `家庭禁忌：${tabs.join("；")}`.slice(0, 80)
+          if (!resp.some((r) => String(r).startsWith("家庭禁忌"))) resp.push(line)
+          prev.responsibilities = resp; bp.protocolPreview = prev }
+        cf.bizParams = bp; await svc.from('protocols').update({ category_fields: cf }).eq('id', protocol.id)
+      }
+    } catch { /* 禁忌注入失败不阻断发单 */ }
+  }
   return { protocol, demandId: (demandInserted as { id: string } | null)?.id ?? null }
 }
 

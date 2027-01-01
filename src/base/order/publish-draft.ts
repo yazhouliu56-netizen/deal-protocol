@@ -7,7 +7,7 @@
  *
  * Pure + unit-testable; 唯一依赖同为纯函数的 slot-normalize（追问文本归一）。
  */
-import { cleanGuidedLabel, guidedSlotHint } from "../contracts/slot-normalize"; export { cleanGuidedLabel, formatGuidedAnswer, guidedSlotHint, guidedSlotKey, sameGuidedLabel } from "../contracts/slot-normalize"; import { canonicalSemanticSlotOf } from "./canonical-categories";
+import { cleanGuidedLabel, guidedSlotHint } from "../contracts/slot-normalize"; export { cleanGuidedLabel, formatGuidedAnswer, guidedSlotHint, guidedSlotKey, sameGuidedLabel } from "../contracts/slot-normalize"; import { canonicalSemanticSlotOf } from "./canonical-categories"; import { matchIndustryInText, resolveIndustryGuide, type IndustryGuide } from "./publish-industry-guides"; export { matchIndustryInText, resolveIndustryGuide } from "./publish-industry-guides"; export type { IndustryGuide } from "./publish-industry-guides";
 /** 会话拼出的发单草稿（与 WaveBasics 对齐的子集 + 预算/备注）。 */
 export interface TalkDraft {
   category: string;
@@ -57,6 +57,8 @@ export interface GuidedField {
   widget?: GuidedWidgetKind;
   /** 10 批引导节奏步序（1 定性 / 2 核心约束 / 3 时间地点 / 4 预算 / 5 附加收尾）。 */
   step?: number;
+  /** 第2A刀：多选槽位（如 home_rules 居家禁忌）——预设可叠加勾选、自定义不互覆盖；值以「；」拼接。 */
+  multiple?: boolean;
 }
 
 /** 6 批 GenUI 声明式微件白名单：前端只映射预注册组件，防注入。 */
@@ -380,139 +382,7 @@ export const MAX_PHOTO_FACTS = 3;
 
 /* ============ 5A 行业深度引导（规则层；LLM 可覆盖文案，规则永不缺席） ============ */
 
-export interface IndustryGuide {
-  key: string;
-  scene: string;
-  patterns: RegExp[];
-  focusTags: string[];
-  guided: Array<{
-    key: string;
-    question: string;
-    options: string[];
-    required: boolean;
-    widget?: GuidedWidgetKind;
-    step?: number;
-  }>;
-  stages: SuggestedStage[];
-  responsibilities: string[];
-  breachNotes: string[];
-  /** 11 批隐私敏感品类（身体隐私服务）：强制禁用完工对比照片，改时间打卡/完成确认核销。 */
-  privacySensitive?: boolean;
-}
-
-const INDUSTRY_GUIDES: IndustryGuide[] = [
-  {
-    key: "errand",
-    scene: "同城跑腿",
-    patterns: [/跑腿/, /代[买购]/, /取送/, /帮取/, /同城配送/, /送文件/, /送花/],
-    focusTags: ["取送双址核销", "物品贵重与易碎申报", "超时赔付约定", "交接拍照凭证"],
-    guided: [
-      { key: "pickupAddress", question: "从哪里取件？", options: [], required: true, step: 3 },
-      { key: "deliveryAddress", question: "送到哪里？", options: [], required: true, step: 3 },
-      { key: "itemInfo", question: "是什么物品？贵重或易碎吗？", options: ["普通物品", "一般贵重", "易碎品"], required: true, widget: "chips", step: 2 },
-      { key: "contactMethod", question: "取件联系谁、怎么交接？", options: ["当面交接", "放驿站/前台", "电话联系我"], required: true, widget: "chips", step: 2 },
-      { key: "deadline", question: "希望多久送到？", options: ["1小时内", "半天内", "当天内"], required: false, widget: "time_slot", step: 3 },
-    ],
-    stages: [{ title: "取送交接", weightPct: 100, acceptance: "取件与送达双端核销拍照确认" }],
-    responsibilities: ["跑腿员按约定时间取件并送达，交接时双端拍照核销", "贵重或易碎物品须提前申报，破损按申报约定处理"],
-    breachNotes: ["超时未送达按约定赔付", "物品丢失或损毁按申报价值与平台规则处理"],
-  },
-  {
-    key: "care",
-    scene: "看护陪诊",
-    patterns: [/陪诊/, /护工/, /看护/, /照护/, /陪护/, /陪老人/],
-    focusTags: ["到院离院打卡", "紧急联系人与安全边界", "资质经验与性别偏好", "全程留痕"],
-    guided: [
-      { key: "careType", question: "是日常照护、病人陪护还是术后康复？", options: ["日常照护", "病人陪护", "术后康复护理"], required: true, widget: "chips", step: 1 },
-      { key: "patientInfo", question: "被照护人是什么情况？", options: [], required: true, step: 2 },
-      { key: "hospital", question: "去哪家医院或哪个地址？", options: [], required: true, step: 3 },
-      { key: "companionTime", question: "需要陪同的时段？", options: ["半天", "一天", "连续几天"], required: true, widget: "time_slot", step: 3 },
-      { key: "preference", question: "对护工有什么偏好？", options: ["不限性别", "同性别优先", "有经验优先"], required: false, widget: "chips", step: 2 },
-    ],
-    stages: [
-      { title: "到院打卡陪诊", weightPct: 40, acceptance: "到院定位打卡 + 陪诊过程记录确认" },
-      { title: "结束交接", weightPct: 60, acceptance: "服务结束交接确认 + 家属评价" },
-    ],
-    responsibilities: ["护工按约定到院陪诊并实时打卡，紧急情况第一时间联系紧急联系人", "照护过程遵守人身安全边界，不越界接触贵重物品与隐私信息"],
-    breachNotes: ["无故迟到或爽约按规则赔付并计入信用", "涉及人身安全的争议以打卡与录音证据为准"],
-  },
-  {
-    key: "renovation",
-    scene: "装修维修",
-    patterns: [/装修/, /施工/, /水电改/, /刷墙/, /吊顶/, /铺砖/, /木工/, /电工/],
-    focusTags: ["包工包料确认", "隐蔽工程验收", "闭水试验", "质保尾款", "高空高压资质"],
-    guided: [
-      { key: "workArea", question: "施工部位和面积大概多大？", options: [], required: true, step: 2 },
-      { key: "materials", question: "包工包料还是只做人工？", options: ["包工包料", "自带材料只人工", "现场商量"], required: true, widget: "chips", step: 2 },
-      { key: "highRiskWork", question: "是否涉及高压电工或高空作业？", options: ["不涉及", "涉及高压电工", "涉及高空作业"], required: true, widget: "chips", step: 2 },
-      { key: "warranty", question: "期望工期和质保怎么约？", options: ["一周内完工", "质保1年", "质保2年以上"], required: false, widget: "time_slot", step: 5 },
-    ],
-    stages: [
-      { title: "开工与隐蔽工程验收", weightPct: 40, acceptance: "隐蔽工程/水电完工拍照验收通过" },
-      { title: "完工验收", weightPct: 40, acceptance: "闭水试验通过 + 整体完工确认" },
-      { title: "质保尾款", weightPct: 20, acceptance: "质保期满无质量问题后支付尾款" },
-    ],
-    responsibilities: ["按约定范围与工艺施工，隐蔽工程封板前须验收确认", "包工包料范围内的材料质量由施工方负责并留存凭证"],
-    breachNotes: ["工期延误按约定赔付，未验收部分不得要求放款", "质保期内质量问题免费返修，尾款质保期满后支付"],
-  },
-  {
-    key: "massage",
-    scene: "上门按摩",
-    patterns: [/按摩/, /推拿/, /理疗/, /肩颈/],
-    focusTags: ["服务时长与项目", "身体禁忌声明", "资质与性别偏好", "隐私合规与SOS保障"],
-    privacySensitive: true,
-    guided: [
-      { key: "serviceItem", question: "想做哪个项目？", options: ["肩颈调理", "全身推拿", "运动放松", "全身SPA"], required: true, widget: "chips", step: 1 },
-      { key: "duration", question: "服务时长多久？", options: ["45分钟", "60分钟", "90分钟", "120分钟"], required: true, widget: "chips", step: 1 },
-      { key: "contraindication", question: "有伤病或禁忌部位吗？", options: ["没有", "腰部不适", "颈部不适"], required: false, step: 2 },
-      { key: "therapistPref", question: "对技师有什么偏好？", options: ["不限", "女性技师优先", "男性技师优先"], required: false, widget: "chips", step: 2 },
-      { key: "supplies", question: "耗材谁准备？", options: ["技师自带耗材", "自己准备"], required: false, widget: "toggle", step: 5 },
-    ],
-    stages: [{ title: "服务完成", weightPct: 100, acceptance: "服务结束确认 + 双边评价" }],
-    responsibilities: ["技师持证上门并按约定项目与时长服务，自带约定耗材", "严格遵守隐私与身体边界，突发不适立即停止并协助联系家属"],
-    breachNotes: ["爽约按规则赔付并计入信用", "合规边界争议以录音与行程记录为准，SOS 通道全程可用"],
-  },
-  {
-    key: "appliance",
-    scene: "家电维修",
-    patterns: [/维修/, /空调/, /洗衣机/, /冰箱/, /热水器/, /故障/],
-    focusTags: ["故障现象描述", "配件归属确认", "保内保外判定"],
-    guided: [
-      { key: "fault", question: "是什么故障现象？", options: [], required: true, step: 1 },
-      { key: "parts", question: "配件谁负责？", options: ["师傅带配件", "对方购配件"], required: false, widget: "chips", step: 2 },
-    ],
-    stages: [{ title: "上门检测维修", weightPct: 100, acceptance: "维修完成试机确认" }],
-    responsibilities: ["师傅上门检测后报价确认再维修", "更换配件的归属与质保按约定执行"],
-    breachNotes: ["检测后放弃维修仅支付上门检测费（约定为准）"],
-  },
-  {
-    key: "housekeeping",
-    scene: "家政保洁",
-    patterns: [/保洁/, /家政/, /清洁/, /收纳/, /做饭/, /阿姨/],
-    focusTags: ["到场保洁验收", "工具药剂自备", "贵重物品交代"],
-    guided: [
-      { key: "scope", question: "保洁范围是哪里？", options: ["厨房深度保洁", "全屋保洁", "收纳整理"], required: true, widget: "chips", step: 1 },
-      { key: "tools", question: "工具药剂谁准备？", options: ["自带工具", "对方提供"], required: false, widget: "toggle", step: 5 },
-    ],
-    stages: [{ title: "上门并完工", weightPct: 100, acceptance: "完工拍照验收确认" }],
-    responsibilities: ["按约定范围完成保洁并拍照留痕", "贵重物品提前交代，损坏按约定处理"],
-    breachNotes: ["验收不合格可要求返工一次"],
-  },
-];
-
-const GENERIC_GUIDE: IndustryGuide = {
-  key: "generic",
-  scene: "通用服务",
-  patterns: [],
-  focusTags: ["按约履约", "完工验收留痕"],
-  guided: [
-    { key: "specialReq", question: "还有没有其他特别要求或注意事项？", options: [], required: false, step: 5 },
-    { key: "invoice", question: "需要开发票吗？", options: ["不需要", "需要发票"], required: false, widget: "toggle", step: 5 },
-  ],
-  stages: [{ title: "服务完成", weightPct: 100, acceptance: "验收确认后放款" }],
-  responsibilities: ["按约定内容与时间履约并留存交付凭证"],
-  breachNotes: ["爽约与违约按平台统一规则处理"],
-};
+/* 行业指南数据与解析已抽至 ./publish-industry-guides（第2A刀）：此处经顶部 import/再导出保持原调用面。 */
 
 /* ============ 8C 意图切换判定（switch_demand）：中途换品类必须整单重置 ============ */
 
@@ -528,15 +398,6 @@ export interface IntentSwitchDetection {
 
 const SWITCH_PHRASE_RE = /(换成|改成|切换|改发|重新发|我要发|换一个|改作|其实是|先不[要做]|算了[，,]?换)/;
 
-/** 在文本中找出第一个命中的行业指南（场景名直呼或关键词命中）。 */
-export function matchIndustryInText(text: string): IndustryGuide | null {
-  const t = String(text ?? "");
-  if (!t) return null;
-  for (const g of INDUSTRY_GUIDES) {
-    if (t.includes(g.scene) || g.patterns.some((re) => re.test(t))) return g;
-  }
-  return null;
-}
 
 /**
  * 确定性切换判定：草案已有类目时，用户本轮输入命中不同品类，
@@ -601,14 +462,6 @@ export function hasComplexitySignals(text: string): boolean {
   return COMPLEX_TEXT_RE.test(String(text ?? ""));
 }
 
-/** 按类目+备注文本命中行业指南（自由文本，长尾回落通用）。 */
-export function resolveIndustryGuide(corpus: string): IndustryGuide {
-  const text = String(corpus ?? "");
-  for (const g of INDUSTRY_GUIDES) {
-    if (g.patterns.some((re) => re.test(text))) return g;
-  }
-  return GENERIC_GUIDE;
-}
 
 export function extractGuidedValue(options: string[], corpus: string): string {
   for (const o of options) if (o && corpus.includes(o)) return o;
@@ -623,7 +476,10 @@ export function buildGuidedFields(draft: TalkDraft, guide: IndustryGuide): Guide
     question: g.question,
     options: [...g.options],
     required: g.required,
-    value: extractGuidedValue(g.options, corpus),
+    value: g.multiple
+      ? g.options.filter((o) => o && corpus.includes(o)).join("；")
+      : extractGuidedValue(g.options, corpus),
+    ...(g.multiple ? { multiple: true } : {}),
     ...(g.widget ? { widget: g.widget } : {}),
     ...(typeof g.step === "number" ? { step: g.step } : {}),
   }));
@@ -686,6 +542,27 @@ export function normalizeDomainProfile(raw: unknown): DomainProfile | null {
   return { scene: scene || "通用服务", focusTags };
 }
 
+/** 多选值分段（「；」拼接编码；自定义段与预设段同口径保留）。 */
+export function splitGuidedMultiValue(value: string): string[] {
+  return String(value ?? "").split("；").map((s) => s.trim()).filter(Boolean);
+}
+
+/** 多选切换：预设段可加可去，其余段（含自定义补充）原样保留，不互相覆盖。 */
+export function toggleGuidedMultiValue(current: string, option: string): string {
+  const parts = splitGuidedMultiValue(current);
+  const o = String(option ?? "").trim();
+  if (!o) return parts.join("；");
+  return parts.includes(o) ? parts.filter((p) => p !== o).join("；") : [...parts, o].join("；");
+}
+
+/** 自定义补充叠加：已含同段不重复追加。 */
+export function appendGuidedCustomValue(current: string, custom: string): string {
+  const parts = splitGuidedMultiValue(current);
+  const c = String(custom ?? "").trim();
+  if (!c || parts.includes(c)) return parts.join("；");
+  return [...parts, c].join("；");
+}
+
 export function normalizeGuidedFields(raw: unknown): GuidedField[] | null {
   if (!Array.isArray(raw)) return null;
   const out: GuidedField[] = [];
@@ -696,12 +573,18 @@ export function normalizeGuidedFields(raw: unknown): GuidedField[] | null {
     if (!question) continue;
     const widget = normalizeGuidedWidget(item.widget ?? item.component);
     const stepRaw = Number(item.step);
+    const fieldKey = typeof item.key === "string" && item.key.trim() ? item.key.trim().slice(0, 32) : `field_${i}`;
+    const rawValue = Array.isArray(item.value)
+      ? item.value.filter((v): v is string => typeof v === "string").join("；")
+      : item.value;
     out.push({
-      key: typeof item.key === "string" && item.key.trim() ? item.key.trim().slice(0, 32) : `field_${i}`,
+      key: fieldKey,
       question,
       options: cleanStrList(item.options, 6, 20),
       required: item.required === true,
-      value: typeof item.value === "string" ? item.value.trim().slice(0, 60) : "",
+      // 第2A刀：home_rules 多选拼接可达五项预设+自定义，放宽至 180 字；其余字段仍 60 字。
+      value: typeof rawValue === "string" ? rawValue.trim().slice(0, fieldKey === "home_rules" ? 180 : 60) : "",
+      ...(item.multiple === true ? { multiple: true } : {}),
       ...(widget ? { widget } : {}),
       ...(Number.isInteger(stepRaw) && stepRaw >= 1 && stepRaw <= 5 ? { step: stepRaw } : {}),
     });

@@ -378,3 +378,19 @@ test("根治第3刀：null 长尾硬清洗（口语壳剥除短标签 + 选项�
   );
   assert.ok(onsite.liveProtocolPreview.responsibilities.some((t) => t.includes("到达现场")));
 });
+
+test("第2A刀：home_rules 多选值超 60 字不被截断且 multiple 透传（家政冷启动）", () => {
+  const longRules = "优先同性别服务者；家中有宠物；室内有人吸烟；无电梯需爬楼；不接受推销；忌油漆味额外补充说明；请勿在室内喷洒香水；宠物请勿放出笼子";
+  const r = assembleInterpret(
+    emptyDraft(),
+    { category: "家政保洁", time: "今天", area: "国贸", budgetYuan: 200, note: "" },
+    [],
+    { guidedFields: [{ key: "home_rules", value: longRules }] },
+  );
+  const f = r.guidedFields.find((g) => g.key === "home_rules");
+  assert.ok(f, "家政类目须有 home_rules 槽位");
+  assert.equal(f?.multiple, true, "home_rules 须为多选槽位");
+  assert.ok((f?.value.length ?? 0) > 60, `多选值不应被 60 字截断，实际长度 ${f?.value.length}`);
+  assert.ok(f?.value.includes("不接受推销"), f?.value);
+  assert.ok(f?.options.includes("优先同性别服务者"), "预设须含优先同性别服务者");
+});

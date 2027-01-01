@@ -64,6 +64,8 @@ let deletedProtocols: string[];
 let dupProtoRow: Record<string, unknown> | null;
 let dupDemandRow: Record<string, unknown> | null;
 let recentDupRow: Record<string, unknown> | null;
+let protocolUpdates: Array<Record<string, unknown>>;
+let accountGroupRow: Record<string, unknown> | null;
 
 function mockSvc() {
   insertedRows = [];
@@ -73,6 +75,8 @@ function mockSvc() {
   dupProtoRow = null;
   dupDemandRow = null;
   recentDupRow = null;
+  protocolUpdates = [];
+  accountGroupRow = null;
   svcFrom.mockImplementation((table: string) => {
     if (table === "profiles") {
       return {
@@ -85,7 +89,7 @@ function mockSvc() {
           eq: () => c,
           order: () => c,
           limit: () => c,
-          maybeSingle: async () => ({ data: dupProtoRow, error: null }),
+          maybeSingle: async () => ({ data: dupProtoRow ?? protocolRows[protocolRows.length - 1] ?? null, error: null }),
           single: async () => ({ data: dupProtoRow, error: null }),
         };
         return c;
@@ -95,6 +99,10 @@ function mockSvc() {
         insert: (row: Record<string, unknown>) => {
           protocolRows.push(row);
           return { select: () => ({ single: async () => ({ data: { id: "p-1" }, error: null }) }) };
+        },
+        update: (row: Record<string, unknown>) => {
+          protocolUpdates.push(row);
+          return { eq: async () => ({ error: null }) };
         },
         delete: () => ({ eq: (col: string, val: string) => {
           void col;
@@ -130,6 +138,26 @@ function mockSvc() {
             },
           }),
         }),
+      };
+    }
+    if (table === "account_groups") {
+      return {
+        select: () => ({
+          eq: () => ({ maybeSingle: async () => ({ data: accountGroupRow, error: null }) }),
+          in: async () => ({ data: accountGroupRow ? [accountGroupRow] : [], error: null }),
+        }),
+      };
+    }
+    if (table === "group_members") {
+      return {
+        select: () => ({
+          eq: () => ({
+            eq: () => ({ maybeSingle: async () => ({ data: accountGroupRow ? { id: "gm-1" } : null, error: null }) }),
+            // notifyHouseholdOrderCreated 直接 await 列表查询
+            then: (res: (v: unknown) => void) => Promise.resolve({ data: [], error: null }).then(res),
+          }),
+        }),
+        insert: () => Promise.resolve({ error: null }),
       };
     }
     if (table === "custom_dim_floors") {
@@ -283,5 +311,36 @@ describe("POST /api/demands · 9 批防重幂等", () => {
     expect(res.status).toBe(201);
     const fields = protocolRows[0].category_fields as Record<string, unknown>;
     expect(fields.clientRequestId).toBe("req-xyz-9");
+  });
+});
+
+describe("POST /api/demands · 第2A刀家庭禁忌注入", () => {
+  it("家庭单发单后脱敏禁忌回写 protocol 分类字段（bizParams + 预览交付要求），不阻断 201", async () => {
+    accountGroupRow = {
+      id: "11111111-1111-1111-1111-111111111111", group_type: "household", name: "幸福一家",
+      owner_user_id: "demander-1", invite_code: "CODE1234",
+      shared_assets: { taboos: "忌油漆味；联系电话13800138000" },
+    };
+    const res = await POST(
+      makeReq({
+        title: "周六保洁", budget: 200, category: "保洁",
+        accountGroupId: "11111111-1111-1111-1111-111111111111",
+        bizParams: {
+          accountGroupId: "11111111-1111-1111-1111-111111111111",
+          protocolPreview: { title: "保洁草案", responsibilities: ["按约定范围保洁"], acceptanceRules: [], breachNotes: [] },
+        },
+      }),
+      USER,
+    );
+    expect(res.status).toBe(201);
+    expect(protocolUpdates).toHaveLength(1);
+    const cf = protocolUpdates[0].category_fields as Record<string, unknown>;
+    const bp = cf.bizParams as Record<string, unknown>;
+    expect(bp.householdTaboos).toEqual(["忌油漆味", "联系电话138****8000"]);
+    const prev = bp.protocolPreview as { responsibilities: string[] };
+    expect(prev.responsibilities.some((r) => r.startsWith("家庭禁忌"))).toBe(true);
+    expect(JSON.stringify(protocolUpdates)).not.toContain("13800138000");
+    const demandRow = insertedRows[0] as Record<string, unknown>;
+    expect(demandRow.account_group_id).toBe("11111111-1111-1111-1111-111111111111");
   });
 });

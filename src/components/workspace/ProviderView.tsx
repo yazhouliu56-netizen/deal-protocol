@@ -28,7 +28,7 @@ import RecurringPlans from "./RecurringPlans";
 import ScheduleWeek from "./ScheduleWeek";
 import OnboardingChecklist from "./OnboardingChecklist";
 import { Bot, CalendarDays, LayoutGrid, Map as MapIcon, MapPin, MessageCircle, Mic, Monitor, ShieldCheck, SlidersHorizontal, Sparkles, Square, Target, TriangleAlert, Volume2 } from "lucide-react";
-import { type CommissionPolicy, type CommissionValueType } from "@/base/pricing/commission"; import HallPerfSprintStrip from "./HallPerfSprintStrip"; import { hallCardArea, hallNetPreviewFor } from "@/lib/hall/net-preview"; import { deriveDemandWindow, windowsOverlap } from "@/base/dispatch/timeslot-conflict"; import HallWaveDeclineButton from "./HallWaveDeclineButton";
+import { type CommissionPolicy, type CommissionValueType } from "@/base/pricing/commission"; import HallPerfSprintStrip from "./HallPerfSprintStrip"; import { hallCardArea, hallNetPreviewFor } from "@/lib/hall/net-preview"; import { deriveDemandWindow, windowsOverlap } from "@/base/dispatch/timeslot-conflict"; import HallWaveDeclineButton from "./HallWaveDeclineButton"; import HallTaboosBadge from "./HallTaboosBadge";
 
 const MapViewLazy = dynamic(() => import("@/components/shared/MapView"), {
   ssr: false,
@@ -75,6 +75,8 @@ interface DemandRow {
   /** 第1B刀波次标记（服务端布尔面）：首波候选/已拒单优先派单。 */
   isWave1Candidate?: boolean;
   hasDeclinedWave1?: boolean;
+  /** 第2A刀家庭共享禁忌（服务端脱敏下发）。 */
+  householdTaboos?: string[];
   /** 批19B 顺路好单标记（服务端纯时空计算：≤3.5km + 时段缓冲 ≥30 分钟）。 */
   enroute?: { distanceKm: number; bufferMinutes: number; label: string } | null;
   area?: string | null;
@@ -995,6 +997,7 @@ export default function ProviderView({ ordersOnly = false }: { ordersOnly?: bool
                     ) : null}
                   </div>
                   <div className="mt-0.5 line-clamp-2 text-xs text-[var(--color-duo-wolf)]">{d.description ?? ""}</div>
+                  <HallTaboosBadge taboos={d.householdTaboos} demandId={d.id} />
                   {/* 22A L2 标签截断：场景 + 最多 2 标签，其余收成 +n；关注点明细进展开区 */}
                   {focus && (focus.scene || focus.tags.length > 0) && (
                     <div className="mt-1 flex flex-wrap items-center gap-1.5">

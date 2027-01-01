@@ -21,7 +21,18 @@ export interface CategorySlotSchema {
   options: readonly string[];
   /** 引导节奏步序（1 定性 / 2 核心约束 / 3 时间地点 / 4 预算 / 5 收尾）。 */
   step?: number;
+  /** 第2A刀：多选槽位（如 home_rules）——预设可叠加勾选并保留自定义补充，缺省单选不受影响。 */
+  multiple?: boolean;
 }
+
+/** 第2A刀冷启动居家通用禁忌预设（简洁大白话，多类目共用同一槽位 home_rules）。 */
+export const HOME_RULES_OPTIONS = [
+  "优先同性别服务者",
+  "家中有宠物",
+  "室内有人吸烟",
+  "无电梯需爬楼",
+  "不接受推销",
+] as const;
 
 export interface CategorySchemaDef {
   categoryId: CanonicalCategoryId;
