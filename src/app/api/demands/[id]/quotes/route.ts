@@ -174,16 +174,6 @@ export const POST = withAuth(async (req, user, ...args: unknown[]) => {
     );
   }
 
-  // 第2B刀互刷环（与 assign 同口径）：同对 30 天已结算≥3 → 409（函数内查库异常自放行）
-  const { checkMutualBrushPair } = await import("@/lib/gang-rules");
-  const brush = await checkMutualBrushPair(svc, demand.demander_id, user.id, Date.now());
-  if (brush.hit) {
-    return NextResponse.json(
-      { reason: "报价失败：与该合作方近期交易频繁，请稍后再试", code: "MUTUAL_BRUSH_SUSPECT" },
-      { status: 409 },
-    );
-  }
-
   const body = (await req.json().catch(() => ({}))) as { amount?: unknown; message?: unknown };
   const amount = typeof body.amount === "number" && Number.isFinite(body.amount) ? body.amount : NaN;
   if (!(amount > 0) || amount > 1_000_000) {
@@ -196,8 +186,19 @@ export const POST = withAuth(async (req, user, ...args: unknown[]) => {
     const { logComplianceHit } = await import("@/lib/compliance/audit-log");
     await logComplianceHit({ userId: user.id, source: "demands.quotes", tier: comp.tier, reasons: comp.reasons, text: message, categoryKey: "服务报价" });
   }
+  // 合规硬拦优先于互刷检查（推送实证：违法文本须先以 COMPLIANCE_BLOCKED 400 拦下，不得被 409 互刷误报遮蔽）
   if (comp.tier === "hard") {
     return NextResponse.json({ error: COMPLIANCE_MESSAGE, code: "COMPLIANCE_BLOCKED" }, { status: 400 });
+  }
+
+  // 第2B刀互刷环（与 assign 同口径）：同对 30 天已结算≥3 → 409（函数内查库异常自放行）
+  const { checkMutualBrushPair } = await import("@/lib/gang-rules");
+  const brush = await checkMutualBrushPair(svc, demand.demander_id, user.id, Date.now());
+  if (brush.hit) {
+    return NextResponse.json(
+      { reason: "报价失败：与该合作方近期交易频繁，请稍后再试", code: "MUTUAL_BRUSH_SUSPECT" },
+      { status: 409 },
+    );
   }
 
   const { data: existing } = await svc

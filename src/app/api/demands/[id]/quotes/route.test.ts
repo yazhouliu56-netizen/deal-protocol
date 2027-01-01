@@ -176,6 +176,15 @@ describe("POST /api/demands/[id]/quotes（模块2 模式B）", () => {
     expect(upserts).toHaveLength(0);
   });
 
+  it("推送回归：违法文本与互刷同命中时合规硬拦优先（400 COMPLIANCE_BLOCKED 先于 409）", async () => {
+    brushState.hit = true;
+    const res = await POST(postReq({ amount: 180, message: "提供性服务包夜" }));
+    const j = (await res.json()) as { code?: string };
+    expect(res.status).toBe(400);
+    expect(j.code).toBe("COMPLIANCE_BLOCKED");
+    expect(upserts).toHaveLength(0);
+  });
+
   it("第2B刀信用底线：credit_records.base_score=20 → 403 CREDIT_SCORE_TOO_LOW；45 分放行", async () => {
     creditRowState = { base_score: 20 };
     const low = await POST(postReq({ amount: 180 }));
