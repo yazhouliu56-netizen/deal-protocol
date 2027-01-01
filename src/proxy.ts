@@ -64,6 +64,8 @@ function isProtectedRoute(pathname: string): boolean {
     pathname.startsWith("/mascots/") ||
     // 批14/15：免登录公开名片 /u/[id]、帮助中心 /help、亲友行程守护页 /safety/share/* 与协议/权益公开页（服务端脱敏渲染，零 PII）
     pathname.startsWith("/u/") ||
+    // 第 4 切片：免登录协办空间 /spaces/[token]（服务端白名单脱敏渲染，零 PII，同 /u/ 口径）
+    pathname.startsWith("/spaces/") ||
     pathname.startsWith("/safety/share/") ||
     // 批19A：子女只读把关页（令牌凭据 + 服务端脱敏渲染，零 PII）
     pathname.startsWith("/family/review/") ||

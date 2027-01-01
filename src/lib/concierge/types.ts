@@ -15,10 +15,57 @@ import type { SharedAssetKey } from "@/lib/household/core";
 
 export type ButlerMood = "idle" | "listening" | "working" | "ready";
 
-/** 第 3 切片房间页签：主线对话 / 主动灵感 / 长期委托 / 动态简报 / 家庭记忆（移动端抽屉）。 */
-export type ConciergeTab = "chat" | "ideas" | "goals" | "feed" | "memory";
+/** 房间页签：主线对话 / 主动灵感 / 长期委托 / 动态简报 / 家庭空间（第 4 切片）/ 家庭记忆（移动端直达，桌面常驻侧栏）。 */
+export type ConciergeTab = "chat" | "ideas" | "goals" | "feed" | "spaces" | "memory";
 
 export type { ConciergeIdea } from "@/base/concierge/proactive-engine";
+import type { PublicImpactStats } from "@/base/concierge/space-projector";
+export type { PublicImpactStats, PublicSharedSpaceSnapshot } from "@/base/concierge/space-projector";
+
+/** 共享协办空间行（登录私密面精简形，含 token 仅本人可见）。 */
+export interface ConciergeSharedSpaceLite {
+  id: string;
+  title: string;
+  butlerName: string;
+  shareToken: string;
+  householdGroupId: string | null;
+  includeUpcomingGoals: boolean;
+  includeActiveProgress: boolean;
+  includeImpactStats: boolean;
+  status: string;
+  viewCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** 家庭组基础信息（私密面：成员数/本人角色/邀请码供同家庭拉新）。 */
+export interface SharedSpaceHouseholdInfo {
+  groupId: string;
+  name: string;
+  memberCount: number;
+  myRole: string | null;
+  inviteCode: string;
+}
+
+/** 同家庭/本人协同合同摘要（私密面，可带合同直达；公开面严禁出现）。 */
+export interface HouseholdContractLite {
+  contractId: string;
+  demandId: string | null;
+  title: string;
+  categoryName: string;
+  amountYuan: number | null;
+  fundStatus: string;
+  counterpartyName: string;
+  settledAt: string | null;
+}
+
+/** 私密工作台聚合（GET /api/concierge/spaces 响应）。 */
+export interface PrivateSpaceWorkspace {
+  stats: PublicImpactStats | null;
+  spaces: ConciergeSharedSpaceLite[];
+  household: SharedSpaceHouseholdInfo | null;
+  householdContracts: HouseholdContractLite[];
+}
 
 export interface HistoryItem {
   role: "user" | "assistant";

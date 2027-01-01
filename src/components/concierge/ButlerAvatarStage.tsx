@@ -21,7 +21,7 @@ const TABS: Array<{ key: ConciergeTab; label: string; testId: string }> = [
   { key: "ideas", label: "主动灵感", testId: "concierge-tab-ideas" },
   { key: "goals", label: "长期委托", testId: "concierge-tab-goals" },
   { key: "feed", label: "动态简报", testId: "concierge-tab-feed" },
-  { key: "memory", label: "家庭记忆", testId: "concierge-tab-memory" },
+  { key: "spaces", label: "家庭空间", testId: "concierge-tab-spaces" },
 ];
 
 /** 四状态 SVG：idle 待机呼吸 / listening 倾听 / working 敲小电脑 / ready 就绪手势。 */
@@ -125,6 +125,8 @@ export interface ButlerAvatarStageProps {
   /** 第 2 切片：优先匹配家庭固定熟人开关（登录后持久化云端，游客本地保存）。 */
   preferFixedProvider?: boolean;
   onTogglePreferFixed?: () => void;
+  /** 第 4 切片：移动端家庭记忆直达（桌面端右侧常驻面板替代页签位，避免顶栏过挤）。 */
+  onOpenMemory?: () => void;
 }
 
 export default function ButlerAvatarStage({
@@ -138,6 +140,7 @@ export default function ButlerAvatarStage({
   onResetDraft,
   preferFixedProvider = true,
   onTogglePreferFixed,
+  onOpenMemory,
 }: ButlerAvatarStageProps) {
   const [editing, setEditing] = useState(false);
   const [draftName, setDraftName] = useState(butlerName);
@@ -304,6 +307,22 @@ export default function ButlerAvatarStage({
           );
         })}
       </div>
+      {onOpenMemory && (
+        <button
+          type="button"
+          data-testid="concierge-tab-memory"
+          aria-pressed={activeTab === "memory"}
+          onClick={onOpenMemory}
+          className={`mt-2 min-h-[44px] shrink-0 whitespace-nowrap rounded-full px-4 text-sm outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-duo-blue)] lg:hidden ${
+            activeTab === "memory"
+              ? "bg-[var(--color-duo-blue)] font-black text-white"
+              : "border border-[var(--color-duo-swan)] bg-white font-bold text-[var(--color-duo-wolf)]"
+          }`}
+          style={{ transition: TRANSITION }}
+        >
+          家庭记忆
+        </button>
+      )}
     </section>
   );
 }
