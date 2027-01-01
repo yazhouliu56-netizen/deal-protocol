@@ -203,6 +203,16 @@ export async function GET(request: NextRequest) {
       results.push(`maintenance_sweep SKIP: ${msg}`);
     }
 
+    // 3.7b 管家第3切片 长期委托到期巡检（每日段）：48h 窗口内幂等生成提案卡+条件推进+提醒，绝不自动发单。
+    try {
+      const { sweepDueConciergeGoals } = await import("@/lib/concierge/proactive-service");
+      const sweptGoals = await sweepDueConciergeGoals({ svc: supabase, now });
+      results.push(`concierge_goals_sweep: 扫描 ${sweptGoals.scanned} 提案 ${sweptGoals.proposed} 跳过 ${sweptGoals.skipped}`);
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : String(e);
+      results.push(`concierge_goals_sweep SKIP: ${msg}`);
+    }
+
     // 3.8 第2-3B刀 每日合规复核（每日段）：资质到期失效/14天提醒 + 透明违约阈值停单（双表+台账+通知，幂等）
     try {
       const { sweepQualificationExpiry, sweepViolationSuspensions } = await import("@/lib/safety/provider-compliance-sweep");

@@ -18,6 +18,8 @@ const TRANSITION = "all 300ms cubic-bezier(0.16, 1, 0.3, 1)" as const;
 
 const TABS: Array<{ key: ConciergeTab; label: string; testId: string }> = [
   { key: "chat", label: "主线对话", testId: "concierge-tab-chat" },
+  { key: "ideas", label: "主动灵感", testId: "concierge-tab-ideas" },
+  { key: "goals", label: "长期委托", testId: "concierge-tab-goals" },
   { key: "feed", label: "动态简报", testId: "concierge-tab-feed" },
   { key: "memory", label: "家庭记忆", testId: "concierge-tab-memory" },
 ];
@@ -290,7 +292,7 @@ export default function ButlerAvatarStage({
               aria-selected={active}
               data-testid={tab.testId}
               onClick={() => onTabChange(tab.key)}
-              className={`min-h-[44px] shrink-0 rounded-full px-4 text-sm outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-duo-blue)] ${
+              className={`min-h-[44px] shrink-0 whitespace-nowrap rounded-full px-4 text-sm outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-duo-blue)] ${
                 active
                   ? "bg-[var(--color-duo-green)] font-black text-[var(--color-duo-eel)]"
                   : "border border-[var(--color-duo-swan)] bg-white font-bold text-[var(--color-duo-wolf)] hover:bg-[var(--color-duo-polar)]"

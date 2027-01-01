@@ -15,6 +15,7 @@ import {
   type GuestImportPayload,
 } from "@/lib/concierge/cloud-sync";
 import { sanitizeButlerName } from "@/lib/concierge/types";
+import { sweepDueConciergeGoals } from "@/lib/concierge/proactive-service";
 
 export const runtime = "nodejs";
 
@@ -36,6 +37,8 @@ function roleOf(v: unknown): AppendMessageInput["role"] {
 export const GET = withAuth(async (_req, user) => {
   const svc = getServiceClient();
   await syncConciergeOrderEvents(user.id, svc).catch(() => {});
+  // 第 3 切片：打开管家页时静默巡检到期长期委托（无需常驻 Cron 进程），失败不阻塞主会话。
+  await sweepDueConciergeGoals({ userId: user.id, svc }).catch(() => {});
   const state = await fetchConciergeState(user.id, svc).catch(() => null);
   if (!state) return NextResponse.json({ error: "管家状态读取失败" }, { status: 500 });
   return NextResponse.json({ state });

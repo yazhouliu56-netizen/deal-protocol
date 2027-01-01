@@ -26,15 +26,19 @@ import type {
   ConciergeActionPayload,
   ConciergeCloudMessage,
   ConciergeCloudState,
+  ConciergeIdea,
   ConciergeMessage,
   ConciergePersistedState as PersistedStateView,
   ConciergeTab,
   ContractReadyPayload,
+  GoalDueProposalPayload,
   SideTopic,
 } from "@/lib/concierge/types";
 import ButlerAvatarStage, { type ButlerStep } from "./ButlerAvatarStage";
 import ConciergeChatStream from "./ConciergeChatStream";
 import ConciergeFeedPanel from "./ConciergeFeedPanel";
+import ConciergeIdeasPanel from "./ConciergeIdeasPanel";
+import ConciergeGoalsPanel, { type GoalPrefill } from "./ConciergeGoalsPanel";
 import HouseholdMemoryDrawer from "./HouseholdMemoryDrawer";
 import SideChatDrawer from "./SideChatDrawer";
 
@@ -44,15 +48,19 @@ function newId(prefix: string): string {
 
 /** 云端消息 → 本地消息：client: 前缀事件键还原本地 id（刷新去重），后台事件卡转本地 action。 */
 function convertCloudMessage(m: ConciergeCloudMessage): ConciergeMessage {
-  const role = m.role === "system_event" ? "system" : m.role;
   let action: ConciergeActionPayload | null = null;
   if (m.cardType === "candidate_approval" && m.cardPayload) {
     action = { candidateApproval: m.cardPayload as CandidateApprovalPayload };
   } else if (m.cardType === "contract_ready" && m.cardPayload) {
     action = { contractReady: m.cardPayload as ContractReadyPayload };
+  } else if (m.cardType === "goal_due_proposal" && m.cardPayload) {
+    action = { goalDueProposal: m.cardPayload as GoalDueProposalPayload };
   } else if (m.cardPayload && typeof m.cardPayload === "object") {
     action = m.cardPayload as ConciergeActionPayload;
   }
+  // 带卡片负载的后台事件按 assistant 气泡渲染（否则 system 分支只显文本、卡片不可达）；
+  // 纯文本系统消息（旁支结论带回等）保持 system 居中样式。
+  const role = m.role === "system_event" ? (action ? "assistant" : "system") : m.role;
   const clientId = m.sourceEventKey?.startsWith("client:") ? m.sourceEventKey.slice(7) : null;
   return { id: clientId || `cloud:${m.id}`, role, content: m.content, ts: Date.parse(m.createdAt) || 0, action };
 }
@@ -93,6 +101,7 @@ export default function ConciergeWorkspace() {
   const [activeTab, setActiveTab] = useState<ConciergeTab>("chat");
   const [hydratedScope, setHydratedScope] = useState("");
   const [preferFixedProvider, setPreferFixedProvider] = useState(true);
+  const [goalPrefill, setGoalPrefill] = useState<GoalPrefill | null>(null);
   const [mainThreadId, setMainThreadId] = useState<string | null>(null);
   const refreshInFlightRef = useRef(false);
 
@@ -224,7 +233,7 @@ export default function ConciergeWorkspace() {
       const converted = (mainThread?.messages ?? []).map(convertCloudMessage);
       const existingIds = new Set(stateRef.current.messages.map((m) => m.id));
       const hasNewCard = converted.some(
-        (m) => !existingIds.has(m.id) && (!!m.action?.candidateApproval || !!m.action?.contractReady),
+        (m) => !existingIds.has(m.id) && (!!m.action?.candidateApproval || !!m.action?.contractReady || !!m.action?.goalDueProposal),
       );
       setMessages((prev) => mergeCloudMessages(prev, converted));
       setSideTopics((prev) => {
@@ -480,6 +489,59 @@ export default function ConciergeWorkspace() {
     [sideTopics, userId, mainThreadId],
   );
 
+  /** 灵感【马上办】：建议草稿回主线并亮出委托审批卡（登录态同步上云）。 */
+  const onUseIdea = useCallback(
+    (idea: ConciergeIdea) => {
+      setCurrentDraft(idea.suggestedDraft);
+      const msg: ConciergeMessage = {
+        id: newId("ai-idea"),
+        role: "assistant",
+        content: `好，就按这个办：${idea.title}。委托卡已经备好，您核对后点发起就行。`,
+        ts: Date.now(),
+        action: {
+          demand: {
+            draft: idea.suggestedDraft,
+            missing: [],
+            question: idea.reason,
+            guidedFields: [],
+            priceSuggestion: idea.estimatedRange
+              ? { minYuan: idea.estimatedRange.minYuan, maxYuan: idea.estimatedRange.maxYuan, recommendedYuan: idea.estimatedRange.recommendedYuan, floorYuan: idea.estimatedRange.minYuan, basis: [] }
+              : null,
+          },
+        },
+      };
+      setMessages((prev) => [...prev, msg]);
+      setActiveTab("chat");
+      setMood("ready");
+      setStatusLabel("灵感已备成委托卡，请核对确认");
+      if (userId && mainThreadId) {
+        void fetch("/api/concierge/state", {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            appendMessages: [{ threadId: mainThreadId, role: "assistant", content: msg.content, cardType: "chat_action", cardPayload: msg.action, sourceEventKey: buildClientMessageEventKey(msg.id) }],
+          }),
+        }).catch(() => {});
+      }
+    },
+    [userId, mainThreadId],
+  );
+
+  const onCreateGoalFromIdea = useCallback((idea: ConciergeIdea) => {
+    setGoalPrefill({
+      title: idea.title,
+      category: idea.categoryId ?? idea.categoryName,
+      cadence: idea.goalCadence ?? "weekly",
+      budgetYuan: idea.suggestedDraft.budgetYuan > 0 ? idea.suggestedDraft.budgetYuan : null,
+    });
+    setActiveTab("goals");
+  }, []);
+
+  const onGoalTriggered = useCallback(() => {
+    setActiveTab("chat");
+    void silentRefresh();
+  }, [silentRefresh]);
+
   const onHouseholdChange = useCallback((info: { groupId: string | null; summary: Record<string, string> | null }) => {
     setHouseholdGroupId(info.groupId);
     setHouseholdSummary(info.summary);
@@ -519,6 +581,12 @@ export default function ConciergeWorkspace() {
               onOpenFeed={() => setActiveTab("feed")}
               mainThreadId={mainThreadId}
             />
+          )}
+          {activeTab === "ideas" && (
+            <ConciergeIdeasPanel userId={userId} sessionLoading={sessionLoading} onUseIdea={onUseIdea} onCreateGoal={onCreateGoalFromIdea} />
+          )}
+          {activeTab === "goals" && (
+            <ConciergeGoalsPanel userId={userId} sessionLoading={sessionLoading} prefill={goalPrefill} onTriggered={onGoalTriggered} />
           )}
           {activeTab === "feed" && (
             <ConciergeFeedPanel

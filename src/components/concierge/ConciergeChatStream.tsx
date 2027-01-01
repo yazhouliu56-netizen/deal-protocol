@@ -1,5 +1,4 @@
 "use client";
-
 /**
  * 管家主对话流（第 1 切片）：微信式气泡主线 + SSE 非阻塞发送（旧流自动中止、新句直接接续）
  * + 结构化微卡片（快速补充/记忆同步/白纸黑字委托审批卡）。
@@ -7,8 +6,7 @@
  * 含 publish-quota/诚意金前置与 clientRequestId 幂等键）；未登录先存本地再跳登录回跳。
  */
 import { useEffect, useRef, useState } from "react";
-import Link from "next/link";
-import { Check, Lightbulb, MessageSquare, Send, ShieldCheck } from "lucide-react";
+import { Lightbulb, Send } from "lucide-react";
 import type { GuidedField, TalkDraft } from "@/base/order/publish-draft";
 import { buildDemandBodyFromDraft } from "@/lib/demand/draft-to-demand";
 import type {
@@ -18,22 +16,18 @@ import type {
   ConciergeActionPayload,
   ConciergeMessage,
   DemandActionPayload,
+  GoalDueProposalPayload,
 } from "@/lib/concierge/types";
 import { buildClientMessageEventKey } from "@/lib/concierge/logic";
 import { streamConciergeChat } from "@/lib/concierge/stream-client";
-import DemandApprovalCard from "./DemandApprovalCard";
-import CandidateApprovalCard from "./CandidateApprovalCard";
-import ContractReadyCard from "./ContractReadyCard";
-
+import MessageActionCards from "./MessageActionCards";
 const TRANSITION = "all 300ms cubic-bezier(0.16, 1, 0.3, 1)" as const;
-
 const INSPIRATIONS: Array<{ label: string; prompt: string }> = [
   { label: "精致家政保洁", prompt: "帮我约一次精致家政保洁" },
   { label: "陪同看病就医", prompt: "家里老人要去医院复查，需要人陪同帮忙" },
   { label: "居家适老小修", prompt: "家里有个居家适老小修想找人上门看看" },
   { label: "日常跑腿收纳", prompt: "日常跑腿收纳想请人帮忙办一下" },
 ];
-
 const HOUSEHOLD_SHORT_LABELS: Record<string, string> = {
   taboos: "禁忌偏好",
   pets: "家中宠物",
@@ -41,11 +35,9 @@ const HOUSEHOLD_SHORT_LABELS: Record<string, string> = {
   maintenanceNotes: "维保备注",
   emergencyNote: "紧急联系备注",
 };
-
 function newId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
-
 function dayLabel(ts: number): string {
   const d = new Date(ts);
   const today = new Date();
@@ -55,12 +47,10 @@ function dayLabel(ts: number): string {
   if (same(d, yesterday)) return "昨天";
   return `${d.getMonth() + 1}月${d.getDate()}日`;
 }
-
 function timeLabel(ts: number): string {
   const d = new Date(ts);
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
-
 export interface ConciergeChatStreamProps {
   butlerName: string;
   userId: string | null;
@@ -78,7 +68,6 @@ export interface ConciergeChatStreamProps {
   /** 云端主线线程 id（登录同步后回填，游客为 null 时不写云）。 */
   mainThreadId: string | null;
 }
-
 export default function ConciergeChatStream({
   butlerName,
   userId,
@@ -109,18 +98,14 @@ export default function ConciergeChatStream({
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const publishLockRef = useRef(false);
   const requestIdByMsgRef = useRef<Map<string, string>>(new Map());
-
   useEffect(() => {
     const el = scrollRef.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [messages]);
-
   useEffect(() => () => abortRef.current?.abort(), []);
-
   const appendMsg = (msg: ConciergeMessage) => onMessagesChange((msgs) => [...msgs, msg]);
   const patchMsg = (id: string, patch: (m: ConciergeMessage) => ConciergeMessage) =>
     onMessagesChange((msgs) => msgs.map((m) => (m.id === id ? patch(m) : m)));
-
   /** 云同步追加（登录态）：以本地 id 派生幂等键上云，失败静默（下次刷新/导入可补）。 */
   const syncAppendMessages = (items: ConciergeMessage[]) => {
     if (!userId || !mainThreadId || !items.length) return;
@@ -139,7 +124,6 @@ export default function ConciergeChatStream({
       }),
     }).catch(() => {});
   };
-
   const send = async (rawText: string) => {
     const text = rawText.trim();
     if (!text) return;
@@ -153,7 +137,6 @@ export default function ConciergeChatStream({
     appendMsg(userMsg);
     syncAppendMessages([userMsg]);
     onMoodStatus("listening", "正在听您说，我先对照家里习惯想一想");
-
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
@@ -171,7 +154,6 @@ export default function ConciergeChatStream({
       }
       return assistantId;
     };
-
     const result = await streamConciergeChat(
       { message: text, history, currentDraft, guidedFields, butlerName, householdSummary },
       {
@@ -202,7 +184,6 @@ export default function ConciergeChatStream({
       },
       controller.signal,
     );
-
     if (result.ok) {
       let finalMsg: ConciergeMessage;
       if (!assistantId) {
@@ -233,18 +214,15 @@ export default function ConciergeChatStream({
     patchMsg(id, (m) => ({ ...m, content: m.content || result.error || "这条没回上，请再说一次。" }));
     onMoodStatus("idle", "这条没回上，您再说一次");
   };
-
   const sendGuidedChoice = (field: GuidedField, option: string) => {
     const nextGuided = guidedFields.map((g) => (g.key === field.key ? { ...g, value: option } : g));
     onDraftChange(currentDraft, nextGuided);
     void send(`关于「${field.question}」，选${option}`);
   };
-
   const sendPreset = (text: string, draftPatch: Partial<TalkDraft>) => {
     onDraftChange({ ...currentDraft, ...draftPatch }, guidedFields);
     void send(text);
   };
-
   const saveMemory = async (msg: ConciergeMessage) => {
     const suggestion = msg.action?.memorySuggestion;
     if (!suggestion) return;
@@ -277,7 +255,6 @@ export default function ConciergeChatStream({
       setMemoryFeedback((prev) => ({ ...prev, [msg.id]: "网络不太顺畅，没存进去，请稍后再试。" }));
     }
   };
-
   const doPublish = async (msg: ConciergeMessage, demand: DemandActionPayload, withDeposit: boolean) => {
     if (publishLockRef.current) return;
     publishLockRef.current = true;
@@ -341,7 +318,6 @@ export default function ConciergeChatStream({
       setBusyApproveId("");
     }
   };
-
   const approve = async (msg: ConciergeMessage) => {
     const demand = msg.action?.demand;
     if (!demand || publishLockRef.current) return;
@@ -362,7 +338,6 @@ export default function ConciergeChatStream({
     }
     void doPublish(msg, demand, false);
   };
-
   /** 候选审批锁定：走既有 select-quote 原子选标，成功后原地切换合同直达并追加主线记录。 */
   const lockQuote = async (payload: CandidateApprovalPayload, quote: CandidateQuoteLite) => {
     if (lockingQuoteId || lockedByDemand[payload.demandId]) return;
@@ -390,13 +365,32 @@ export default function ConciergeChatStream({
       setLockingQuoteId("");
     }
   };
-
+  /** 长期委托到期提案 → 按老样子发起：把提案草稿送进主线委托审批卡，仍由用户确认后才发布。 */
+  const publishGoalProposal = (payload: GoalDueProposalPayload) => {
+    const proposalMsg: ConciergeMessage = {
+      id: newId("ai-goal-proposal"),
+      role: "assistant",
+      content: `已按长期委托「${payload.title}」的老习惯备好这一期，请核对委托卡，没问题再点发起。`,
+      ts: Date.now(),
+      action: {
+        demand: {
+          draft: payload.draft,
+          missing: [],
+          question: `已按长期委托「${payload.title}」备好，请确认后发起。`,
+          guidedFields: [],
+          priceSuggestion: payload.priceSuggestion ?? null,
+        },
+      },
+    };
+    appendMsg(proposalMsg);
+    syncAppendMessages([proposalMsg]);
+    onMoodStatus("ready", "本期提案已备好，请核对委托卡");
+  };
   const householdPreferenceLines = householdSummary
     ? Object.entries(householdSummary)
         .filter(([key]) => key !== "address" && HOUSEHOLD_SHORT_LABELS[key])
         .map(([key, value]) => `${HOUSEHOLD_SHORT_LABELS[key]}：${value.slice(0, 40)}`)
     : [];
-
   return (
     <section data-testid="concierge-chat-stream" className="flex min-h-[420px] flex-col rounded-3xl border border-[var(--color-duo-swan)] bg-white" aria-label="管家主对话">
       <div ref={scrollRef} data-testid="concierge-chat-scroll" className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-4 sm:px-4">
@@ -424,15 +418,11 @@ export default function ConciergeChatStream({
             </div>
           </div>
         )}
-
         {messages.map((msg, idx) => {
           const label = dayLabel(msg.ts);
           const prevMsg = idx > 0 ? messages[idx - 1] : undefined;
           const showSeparator = !prevMsg || label !== dayLabel(prevMsg.ts);
-          const demand = msg.action?.demand ?? null;
           const candidateApproval = msg.action?.candidateApproval ?? null;
-          const contractReady = msg.action?.contractReady ?? null;
-          const memory = msg.action?.memorySuggestion ?? null;
           const publishedDemandId = publishedFor[msg.id];
           const isPublishedBubble = msg.id in publishedFor;
           return (
@@ -467,113 +457,54 @@ export default function ConciergeChatStream({
                     </p>
                   </div>
                   <span className="pl-11 text-[10px] leading-none text-[var(--color-duo-hare)]">{timeLabel(msg.ts)}</span>
-
-                  {memory && (
-                    <div
-                      data-testid="concierge-memory-card"
-                      className="ml-0 w-full max-w-[560px] rounded-2xl border border-[var(--color-duo-blue)] bg-[var(--color-duo-blue-mist)] p-3 sm:ml-11"
-                    >
-                      <p className="flex items-center gap-1.5 text-sm font-black text-[var(--color-duo-blue-ink)]">
-                        <ShieldCheck className="size-4" aria-hidden="true" />
-                        家庭记忆建议 · {memory.label}
-                      </p>
-                      <p className="mt-1 whitespace-pre-wrap text-sm text-[var(--color-duo-eel)]">{memory.value}</p>
-                      <div className="mt-2 flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          data-testid="concierge-memory-save"
-                          disabled={savedMemoryIds.has(msg.id)}
-                          onClick={() => void saveMemory(msg)}
-                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-2xl bg-[var(--color-duo-blue)] px-4 text-sm font-bold text-white disabled:opacity-50"
-                          style={{ transition: TRANSITION }}
-                        >
-                          {savedMemoryIds.has(msg.id) ? <Check className="size-4" aria-hidden="true" /> : null}
-                          存进家庭记忆
-                        </button>
-                        {memoryFeedback[msg.id] && <span className="text-xs text-[var(--color-duo-blue-ink)]">{memoryFeedback[msg.id]}</span>}
-                      </div>
-                    </div>
-                  )}
-
-                  {candidateApproval && (
-                    <div className="w-full max-w-[560px] space-y-1.5 sm:ml-11">
-                      <CandidateApprovalCard
-                        key={`${candidateApproval.demandId}:${candidateApproval.topQuoteId}:${candidateApproval.quoteCount}`}
-                        payload={candidateApproval}
-                        lockedContractId={
-                          lockedByDemand[candidateApproval.demandId] ??
-                          messages.find((m) => m.action?.contractReady?.demandId === candidateApproval.demandId)?.action?.contractReady?.contractId ??
-                          null
-                        }
-                        busy={!!lockingQuoteId}
-                        onLock={(quote) => void lockQuote(candidateApproval, quote)}
-                        onOpenSideChat={() => onOpenSideChat(msg)}
-                      />
-                      {approveFeedback[candidateApproval.demandId] && (
-                        <p className="text-sm text-[var(--color-duo-wolf)]">{approveFeedback[candidateApproval.demandId]}</p>
-                      )}
-                    </div>
-                  )}
-
-                  {contractReady && <ContractReadyCard payload={contractReady} />}
-
-                  {demand && (
-                    <DemandApprovalCard
-                      demand={demand}
-                      householdPreferenceLines={householdPreferenceLines}
-                      busy={busyApproveId === msg.id}
-                      depositPending={pendingDepositId === msg.id}
-                      feedback={approveFeedback[msg.id]}
-                      onGuidedChoice={sendGuidedChoice}
-                      onPreset={sendPreset}
-                      onAdjust={() => {
-                        onMoodStatus("listening", "好，您补充条件，我来重新核对");
-                        inputRef.current?.focus();
-                      }}
-                      onApprove={() => void approve(msg)}
-                      onConfirmDeposit={() => void doPublish(msg, demand, true)}
-                      onCancelDeposit={() => setPendingDepositId("")}
-                    />
-                  )}
-
-                  {isPublishedBubble && (
-                    <div className="ml-0 flex flex-wrap gap-2 sm:ml-11" data-testid="concierge-published-links">
-                      <Link
-                        href={publishedDemandId ? `/workspace/orders?highlight=${encodeURIComponent(publishedDemandId)}` : "/workspace/orders"}
-                        data-testid="concierge-published-orders-link"
-                        className="inline-flex min-h-[44px] items-center rounded-2xl bg-[var(--color-duo-green)] px-4 text-sm font-bold text-[var(--color-duo-eel)]"
-                      >
-                        查看委托进度
-                      </Link>
-                      <button
-                        type="button"
-                        data-testid="concierge-published-feed-btn"
-                        onClick={onOpenFeed}
-                        className="inline-flex min-h-[44px] items-center rounded-2xl border border-[var(--color-duo-swan)] bg-white px-4 text-sm font-bold text-[var(--color-duo-blue-ink)]"
-                        style={{ transition: TRANSITION }}
-                      >
-                        看动态简报
-                      </button>
-                    </div>
-                  )}
-
-                  <button
-                    type="button"
-                    data-testid="concierge-side-chat-btn"
-                    onClick={() => onOpenSideChat(msg)}
-                    className="ml-0 inline-flex min-h-[36px] items-center gap-1 rounded-full px-2 text-xs font-bold text-[var(--color-duo-blue-ink)] hover:bg-[var(--color-duo-blue-mist)] sm:ml-11"
-                    style={{ transition: TRANSITION }}
-                  >
-                    <MessageSquare className="size-3.5" aria-hidden="true" />
-                    拆出旁支小窗深聊
-                  </button>
+                  <MessageActionCards
+                    msg={msg}
+                    memorySaved={savedMemoryIds.has(msg.id)}
+                    memoryFeedback={memoryFeedback[msg.id]}
+                    onSaveMemory={() => void saveMemory(msg)}
+                    candidateLockedContractId={
+                      candidateApproval
+                        ? (lockedByDemand[candidateApproval.demandId] ??
+                            messages.find((m) => m.action?.contractReady?.demandId === candidateApproval.demandId)?.action?.contractReady?.contractId ??
+                            null)
+                        : null
+                    }
+                    candidateBusy={!!lockingQuoteId}
+                    onLockCandidate={(quote) => void (candidateApproval && lockQuote(candidateApproval, quote))}
+                    candidateFeedback={candidateApproval ? approveFeedback[candidateApproval.demandId] : undefined}
+                    goalLoggedIn={!!userId}
+                    onRequireGoalLogin={() => {
+                      onSaveBeforeLogin();
+                      window.location.assign(`/?auth=open&next=${encodeURIComponent("/concierge")}`);
+                    }}
+                    onPublishGoalProposal={publishGoalProposal}
+                    demandBusy={busyApproveId === msg.id}
+                    demandDepositPending={pendingDepositId === msg.id}
+                    demandFeedback={approveFeedback[msg.id]}
+                    householdPreferenceLines={householdPreferenceLines}
+                    onGuidedChoice={sendGuidedChoice}
+                    onPreset={sendPreset}
+                    onAdjustDemand={() => {
+                      onMoodStatus("listening", "好，您补充条件，我来重新核对");
+                      inputRef.current?.focus();
+                    }}
+                    onApproveDemand={() => void approve(msg)}
+                    onConfirmDeposit={() => {
+                      const d = msg.action?.demand;
+                      if (d) void doPublish(msg, d, true);
+                    }}
+                    onCancelDeposit={() => setPendingDepositId("")}
+                    isPublished={isPublishedBubble}
+                    publishedDemandId={publishedDemandId}
+                    onOpenFeed={onOpenFeed}
+                    onSideChat={() => onOpenSideChat(msg)}
+                  />
                 </div>
               )}
             </div>
           );
         })}
       </div>
-
       <form
         className="border-t border-[var(--color-duo-swan)] px-3 py-3 sm:px-4"
         onSubmit={(e) => {

@@ -42,6 +42,7 @@ import { sanitizeButlerName } from "@/lib/concierge/types";
 import { conciergeClientIp, loadServerHouseholdSummary, resolveOptionalUser } from "@/lib/concierge/server";
 import { getPendingOrderSummary } from "@/lib/concierge/cloud-sync-snapshot";
 import { getServiceClient } from "@/lib/supabase-client";
+import { detectRecurringGoalIntent } from "@/base/concierge/proactive-engine";
 
 configureLlmCompleteText(completeText);
 
@@ -131,6 +132,9 @@ export async function POST(req: Request) {
   const orderLines = authedUserId ? await getPendingOrderSummary(authedUserId, getServiceClient()).catch(() => [] as string[]) : [];
   const memorySuggestion = detectMemorySuggestion(message);
   const serviceInitial = isServiceIntent(message, prev.category);
+  // 第 3 切片：长期委托意图（周期词 + 服务诉求）命中时，在 action 附一键保存建议。
+  const goalIntent = detectRecurringGoalIntent(message);
+  const goalSaveSuggestion = serviceInitial && goalIntent ? goalIntent : null;
 
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
@@ -306,8 +310,9 @@ export async function POST(req: Request) {
               }
             : {}),
           ...(memorySuggestion ? { memorySuggestion } : {}),
+          ...(goalSaveSuggestion ? { goalSaveSuggestion } : {}),
         };
-        if (includeDemand || memorySuggestion) send("action", action);
+        if (includeDemand || memorySuggestion || goalSaveSuggestion) send("action", action);
         send("done", {
           ...(isGuest ? { guestRemaining: guestRemaining ?? 0, guestQuotaExceeded } : {}),
           hasMemorySuggestion: !!memorySuggestion,

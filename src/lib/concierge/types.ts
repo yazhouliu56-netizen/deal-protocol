@@ -15,7 +15,10 @@ import type { SharedAssetKey } from "@/lib/household/core";
 
 export type ButlerMood = "idle" | "listening" | "working" | "ready";
 
-export type ConciergeTab = "chat" | "feed" | "memory";
+/** 第 3 切片房间页签：主线对话 / 主动灵感 / 长期委托 / 动态简报 / 家庭记忆（移动端抽屉）。 */
+export type ConciergeTab = "chat" | "ideas" | "goals" | "feed" | "memory";
+
+export type { ConciergeIdea } from "@/base/concierge/proactive-engine";
 
 export interface HistoryItem {
   role: "user" | "assistant";
@@ -88,12 +91,75 @@ export interface ContractReadyPayload {
   counterpartyName: string;
 }
 
-/** SSE action 事件负载：需求动作与记忆建议可并行出现（第 2 切片增两类后台卡）。 */
+/** 对话内周期委托保存建议（第 3 切片：detectRecurringGoalIntent 命中时一键保存）。 */
+export interface GoalSaveSuggestionPayload {
+  cadence: "weekly" | "biweekly" | "monthly" | "quarterly";
+  preferredWeekday: number | null;
+  preferredTimeSlot: string;
+  title: string;
+  category: string;
+  categoryName: string;
+  budgetYuan: number | null;
+}
+
+/** 长期委托到期提案卡负载（巡检幂等推入主线，用户确认后才按老样子发单）。 */
+export interface GoalDueProposalPayload {
+  goalId: string;
+  title: string;
+  category: string;
+  categoryName: string;
+  cadence: "weekly" | "biweekly" | "monthly" | "quarterly";
+  preferredWeekday: number | null;
+  preferredTimeSlot: string;
+  budgetYuan: number | null;
+  nextRunAt: string;
+  preferFixedProvider: boolean;
+  cycleKey: string;
+  draft: TalkDraft;
+  priceSuggestion?: PriceSuggestionLite | null;
+}
+
+/** 长期委托行（前端精简形，与 concierge_goals 列同构）。 */
+export interface ConciergeGoalLite {
+  id: string;
+  title: string;
+  category: string;
+  categoryName: string;
+  cadence: GoalSaveSuggestionPayload["cadence"];
+  preferredWeekday: number | null;
+  preferredTimeSlot: string;
+  budgetYuan: number | null;
+  area: string | null;
+  note: string | null;
+  preferFixedProvider: boolean;
+  status: "active" | "paused";
+  nextRunAt: string;
+  lastProposedCycle: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** 平台既有周期续约计划只读行（recurring_plans，Goals 面板分区展示）。 */
+export interface RecurringPlanLite {
+  id: string;
+  title: string;
+  category: string;
+  frequency: string;
+  totalCycles: number;
+  completedCycles: number;
+  amountPerCycle: number;
+  nextRunAt: string | null;
+  status: string;
+}
+
+/** SSE action 事件负载：需求动作与记忆建议可并行出现（第 2 切片增两类后台卡，第 3 切片增长期委托两类卡）。 */
 export interface ConciergeActionPayload {
   demand?: DemandActionPayload | null;
   memorySuggestion?: MemorySuggestion | null;
   candidateApproval?: CandidateApprovalPayload | null;
   contractReady?: ContractReadyPayload | null;
+  goalSaveSuggestion?: GoalSaveSuggestionPayload | null;
+  goalDueProposal?: GoalDueProposalPayload | null;
 }
 
 export interface ConciergeMessage {
@@ -144,7 +210,14 @@ export interface ConciergeCloudMessage {
   role: "user" | "assistant" | "system_event";
   content: string;
   cardType: string | null;
-  cardPayload: ConciergeActionPayload | CandidateApprovalPayload | ContractReadyPayload | Record<string, unknown> | null;
+  cardPayload:
+    | ConciergeActionPayload
+    | CandidateApprovalPayload
+    | ContractReadyPayload
+    | GoalDueProposalPayload
+    | GoalSaveSuggestionPayload
+    | Record<string, unknown>
+    | null;
   sourceEventKey: string | null;
   createdAt: string;
 }
