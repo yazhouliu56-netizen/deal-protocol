@@ -104,6 +104,36 @@ export const GET = withAuth(async (_req: Request, user, ...args: unknown[]) => {
     arrivalHealthAck = null;
   }
 
+  // 第2-1B刀：最新《今日安心简报》白名单子集（正文/隐患/时间/AI标记/计数，不含私密照片）。
+  let safetyBriefing: {
+    polishedText: string; summaryText: string; fallRisks: string[];
+    createdAt: string | null; aiPolished: boolean; proofCount: number;
+  } | null = null;
+  try {
+    const { data: bRows } = await svc
+      .from("evidence_log")
+      .select("payload, created_at")
+      .eq("event_type", "safety_briefing")
+      .order("created_at", { ascending: false })
+      .limit(20);
+    const found = ((bRows ?? []) as Array<{ payload?: Record<string, unknown>; created_at?: string | null }>).find(
+      (r) => r.payload?.contract_id === contractId,
+    );
+    if (found?.payload) {
+      const p = found.payload;
+      safetyBriefing = {
+        polishedText: typeof p.polished_text === "string" ? p.polished_text : "",
+        summaryText: typeof p.summary_text === "string" ? p.summary_text : "",
+        fallRisks: Array.isArray(p.fall_risks) ? p.fall_risks.filter((v): v is string => typeof v === "string") : [],
+        createdAt: found.created_at ?? null,
+        aiPolished: p.ai_polished === true,
+        proofCount: Number(p.proof_count ?? 0) || 0,
+      };
+    }
+  } catch {
+    safetyBriefing = null;
+  }
+
   // 增项摘要（只回待确认/待付款两组最小面）。
   let pending: unknown[] = [];
   let acceptedUnpaid: unknown[] = [];
@@ -141,6 +171,7 @@ export const GET = withAuth(async (_req: Request, user, ...args: unknown[]) => {
       demand: { id: c.demand_id, status: demandStatus },
       eldercareArrivalHealth,
       arrivalHealthAck,
+      safetyBriefing,
       addendums: { pending, acceptedUnpaid },
       canCancel,
       canRespondAddendum,

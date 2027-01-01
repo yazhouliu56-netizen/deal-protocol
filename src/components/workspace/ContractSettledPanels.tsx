@@ -18,6 +18,7 @@ import {
 } from "@/lib/warranty/core";
 import { Ban, Camera, RefreshCw, ShieldCheck, Star } from "lucide-react";
 import ComplaintReportButton from "@/components/safety/ComplaintReportButton";
+import SafetyBriefingCard, { type SafetyBriefingData } from "./SafetyBriefingCard";
 
 export interface EscrowReceiptLike {
   channel: string | null;
@@ -596,4 +597,18 @@ export function ContractWarrantyPanel(props: {
       </LightboxShell>
     </section>
   );
+}
+
+/** 第2-1B刀：已结算区《今日安心简报》回顾卡（自取最新简报只读展示，显隐由父页控制）。 */
+export function ContractBriefingPanel({ contractId }: { contractId: string }) {
+  const [briefing, setBriefing] = useState<SafetyBriefingData | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    void fetch(`/api/contracts/${contractId}/briefing`)
+      .then((r) => (r.ok ? (r.json() as Promise<{ briefing?: SafetyBriefingData | null }>) : null))
+      .then((j) => { if (!cancelled && j?.briefing) setBriefing(j.briefing); })
+      .catch(() => { /* 简报预读失败不阻断结算区 */ });
+    return () => { cancelled = true; };
+  }, [contractId]);
+  return <SafetyBriefingCard briefing={briefing} />;
 }

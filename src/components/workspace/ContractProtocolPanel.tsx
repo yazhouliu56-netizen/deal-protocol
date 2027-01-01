@@ -3,7 +3,7 @@
 import { DEMAND_STATUS_LABELS, FUND_STATUS_LABELS, formatDiffValue, diffStageRows, UNKNOWN_STATUS_LABEL, payActionLabel } from "./status-labels";
 import { Mic, Phone, PhoneOff, ShieldCheck, Sparkles, TriangleAlert, Users } from "lucide-react";
 import LiveCallDock from "./LiveCallDock";
-import { ContractEscrowReceipt, ContractWarrantyPanel } from "./ContractSettledPanels";
+import { ContractBriefingPanel, ContractEscrowReceipt, ContractWarrantyPanel } from "./ContractSettledPanels";
 import { renderMarkdownSafe, inputCls, primaryBtn, ghostBtn } from "./contract-workspace-shared";
 import { useContractBag } from "./contract-workspace-shared";
 
@@ -446,6 +446,8 @@ export default function ContractProtocolPanel() {
               expiresAtIso={warrantyExpiresAt}
             />
           )}
+          {/* 第2-1B刀：已结算后回顾《今日安心简报》（只读展示，显隐由卡内数据决定） */}
+          {isParty && fund === "SETTLED" && <ContractBriefingPanel contractId={contractId} />}
       </div>
     </>
   );

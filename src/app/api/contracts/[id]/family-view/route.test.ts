@@ -49,13 +49,29 @@ const evidenceRows = [
     payload: { contract_id: "ct1", demand_id: "d1", ack_by: "payer1", ack_role: "payer_admin" },
     created_at: "2026-12-20T09:30:00Z", captured_by: "payer1",
   },
+  {
+    event_type: "safety_briefing",
+    payload: {
+      contract_id: "ct1", demand_id: "d1", author_id: "prov1",
+      summary_text: "现场已整理", polished_text: "今日简报正文",
+      fall_risks: ["地毯门槛易滑"], ai_polished: true, proof_count: 2,
+      photo_url: "https://secret.example/photo.jpg", phone: "13800138000",
+    },
+    created_at: "2026-12-20T12:00:00Z", captured_by: "prov1",
+  },
 ];
 
 function chain(table: string) {
+  const filters: Array<[string, unknown]> = [];
   const rows =
     table === "group_members" ? groupMembers :
     table === "contract_addendums" ? addendumRows :
-    table === "evidence_log" ? evidenceRows : [];
+    table === "evidence_log"
+      ? evidenceRows.filter((r) => {
+          const f = filters.find(([col]) => col === "event_type");
+          return !f || r.event_type === f[1];
+        })
+      : [];
   const single =
     table === "contracts" ? contractRow :
     table === "demands" ? demandRow :
@@ -63,12 +79,21 @@ function chain(table: string) {
     table === "profiles" ? { role: "user" } : null;
   const c: Record<string, unknown> = {
     select: () => c,
-    eq: () => c,
+    eq: (col: string, val: unknown) => { filters.push([col, val]); return c; },
     order: () => c,
     limit: () => c,
     maybeSingle: async () => ({ data: single, error: null }),
     single: async () => ({ data: single, error: null }),
-    then: (res: (v: unknown) => void) => res({ data: rows, error: null }),
+    then: (res: (v: unknown) => void) => {
+      const data =
+        table === "evidence_log"
+          ? evidenceRows.filter((r) => {
+              const f = filters.find(([col]) => col === "event_type");
+              return !f || r.event_type === f[1];
+            })
+          : rows;
+      res({ data, error: null });
+    },
   };
   return c;
 }
@@ -127,12 +152,17 @@ describe("GET /api/contracts/[id]/family-view（第2-1A刀家属安全读口）"
     expect(view.viewerRole).toBe("payer_admin");
     expect(view.addendums.pending).toHaveLength(1);
     expect(view.addendums.acceptedUnpaid).toHaveLength(1);
+    const briefing = (body.view as { safetyBriefing?: { polishedText?: string; fallRisks?: string[]; proofCount?: number } }).safetyBriefing;
+    expect(briefing?.polishedText).toBe("今日简报正文");
+    expect(briefing?.fallRisks).toEqual(["地毯门槛易滑"]);
+    expect(briefing?.proofCount).toBe(2);
     const raw = JSON.stringify(body);
     expect(raw).not.toContain("幸福家园3栋502");
     expect(raw).not.toContain("13800138000");
     expect(raw).not.toContain("不应出现");
     expect(raw).not.toContain("私密聊天");
     expect(raw).not.toContain("exactAddress");
+    expect(raw).not.toContain("secret.example");
   });
 
   it("户主 owner → 200 viewerRole=owner", async () => {

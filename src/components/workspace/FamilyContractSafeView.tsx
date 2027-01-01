@@ -8,6 +8,7 @@
 import { useState } from "react";
 import { ShieldCheck } from "lucide-react";
 import EldercareArrivalHealthCard, { type ArrivalHealthAck } from "./EldercareArrivalHealthCard";
+import SafetyBriefingCard, { type SafetyBriefingData } from "./SafetyBriefingCard";
 import { resolveProxyPayChannel } from "./FamilyProxyPayBanner";
 
 export interface FamilyAddendumSummary {
@@ -30,6 +31,7 @@ export interface FamilyViewData {
   demand: { id: string | null; status: string | null };
   eldercareArrivalHealth: { confirmed: boolean; confirmedAt: string | null; by: string | null } | null;
   arrivalHealthAck: ArrivalHealthAck | null;
+  safetyBriefing?: SafetyBriefingData | null;
   addendums: { pending: FamilyAddendumSummary[]; acceptedUnpaid: FamilyAddendumSummary[] };
   canCancel: boolean;
   canRespondAddendum: boolean;
@@ -167,6 +169,9 @@ export default function FamilyContractSafeView({ contractId, view }: { contractI
       </section>
 
       <EldercareArrivalHealthCard contractId={contractId} health={health} canAck initialAck={view.arrivalHealthAck} />
+
+      {/* 第2-1B刀：服务方《今日安心简报》（脱敏文本+隐患提示，不含私密照片） */}
+      <SafetyBriefingCard briefing={view.safetyBriefing ?? null} />
 
       <section className="rounded-2xl border border-[var(--color-duo-swan)] bg-white p-4">
         <p className="text-sm font-bold">补充费用</p>

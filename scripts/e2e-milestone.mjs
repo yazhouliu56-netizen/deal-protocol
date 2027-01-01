@@ -182,6 +182,29 @@ try {
   });
   assert.equal(anonProbe.status, 401, "未登录应 401");
 
+  // 第2-1B刀：交验前先补一次现场凭证（upload-proof 真口；角色口径不齐时回落服务直写 proof_upload 存证，二者均满足服务端凭证守卫）。
+  const proofUp = await api(`/api/provider/upload-proof`, {
+    method: "POST",
+    cookie: providerCookie,
+    body: {
+      contractId,
+      imageData: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=",
+      description: "里程碑第1期现场凭证",
+      milestoneId: rowIds[0],
+    },
+  });
+  if (proofUp.status !== 200) {
+    const { error: proofErr } = await svc.from("evidence_log").insert({
+      order_id: contractId,
+      event_type: "proof_upload",
+      payload: { description: "里程碑第1期现场凭证（E2E种入）", uploadedBy: providerId, timestamp: new Date().toISOString() },
+      hash: `e2e-proof-${tag}`,
+      prev_hash: null,
+      captured_by: providerId,
+    });
+    assert.ok(!proofErr, `凭证种入失败: ${proofErr?.message}`);
+  }
+
   // 服务方交验第 1 期。
   const sub = await api(`/api/milestones/${rowIds[0]}/submit`, {
     method: "POST",

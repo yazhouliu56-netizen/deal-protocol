@@ -1,11 +1,14 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { DEMAND_STATUS_LABELS, MILESTONE_LABELS, formatCountdown, UNKNOWN_STATUS_LABEL } from "./status-labels";
 import { Bot, Camera, CircleCheck, Handshake, MapPin, ShieldCheck, Sparkles, TriangleAlert, Wrench } from "lucide-react";
 import ContractReschedulePanel from "./ContractReschedulePanel";
 import ContractAddendumPanel from "./ContractAddendumPanel";
 import Batch21ContractPanel from "./Batch21ContractPanel";
 import EldercareArrivalHealthCheck from "./EldercareArrivalHealthCheck";
+import SafetyBriefingComposer from "./SafetyBriefingComposer";
+import SafetyBriefingCard, { type SafetyBriefingData } from "./SafetyBriefingCard";
 import { RevisionScopeAdviceNote } from "./RevisionScopeHint";
 import { SafetyHotlines, ELDER_FALL_SOP_TIP } from "@/components/guard/GuardStrip";
 import { inputCls, primaryBtn, ghostBtn } from "./contract-workspace-shared";
@@ -13,6 +16,17 @@ import { useContractBag } from "./contract-workspace-shared";
 
 export default function ContractFulfillPanel() {
   const { contract, demandStatus, demandProtocolId, sosSent, setSosSent, rideChecked, setRideChecked, etaInfo, sopGuide, sopChecked, setSopChecked, sosCardText, setSosCardText, demandTitle, onlineOnlyShow, arrivalConfirmedAt, arrivalCodeShow, arrivalDistanceM, arrivalCodeInput, setArrivalCodeInput, elderHealth, setElderHealth, proofGallery, setLightboxUrl, setRevisionTarget, setRevisionText, revisionBusy, feeWaiverPreview, busy, setConfirmState, nowMs, inspectBusyId, inspectResults, submitNotes, setSubmitNotes, cleanupConfirmed, setCleanupConfirmed, proofImages, setProofImages, fulfillErrs, contractId, user, loadAll, terms, isEldercare, isCustomer, isProvider, isParty, advanceLabel, nextStatus, act, postJson, submitReschedule, respondReschedule, advance, submitMilestone, pickProofImages, inspectMilestone, askRelease, askCancel, doConfirmArrival, askSos, fund, rideOverdue, displayMilestones, fulfillRank } = useContractBag();
+  // 第2-1B刀：最新《今日安心简报》读回展示（服务方经录入卡发送后即时刷新）。
+  const [briefing, setBriefing] = useState<SafetyBriefingData | null>(null);
+  useEffect(() => {
+    if (!isParty || !contractId) return;
+    let cancelled = false;
+    void fetch(`/api/contracts/${contractId}/briefing`)
+      .then((r) => (r.ok ? (r.json() as Promise<{ briefing?: SafetyBriefingData | null }>) : null))
+      .then((j) => { if (!cancelled && j?.briefing) setBriefing(j.briefing); })
+      .catch(() => { /* 简报预读失败不阻断履约主链 */ });
+    return () => { cancelled = true; };
+  }, [contractId, isParty]);
   return (
     <>
       <div className="space-y-6" data-testid="contract-tab-panel-fulfill">
@@ -138,6 +152,10 @@ export default function ContractFulfillPanel() {
             onConfirmRequest={(r) => setConfirmState(r)}
             onChanged={loadAll}
           />
+
+          {/* 第2-1B刀：今日安心简报展示（双边）+ 服务方录入卡（20秒语音/手填 + 跌倒隐患随手查） */}
+          <SafetyBriefingCard briefing={briefing} />
+          {isProvider && <SafetyBriefingComposer contractId={contractId} onSubmitted={setBriefing} />}
 
           {/* 批18 买家轻 ETA 时间线：线下单在途档位与预计到达（无地图针点/无坐标，只出步骤与公里档） */}
           {isCustomer && fund === "HELD" && !onlineOnlyShow && etaInfo && etaInfo.steps.length > 0 && (
