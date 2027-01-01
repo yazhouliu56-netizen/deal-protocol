@@ -9,6 +9,8 @@ import { useState } from "react";
 import { ShieldCheck } from "lucide-react";
 import EldercareArrivalHealthCard, { type ArrivalHealthAck } from "./EldercareArrivalHealthCard";
 import SafetyBriefingCard, { type SafetyBriefingData } from "./SafetyBriefingCard";
+import PreVisitConfirmCard from "./PreVisitConfirmCard";
+import DigitalIdBadge, { type DigitalIdData } from "./DigitalIdBadge";
 import { resolveProxyPayChannel } from "./FamilyProxyPayBanner";
 
 export interface FamilyAddendumSummary {
@@ -32,6 +34,9 @@ export interface FamilyViewData {
   eldercareArrivalHealth: { confirmed: boolean; confirmedAt: string | null; by: string | null } | null;
   arrivalHealthAck: ArrivalHealthAck | null;
   safetyBriefing?: SafetyBriefingData | null;
+  /** 第2-2B刀：行前确认时间与防伪工牌摘要（白名单零 PII）。 */
+  preVisitConfirmedAt?: string | null;
+  digitalIdSummary?: DigitalIdData | null;
   addendums: { pending: FamilyAddendumSummary[]; acceptedUnpaid: FamilyAddendumSummary[] };
   canCancel: boolean;
   canRespondAddendum: boolean;
@@ -172,6 +177,10 @@ export default function FamilyContractSafeView({ contractId, view }: { contractI
 
       {/* 第2-1B刀：服务方《今日安心简报》（脱敏文本+隐患提示，不含私密照片） */}
       <SafetyBriefingCard briefing={view.safetyBriefing ?? null} />
+
+      {/* 第2-2B刀：行前确认回执与防伪工牌摘要（家属只读） */}
+      <PreVisitConfirmCard contractId={contractId} isProvider={false} initialConfirmedAt={view.preVisitConfirmedAt ?? null} />
+      <DigitalIdBadge digitalId={view.digitalIdSummary ?? null} />
 
       <section className="rounded-2xl border border-[var(--color-duo-swan)] bg-white p-4">
         <p className="text-sm font-bold">补充费用</p>

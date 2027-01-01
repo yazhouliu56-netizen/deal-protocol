@@ -32,7 +32,15 @@ const contractRow = {
     },
   }),
 };
-const demandRow = { id: "d1", status: "ARRIVED", title: "幸福家园3栋502保洁", account_group_id: "fam1" };
+vi.mock("@/lib/trust/public-profile", () => ({
+  loadPublicTrustProfile: async () => ({
+    displayName: "张**",
+    verified: true,
+    verifiedLabel: "实名已核验（平台全要素核验通过）",
+  }),
+}));
+
+const demandRow = { id: "d1", status: "ARRIVED", title: "幸福家园3栋502保洁", account_group_id: "fam1", arrival_code: "4321" };
 const groupMembers = [
   { user_id: "cust1", member_role: "elder_member" },
   { user_id: "payer1", member_role: "payer_admin" },
@@ -58,6 +66,11 @@ const evidenceRows = [
       photo_url: "https://secret.example/photo.jpg", phone: "13800138000",
     },
     created_at: "2026-12-20T12:00:00Z", captured_by: "prov1",
+  },
+  {
+    event_type: "pre_visit_confirm",
+    payload: { contract_id: "ct1", demand_id: "d1", confirmed_by: "prov1", confirmed_at: "2026-12-20T08:00:00Z", ack_boundaries: true },
+    created_at: "2026-12-20T08:00:00Z", captured_by: "prov1",
   },
 ];
 
@@ -153,6 +166,12 @@ describe("GET /api/contracts/[id]/family-view（第2-1A刀家属安全读口）"
     expect(view.addendums.pending).toHaveLength(1);
     expect(view.addendums.acceptedUnpaid).toHaveLength(1);
     const briefing = (body.view as { safetyBriefing?: { polishedText?: string; fallRisks?: string[]; proofCount?: number } }).safetyBriefing;
+    const v2 = body.view as { preVisitConfirmedAt?: string | null; digitalIdSummary?: { displayName?: string; verified?: boolean; contractShortCode?: string; arrivalCode?: string | null } | null };
+    expect(v2.preVisitConfirmedAt).toBe("2026-12-20T08:00:00Z");
+    expect(v2.digitalIdSummary?.displayName).toBe("张**");
+    expect(v2.digitalIdSummary?.verified).toBe(true);
+    expect(v2.digitalIdSummary?.contractShortCode).toBe("ct1");
+    expect(v2.digitalIdSummary?.arrivalCode).toBe("4321");
     expect(briefing?.polishedText).toBe("今日简报正文");
     expect(briefing?.fallRisks).toEqual(["地毯门槛易滑"]);
     expect(briefing?.proofCount).toBe(2);

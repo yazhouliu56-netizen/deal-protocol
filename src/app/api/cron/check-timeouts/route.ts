@@ -296,6 +296,16 @@ export async function GET(request: NextRequest) {
       results.push(`ridecheck_sweep SKIP: ${msg}`);
     }
 
+    // 7b. 第2-2B刀 异常超时未离场预警（小时段）：STARTED 超时 >60min 未暂停线下单幂等预警一次
+    try {
+      const { sweepOvertimeStayAlerts } = await import("@/lib/safety/overtime-stay-alert");
+      const overtime = await sweepOvertimeStayAlerts(supabase, now);
+      results.push(`overtime_stay_sweep: 预警 ${overtime.alerted} 跳过暂停 ${overtime.skippedPaused}`);
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : String(e);
+      results.push(`overtime_stay_sweep SKIP: ${msg}`);
+    }
+
     // 8. 批17B 质保返修超时巡检（小时段）：pending 过 48h 响应截止 → 转超时违约 + 扣分（页面惰性检查为双路兜底）
     try {
       const { sweepExpiredWarrantyClaims } = await import("@/lib/warranty/service");

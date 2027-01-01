@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/api-auth";
 import { getServiceClient } from "@/lib/supabase-client";
 import { resolveFamilyPayerAccess } from "@/lib/household/family-access";
+import { loadPublicTrustProfile } from "@/lib/trust/public-profile";
 
 /**
  * 第2-1A刀家属安心视图读口（零迁移、严格白名单）：
@@ -27,15 +28,17 @@ export const GET = withAuth(async (_req: Request, user, ...args: unknown[]) => {
 
   let demandStatus: string | null = null;
   let demandGroupId: string | null = null;
+  let demandArrivalCode: string | null = null;
   if (c.demand_id) {
     const { data: dRow } = await svc
       .from("demands")
-      .select("id, status, account_group_id")
+      .select("id, status, account_group_id, arrival_code")
       .eq("id", c.demand_id)
       .maybeSingle();
-    const d = dRow as { status?: string | null; account_group_id?: string | null } | null;
+    const d = dRow as { status?: string | null; account_group_id?: string | null; arrival_code?: string | null } | null;
     demandStatus = d?.status ?? null;
     demandGroupId = d?.account_group_id ?? null;
+    demandArrivalCode = typeof d?.arrival_code === "string" && d.arrival_code ? d.arrival_code : null;
   }
 
   // 资格：原当事方 / 管理员 / 同家庭户主·代付人；其余 403。
@@ -134,6 +137,43 @@ export const GET = withAuth(async (_req: Request, user, ...args: unknown[]) => {
     safetyBriefing = null;
   }
 
+  // 第2-2B刀：行前确认时间 + 防伪工牌摘要（公开名片白名单零 PII：展示名/实名态/短单号/核销码）。
+  let preVisitConfirmedAt: string | null = null;
+  try {
+    const { data: pvRows } = await svc
+      .from("evidence_log")
+      .select("payload, created_at")
+      .eq("event_type", "pre_visit_confirm")
+      .order("created_at", { ascending: false })
+      .limit(20);
+    const foundPv = ((pvRows ?? []) as Array<{ payload?: Record<string, unknown>; created_at?: string | null }>).find(
+      (r) => r.payload?.contract_id === contractId,
+    );
+    if (foundPv) {
+      preVisitConfirmedAt =
+        (typeof foundPv.payload?.confirmed_at === "string" ? foundPv.payload.confirmed_at : null) ?? foundPv.created_at ?? null;
+    }
+  } catch {
+    preVisitConfirmedAt = null;
+  }
+  let digitalIdSummary: { displayName: string; verified: boolean; verifiedLabel: string; contractShortCode: string; arrivalCode: string | null } | null = null;
+  if (c.provider_id) {
+    try {
+      const dto = await loadPublicTrustProfile(svc, c.provider_id);
+      if (dto) {
+        digitalIdSummary = {
+          displayName: dto.displayName,
+          verified: dto.verified,
+          verifiedLabel: dto.verifiedLabel,
+          contractShortCode: contractId.slice(-6),
+          arrivalCode: demandArrivalCode,
+        };
+      }
+    } catch {
+      digitalIdSummary = null;
+    }
+  }
+
   // 增项摘要（只回待确认/待付款两组最小面）。
   let pending: unknown[] = [];
   let acceptedUnpaid: unknown[] = [];
@@ -172,6 +212,8 @@ export const GET = withAuth(async (_req: Request, user, ...args: unknown[]) => {
       eldercareArrivalHealth,
       arrivalHealthAck,
       safetyBriefing,
+      preVisitConfirmedAt,
+      digitalIdSummary,
       addendums: { pending, acceptedUnpaid },
       canCancel,
       canRespondAddendum,

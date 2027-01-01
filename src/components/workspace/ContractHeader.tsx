@@ -5,6 +5,7 @@ import { Bot, FileText, MessagesSquare, Monitor, ShieldCheck } from "lucide-reac
 import Link from "next/link";
 import { formatYuan } from "@/lib/format";
 import FamilyProxyPayBanner from "./FamilyProxyPayBanner";
+import DigitalIdBadge from "./DigitalIdBadge";
 import { useContractBag } from "./contract-workspace-shared";
 
 export default function ContractHeader() {
@@ -53,6 +54,9 @@ export default function ContractHeader() {
           {primarySituation.cta}
         </button>
       </section>
+
+      {/* 第2-2B刀：防伪电子工牌紧凑挂载（大字核验信息，供开门交叉比对） */}
+      {isParty && <DigitalIdBadge contractId={contractId} />}
 
       {/* 22B 四 Tab 分流主内容 */}
       <div className="grid grid-cols-2 gap-1.5 rounded-2xl border border-[var(--color-duo-swan)] bg-white p-1.5 shadow-sm sm:flex sm:flex-wrap" role="tablist" aria-label="合同内容分区">
