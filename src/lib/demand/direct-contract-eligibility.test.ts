@@ -56,7 +56,7 @@ describe("第2-2A刀 自带直签历史套利拦截（findDirectHistoryBlock）"
     expect(await findDirectHistoryBlock(svc2, pair)).toBe(true);
   });
 
-  it("此前仅有直签记录 → 不拦截（直签复约仍可走 4%）", async () => {
+  it("此前仅有直签记录 → 不拦截（直签复约仍可走直签通道）", async () => {
     const svc = makeSvc({
       demands: [{ demander_id: "buyer-1", target_provider_id: "prov-1", matched_provider_id: "prov-1", is_direct_contract: true }],
       contracts: [{ customer_id: "buyer-1", provider_id: "prov-1", is_direct_contract: true }],

@@ -1,12 +1,13 @@
 "use client";
 
 /**
- * 批20 发单增益面板：家庭名义发单 + 家庭严选固定熟人优先 + 自带关系直签平台暂存（固定 4%）。
+ * 批20 发单增益面板：家庭名义发单 + 家庭严选固定熟人优先 + 自带关系直签平台暂存（费率见真源直签档）。
  * 状态由 DemanderView 持有并在 POST /api/demands 时合并（对话舱与传统表同口径）。
  * 无家庭时家庭区整段隐藏（个人工作流零感知）；直签区为可折叠开关，默认收起。
  */
 import { useCallback, useEffect, useState } from "react";
 import { Handshake, House, Star } from "lucide-react";
+import { DEFAULT_COMMISSION_POLICY } from "@/base/pricing/commission";
 
 export interface Batch20PublishValue {
   accountGroupId: string;
@@ -158,7 +159,7 @@ export default function Batch20PublishPanel(props: {
             }}
           />
           <Handshake className="size-4 shrink-0 text-[var(--color-duo-blue-ink)]" aria-hidden="true" />
-          找我熟悉的熟人/阿姨走平台保障（仅 4% 服务费）
+          找我熟悉的熟人/阿姨走平台保障（仅 {Math.round(DEFAULT_COMMISSION_POLICY.directRate * 100)}% 服务费）
         </label>
         <p className="mt-0.5 text-[11px] leading-4 text-[var(--color-duo-wolf)]">已经约好熟悉的师傅/阿姨时走这里，钱先由平台保管更安心。</p>
         {directOpen && value.directOn && (
@@ -188,12 +189,12 @@ export default function Batch20PublishPanel(props: {
                 className={inputCls}
                 value={value.directSplitNote}
                 onChange={(e) => set({ directSplitNote: e.target.value })}
-                placeholder="如：师傅 90% / 协助方 10%（平台仅按 4% 收平台暂存存证费）"
+                placeholder={`如：师傅 90% / 协助方 10%（平台仅按 ${Math.round(DEFAULT_COMMISSION_POLICY.directRate * 100)}% 收平台暂存存证费）`}
                 autoComplete="off"
               />
             </div>
             <p className="text-xs leading-5 text-[var(--color-duo-wolf)]" data-testid="b20-direct-note">
-              熟人单只收 4% 服务费（封顶 ¥200），不叠加任何补贴券和会员减免；费用从结算款里扣，不另向服务方加收。
+              熟人单只收 {Math.round(DEFAULT_COMMISSION_POLICY.directRate * 100)}% 服务费（封顶 ¥{DEFAULT_COMMISSION_POLICY.directCapYuan}），不叠加任何补贴券和会员减免；费用从结算款里扣，不另向服务方加收。
             </p>
           </div>
         )}

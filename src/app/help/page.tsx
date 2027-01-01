@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { BadgePercent, HeartHandshake, Landmark, ShieldCheck, Siren, Wallet } from "lucide-react";
 import PublicShell from "@/components/shared/PublicShell";
+import { DEFAULT_COMMISSION_POLICY } from "@/base/pricing/commission";
 
 /**
  * 批14 帮助中心（平台规则与使用指南）：白底清爽、免登录可读。
@@ -35,7 +36,7 @@ const SECTIONS = [
   {
     icon: Wallet,
     title: "抽佣与提现",
-    body: "平台服务费按行业与风险分档在结算时统一计算（功能型 11% 起、情绪型 16% 起，含高敏加成与单笔封顶），接单前确认弹窗会先算清预计到手。提现最低 ¥10、单笔上限 ¥5 万，只能提到已绑定的校验收款账号；审核通过后回传打款流水号，驳回会写明理由，全部可在钱包账单中心追溯。",
+    body: `平台服务费按行业与风险分档在结算时统一计算（纯线上低风险 ${Math.round(DEFAULT_COMMISSION_POLICY.onlineRate * 100)}%、常规功能上门 ${Math.round(DEFAULT_COMMISSION_POLICY.functionalRate * 100)}%、高保障复杂 ${Math.round(DEFAULT_COMMISSION_POLICY.experientialRate * 100)}%，金额边际递减，常规单笔封顶 ¥${DEFAULT_COMMISSION_POLICY.capYuanPerOrder}），接单前确认弹窗会先算清预计到手。提现最低 ¥10、单笔上限 ¥5 万，只能提到已绑定的校验收款账号；审核通过后回传打款流水号，驳回会写明理由，全部可在钱包账单中心追溯。`,
     points: ["接单前预计到手先算清，不偷偷扣", "提现只进已绑定校验账号", "手续费与流水逐笔可查"],
   },
   {

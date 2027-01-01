@@ -1,5 +1,5 @@
 import { getServiceClient } from "@/lib/supabase-client"
-import type { CommissionPolicy } from "@/base/pricing/commission"
+import { DEFAULT_COMMISSION_POLICY, type CommissionPolicy } from "@/base/pricing/commission"
 import { DEFAULT_PLATFORM_FEATURES, isConfigCacheFresh, mergePlatformConfig, normalizePlatformFeatures, type PlatformFeatures } from "./features"
 
 // ── Types ──
@@ -108,30 +108,8 @@ export function getDefaultConfig(): PlatformConfig {
         { maxAmount: Number.MAX_SAFE_INTEGER, rate: 0 },
       ],
       commissionRate: 0,
-      // 批20 极简低佣四维默认（与 base/pricing/commission DEFAULT_COMMISSION_POLICY 同步）
-      commissionPolicy: {
-        onlineRate: 0.08,
-        functionalRate: 0.09,
-        experientialRate: 0.1,
-        hybridRate: 0.09,
-        midTierRate: 0.065,
-        midTierRateR3: 0.07,
-        largeTierRate: 0.035,
-        largeTierRateR3: 0.04,
-        tier1ThresholdYuan: 500,
-        tier2ThresholdYuan: 2000,
-        capYuanPerOrder: 450,
-        largeProjectThresholdYuan: 20000,
-        largeProjectCapYuan: 3000,
-        repeatMidCapRate: 0.075,
-        repeatFloorRate: 0.05,
-        repeatFloorRateR3: 0.07,
-        directRate: 0.04,
-        directCapYuan: 200,
-        ledgerBaseShare: 0.5,
-        ledgerSupplyShare: 0.25,
-        ledgerDemandShare: 0.25,
-      },
+      // 四维抽佣策略默认：直接复用 base 真源常量，杜绝手写副本漂移
+      commissionPolicy: { ...DEFAULT_COMMISSION_POLICY },
       satisfactionHold: 0.15,
       qualityBonusRate: 0.02,
       channelRates: { wechat: 0.006, alipay: 0.006, stripe: 0.029 },

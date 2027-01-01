@@ -17,6 +17,7 @@ import RecurringPlans from "./RecurringPlans";
 import OnboardingChecklist from "./OnboardingChecklist";
 import DuoEmpty from "@/components/shared/DuoEmpty";
 import { formatYuan } from "@/lib/format";
+import { DEFAULT_COMMISSION_POLICY } from "@/base/pricing/commission";
 import { Calendar, Inbox, MapPin, MessageCircle, Monitor, Share2, ShieldCheck, Zap } from "lucide-react";
 import { maskPublicArea } from "@/lib/demand/public-area"; import { usePlatformFeatures } from "./usePlatformFeatures";
 import { WebGeoSrc } from "@/adapters/geo/geoAdapter";
@@ -579,7 +580,7 @@ export default function DemanderView({
         <AiDemandCabin
           batch20Summary={
             b20Publish.directOn
-              ? "本单走自带关系直签平台暂存：平台固定 4%（封顶 ¥200），不叠加补贴券；费用结算时扣除。"
+              ? `本单走自带关系直签平台暂存：平台固定 ${Math.round(DEFAULT_COMMISSION_POLICY.directRate * 100)}%（封顶 ¥${DEFAULT_COMMISSION_POLICY.directCapYuan}），不叠加补贴券；费用结算时扣除。`
               : b20Publish.accountGroupId
                 ? `以家庭名义发单${b20Publish.fixedProviderId ? " · 优先家庭严选固定熟人师傅" : ""}，户主可同步查看并代付。`
                 : undefined

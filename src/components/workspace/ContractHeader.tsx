@@ -4,6 +4,7 @@ import { DEMAND_STATUS_LABELS, FUND_STATUS_LABELS, NEGOTIATION_LABELS, formatCou
 import { Bot, FileText, MessagesSquare, Monitor, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { formatYuan } from "@/lib/format";
+import { DEFAULT_COMMISSION_POLICY } from "@/base/pricing/commission";
 import FamilyProxyPayBanner from "./FamilyProxyPayBanner";
 import DigitalIdBadge from "./DigitalIdBadge";
 import { useContractBag } from "./contract-workspace-shared";
@@ -165,7 +166,7 @@ export default function ContractHeader() {
               <p className="mt-1 text-xs font-medium text-[var(--color-duo-blue-ink)]">
                 接单确认与服务约定（源自下单人要约 · AI 辅助整理条款）
                 {fund === "PENDING_HELD" &&
-                  ` · 已接单，等待下单人付款到平台暂存${contract.amount ? `（完成后预计结算 ${formatYuan((Number(contract.amount) - (terms.commission?.commissionYuan ?? Number(contract.amount) * (terms.commission?.effectiveRate ?? terms.commission?.platform ?? 0))))}${terms.commission?.capped ? "，抽佣已按单笔封顶 ¥300" : ""}）` : ""}`}
+                  ` · 已接单，等待下单人付款到平台暂存${contract.amount ? `（完成后预计结算 ${formatYuan((Number(contract.amount) - (terms.commission?.commissionYuan ?? Number(contract.amount) * (terms.commission?.effectiveRate ?? terms.commission?.platform ?? 0))))}${terms.commission?.capped ? `，抽佣已按单笔封顶 ¥${DEFAULT_COMMISSION_POLICY.capYuanPerOrder}` : ""}）` : ""}`}
               </p>
             )}
           </div>

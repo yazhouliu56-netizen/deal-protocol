@@ -31,7 +31,7 @@ type Svc = SupabaseClient;
 
 /**
  * 批20 结算统一接线（三落点同源：milestone rows / satisfaction / proposal-settle）：
- * - 会员减免经 applyCommissionFloor 保底钳制（实收不破 5%/R3 7%，直签与搭子豁免且禁减免）；
+ * - 会员减免经 applyCommissionFloor 保底钳制（实收不破 8%/R3 10%，直签与搭子豁免且禁减免）；
  * - 比例免服务费券在保底之后消费（绝不扣师傅基础工钱，只冲平台佣金；直签/自撮合屏蔽）；
  * - 结算后落三本账（commission_ledger_entries）、供给团队内部分润拆账（partner_split）、
  *   培育期需求推广费。全部后置记账 best-effort：失败只告警，绝不回滚已入账主结算。
@@ -135,7 +135,7 @@ export interface CommissionBenefitsResult {
 }
 
 /**
- * 佣金减免两道锁：① 会员 2.5%（月封顶/熔断同旧口径）经 5%/R3 7% 保底钳制；
+ * 佣金减免两道锁：① 会员 2.5%（月封顶/熔断同旧口径）经 8%/R3 10% 保底钳制；
  * ② 比例免服务费券（100%/50%）对钳制后实收再打折（直签、搭子、已结算佣金为 0 跳过）。
  * 自撮合屏蔽（benefitsShielded）命中时两道全跳过、仅保底与原佣金生效。
  */

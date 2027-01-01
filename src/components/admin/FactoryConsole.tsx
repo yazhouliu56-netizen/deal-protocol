@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback } from "react";
 import { toast } from "@/base/platform/toast";
 import { trackMetric } from "@/lib/track-metric";
 import type { IHolographicAmmoConfig } from "@/types/ammo-schema";
+import { DEFAULT_COMMISSION_POLICY } from "@/base/pricing/commission";
 
 /**
  * 工厂控制台（模块9 重塑为真配置治理台）：
@@ -364,7 +365,7 @@ export default function FactoryConsole() {
                   placeholder="如 0.15"
                   className={inputCls + " mt-1"}
                 />
-                <span className="mt-1 block text-xs font-normal text-slate-500">填写后替换该行业基础费率；风险上调与 ¥300 单笔封顶仍按全站三维策略执行（/admin/config 可调）。</span>
+                <span className="mt-1 block text-xs font-normal text-slate-500">填写后替换该行业基础费率；全站基础费率 {Math.round(DEFAULT_COMMISSION_POLICY.onlineRate * 100)}%~{Math.round(DEFAULT_COMMISSION_POLICY.experientialRate * 100)}% 与单笔封顶 ¥{DEFAULT_COMMISSION_POLICY.capYuanPerOrder} 仍按四维策略执行（/admin/config 可调）。</span>
               </label>
               <label className={labelCls}>
                 起步参考价（元）

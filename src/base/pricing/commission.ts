@@ -1,11 +1,11 @@
 /**
  * 批20 极简低佣四维引擎纯函数（唯一真源，老板签字共识见 docs/FINAL_CONSENSUS.md）：
- * - 场景基础费率：纯线上低风险 8% / 常规功能上门 9% / 高保障复杂·情绪照护 10% / 搭子 0%；
+ * - 场景基础费率：纯线上低风险 12% / 常规功能上门 13% / 高保障复杂·情绪照护 15% / 搭子 0%；
  * - 金额边际阶梯：¥0–500 场景率 → ¥500–2,000 边际 6.5%（高敏 R3 7%）→ ¥2,000+ 边际 3.5%（R3 4%）；
  *   常规封顶 ¥450，大型工程（≥¥20,000）封顶 ¥3,000；材料实票（extraMaterialYuan）不入佣金基数、0 抽佣；
  * - 熟客平滑：同双方复约第 2–3 单有效费率封顶 7.5%，第 4+ 单向 5% 保底靠拢（R3 7%）；高纠纷风险户不降；
- * - 自带关系直签通道（isDirectContract）：固定 4%（可配 3%~5%）、封顶 ¥200，禁叠加一切平台补贴；
- * - 会员减免保底线：经 applyCommissionFloor 钳制，最终实收有效费率不得跌破 5%（R3 7%），搭子/直签豁免；
+ * - 自带关系直签通道（isDirectContract）：固定 6%（可配 3%~8%）、封顶 ¥250，禁叠加一切平台补贴；
+ * - 会员减免保底线：经 applyCommissionFloor 钳制，最终实收有效费率不得跌破 8%（R3 10%），搭子/直签豁免；
  * - 内部三本账：实收服务费按 50% 平台底座 / 25% 供给侧绩效 / 25% 需求侧回馈拆分（直签 100% 归底座）。
  * 前置 0 额外结账收费：本函数只在成交里程碑/整单放款时切佣金，收银台合同价≡实付价不变。
  * 策略读数：平台配置 commissionPolicy（admin/config 可调）→ 本模块 DEFAULT 兜底；无策略键时
@@ -14,11 +14,11 @@
  */
 
 export interface CommissionPolicy {
-  /** 纯线上低风险基础费率（可配 6%~10%） */
+  /** 纯线上低风险基础费率（可配 6%~15%） */
   onlineRate: number;
-  /** 常规功能上门基础费率（可配 8%~10%） */
+  /** 常规功能上门基础费率（可配 8%~16%） */
   functionalRate: number;
-  /** 高保障复杂 / 情绪照护基础费率（可配 10%~12%） */
+  /** 高保障复杂 / 情绪照护基础费率（可配 10%~18%） */
   experientialRate: number;
   /** 混合型基础费率（可配 8%~10%） */
   hybridRate: number;
@@ -39,7 +39,7 @@ export interface CommissionPolicy {
   /** 复约第 4+ 单保底靠拢费率（5%；R3 7%） */
   repeatFloorRate: number;
   repeatFloorRateR3: number;
-  /** 自带直签托管费率（3%~5%）与低封顶 */
+  /** 自带直签托管费率（3%~8%）与低封顶 */
   directRate: number;
   directCapYuan: number;
   /** 内部三本账份额（对实收佣金，归一后和≡1） */
@@ -55,9 +55,9 @@ export interface CommissionPolicy {
 }
 
 export const DEFAULT_COMMISSION_POLICY: CommissionPolicy = {
-  onlineRate: 0.08,
-  functionalRate: 0.09,
-  experientialRate: 0.1,
+  onlineRate: 0.12,
+  functionalRate: 0.13,
+  experientialRate: 0.15,
   hybridRate: 0.09,
   midTierRate: 0.065,
   midTierRateR3: 0.07,
@@ -71,8 +71,8 @@ export const DEFAULT_COMMISSION_POLICY: CommissionPolicy = {
   repeatMidCapRate: 0.075,
   repeatFloorRate: 0.05,
   repeatFloorRateR3: 0.07,
-  directRate: 0.04,
-  directCapYuan: 200,
+  directRate: 0.06,
+  directCapYuan: 250,
   ledgerBaseShare: 0.5,
   ledgerSupplyShare: 0.25,
   ledgerDemandShare: 0.25,
@@ -82,8 +82,8 @@ export const DEFAULT_COMMISSION_POLICY: CommissionPolicy = {
 };
 
 /** 会员减免后实收保底线（直签/搭子豁免）。 */
-export const COMMISSION_FLOOR_RATE = 0.05;
-export const COMMISSION_FLOOR_RATE_R3 = 0.07;
+export const COMMISSION_FLOOR_RATE = 0.08;
+export const COMMISSION_FLOOR_RATE_R3 = 0.1;
 
 export type CommissionValueType = "functional" | "experiential" | "hybrid";
 export type CommissionScene = "online" | "functional" | "complex" | "buddy";
@@ -156,9 +156,9 @@ export function normalizeCommissionPolicy(raw: Partial<CommissionPolicy> | null 
     ? { base: baseShare / shareSum, supply: supplyShare / shareSum, demand: demandShare / shareSum }
     : { base: d.ledgerBaseShare, supply: d.ledgerSupplyShare, demand: d.ledgerDemandShare };
   return {
-    onlineRate: num(raw?.onlineRate, d.onlineRate, 0.06, 0.1),
-    functionalRate: num(raw?.functionalRate, d.functionalRate, 0.08, 0.1),
-    experientialRate: num(raw?.experientialRate, d.experientialRate, 0.1, 0.12),
+    onlineRate: num(raw?.onlineRate, d.onlineRate, 0.06, 0.15),
+    functionalRate: num(raw?.functionalRate, d.functionalRate, 0.08, 0.16),
+    experientialRate: num(raw?.experientialRate, d.experientialRate, 0.1, 0.18),
     hybridRate: num(raw?.hybridRate, d.hybridRate, 0.08, 0.1),
     midTierRate: num(raw?.midTierRate, d.midTierRate, 0.06, 0.07),
     midTierRateR3: num(raw?.midTierRateR3, d.midTierRateR3, 0.06, 0.07),
@@ -172,7 +172,7 @@ export function normalizeCommissionPolicy(raw: Partial<CommissionPolicy> | null 
     repeatMidCapRate: num(raw?.repeatMidCapRate, d.repeatMidCapRate, 0.07, 0.08),
     repeatFloorRate: num(raw?.repeatFloorRate, d.repeatFloorRate, 0.04, 0.06),
     repeatFloorRateR3: num(raw?.repeatFloorRateR3, d.repeatFloorRateR3, 0.06, 0.08),
-    directRate: num(raw?.directRate, d.directRate, 0.03, 0.05),
+    directRate: num(raw?.directRate, d.directRate, 0.03, 0.08),
     directCapYuan: num(raw?.directCapYuan, d.directCapYuan, 0, 1_000_000),
     ledgerBaseShare: shares.base,
     ledgerSupplyShare: shares.supply,
@@ -243,7 +243,7 @@ export function computeCommission(
           ? policy.hybridRate
           : policy.functionalRate;
   const baseRate = override ?? sceneBaseRate;
-  // 高敏第一段至少按高保障场景率（10%），不再做批11 式固定点位上调叠加；
+  // 高敏第一段至少按高保障场景率（15%），不再做批11 式固定点位上调叠加；
   // 模板显式覆盖率优先原样生效（运营显式定价不被高敏保底改写）。
   const firstRate = buddy ? 0 : override != null ? baseRate : highRisk ? Math.max(baseRate, policy.experientialRate) : baseRate;
   const riskUplift = Math.round(Math.max(0, firstRate - baseRate) * 10000) / 10000;
@@ -374,7 +374,7 @@ export interface CommissionFloorResult {
 
 /**
  * 保底费率硬钳制：会员减免（2.5% 等）叠加后，最终实收佣金不得低于
- * 计佣基数 × 5%（高敏 R3 7%）。本钳制只削减减免、不抬高佣金本身；
+ * 计佣基数 × 8%（高敏 R3 10%）。本钳制只削减减免、不抬高佣金本身；
  * 计佣基数已低于保底线时减免全额拒绝（宁可少让利）。搭子单/直签通道豁免。
  * 入参 amountYuan 应为计佣基数（合同额 − 材料实票），与 computeCommission 同口径。
  */

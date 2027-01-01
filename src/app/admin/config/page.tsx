@@ -14,18 +14,10 @@ import {
 } from "@/components/ui/card"
 import type { PlatformConfig, CreditLevel } from "@/lib/platform/config"
 import { DEFAULT_PLATFORM_FEATURES, PLATFORM_FEATURE_KEYS, PLATFORM_FEATURE_LABELS, normalizePlatformFeatures } from "@/lib/platform/features"
-import type { CommissionPolicy } from "@/base/pricing/commission"
+import { DEFAULT_COMMISSION_POLICY, type CommissionPolicy } from "@/base/pricing/commission"
 
-// 批20 四维低佣默认策略（与 base/pricing/commission DEFAULT_COMMISSION_POLICY 同步；client 占位用）
-const EMPTY_CP: CommissionPolicy = {
-  onlineRate: 0.08, functionalRate: 0.09, experientialRate: 0.1, hybridRate: 0.09,
-  midTierRate: 0.065, midTierRateR3: 0.07, largeTierRate: 0.035, largeTierRateR3: 0.04,
-  tier1ThresholdYuan: 500, tier2ThresholdYuan: 2000,
-  capYuanPerOrder: 450, largeProjectThresholdYuan: 20000, largeProjectCapYuan: 3000,
-  repeatMidCapRate: 0.075, repeatFloorRate: 0.05, repeatFloorRateR3: 0.07,
-  directRate: 0.04, directCapYuan: 200,
-  ledgerBaseShare: 0.5, ledgerSupplyShare: 0.25, ledgerDemandShare: 0.25,
-}
+// 四维抽佣默认策略：直接复用 base 真源常量（纯核无服务端依赖，client 占位用），杜绝手写副本漂移
+const EMPTY_CP: CommissionPolicy = { ...DEFAULT_COMMISSION_POLICY }
 
 import { isAdminRoleValue } from "@/lib/role";
 // P0：初始态手写完整形状（不 runtime import 服务端 config 模块，防 service key 进浏览器包；

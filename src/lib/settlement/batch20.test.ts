@@ -154,18 +154,18 @@ const memberSeed = (extra: Row = {}) => ({
 });
 
 describe("批20 结算佣金减免（保底钳制 + 免券 + 直签禁补贴）", () => {
-  it("会员减免经 5% 保底钳制：佣金 ¥51/基数 ¥1000 只准减 ¥1.00（无券时）", async () => {
+  it("会员减免经 8% 保底钳制：佣金 ¥81/基数 ¥1000 只准减 ¥1.00（无券时）", async () => {
     const { svc } = makeSvc(memberSeed());
     const res = await applyCommissionBenefits(svc, {
       providerId: "provider1",
       demanderId: "customer1",
       commissionableYuan: 1000,
-      grossCommissionCents: 5100,
+      grossCommissionCents: 8100,
       nowMs: NOW,
       // 不传 contractId → 不走券路径，纯验保底
     });
     expect(res.membershipDiscountCents).toBe(100);
-    expect(res.payableCommissionCents).toBe(5000);
+    expect(res.payableCommissionCents).toBe(8000);
   });
 
   it("直签通道零减免零券：佣金原额实收（禁叠加一切平台补贴）", async () => {

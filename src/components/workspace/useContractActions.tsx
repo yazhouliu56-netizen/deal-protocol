@@ -5,6 +5,7 @@ import { WebGeoSrc } from "@/adapters/geo/geoAdapter";
 import { snapshotGeoTrail } from "@/adapters/device/geo-tracker";
 import { audioVaultCount } from "@/adapters/device/audio-recorder";
 import { checkTextsCompliance, COMPLIANCE_MESSAGE } from "@/base/safe/content-compliance";
+import { DEFAULT_COMMISSION_POLICY } from "@/base/pricing/commission";
 import type { ContractConfirmState, ContractRow, FeeWaiverPreviewState, InspectHint, MilestoneRow, TermsShape } from "./contract-workspace-shared";
 
 export interface ContractActionsInput {
@@ -508,7 +509,7 @@ export function useContractActions(input: ContractActionsInput) {
           )}
           {feeWaiverPreview?.isDirectContract && (
             <p className="rounded-2xl bg-[var(--color-duo-polar)] px-3 py-2 text-[var(--color-duo-wolf)]" data-testid="cashier-direct-note">
-              本单为自带关系直签平台暂存（固定 4%）：不叠加任何平台补贴券，会员减免不适用。
+              本单为自带关系直签平台暂存（固定 {Math.round(DEFAULT_COMMISSION_POLICY.directRate * 100)}%）：不叠加任何平台补贴券，会员减免不适用。
             </p>
           )}
           <ul className="list-disc pl-5 text-[var(--color-duo-eel)]">

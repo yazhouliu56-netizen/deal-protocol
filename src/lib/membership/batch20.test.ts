@@ -37,18 +37,18 @@ describe("批20 护航会员比例券与豁免卡纯口径", () => {
     expect(applyFeeWaiverPct(10000, 150)).toEqual({ discountCents: 10000, payableCents: 0 });
   });
 
-  it("会员减免叠加保底钳制：2.5% 减免不得击穿 5% 保底线（微调1）", () => {
-    // 计佣基数 ¥1000、佣金 ¥51：2.5% 减免 ¥1.28 → 实收 ¥49.72 击穿 5% 保底 ¥50 → 只准减 ¥1.00。
-    const raw = computeCommissionDiscount(51, 0);
-    expect(raw).toBe(1.28);
-    const floored = applyCommissionFloor({ amountYuan: 1000, commissionYuan: 51, discountYuan: raw });
+  it("会员减免叠加保底钳制：2.5% 减免不得击穿 8% 保底线（微调1）", () => {
+    // 计佣基数 ¥1000、佣金 ¥81：2.5% 减免 ¥2.03 → 实收 ¥78.97 击穿 8% 保底 ¥80 → 只准减 ¥1.00。
+    const raw = computeCommissionDiscount(81, 0);
+    expect(raw).toBe(2.03);
+    const floored = applyCommissionFloor({ amountYuan: 1000, commissionYuan: 81, discountYuan: raw });
     expect(floored.appliedDiscountYuan).toBe(1);
-    expect(floored.payableCommissionYuan).toBe(50);
+    expect(floored.payableCommissionYuan).toBe(80);
     expect(floored.floored).toBe(true);
-    // 高敏 R3 保底 7%：佣金 ¥80 减 ¥2.00 恰达 ¥78 > ¥70 不钳。
-    const r3 = applyCommissionFloor({ amountYuan: 1000, commissionYuan: 80, discountYuan: 2, isHighRisk: true });
+    // 高敏 R3 保底 10%：佣金 ¥110 减 ¥2.00 达 ¥108 > ¥100 不钳。
+    const r3 = applyCommissionFloor({ amountYuan: 1000, commissionYuan: 110, discountYuan: 2, isHighRisk: true });
     expect(r3.floored).toBe(false);
-    expect(r3.payableCommissionYuan).toBe(78);
+    expect(r3.payableCommissionYuan).toBe(108);
   });
 
   it("豁免卡有效期 365 天；质保加成 +30；临近时段 24h 窗口", () => {

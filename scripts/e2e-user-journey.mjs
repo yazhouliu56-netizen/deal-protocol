@@ -2790,7 +2790,7 @@ if (runModule("m11")) {
 
       // ── 四维低佣（批20）：功能型 ¥3000 试算 + 结算实得相等；情绪型试算口径（镜像 base/pricing/commission 边际阶梯）──
       const expectedCommissionYuan = (amount, item, policy) => {
-        const p = policy ?? { onlineRate: 0.08, functionalRate: 0.09, experientialRate: 0.1, hybridRate: 0.09, midTierRate: 0.065, midTierRateR3: 0.07, largeTierRate: 0.035, largeTierRateR3: 0.04, tier1ThresholdYuan: 500, tier2ThresholdYuan: 2000, capYuanPerOrder: 450, largeProjectThresholdYuan: 20000, largeProjectCapYuan: 3000 };
+        const p = policy ?? { onlineRate: 0.12, functionalRate: 0.13, experientialRate: 0.15, hybridRate: 0.09, midTierRate: 0.065, midTierRateR3: 0.07, largeTierRate: 0.035, largeTierRateR3: 0.04, tier1ThresholdYuan: 500, tier2ThresholdYuan: 2000, capYuanPerOrder: 450, largeProjectThresholdYuan: 20000, largeProjectCapYuan: 3000 };
         const vt = item?.valueType ?? "functional";
         const sceneBase = item?.scene === "online" ? p.onlineRate : item?.scene === "complex" || vt === "experiential" ? p.experientialRate : vt === "hybrid" ? p.hybridRate : p.functionalRate;
         const base = item?.commissionOverrideRate != null ? Number(item.commissionOverrideRate) : sceneBase;
@@ -5643,11 +5643,20 @@ if (runModule("m20")) {
       try { directTerms20 = dc?.terms ? JSON.parse(dc.terms) : {}; } catch { directTerms20 = {}; }
       directComm20 = directTerms20.commission ?? {};
     }
-    const directRateOk = Number(directComm20.effectiveRate ?? 0) === 0.04 && Number(directComm20.commissionYuan ?? 0) === 8;
+    // 直签费率动态读大厅策略（未刷 20270106 库回落旧策略、已刷库走新标准；接口无策略回落新默认 6%/¥250）
+    let directPolicy20 = null;
+    try {
+      const hj20 = pageD20?.request?.get ? await pageD20.request.get(`${BASE}/api/demands/hall`).then((r) => r.json()).catch(() => null) : null;
+      directPolicy20 = hj20?.commissionPolicy ?? null;
+    } catch { directPolicy20 = null; }
+    const directRateExp = Number(directPolicy20?.directRate ?? 0.06);
+    const directCapExp = Number(directPolicy20?.directCapYuan ?? 250);
+    const directCommExp = Math.round(Math.min(200 * directRateExp, directCapExp > 0 ? directCapExp : Number.POSITIVE_INFINITY) * 100) / 100;
+    const directRateOk = Math.abs(Number(directComm20.effectiveRate ?? 0) - directRateExp) < 1e-6 && Math.abs(Number(directComm20.commissionYuan ?? 0) - directCommExp) < 0.005;
     step(
-      "模块20 直签建约固定 4%（¥200 → 佣金 ¥8）",
+      `模块20 直签建约固定 ${Math.round(directRateExp * 10000) / 100}%（¥200 → 佣金 ¥${directCommExp}）`,
       directPub.status === 201 && !!grabDirect.contractId && directRateOk,
-      `pub=${directPub.status} rate=${directComm20.effectiveRate} comm=${directComm20.commissionYuan}`,
+      `pub=${directPub.status} rate=${directComm20.effectiveRate} comm=${directComm20.commissionYuan} expRate=${directRateExp} expComm=${directCommExp}`,
     );
     const balBBeforeDirect = userDId20 ? await balOf20(userDId20) : 0;
     const directPaid = grabDirect.contractId ? await payEscrow20(A.page, grabDirect.contractId) : null;
@@ -5659,8 +5668,8 @@ if (runModule("m20")) {
     const ledgerKinds20 = (directLedger20 ?? []).map((l) => l.ledger_kind);
     const ledgerSum20 = (directLedger20 ?? []).reduce((s, l) => s + Number(l.amount_yuan ?? 0), 0);
     step(
-      "模块20 直签结算：4% 实收禁补贴（无券消费、三本账仅底座 ¥8、服务方实得 ¥192）",
-      !!directSettled && !!directPaid && (directVoucher20 ?? []).length === 0 && ledgerKinds20.length === 1 && ledgerKinds20[0] === "base_platform" && Math.abs(ledgerSum20 - 8) < 0.01 && Math.abs(balBAfterDirect - balBBeforeDirect - 192) < 0.01,
+      `模块20 直签结算：${Math.round(directRateExp * 10000) / 100}% 实收禁补贴（无券消费、三本账仅底座 ¥${directCommExp}、服务方实得 ¥${Math.round((200 - directCommExp) * 100) / 100}）`,
+      !!directSettled && !!directPaid && (directVoucher20 ?? []).length === 0 && ledgerKinds20.length === 1 && ledgerKinds20[0] === "base_platform" && Math.abs(ledgerSum20 - directCommExp) < 0.01 && Math.abs(balBAfterDirect - balBBeforeDirect - (200 - directCommExp)) < 0.01,
       `kinds=${ledgerKinds20.join(",")} sum=${ledgerSum20} vouchers=${(directVoucher20 ?? []).length} delta=${Math.round((balBAfterDirect - balBBeforeDirect) * 100) / 100}`,
     );
 
