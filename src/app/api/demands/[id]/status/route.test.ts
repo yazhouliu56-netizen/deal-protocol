@@ -16,11 +16,15 @@ vi.mock("@/lib/api-auth", () => ({
 }));
 
 const updatePayloads: Array<Record<string, unknown>> = [];
+const notificationInserts: Array<Record<string, unknown>> = [];
 let demand: Record<string, unknown> | null = null;
 let protoBiz: Record<string, unknown> = {};
 let protoFields: Record<string, unknown> = {};
+let groupMembers: Array<{ user_id: string; member_role: string }> = [];
+const groupOwnerId = "owner1";
+let contractGroupId: string | null = "fam1";
 
-function chain(rows: unknown[], single: unknown) {
+function chain(rows: unknown[], single: unknown, table = "") {
   const c: Record<string, unknown> = {
     select: () => c,
     eq: () => c,
@@ -32,7 +36,12 @@ function chain(rows: unknown[], single: unknown) {
       updatePayloads.push(row);
       return c;
     },
-    insert: () => Promise.resolve({ error: null }),
+    insert: (row: unknown) => {
+      if (table === "notifications") {
+        for (const r of (Array.isArray(row) ? row : [row]) as Array<Record<string, unknown>>) notificationInserts.push(r);
+      }
+      return Promise.resolve({ error: null });
+    },
     then: (res: (v: unknown) => void) => res({ data: rows, error: null }),
   };
   return c;
@@ -42,7 +51,7 @@ vi.mock("@/lib/supabase-route-client", () => ({
   getRouteClient: async () => ({
     from: (table: string) => {
       if (table === "demands") return chain([{ id: "d-1" }], demand);
-      if (table === "contracts") return chain([{ id: "c1", fund_status: "HELD" }], { fund_status: "HELD" });
+      if (table === "contracts") return chain([{ id: "c1", fund_status: "HELD" }], { id: "c1", fund_status: "HELD", customer_id: "cust1", account_group_id: contractGroupId, terms: "{}" });
       throw new Error(`unexpected route table ${table}`);
     },
   }),
@@ -51,9 +60,12 @@ vi.mock("@/lib/supabase-route-client", () => ({
 vi.mock("@/lib/supabase-client", () => ({
   getServiceClient: () => ({
     from: (table: string) => {
-      if (table === "protocols") return chain([], { category_fields: { bizParams: protoBiz, ...protoFields } });
-      if (table === "demands") return chain([{ id: "d-1" }], demand);
-      if (table === "contract_messages") return chain([], null);
+      if (table === "protocols") return chain([], { category_fields: { bizParams: protoBiz, ...protoFields } }, table);
+      if (table === "demands") return chain([{ id: "d-1" }], demand, table);
+      if (table === "contract_messages") return chain([], null, table);
+      if (table === "group_members") return chain(groupMembers, null, table);
+      if (table === "account_groups") return chain([], { owner_user_id: groupOwnerId }, table);
+      if (table === "notifications") return chain([], null, table);
       throw new Error(`unexpected svc table ${table}`);
     },
   }),
@@ -71,13 +83,20 @@ function patchReq(body: Record<string, unknown>) {
 
 beforeEach(() => {
   updatePayloads.length = 0;
+  notificationInserts.length = 0;
   protoBiz = {};
   protoFields = {};
+  contractGroupId = "fam1";
+  groupMembers = [
+    { user_id: "cust1", member_role: "elder_member" },
+    { user_id: "payer1", member_role: "payer_admin" },
+    { user_id: "owner1", member_role: "payer_admin" },
+  ];
   demand = {
     id: "d-1", status: "ARRIVED", title: "日常保洁", matched_provider_id: "provider-1",
     latitude: 30.5728, longitude: 104.0668,
     arrival_code: "1234", arrival_confirmed_at: null, arrival_distance_m: 900,
-    protocol_id: "p-1",
+    protocol_id: "p-1", demander_id: "cust1", customer_id: "cust1", account_group_id: "fam1",
   };
 });
 
@@ -199,6 +218,32 @@ describe("履约推进防假到场（模块5）", () => {
     demand = { ...(demand as object), arrival_distance_m: 10, arrival_code: "1234", arrival_confirmed_at: null };
     const res = await PATCH(patchReq({ nextStatus: "STARTED" }));
     expect(res.status).toBe(200);
+  });
+
+  it("第2-1A刀：DEPARTED 节点直推户主+payer_admin（去重排除操作者与买家本人）", async () => {
+    demand = { ...(demand as object), status: "ASSIGNED" };
+    const res = await PATCH(patchReq({ nextStatus: "DEPARTED" }));
+    expect(res.status).toBe(200);
+    const ids = notificationInserts.map((n) => n.user_id).sort();
+    expect(ids).toEqual(["owner1", "payer1"]);
+    expect(notificationInserts[0].link_url).toContain("/contracts/");
+    expect(String(notificationInserts[0].content)).toContain("出发");
+  });
+
+  it("第2-1A刀：ARRIVED 陪诊单通知附健康初态大白话摘要", async () => {
+    demand = { ...(demand as object), status: "DEPARTED", title: "陪诊陪护半天", arrival_code: null, arrival_distance_m: null };
+    const res = await PATCH(patchReq({ nextStatus: "ARRIVED", latitude: 30.5728, longitude: 104.0668, eldercareHealthConfirmed: true }));
+    expect(res.status).toBe(200);
+    expect(notificationInserts.length).toBeGreaterThan(0);
+    expect(notificationInserts.some((n) => String(n.content).includes("意识清醒"))).toBe(true);
+  });
+
+  it("第2-1A刀：无家庭时不推通知且主流程不受影响", async () => {
+    contractGroupId = null;
+    demand = { ...(demand as object), status: "ASSIGNED", account_group_id: null };
+    const res = await PATCH(patchReq({ nextStatus: "DEPARTED" }));
+    expect(res.status).toBe(200);
+    expect(notificationInserts).toHaveLength(0);
   });
 
   it("第2B刀：STARTED 已落库有效距离 300m → 409 ARRIVAL_NOT_VERIFIED（旧 500m 口径会放行）", async () => {

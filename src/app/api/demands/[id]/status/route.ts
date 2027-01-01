@@ -38,7 +38,7 @@ export const PATCH = withAuth(async (req, user, ...args) => {
   // 经纬度列已对 authenticated 列级回收，服务端核验读行走 service 客户端（坐标不回传客户端），权限在下方 matched 校验兜底。
   const { data: demandRow } = await svc
     .from("demands")
-    .select("id, status, title, matched_provider_id, latitude, longitude, arrival_code, arrival_confirmed_at, arrival_distance_m, protocol_id")
+    .select("id, status, title, matched_provider_id, latitude, longitude, arrival_code, arrival_confirmed_at, arrival_distance_m, protocol_id, demander_id, customer_id, account_group_id")
     .eq("id", demandId)
     .maybeSingle()
   const demand = demandRow as {
@@ -46,6 +46,7 @@ export const PATCH = withAuth(async (req, user, ...args) => {
     latitude?: number | null; longitude?: number | null;
     arrival_code?: string | null; arrival_confirmed_at?: string | null;
     arrival_distance_m?: number | null; protocol_id?: string | null; title?: string | null;
+    demander_id?: string | null; customer_id?: string | null; account_group_id?: string | null;
   } | null
   if (!demand) {
     return NextResponse.json({ error: "订单不存在" }, { status: 404 })
@@ -106,13 +107,15 @@ export const PATCH = withAuth(async (req, user, ...args) => {
   // 3B Task4：履约推进前置托管校验——关联合同必须已全款托管 HELD（无合同/未托管一律冻结推进）
   const { data: contractRow } = await supabase
     .from("contracts")
-    .select("id, fund_status, terms")
+    .select("id, fund_status, terms, customer_id, account_group_id")
     .eq("demand_id", demandId)
     .order("created_at", { ascending: false })
     .limit(1)
     .maybeSingle()
   const fundStatus = (contractRow as { fund_status?: string } | null)?.fund_status
   const contractRowId = (contractRow as { id?: string } | null)?.id
+  const contractCustomerId = (contractRow as { customer_id?: string | null } | null)?.customer_id ?? null
+  const contractGroupId = (contractRow as { account_group_id?: string | null } | null)?.account_group_id ?? null
   const existingHealthAt = ((): string | null => {
     try {
       const t = JSON.parse(typeof (contractRow as { terms?: unknown } | null)?.terms === "string" ? String((contractRow as { terms?: unknown }).terms) : "{}") as { eldercareArrivalHealth?: { confirmedAt?: unknown } }
@@ -270,6 +273,56 @@ export const PATCH = withAuth(async (req, user, ...args) => {
     }
   } catch (eventErr) {
     console.warn("[demands/status] system event skipped:", eventErr)
+  }
+
+  // 第2-1A刀：关键节点直推户主与代付子女（best-effort，不阻断主流程；去重排除操作者与买家本人）。
+  try {
+    const familyGroupId = demand.account_group_id ?? contractGroupId ?? null
+    const buyerId = contractCustomerId ?? demand.customer_id ?? demand.demander_id ?? null
+    const nodeCopy: Record<string, { title: string; content: string }> = {
+      DEPARTED: { title: "师傅已经出发", content: "服务方已出发，正在前往服务地点。您可在合同页查看实时进度。" },
+      ARRIVED: {
+        title: "师傅已到达",
+        content:
+          "服务方已到达服务地点。" +
+          (eldercare && (body.eldercareHealthConfirmed === true || !!existingHealthAt)
+            ? "已当面确认长辈意识清醒、行动平稳，家属可以安心。"
+            : ""),
+      },
+      STARTED: {
+        title: "服务已开始",
+        content: onlineOnly ? "服务方已开始办理，如需查看进度请打开合同页。" : "服务已经开始，如需查看进度请打开合同页。",
+      },
+      COMPLETED: { title: "服务已完成", content: "服务已完成，等待买家验收。进度可在合同页查看。" },
+    }
+    const copy = nodeCopy[nextStatus]
+    if (copy && familyGroupId && buyerId) {
+      const [{ data: memberRows }, { data: groupRow }] = await Promise.all([
+        svc.from("group_members").select("user_id, member_role").eq("group_id", familyGroupId),
+        svc.from("account_groups").select("owner_user_id").eq("id", familyGroupId).maybeSingle(),
+      ])
+      const members = (memberRows ?? []) as Array<{ user_id: string; member_role: string }>
+      const ownerId = (groupRow as { owner_user_id?: string | null } | null)?.owner_user_id ?? null
+      const targets = [...new Set([
+        ...(ownerId ? [ownerId] : []),
+        ...members.filter((m) => m.member_role === "payer_admin").map((m) => m.user_id),
+      ])].filter((uid) => uid && uid !== providerId && uid !== buyerId)
+      if (targets.length > 0) {
+        const linkUrl = contractRowId ? `/workspace/contracts/${contractRowId}` : `/demands/${demandId}`
+        await svc.from("notifications").insert(
+          targets.map((uid) => ({
+            user_id: uid,
+            title: copy.title,
+            content: copy.content,
+            type: "contract_update",
+            link_url: linkUrl,
+            metadata: { contractId: contractRowId, demandId, category: "order" },
+          })),
+        )
+      }
+    }
+  } catch (notifyErr) {
+    console.warn("[demands/status] family notify skipped:", notifyErr)
   }
 
   return NextResponse.json({

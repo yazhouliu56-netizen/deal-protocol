@@ -86,6 +86,8 @@ export interface TermsShape {
   maxFreeRevisions?: number;
   revisionsUsed?: number; revisionScopeAdvice?: { label?: string; rationale?: string[]; round?: number } | null;
   bizParams?: { onlineOnly?: boolean } | null;
+  /** 第5刀到场健康初态（与 arrival-health 写入四字段对齐；第2-1A刀补读侧类型）。 */
+  eldercareArrivalHealth?: { confirmed: boolean; confirmedAt: string; by: string; photoUrl?: string | null };
   generatedBy?: string;
   arbitrationAgreement?: boolean;
   customNotes?: string | null;

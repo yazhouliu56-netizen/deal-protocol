@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/api-auth";
 import { getServiceClient } from "@/lib/supabase-client";
 import { voidUnmatchedDemand } from "@/lib/demand/unmatched";
+import { resolveFamilyPayerAccess } from "@/lib/household/family-access";
 
 /**
  * P5b 未匹配取消 ＋ P6 已接单取消补偿（用户裁决 2026-09-18）。
@@ -31,7 +32,17 @@ export const POST = withAuth(async (req, user, ...args) => {
   } | null;
   if (!d) return NextResponse.json({ error: "需求不存在" }, { status: 404 });
   const isOwner = d.demander_id === user.id || d.client_id === user.id || d.customer_id === user.id;
-  if (!isOwner) return NextResponse.json({ error: "仅发单方可取消" }, { status: 403 });
+  // 第2-1A刀：叠加同家庭户主/payer_admin 代取消（服务端核实买家同组关系；其余仍 403）。
+  let authorized = isOwner;
+  if (!authorized && d.account_group_id) {
+    const access = await resolveFamilyPayerAccess(svc, {
+      actorId: user.id,
+      buyerId: d.customer_id || d.demander_id,
+      groupId: d.account_group_id,
+    });
+    authorized = access.allowed;
+  }
+  if (!authorized) return NextResponse.json({ error: "仅发单方可取消" }, { status: 403 });
 
   // 未匹配：P5b 作废路径（3B：BOOKED 预约未接单同走此路，修复预约单取消 409）
   if (!d.matched_provider_id && (d.status === "OPEN" || d.status === "MATCHED" || d.status === "BOOKED")) {

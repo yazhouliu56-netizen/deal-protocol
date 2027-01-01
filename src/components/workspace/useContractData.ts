@@ -1,8 +1,9 @@
 /** 全站重整第 6 批自 ContractWorkspace 抽出的数据加载（loadAll + 实时联动 + 画廊/券预读/倒计时 effects）。 */
-import { useCallback, useEffect, useRef, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { getBrowserSupabase } from "@/lib/supabase-browser";
 import { useRealtimeSync } from "@/lib/realtime/useRealtimeSync";
 import type { ContractRow, FeeWaiverPreviewState, MilestoneRow, ReviewInfo, SplitRow } from "./contract-workspace-shared";
+import type { FamilyViewData } from "./FamilyContractSafeView";
 
 export interface ContractDataInput {
   contractId: string;
@@ -39,6 +40,8 @@ export function useContractData(input: ContractDataInput) {
   const { contractId, contract, milestones, setContract, setDemandStatus, setDemandTitle, setDemandProtocolId, setErr, setLoading, setMilestones, setNames, setReviewInfo, setSplits, setExactAddressShow, setPublicAreaShow, setAddressHidden, setBlockedIds, setOnlineOnlyShow, setEscrowReceipt, setArrivalConfirmedAt, setArrivalCodeShow, setArrivalDistanceM, setMyReviewState, setReviewUnlockAt, setReviewCooldown, setProofGallery, setFeeWaiverPreview, setNowMs } = input;
   // 13B 合同级实时联动：对方操作后无需手动刷新（contracts/分期行/争议变更 → 本页增量重拉，含切后台补拉基线）。
   const loadAllRef = useRef<() => Promise<void>>(async () => {});
+  // 第2-1A刀：浏览器直查被 RLS 拦下的家属视图数据（命中时父级改渲染 FamilyContractSafeView）。
+  const [familyView, setFamilyView] = useState<FamilyViewData | null>(null);
   useRealtimeSync({
     channelName: `contract-page:${contractId ?? "none"}`,
     subscriptions: [
@@ -57,10 +60,25 @@ export function useContractData(input: ContractDataInput) {
     if (!sb || !contractId) return;
     const { data: c } = await sb.from("contracts").select("*").eq("id", contractId).maybeSingle();
     if (!c) {
+      // 第2-1A刀：直查为空时自动尝试一次家属安全读口（同家庭户主/代付人）——200 则由父级渲染安心视图。
+      try {
+        const r = await fetch(`/api/contracts/${contractId}/family-view`);
+        if (r.ok) {
+          const j = (await r.json().catch(() => null)) as { view?: FamilyViewData } | null;
+          if (j?.view) {
+            setFamilyView(j.view);
+            setLoading(false);
+            return;
+          }
+        }
+      } catch {
+        /* 家属读口不可用回落原无权提示 */
+      }
       setErr("合同不存在或无权查看。");
       setLoading(false);
       return;
     }
+    setFamilyView(null);
     const crow = c as ContractRow;
     setContract(crow);
     // 批15 服务地址受控读口：结案满 24h / 拉黑后服务端永久脱敏（前端不再直查协议行）
@@ -223,5 +241,5 @@ export function useContractData(input: ContractDataInput) {
       clearInterval(t);
     };
   }, [contract?.fund_status, contract?.payment_deadline, contract]);
-  return { loadAll };
+  return { loadAll, familyView };
 }

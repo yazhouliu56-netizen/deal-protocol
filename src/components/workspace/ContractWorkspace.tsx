@@ -21,8 +21,9 @@ import ContractSafetyPanel from "./ContractSafetyPanel";
 import { useContractData } from "./useContractData";
 import { useContractActions } from "./useContractActions";
 import { deriveContractDerived } from "./contract-derived";
-import { toDatetimeLocalValue } from "./contract-workspace-shared";
-import { ContractBagContext, type ContractBag, type ContractRow, type InspectHint, type MilestoneRow, type ReviewInfo, type SplitRow, type TermsShape } from "./contract-workspace-shared";
+import { toDatetimeLocalValue, ContractBagContext, type ContractBag, type ContractRow, type InspectHint, type MilestoneRow, type ReviewInfo, type SplitRow, type TermsShape } from "./contract-workspace-shared";
+import FamilyContractSafeView from "./FamilyContractSafeView";
+import EldercareArrivalHealthCard from "./EldercareArrivalHealthCard";
 
 export default function ContractWorkspace() {
   const params = useParams();
@@ -65,8 +66,7 @@ export default function ContractWorkspace() {
   // 批19B 服务方 SOP 工具清单（首次打开 HELD 合同时服务端生成并缓存进 terms）+ 补充项目单列表/表单态
   const [sopGuide, setSopGuide] = useState<{ tools: string[]; steps: string[]; tips: string[]; source?: string } | null>(null);
   const [sopChecked, setSopChecked] = useState<Record<string, boolean>>({});
-  // 全站重整第2B批：增项列表/表单态与拉取已收归 ContractAddendumPanel（父页只留挂载）。
-  // 批18 ETA 拉取：顶部就地派生（fund/isCustomer 的权威声明在下方渲染段，本处只读同一数据源）
+  // 全站重整第2B批增项收归 ContractAddendumPanel（父页只留挂载）；批18 ETA 顶部就地派生只读同一数据源
   const etaFundStatus = contract?.fund_status ?? "";
   const etaIsCustomer = !!user && contract?.customer_id === user.id;
   useEffect(() => {
@@ -204,11 +204,7 @@ export default function ContractWorkspace() {
   const [myComment, setMyComment] = useState("");
   const [myPrivateNote, setMyPrivateNote] = useState("");
   const terms: TermsShape = useMemo(() => {
-    try {
-      return contract?.terms ? (JSON.parse(contract.terms) as TermsShape) : {};
-    } catch {
-      return {};
-    }
+    try { return contract?.terms ? (JSON.parse(contract.terms) as TermsShape) : {}; } catch { return {}; }
   }, [contract]);
   const isEldercare = isEldercareCompanionOrder({ title: demandTitle, category: terms.title });
   // 7B 协商 Live 口述：口述增量自动回填微调表单（金额/时间/分期/条款/理由），人核对后才提交。
@@ -262,7 +258,7 @@ export default function ContractWorkspace() {
   const liveNegConnected =
     liveNeg.state === "connected" || liveNeg.state === "listening" || liveNeg.state === "speaking";
 
-  const { loadAll } = useContractData({
+  const { loadAll, familyView } = useContractData({
     contractId, contract, milestones, setContract, setDemandStatus, setDemandTitle, setDemandProtocolId, setErr, setLoading, setMilestones, setNames, setReviewInfo, setSplits, setExactAddressShow, setPublicAreaShow, setAddressHidden, setBlockedIds, setOnlineOnlyShow, setEscrowReceipt, setArrivalConfirmedAt, setArrivalCodeShow, setArrivalDistanceM, setMyReviewState, setReviewUnlockAt, setReviewCooldown, setProofGallery, setFeeWaiverPreview, setNowMs,
   });
 
@@ -270,8 +266,7 @@ export default function ContractWorkspace() {
   const isProvider = !!user && contract?.provider_id === user.id;
   const isParty = isCustomer || isProvider;
   const isDev = process.env.NODE_ENV !== "production";
-  // 22A 环境感知支付通道：仅明确配置 mock、或非生产环境未配置时按本地测试通道口径；
-  // 生产构建未配置正式通道时不再默认 mock 冒充测试通道，改为显式提示联系配置。
+  // 22A 环境感知支付通道：仅明确配置 mock、或非生产环境未配置时按本地测试通道口径；生产未配置时显式提示联系配置
   const payChannelCfg = process.env.NEXT_PUBLIC_PAYMENT_CHANNEL;
   const isProdEnv = process.env.NODE_ENV === "production";
   const isMockPay = payChannelCfg === "mock" || (!isProdEnv && !payChannelCfg);
@@ -309,6 +304,8 @@ export default function ContractWorkspace() {
   });
 
   if (loading) return <ContractSkeleton />;
+  // 第2-1A刀：RLS 拦下直查但家属读口放行时，渲染干净安心视图（零聊天/门牌泄漏面）。
+  if (!contract && familyView) return <FamilyContractSafeView contractId={contractId} view={familyView} />;
   if (!contract) {
     return (
       <div className="rounded-2xl bg-red-50 px-4 py-3 text-sm text-red-800">{err || "合同不存在。"}</div>
@@ -331,6 +328,7 @@ export default function ContractWorkspace() {
     <ContractBagContext.Provider value={bag}>
     <div className="space-y-6">
       <ContractHeader />
+      {terms.eldercareArrivalHealth && (<EldercareArrivalHealthCard contractId={contractId} health={terms.eldercareArrivalHealth} canAck={isCustomer} />)}
 
       {activeTab === "protocol" && <ContractProtocolPanel />}
 
