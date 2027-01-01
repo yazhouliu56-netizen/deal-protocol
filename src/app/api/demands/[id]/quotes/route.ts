@@ -91,7 +91,7 @@ export const POST = withAuth(async (req, user, ...args: unknown[]) => {
   const { checkVerificationGate } = await import("@/base/safe/verification");
   const { data: full } = await svc
     .from("profiles")
-    .select("verification_status, phone_verified_at, verification_id_number, face_verified_at, created_at, skills_risk_tier, verification_certificates")
+    .select("verification_status, phone_verified_at, verification_id_number, face_verified_at, created_at, skills_risk_tier, verification_certificates, is_online")
     .eq("id", user.id)
     .maybeSingle();
   const gate = checkVerificationGate((full ?? {}) as Parameters<typeof checkVerificationGate>[0], Date.now());
@@ -101,13 +101,56 @@ export const POST = withAuth(async (req, user, ...args: unknown[]) => {
       { status: 403 },
     );
   }
-  const f = full as { skills_risk_tier?: string | null; verification_certificates?: unknown } | null;
-  // 第 5 批收严：仅已审核证照（ADMIN_APPROVED/verified）过门，自由文本登记不计
-  if (f?.skills_risk_tier === "high" && !hasVerifiedCertification(f.verification_certificates)) {
+  const f = full as { skills_risk_tier?: string | null; verification_certificates?: unknown; is_online?: unknown } | null;
+  // 第2B刀离线门（档案口径，与 assign 同判）：is_online===false（SOS 双表停单）→ 403；undefined 不误伤老行
+  if (f?.is_online === false) {
     return NextResponse.json(
-      { reason: "高敏技能需先补充证照并通过审核后才能报价（技能预审标 high，自由文本登记不计）", code: "SKILLS_CERT_REQUIRED" },
-      { status: 409 },
+      { reason: "报价失败：当前账号已暂停接单或离线，请先确认安全后重新开启接单", code: "PROVIDER_OFFLINE" },
+      { status: 403 },
     );
+  }
+  // 第2B刀离线门（供给池口径）：任一类目行 is_online===false 同判停单；查询异常不误拦（档案门已前置）
+  try {
+    const { data: catRows } = await svc.from("provider_categories").select("is_online").eq("user_id", user.id);
+    if (((catRows ?? []) as Array<{ is_online?: unknown }>).some((r) => r.is_online === false)) {
+      return NextResponse.json(
+        { reason: "报价失败：当前账号已暂停接单或离线，请先确认安全后重新开启接单", code: "PROVIDER_OFFLINE" },
+        { status: 403 },
+      );
+    }
+  } catch {
+    /* 类目池查询异常不误拦已通过档案门的账号 */
+  }
+  // 第 5 批收严：仅已审核证照（ADMIN_APPROVED/verified）过门，自由文本登记不计；
+  // 第2B刀补资质表回落（与 assign 同口径）：provider_qualifications 任一 verified===true 亦过门
+  if (f?.skills_risk_tier === "high" && !hasVerifiedCertification(f.verification_certificates)) {
+    let hasVerifiedQual = false;
+    try {
+      const { data: qualRows } = await svc.from("provider_qualifications").select("verified").eq("user_id", user.id);
+      hasVerifiedQual = ((qualRows ?? []) as Array<{ verified?: unknown }>).some((q) => q.verified === true);
+    } catch {
+      /* 资质表缺席按未验证处理（标记路径已判不通过） */
+    }
+    if (!hasVerifiedQual) {
+      return NextResponse.json(
+        { reason: "高敏技能需先补充证照并通过审核后才能报价（技能预审标 high，自由文本登记不计）", code: "SKILLS_CERT_REQUIRED" },
+        { status: 409 },
+      );
+    }
+  }
+  // 第2B刀信用底线（与 matcher 降级池对齐）：有 credit_records 行且 base_score<30 → 403；
+  // 无行新人/查询异常默认放行，绝不误伤（matcher 对无档案者走合成底分口径，此处只拦确凿低分行）
+  try {
+    const { data: creditRow } = await svc.from("credit_records").select("base_score").eq("user_id", user.id).maybeSingle();
+    const baseScore = (creditRow as { base_score?: unknown } | null)?.base_score;
+    if (typeof baseScore === "number" && baseScore < 30) {
+      return NextResponse.json(
+        { reason: `报价失败：信用分暂时仅 ${baseScore} 分，未达到接单底线，请先恢复信用后再报价`, code: "CREDIT_SCORE_TOO_LOW" },
+        { status: 403 },
+      );
+    }
+  } catch {
+    /* 信用行缺席/查询异常按无行放行 */
   }
 
   // 时段冲突（第 5 批统一口径，含 startsAt-only；查库异常 fail-closed）
@@ -127,6 +170,16 @@ export const POST = withAuth(async (req, user, ...args: unknown[]) => {
   } catch {
     return NextResponse.json(
       { reason: "报价失败：时段冲突校验暂时不可用，请稍后再试", code: "SLOT_CHECK_FAILED" },
+      { status: 409 },
+    );
+  }
+
+  // 第2B刀互刷环（与 assign 同口径）：同对 30 天已结算≥3 → 409（函数内查库异常自放行）
+  const { checkMutualBrushPair } = await import("@/lib/gang-rules");
+  const brush = await checkMutualBrushPair(svc, demand.demander_id, user.id, Date.now());
+  if (brush.hit) {
+    return NextResponse.json(
+      { reason: "报价失败：与该合作方近期交易频繁，请稍后再试", code: "MUTUAL_BRUSH_SUSPECT" },
       { status: 409 },
     );
   }

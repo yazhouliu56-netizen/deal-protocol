@@ -152,4 +152,60 @@ describe("履约推进防假到场（模块5）", () => {
     expect(upd?.arrival_distance_m).toBeLessThan(50);
     expect(String(upd?.arrival_code ?? "")).toMatch(/^\d{4}$/);
   });
+
+  it("第2B刀：ARRIVED 同点 + accuracy=10 → geofence 判定 geoVerified=true 无警示", async () => {
+    demand = { ...(demand as object), status: "DEPARTED", arrival_code: null, arrival_distance_m: null };
+    const res = await PATCH(patchReq({ nextStatus: "ARRIVED", latitude: 30.5728, longitude: 104.0668, accuracy: 10 }));
+    const j = (await res.json()) as { geoVerified?: boolean; geoWarning?: string };
+    expect(res.status).toBe(200);
+    expect(j.geoVerified).toBe(true);
+    expect(j.geoWarning).toBeUndefined();
+  });
+
+  it("第2B刀：ARRIVED 约 300m 外（旧 500m 口径内）→ geoVerified=false + geoWarning 非阻断警示", async () => {
+    demand = { ...(demand as object), status: "DEPARTED", arrival_code: null, arrival_distance_m: null };
+    // 纬度 +0.0027° ≈ 300m（目标点 30.5728 处旧宽松口径会误判绿灯）
+    const res = await PATCH(patchReq({ nextStatus: "ARRIVED", latitude: 30.5728 + 0.0027, longitude: 104.0668, accuracy: 5 }));
+    const j = (await res.json()) as { geoVerified?: boolean; geoWarning?: string; arrivalDistanceM?: number };
+    expect(res.status).toBe(200);
+    expect(j.geoVerified).toBe(false);
+    expect(j.geoWarning).toContain("未在高精围栏");
+    expect(j.arrivalDistanceM).toBeGreaterThan(50);
+    const upd = updatePayloads.find((u) => u.status === "ARRIVED");
+    expect(Number(upd?.arrival_distance_m)).toBeGreaterThan(50);
+  });
+
+  it("第2B刀：ARRIVED 约 40m + accuracy=30 漂移带越界 → watcher 判未达，落库有效距离>50 且警示", async () => {
+    demand = { ...(demand as object), status: "DEPARTED", arrival_code: null, arrival_distance_m: null };
+    // 纬度 +0.00036° ≈ 40m；40+30>50 触发漂移带拦截
+    const res = await PATCH(patchReq({ nextStatus: "ARRIVED", latitude: 30.5728 + 0.00036, longitude: 104.0668, accuracy: 30 }));
+    const j = (await res.json()) as { geoVerified?: boolean; geoWarning?: string };
+    expect(res.status).toBe(200);
+    expect(j.geoVerified).toBe(false);
+    expect(j.geoWarning).toContain("精度");
+  });
+
+  it("第2B刀：ARRIVED 无坐标回落兼容（200 落库核销码，geoVerified=false）", async () => {
+    demand = { ...(demand as object), status: "DEPARTED", arrival_code: null, arrival_distance_m: null };
+    const res = await PATCH(patchReq({ nextStatus: "ARRIVED" }));
+    const j = (await res.json()) as { geoVerified?: boolean };
+    expect(res.status).toBe(200);
+    expect(j.geoVerified).toBe(false);
+    const upd = updatePayloads.find((u) => u.status === "ARRIVED");
+    expect(String(upd?.arrival_code ?? "")).toMatch(/^\d{4}$/);
+  });
+
+  it("第2B刀：STARTED 已落库有效距离 10m（围栏内）→ 无码无确认直达 200", async () => {
+    demand = { ...(demand as object), arrival_distance_m: 10, arrival_code: "1234", arrival_confirmed_at: null };
+    const res = await PATCH(patchReq({ nextStatus: "STARTED" }));
+    expect(res.status).toBe(200);
+  });
+
+  it("第2B刀：STARTED 已落库有效距离 300m → 409 ARRIVAL_NOT_VERIFIED（旧 500m 口径会放行）", async () => {
+    demand = { ...(demand as object), arrival_distance_m: 300, arrival_code: "1234", arrival_confirmed_at: null };
+    const res = await PATCH(patchReq({ nextStatus: "STARTED" }));
+    const j = (await res.json()) as { error: string };
+    expect(res.status).toBe(409);
+    expect(j.error).toBe("ARRIVAL_NOT_VERIFIED");
+  });
 });

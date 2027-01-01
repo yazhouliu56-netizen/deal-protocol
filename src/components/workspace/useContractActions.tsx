@@ -282,7 +282,7 @@ export function useContractActions(input: ContractActionsInput) {
       // 模块5 到场核验：ARRIVED 附当前定位；STARTED 附到场确认码（无则靠客户确认/近距定位门禁）
       if (nextStatus === "ARRIVED") {
         const p = await new WebGeoSrc().current().catch(() => null);
-        if (p) { body.latitude = p.lat; body.longitude = p.lng; }
+        if (p) { body.latitude = p.lat; body.longitude = p.lng; if (typeof p.accuracy === "number" && Number.isFinite(p.accuracy)) body.accuracy = p.accuracy; }
       }
       if (nextStatus === "ARRIVED" && isEldercare) { body.eldercareHealthConfirmed = elderHealth.confirmed; if (elderHealth.photoUrl) body.eldercareArrivalPhotoUrl = elderHealth.photoUrl; }
       if (nextStatus === "STARTED" && arrivalCodeInput.trim()) body.arrivalCode = arrivalCodeInput.trim();

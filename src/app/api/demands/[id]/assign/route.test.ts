@@ -81,6 +81,7 @@ let certsState: unknown = undefined;
 let qualRowsState: Array<Record<string, unknown>> = [];
 let profileOnlineState: boolean | undefined = undefined;
 let categoryOnlineRowsState: Array<Record<string, unknown>> = [];
+let creditRowState: Record<string, unknown> | null = null;
 
 function makeReq(body?: Record<string, unknown>): Request {
   return new Request("http://localhost:3000/api/demands/d-1/assign", {
@@ -171,6 +172,15 @@ function mockAll() {
         }),
       };
     }
+    if (table === "credit_records") {
+      return {
+        select: () => ({
+          eq: () => ({
+            maybeSingle: async () => ({ data: creditRowState, error: null }),
+          }),
+        }),
+      };
+    }
     if (table === "provider_qualifications") {
       return {
         select: () => ({
@@ -236,6 +246,7 @@ beforeEach(() => {
   qualRowsState = [];
   profileOnlineState = undefined;
   categoryOnlineRowsState = [];
+  creditRowState = null;
   mockAll();
 });
 
@@ -450,5 +461,33 @@ describe("POST assign · 模块2 双模报价", () => {
     const json = (await res.json()) as { code: string };
     expect(res.status).toBe(400);
     expect(json.code).toBe("QUOTE_INVALID");
+  });
+});
+
+describe("POST assign · 第2B刀信用底线", () => {
+  it("credit_records.base_score=20（<30 低分池外）→ 403 CREDIT_SCORE_TOO_LOW 不写库", async () => {
+    creditRowState = { base_score: 20 };
+    mockAll();
+    const res = await POST(makeReq());
+    const json = (await res.json()) as { code?: string; reason?: string };
+    expect(res.status).toBe(403);
+    expect(json.code).toBe("CREDIT_SCORE_TOO_LOW");
+    expect(json.reason).toContain("信用分");
+    expect(updateCalls).toBe(0);
+    expect(contractRows).toHaveLength(0);
+  });
+
+  it("credit_records.base_score=45（≥30）→ 放行 200", async () => {
+    creditRowState = { base_score: 45 };
+    mockAll();
+    const res = await POST(makeReq());
+    expect(res.status).toBe(200);
+  });
+
+  it("无 credit_records 行的新人 → 默认放行 200（不误伤）", async () => {
+    creditRowState = null;
+    mockAll();
+    const res = await POST(makeReq());
+    expect(res.status).toBe(200);
   });
 });

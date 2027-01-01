@@ -125,6 +125,21 @@ export const POST = withAuth(async (req, user, ...args) => {
     /* 技能门禁查询异常放行（tier 未知不误拦） */
   }
 
+  // 第2B刀信用底线（与 matcher 降级池≥30 对齐）：有 credit_records 行且 base_score<30 → 403；
+  // 无行新人/查询异常默认放行，绝不误伤（只拦确凿低分行，不合成底分误判）
+  try {
+    const { data: creditRow } = await svc.from("credit_records").select("base_score").eq("user_id", providerId).maybeSingle()
+    const baseScore = (creditRow as { base_score?: unknown } | null)?.base_score
+    if (typeof baseScore === "number" && baseScore < 30) {
+      return NextResponse.json(
+        { reason: `抢单失败：信用分暂时仅 ${baseScore} 分，未达到接单底线，请先恢复信用后再接单`, code: "CREDIT_SCORE_TOO_LOW" },
+        { status: 403 },
+      )
+    }
+  } catch {
+    /* 信用行缺席/查询异常按无行放行 */
+  }
+
   const { data: demandRow } = await supabase
     .from("demands")
     .select("id, demander_id, title, description, price, protocol_id, timeslot_start, timeslot_end, pre_authorized_channel, target_provider_id, created_at, topology_mode, demander_slots, provider_slots, is_zero_commission_buddy, matched_provider_id, account_group_id, is_direct_contract, demand_partner_org_id, supply_partner_org_id")

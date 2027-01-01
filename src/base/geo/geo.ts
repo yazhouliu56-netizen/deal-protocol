@@ -11,6 +11,8 @@
 export interface GeoPoint {
   lat: number;
   lng: number;
+  /** 水平定位精度（米），定位源可得时携带；围栏漂移判定消费，缺席不参与。 */
+  accuracy?: number;
 }
 
 export type GeoReferenced = {

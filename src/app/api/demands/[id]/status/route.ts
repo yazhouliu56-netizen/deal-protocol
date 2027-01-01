@@ -3,7 +3,7 @@ import { withAuth } from "@/lib/api-auth"
 import { getRouteClient } from "@/lib/supabase-route-client"
 import { getServiceClient } from "@/lib/supabase-client"
 import { DEMAND_STATUSES } from "@/lib/demand/state"
-import { distanceKm } from "@/base/geo/geo"
+import { checkGeofenceArrival, GEOFENCE_DEFAULT_METERS } from "@/base/geo/geofence-watcher"
 import {
   evaluateEldercareArrivalGate,
   isEldercareCompanionOrder,
@@ -19,7 +19,7 @@ import { recordEldercareArrivalHealth } from "@/lib/eldercare/arrival-health"
  * - 纯线上单（bizParams.onlineOnly）：ASSIGNED→STARTED 直接办理，禁走出发/到达。
  * 全部 CAS 流转 + 合同须已全款托管 HELD。
  */
-const GEO_VERIFY_MAX_M = 500;
+// 第2B刀：到场核验改走高精围栏（geofence-watcher 50m 基准 + accuracy 漂移带），不再使用宽松 500m 口径。
 
 export const PATCH = withAuth(async (req, user, ...args) => {
   const demandId = (await (args[0] as { params: Promise<{ id: string }> }).params).id
@@ -145,17 +145,39 @@ export const PATCH = withAuth(async (req, user, ...args) => {
   // 模块5 到场核验：ARRIVED 记录定位与距离并生成核销码；STARTED 三选一门禁
   const arrivalExtra: Record<string, unknown> = {}
   let arrivalDistanceM: number | null = demand.arrival_distance_m ?? null
-  let geoVerified = arrivalDistanceM != null && arrivalDistanceM <= GEO_VERIFY_MAX_M
+  // 已落库值语义（第2B刀起）：arrival_distance_m 存「含精度漂移的有效距离」——围栏内为真实距离，
+  // 围栏外为距离+漂移带（>50m），故 STARTED 复核以 ≤GEOFENCE_DEFAULT_METERS 判定与 ARRIVED 结论自洽；
+  // 存量行（旧口径真实距离）以 ≤50 同样安全（旧 300m 行不再误判绿灯）。
+  let geoVerified = arrivalDistanceM != null && arrivalDistanceM <= GEOFENCE_DEFAULT_METERS
+  let geoWarning: string | undefined
   if (nextStatus === DEMAND_STATUSES.ARRIVED) {
     const lat = typeof body.latitude === "number" && Number.isFinite(body.latitude) ? body.latitude : null
     const lng = typeof body.longitude === "number" && Number.isFinite(body.longitude) ? body.longitude : null
     if (lat != null && lng != null) {
       arrivalExtra.arrival_latitude = lat
       arrivalExtra.arrival_longitude = lng
-      if (demandLat != null && demandLng != null) {
-        arrivalDistanceM = Math.round(distanceKm({ lat, lng }, { lat: demandLat, lng: demandLng }) * 1000)
+      const coordsValid = lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180
+      if (demandLat != null && demandLng != null && coordsValid) {
+        const accuracy =
+          typeof body.accuracy === "number" && Number.isFinite(body.accuracy) && body.accuracy >= 0
+            ? body.accuracy
+            : undefined
+        const geo = checkGeofenceArrival(
+          accuracy != null ? { lat, lng, accuracy } : { lat, lng },
+          { lat: demandLat, lng: demandLng },
+        )
+        arrivalDistanceM = Math.round(geo.isArrived ? geo.distanceMeters : geo.distanceMeters + (accuracy ?? 0))
         arrivalExtra.arrival_distance_m = arrivalDistanceM
-        geoVerified = arrivalDistanceM <= GEO_VERIFY_MAX_M
+        geoVerified = geo.isArrived
+        if (!geo.isArrived) {
+          geoWarning = geo.accuracyWarning
+            ? "定位精度偏差较大，未在高精围栏（50 米）内，开工需买家确认或输入核销码"
+            : "未在高精围栏（50 米）内，开工需买家确认或输入核销码"
+        }
+      } else {
+        // 有坐标但无服务点坐标/坐标越界：不给定位绿灯（无坐标场景在下方保持存量判定兼容）
+        geoVerified = false
+        geoWarning = "定位坐标无效或订单缺少服务点坐标，未在高精围栏（50 米）内，开工需买家确认或输入核销码"
       }
     }
     if (!demand.arrival_code) {
@@ -255,6 +277,7 @@ export const PATCH = withAuth(async (req, user, ...args) => {
     updatedStatus: nextStatus,
     arrivalDistanceM,
     geoVerified,
+    ...(geoWarning ? { geoWarning } : {}),
     onlineOnly,
     eldercare,
   })

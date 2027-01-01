@@ -61,7 +61,11 @@ export class WebGeoSrc implements GeoSrc {
           maximumAge: 60_000,
         });
       });
-      const p: GeoPoint = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+      const p: GeoPoint = {
+        lat: pos.coords.latitude,
+        lng: pos.coords.longitude,
+        ...(Number.isFinite(pos.coords.accuracy) ? { accuracy: pos.coords.accuracy } : {}),
+      };
       this.cached = p;
       return p;
     } catch {

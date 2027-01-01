@@ -14,12 +14,22 @@ vi.mock("@/lib/api-auth", () => ({
     (req: Request, ctx?: unknown) => fn(req, { id: "provider-1" }, ctx ?? { params: Promise.resolve({ id: "d-1" }) }),
 }));
 
+const brushState = vi.hoisted(() => ({ hit: false }));
+vi.mock("@/lib/gang-rules", () => ({
+  checkMutualBrushPair: async () => ({ hit: brushState.hit, count: brushState.hit ? 3 : 0 }),
+  meetupSafetyPackage: () => ({ send: false, reasons: [] }),
+}));
+
 const upserts: Array<Record<string, unknown>> = [];
 let demandRow: Record<string, unknown> | null;
 let protoRow: Record<string, unknown> | null;
 let existingQuote: Record<string, unknown> | null;
 let profileTierState = "low";
 let profileCertsState: unknown = [];
+let profileOnlineState: boolean | undefined = undefined;
+let categoryRowsState: Array<Record<string, unknown>> = [];
+let qualRowsState: Array<Record<string, unknown>> = [];
+let creditRowState: Record<string, unknown> | null = null;
 
 function chain(rows: unknown[], single: unknown) {
   const c: Record<string, unknown> = {
@@ -58,7 +68,10 @@ vi.mock("@/lib/supabase-client", () => ({
     from: (table: string) => {
       if (table === "demands") return chain(demandRow ? [demandRow] : [], demandRow);
       if (table === "protocols") return chain(protoRow ? [protoRow] : [], protoRow);
-      if (table === "profiles") return chain([{ ...FULL, skills_risk_tier: profileTierState, verification_certificates: profileCertsState }], { ...FULL, skills_risk_tier: profileTierState, verification_certificates: profileCertsState });
+      if (table === "profiles") return chain([{ ...FULL, skills_risk_tier: profileTierState, verification_certificates: profileCertsState, ...(profileOnlineState !== undefined ? { is_online: profileOnlineState } : {}) }], { ...FULL, skills_risk_tier: profileTierState, verification_certificates: profileCertsState, ...(profileOnlineState !== undefined ? { is_online: profileOnlineState } : {}) });
+      if (table === "provider_categories") return chain(categoryRowsState, null);
+      if (table === "provider_qualifications") return chain(qualRowsState, null);
+      if (table === "credit_records") return chain(creditRowState ? [creditRowState] : [], creditRowState);
       if (table === "demand_quotes") return chain(existingQuote ? [existingQuote] : [], existingQuote);
       throw new Error(`unexpected table ${table}`);
     },
@@ -82,6 +95,11 @@ beforeEach(() => {
   existingQuote = null;
   profileTierState = "low";
   profileCertsState = [];
+  profileOnlineState = undefined;
+  categoryRowsState = [];
+  qualRowsState = [];
+  creditRowState = null;
+  brushState.hit = false;
 });
 
 describe("POST /api/demands/[id]/quotes（模块2 模式B）", () => {
@@ -121,5 +139,58 @@ describe("POST /api/demands/[id]/quotes（模块2 模式B）", () => {
   it("金额非法 → 400", async () => {
     const res = await POST(postReq({ amount: 0 }));
     expect(res.status).toBe(400);
+  });
+
+  it("第2B刀离线门：profiles.is_online=false → 403 PROVIDER_OFFLINE", async () => {
+    profileOnlineState = false;
+    const res = await POST(postReq({ amount: 180 }));
+    const j = (await res.json()) as { code?: string };
+    expect(res.status).toBe(403);
+    expect(j.code).toBe("PROVIDER_OFFLINE");
+    expect(upserts).toHaveLength(0);
+  });
+
+  it("第2B刀离线门：任一类目行 is_online=false → 403 PROVIDER_OFFLINE", async () => {
+    categoryRowsState = [{ is_online: true }, { is_online: false }];
+    const res = await POST(postReq({ amount: 180 }));
+    const j = (await res.json()) as { code?: string };
+    expect(res.status).toBe(403);
+    expect(j.code).toBe("PROVIDER_OFFLINE");
+    expect(upserts).toHaveLength(0);
+  });
+
+  it("第2B刀资质回落：high + 自由文本未审 + provider_qualifications verified → 201 放行", async () => {
+    profileTierState = "high";
+    profileCertsState = [{ note: "已持证", source: "manual-register", verified: false, status: "pending_review" }];
+    qualRowsState = [{ verified: true }];
+    const res = await POST(postReq({ amount: 180 }));
+    expect(res.status).toBe(201);
+  });
+
+  it("第2B刀互刷环：与需求方近期交易频繁 → 409 MUTUAL_BRUSH_SUSPECT", async () => {
+    brushState.hit = true;
+    const res = await POST(postReq({ amount: 180 }));
+    const j = (await res.json()) as { code?: string };
+    expect(res.status).toBe(409);
+    expect(j.code).toBe("MUTUAL_BRUSH_SUSPECT");
+    expect(upserts).toHaveLength(0);
+  });
+
+  it("第2B刀信用底线：credit_records.base_score=20 → 403 CREDIT_SCORE_TOO_LOW；45 分放行", async () => {
+    creditRowState = { base_score: 20 };
+    const low = await POST(postReq({ amount: 180 }));
+    const lj = (await low.json()) as { code?: string };
+    expect(low.status).toBe(403);
+    expect(lj.code).toBe("CREDIT_SCORE_TOO_LOW");
+    expect(upserts).toHaveLength(0);
+    creditRowState = { base_score: 45 };
+    const ok = await POST(postReq({ amount: 180 }));
+    expect(ok.status).toBe(201);
+  });
+
+  it("第2B刀信用底线：无 credit_records 行的新人默认放行（201）", async () => {
+    creditRowState = null;
+    const res = await POST(postReq({ amount: 180 }));
+    expect(res.status).toBe(201);
   });
 });
