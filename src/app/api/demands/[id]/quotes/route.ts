@@ -6,6 +6,7 @@ import { loadComplianceContext } from "@/lib/compliance/context";
 import { resolvePiiPlaintext } from "@/base/safe/pii-crypto";
 import { ensurePiiKeyConfigured } from "@/lib/pii-key";
 import { hasVerifiedCertification } from "@/base/dispatch/cert-gate";
+import { hasValidOnboardingExams, isOnboardingExamCategory } from "@/base/safety/onboarding-exams";
 import { providerHasSlotConflict } from "@/lib/demand/slot-conflict-check";
 
 /**
@@ -28,8 +29,8 @@ async function loadDemand(svc: ReturnType<typeof getServiceClient>, demandId: st
 }
 
 async function demandQuoteMode(svc: ReturnType<typeof getServiceClient>, protocolId: string | null | undefined) {
-  if (!protocolId) return { mode: "A1" as const, riskHigh: false, startsAt: null, durationMinutes: null };
-  const { data } = await svc.from("protocols").select("category_fields, risk_tier").eq("id", protocolId).maybeSingle();
+  if (!protocolId) return { mode: "A1" as const, riskHigh: false, startsAt: null, durationMinutes: null, categorySignals: [] as Array<string | null | undefined> };
+  const { data } = await svc.from("protocols").select("category_fields, risk_tier, category").eq("id", protocolId).maybeSingle();
   const cf = ((data as { category_fields?: Record<string, unknown> } | null)?.category_fields ?? {}) as Record<string, unknown>;
   const bp = ((cf.bizParams ?? {}) as Record<string, unknown>);
   const mode = bp.quoteMode === "B" || bp.quoteMode === "A2" ? bp.quoteMode : "A1";
@@ -39,6 +40,13 @@ async function demandQuoteMode(svc: ReturnType<typeof getServiceClient>, protoco
     riskHigh: (data as { risk_tier?: string } | null)?.risk_tier === "high",
     startsAt: typeof cf.startsAt === "string" ? cf.startsAt : typeof bp.startsAt === "string" ? bp.startsAt : null,
     durationMinutes: typeof durRaw === "number" && durRaw > 0 ? durRaw : null,
+    categorySignals: [
+      (data as { category?: string | null } | null)?.category,
+      typeof cf.category === "string" ? cf.category : null,
+      typeof cf.ammoId === "string" ? cf.ammoId : null,
+      typeof cf.templateId === "string" ? cf.templateId : null,
+      typeof bp.category === "string" ? bp.category : null,
+    ] as Array<string | null | undefined>,
   };
 }
 
@@ -135,6 +143,22 @@ export const POST = withAuth(async (req, user, ...args: unknown[]) => {
       return NextResponse.json(
         { reason: "高敏技能需先补充证照并通过审核后才能报价（技能预审标 high，自由文本登记不计）", code: "SKILLS_CERT_REQUIRED" },
         { status: 409 },
+      );
+    }
+  }
+  // 第2-3A刀考核门：仅 elder_companion/care_companion 类目须双证齐全未过期，其余类目零影响。
+  if (isOnboardingExamCategory(modeInfo.categorySignals)) {
+    let examQuals: unknown = [];
+    try {
+      const { data: qualRows } = await svc.from("provider_qualifications").select("qualification_type, verified, expires_at").eq("user_id", user.id);
+      examQuals = qualRows ?? [];
+    } catch {
+      examQuals = [];
+    }
+    if (!hasValidOnboardingExams(examQuals, Date.now())) {
+      return NextResponse.json(
+        { reason: "该类目须先在技能中心完成 5 题红线必考与 AI 共情模拟面试", code: "ONBOARDING_EXAM_REQUIRED" },
+        { status: 403 },
       );
     }
   }

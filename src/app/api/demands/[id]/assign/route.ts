@@ -5,6 +5,7 @@ import { getServiceClient } from "@/lib/supabase-client"
 import { DEMAND_STATUSES } from "@/lib/demand/state"
 import { splitShareAmounts } from "@/lib/contract/topology"
 import { hasVerifiedCertification } from "@/base/dispatch/cert-gate"
+import { hasValidOnboardingExams, isOnboardingExamCategory } from "@/base/safety/onboarding-exams"
 import { providerHasSlotConflict } from "@/lib/demand/slot-conflict-check"
 
 export const POST = withAuth(async (req, user, ...args) => {
@@ -215,14 +216,24 @@ export const POST = withAuth(async (req, user, ...args) => {
   let demandBizParams: Record<string, unknown> = {}
   let demandStartsAt: string | null = null
   let demandDurationMinutes: number | null = null
+  let onboardingSignals: Array<string | null | undefined> = []
   if (demand?.protocol_id) {
     try {
       const { data: protoMode } = await svc
         .from("protocols")
-        .select("category_fields")
+        .select("category_fields, category")
         .eq("id", demand.protocol_id)
         .maybeSingle()
       const cfRow = (protoMode as { category_fields?: Record<string, unknown> } | null)?.category_fields ?? {}
+      onboardingSignals = [
+        (protoMode as { category?: string | null } | null)?.category,
+        typeof cfRow.category === "string" ? cfRow.category : null,
+        typeof cfRow.ammoId === "string" ? cfRow.ammoId : null,
+        typeof cfRow.templateId === "string" ? cfRow.templateId : null,
+        typeof ((cfRow.bizParams ?? {}) as Record<string, unknown>).category === "string"
+          ? (((cfRow.bizParams ?? {}) as Record<string, unknown>).category as string)
+          : null,
+      ]
       const bp = ((cfRow.bizParams ?? {}) as Record<string, unknown>)
       demandBizParams = bp
       demandStartsAt = typeof cfRow.startsAt === "string" ? cfRow.startsAt : typeof bp.startsAt === "string" ? bp.startsAt : null
@@ -237,6 +248,27 @@ export const POST = withAuth(async (req, user, ...args) => {
       }
     } catch {
       /* 模式读取失败不阻断 A1/A2 主链 */
+    }
+  }
+
+  // 第2-3A刀考核门：仅 elder_companion/care_companion 类目须双证齐全未过期（红线必考+共情面试），
+  // 其余类目（含 high 通用单）零影响；缺任一/已过期 → 403（类目信号缺席不触发）。
+  if (demand && isOnboardingExamCategory(onboardingSignals)) {
+    let examQuals: unknown = [];
+    try {
+      const { data: qualRows } = await svc
+        .from("provider_qualifications")
+        .select("qualification_type, verified, expires_at")
+        .eq("user_id", providerId);
+      examQuals = qualRows ?? [];
+    } catch {
+      examQuals = [];
+    }
+    if (!hasValidOnboardingExams(examQuals, Date.now())) {
+      return NextResponse.json(
+        { reason: "该类目须先在技能中心完成 5 题红线必考与 AI 共情模拟面试", code: "ONBOARDING_EXAM_REQUIRED" },
+        { status: 403 },
+      )
     }
   }
 

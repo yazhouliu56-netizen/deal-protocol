@@ -82,6 +82,7 @@ let qualRowsState: Array<Record<string, unknown>> = [];
 let profileOnlineState: boolean | undefined = undefined;
 let categoryOnlineRowsState: Array<Record<string, unknown>> = [];
 let creditRowState: Record<string, unknown> | null = null;
+let protoCategoryState = "家政保洁";
 
 function makeReq(body?: Record<string, unknown>): Request {
   return new Request("http://localhost:3000/api/demands/d-1/assign", {
@@ -151,12 +152,13 @@ function mockAll() {
                     { title: "完工交付", weightPct: 60, acceptance: "验收通过" },
                   ],
                   ammoId: "housekeeping-v1",
+                  category: protoCategoryState,
                   bizParams: protoBiz,
                   ...(protoStartsAt ? { startsAt: protoStartsAt } : {}),
                   ...(protoDuration ? { durationMinutes: protoDuration } : {}),
                 },
                 core_fields: { description: "厨房保洁" },
-                category: "家政保洁",
+                category: protoCategoryState,
               },
               error: null,
             }),
@@ -247,6 +249,7 @@ beforeEach(() => {
   profileOnlineState = undefined;
   categoryOnlineRowsState = [];
   creditRowState = null;
+  protoCategoryState = "家政保洁";
   mockAll();
 });
 
@@ -486,6 +489,55 @@ describe("POST assign · 第2B刀信用底线", () => {
 
   it("无 credit_records 行的新人 → 默认放行 200（不误伤）", async () => {
     creditRowState = null;
+    mockAll();
+    const res = await POST(makeReq());
+    expect(res.status).toBe(200);
+  });
+});
+
+describe("第2-3A刀 assign 养老陪伴/就医陪诊考核门", () => {
+  const future = () => new Date(Date.now() + 30 * 86400_000).toISOString();
+  const past = () => new Date(Date.now() - 86400_000).toISOString();
+  const bothValid = () => [
+    { qualification_type: "redline_quiz", verified: true, expires_at: future() },
+    { qualification_type: "empathy_interview", verified: true, expires_at: future() },
+  ];
+
+  it("elder_companion 缺共情证 → 403 ONBOARDING_EXAM_REQUIRED 不写库", async () => {
+    protoCategoryState = "居家轻养老陪伴";
+    demandRow = { ...demandRow, protocol_id: "p-1", title: "陪老人聊天" };
+    qualRowsState = [{ qualification_type: "redline_quiz", verified: true, expires_at: future() }];
+    mockAll();
+    const res = await POST(makeReq());
+    const json = (await res.json()) as { code?: string; reason?: string };
+    expect(res.status).toBe(403);
+    expect(json.code).toBe("ONBOARDING_EXAM_REQUIRED");
+    expect(json.reason).toContain("红线必考");
+    expect(updateCalls).toBe(0);
+  });
+
+  it("care_companion 证已过期 → 403；双证齐全未过期 → 放行 200", async () => {
+    protoCategoryState = "看护陪诊";
+    demandRow = { ...demandRow, protocol_id: "p-1", title: "陪同就医" };
+    qualRowsState = [
+      { qualification_type: "redline_quiz", verified: true, expires_at: past() },
+      { qualification_type: "empathy_interview", verified: true, expires_at: future() },
+    ];
+    mockAll();
+    const expired = await POST(makeReq());
+    expect(expired.status).toBe(403);
+    expect(((await expired.json()) as { code?: string }).code).toBe("ONBOARDING_EXAM_REQUIRED");
+
+    qualRowsState = bothValid();
+    mockAll();
+    const ok = await POST(makeReq());
+    expect(ok.status).toBe(200);
+  });
+
+  it("非养老陪诊类目（家政保洁）无双证不受影响 → 200", async () => {
+    protoCategoryState = "家政保洁";
+    demandRow = { ...demandRow, protocol_id: "p-1", title: "保洁" };
+    qualRowsState = [];
     mockAll();
     const res = await POST(makeReq());
     expect(res.status).toBe(200);

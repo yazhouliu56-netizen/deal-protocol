@@ -10,6 +10,7 @@ import { useVoiceConversation } from "@/adapters/ai/voice/useVoiceConversation";
 import { ListSkeleton } from "./Skeletons";
 import { Camera, Plus, Trash2, Wrench } from "lucide-react";
 import { downscalePhotoToDataUrl } from "@/lib/photo";
+import OnboardingExamsCard from "@/components/skills/OnboardingExamsCard";
 
 interface ProfileArchive {
   bio: string | null;
@@ -397,6 +398,9 @@ export default function SkillsPanel() {
           <Link href="/workspace?view=provider" className="font-medium text-[var(--color-duo-blue-ink)] underline">去服务方大厅验证门禁 →</Link>
         </p>
       </section>
+
+      {/* 第2-3A刀：上岗考核（红线必考 + AI 共情面试），养老陪伴/陪诊类目接单门禁前置 */}
+      <OnboardingExamsCard />
 
       {/* 批18 装备清单与作品案例：公开信任信号（名片/报价展示），文案过合规、图片自动压缩 */}
       <section className="rounded-3xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm" data-testid="gear-portfolio-section">

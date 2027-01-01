@@ -202,4 +202,42 @@ describe("POST /api/demands/[id]/quotes（模块2 模式B）", () => {
     const res = await POST(postReq({ amount: 180 }));
     expect(res.status).toBe(201);
   });
+
+  it("第2-3A刀：elder_companion 缺任一考试证 → 403 ONBOARDING_EXAM_REQUIRED 零报价", async () => {
+    protoRow = { category_fields: { category: "居家轻养老陪伴", bizParams: { quoteMode: "B" } }, risk_tier: "low" };
+    qualRowsState = [{ qualification_type: "redline_quiz", verified: true, expires_at: new Date(Date.now() + 86400_000).toISOString() }];
+    const res = await POST(postReq({ amount: 180 }));
+    const j = (await res.json()) as { code?: string; reason?: string };
+    expect(res.status).toBe(403);
+    expect(j.code).toBe("ONBOARDING_EXAM_REQUIRED");
+    expect(upserts).toHaveLength(0);
+  });
+
+  it("第2-3A刀：care_companion 双证齐全未过期 → 201；已过期 → 403", async () => {
+    const future = new Date(Date.now() + 86400_000).toISOString();
+    const past = new Date(Date.now() - 86400_000).toISOString();
+    protoRow = { category_fields: { category: "看护陪诊", bizParams: { quoteMode: "B" } }, risk_tier: "low" };
+    qualRowsState = [
+      { qualification_type: "redline_quiz", verified: true, expires_at: future },
+      { qualification_type: "empathy_interview", verified: true, expires_at: past },
+    ];
+    const expired = await POST(postReq({ amount: 180 }));
+    expect(expired.status).toBe(403);
+    expect(((await expired.json()) as { code?: string }).code).toBe("ONBOARDING_EXAM_REQUIRED");
+    expect(upserts).toHaveLength(0);
+
+    qualRowsState = [
+      { qualification_type: "redline_quiz", verified: true, expires_at: future },
+      { qualification_type: "empathy_interview", verified: true, expires_at: future },
+    ];
+    const ok = await POST(postReq({ amount: 180 }));
+    expect(ok.status).toBe(201);
+  });
+
+  it("第2-3A刀：非养老陪诊类目无双证不受影响（仍 201）", async () => {
+    protoRow = { category_fields: { category: "家政保洁", bizParams: { quoteMode: "B" } }, risk_tier: "low" };
+    qualRowsState = [];
+    const res = await POST(postReq({ amount: 180 }));
+    expect(res.status).toBe(201);
+  });
 });
