@@ -27,7 +27,7 @@ import { buildDemandBodyFromDraft, type QuoteMode } from "@/lib/demand/draft-to-
 import { useCabinHabitMemory } from "./useCabinHabitMemory";
 import { maskPublicArea } from "@/lib/demand/public-area";
 import { downscaleImageDataUrl, downscalePhotoToDataUrl } from "@/lib/photo";
-import { Camera, Hand, HeartPulse, Phone, Truck, Wrench } from "lucide-react";
+import { Camera, Hand, HeartPulse, Phone, Sparkles, Wrench } from "lucide-react";
 import { WebGeoSrc } from "@/adapters/geo/geoAdapter";
 import dynamic from "next/dynamic";
 
@@ -79,23 +79,23 @@ interface ChatMsg {
   text: string;
 }
 
-/** 模块1 游客零成本冷启动胶囊：首轮本地预设草案（0 LLM Token），类型单一真源见 SceneCategoryCards。 */
+/** 模块1 游客零成本冷启动胶囊：第4B刀校准冷启动四主打（去医疗化大白话），首轮本地预设草案（0 LLM Token）。 */
 const EXAMPLES: SceneCapsule[] = [
   {
-    icon: Truck, label: "同城急件跑腿", sentence: "明天下午帮我跑腿取一份文件送到国贸，文件比较贵重，预算40元",
-    preset: { category: "同城跑腿", time: "明天下午", area: "国贸", budgetYuan: 40, note: "明天下午帮我跑腿取一份文件送到国贸，文件比较贵重，预算40元" },
+    icon: Sparkles, label: "精致家政保洁", sentence: "周六上午做一次日常保洁，厨房卫生间简单整理一下，预算150元",
+    preset: { category: "家政保洁", time: "周六上午", area: "", budgetYuan: 150, note: "周六上午做一次日常保洁，厨房卫生间简单整理一下，预算150元" },
   },
   {
-    icon: HeartPulse, label: "医院陪护看护", sentence: "明天下午陪我妈去协和复查，需要护工陪同，腿脚不便，预算300元",
-    preset: { category: "看护陪诊", time: "明天下午", area: "协和医院", budgetYuan: 300, note: "明天下午陪我妈去协和复查，需要护工陪同，腿脚不便，预算300元" },
+    icon: HeartPulse, label: "陪同看病就医", sentence: "明天下午陪我妈去协和复查，帮忙挂号候诊取药，腿脚不便，预算300元",
+    preset: { category: "就医陪诊", time: "明天下午", area: "协和医院", budgetYuan: 300, note: "明天下午陪我妈去协和复查，帮忙挂号候诊取药，腿脚不便，预算300元" },
   },
   {
-    icon: Wrench, label: "卫生间/厨房装修", sentence: "家里厨房水电改造加刷墙，十平米左右，需要包工包料，预算5000元",
-    preset: { category: "装修维修", time: "", area: "", budgetYuan: 5000, note: "家里厨房水电改造加刷墙，十平米左右，需要包工包料，预算5000元" },
+    icon: Wrench, label: "居家适老小修", sentence: "家里换个防滑扶手，再修一下水龙头和灯具，预算300元",
+    preset: { category: "适老维修", time: "", area: "", budgetYuan: 300, note: "家里换个防滑扶手，再修一下水龙头和灯具，预算300元" },
   },
   {
-    icon: Hand, label: "90分钟上门按摩", sentence: "上门按摩做全身推拿90分钟，女性技师优先，预算150元",
-    preset: { category: "上门按摩", time: "", area: "", budgetYuan: 150, note: "上门按摩做全身推拿90分钟，女性技师优先，预算150元" },
+    icon: Hand, label: "聊天解闷陪伴", sentence: "陪长辈散步聊天解闷，顺便教她用手机挂号，预算120元",
+    preset: { category: "居家轻养老陪伴", time: "", area: "", budgetYuan: 120, note: "陪长辈散步聊天解闷，顺便教她用手机挂号，预算120元" },
   },
 ];
 

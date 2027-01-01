@@ -261,8 +261,8 @@ try {
     await gp.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w2", { timeout: 5000 }).catch(() => {});
     const guestHomeOk = await gWait(async () => (await gp.getByTestId("guest-login-btn").isVisible().catch(() => false)) && (await gp.getByLabel("需求输入").isVisible().catch(() => false)), "guest-home-visible");
     step("模块1 游客首页见登录钮且对话舱不再被登录墙吞掉", guestHomeOk);
-    await gp.getByRole("button", { name: /同城急件跑腿/ }).first().click().catch(() => {});
-    const presetOk = await gWait(async () => (await gText()).includes("跑腿"), "guest-preset-draft", 30000);
+    await gp.getByRole("button", { name: /精致家政保洁/ }).first().click().catch(() => {});
+    const presetOk = await gWait(async () => (await gText()).includes("家政保洁"), "guest-preset-draft", 30000);
     step("模块1 游客点情境胶囊本地预设出草案（0 Token 冷启动）", presetOk);
     await gp.getByLabel("需求输入").fill("文件很贵重请小心").catch(() => {});
     await gp.keyboard.press("Enter").catch(() => {});
@@ -368,7 +368,7 @@ try {
   if (runSection("main")) {
   // ── 模块2 地址双保险 + 接单模式：精确门牌输入、存常用地址、纯线上开关、报价模式手切 ──
   {
-    await page.getByRole("button", { name: /同城急件跑腿/ }).first().click().catch(() => {});
+    await page.getByRole("button", { name: /精致家政保洁/ }).first().click().catch(() => {});
     const panelVisible = await page.getByTestId("address-panel").waitFor({ state: "visible", timeout: 30000 }).then(() => true).catch(() => false);
     step("模块2 对话舱右侧见地址面板", panelVisible);
     await page.getByTestId("exact-address-input").fill("幸福家园3号楼2单元802室").catch(() => {});
@@ -385,7 +385,7 @@ try {
     await page.getByTestId("online-only-toggle").click().catch(() => {});
     await page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w7", { timeout: 5000 }).catch(() => {});
     // 草案卡在生成草案前只显示占位：先点一枚情境胶囊长出草案，模式控件随之出现
-    await page.getByRole("button", { name: /同城急件跑腿/ }).first().click().catch(() => {});
+    await page.getByRole("button", { name: /精致家政保洁/ }).first().click().catch(() => {});
     await page.getByTestId("ppc-advanced-toggle").waitFor({ state: "visible", timeout: 60000 }).catch(() => {});
     await expandPpcAdvanced(page);
     await page.getByTestId("quote-mode-b").waitFor({ state: "visible", timeout: 60000 }).catch(() => {});
@@ -419,7 +419,9 @@ try {
 
   // ── 8C 中途切换品类（老板截图原样复现 → 真实服务端 switch_demand 清洗）──
   await page.getByRole("button", { name: /新建需求/ }).first().click().catch(() => {});
-  await page.getByText("90分钟上门按摩").first().click();
+  // 第4B刀：按摩胶囊已下线，深流程改打字输入同一句（mock 分流按句面关键词，与胶囊无关）
+  await page.getByLabel("需求输入").fill("上门按摩做全身推拿90分钟，女性技师优先，预算150元").catch(() => {});
+  await page.keyboard.press("Enter").catch(() => {});
   const sw1 = await waitFor(async () => (await bodyText()).includes("上门按摩") && (await bodyText()).includes("请提供详细地址"), "按摩草案");
   step("切换前：按摩草案生成", sw1);
   const addrInputCount = await page.locator("[data-testid='guided-fields'] input").count().catch(() => 0);
@@ -554,7 +556,7 @@ try {
   step("↺新建需求清空草案", tSw.includes("今天想办什么事"));
 
   // 1) 示例胶囊 → 微件渲染（chips + toggle + 真文本输入框）
-  await page.getByText("同城急件跑腿").first().click();
+  await page.getByText("精致家政保洁").first().click();
   const r1 = await waitFor(async () => (await bodyText()).includes("是什么物品？"), "R1 guided");
   step("R1 引导渲染", r1);
   const chips = await page.locator("[data-testid='guided-fields'] button").allInnerTexts().catch(() => []);
@@ -875,7 +877,9 @@ try {
     await page.getByRole("button", { name: /新建需求/ }).first().click().catch(() => {});
     // 根治第3刀：会话恢复会带回上一段场景（可能纯线上），先切回居家场景再点居家胶囊
     await page.getByText("居家生活服务").first().click({ timeout: 5000 }).catch(() => {});
-  await page.getByText("90分钟上门按摩").first().click().catch(() => {});
+  // 第4B刀：按摩胶囊已下线，三档体验价段改打字输入同一句触发按摩草案（mock 分流按句面）
+  await page.getByLabel("需求输入").fill("上门按摩做全身推拿90分钟，女性技师优先，预算150元").catch(() => {});
+  await page.keyboard.press("Enter").catch(() => {});
     let tiersOk = false;
     let tierAmount = "";
     try {
@@ -938,7 +942,7 @@ try {
     // 22A：欢迎态先点灵感胶囊开聊展开草案卡，再打开高级约定抽屉
     await page.getByRole("button", { name: /新建需求/ }).first().click().catch(() => {});
     await page.getByText("居家生活服务").first().click({ timeout: 5000 }).catch(() => {});
-  await page.getByRole("button", { name: /同城急件跑腿/ }).first().click().catch(() => {});
+  await page.getByRole("button", { name: /精致家政保洁/ }).first().click().catch(() => {});
     await page.getByTestId("advanced-drawer-toggle").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     await page.getByTestId("advanced-drawer-toggle").click().catch(() => {});
     const preToggle = page.getByTestId("preauth-toggle");
@@ -1030,7 +1034,7 @@ try {
       await page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
       await page.waitForFunction((sid) => { let txt = ""; try { txt = document.body?.innerText || ""; } catch { txt = ""; } const k = "__otoStable_" + sid; const prev = window[k]; const now = Date.now(); if (!prev || prev.t !== txt) { window[k] = { t: txt, since: now }; return false; } return now - prev.since >= 350; }, "w50", { timeout: 5000 }).catch(() => {});
       await page.getByRole("button", { name: /新建需求/ }).first().click().catch(() => {});
-  await page.getByText("医院陪护看护").first().click().catch(() => {});
+  await page.getByText("陪同看病就医").first().click().catch(() => {});
       await waitFor(async () => (await bodyText()).includes("陪") , "real llm", 60000);
       console.log("REAL_LLM_SMOKE=done(non-blocking)");
     } catch (e) {

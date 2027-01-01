@@ -49,6 +49,9 @@ test("设计服务/居家轻养老/适老维修/陪伴交友新建 Schema 关键
   for (const k of ["delivery_format", "poster_size", "visual_style", "core_copy"]) assert.ok(designKeys.includes(k), `design 缺 ${k}`);
   const elderKeys = getCategorySchema("elder_companion")!.slots.map((s) => s.key);
   for (const k of ["duration", "elder_mobility", "care_focus", "home_rules"]) assert.ok(elderKeys.includes(k), `elder 缺 ${k}`);
+  // 第4B刀：教长辈用手机挂号防骗预设（companionship 既有 chips 槽位追加，不新增槽位）
+  const companionship = getCategorySchema("elder_companion")!.slots.find((s) => s.key === "companionship")!;
+  assert.ok(companionship.options.includes("教长辈用手机挂号与防骗"), "elder companionship 缺手机教学预设");
   const agingKeys = getCategorySchema("aging_retrofit")!.slots.map((s) => s.key);
   for (const k of ["renovation_area", "safety_needs", "door_circuit"]) assert.ok(agingKeys.includes(k), `aging 缺 ${k}`);
   const companionKeys = getCategorySchema("companion")!.slots.map((s) => s.key);

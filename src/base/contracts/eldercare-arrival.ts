@@ -1,6 +1,7 @@
 /**
  * 高龄陪伴/陪诊“到场健康初态互认”纯核（第 5 刀）：
- * - 分类只认既有陪诊/照护类标识（publish-draft「看护陪诊」场景词表同源 + 适老/高龄陪伴表述）；
+ * - 分类只认既有陪诊/照护类标识（publish-draft「看护陪诊」场景词表同源 + 适老/高龄陪伴表述；
+ *   第4B刀补养老陪伴标准名与 elder_companion id、就医陪诊/陪同看病新词互认）；
  *   弹药侧 companion-v1 实为「陪玩交友」，绝不纳入，避免误伤非陪诊订单。
  * - 门禁判定纯函数：仅 ARRIVED/STARTED 两个到场推进点拦截；已有互认记录（terms）或本次勾选任一成立即放行。
  * 本文件无 IO、无框架依赖（base 纯核）。
@@ -38,9 +39,12 @@ const ELDERCARE_TEXT_PATTERNS: RegExp[] = [
   /陪同就医/,
   /陪同看病/,
   /陪护就医/,
+  // 第4B刀：养老陪伴标准名（居家轻养老陪伴/养老陪伴）与就医陪诊新词（陪诊子串已含，显式固化防词表漂移）
+  /养老陪伴/,
+  /就医陪诊/,
 ];
 
-const ELDERCARE_ID_PATTERN = /eldercare|elder-care|medical-escort|hospital-escort|escort-medical/i;
+const ELDERCARE_ID_PATTERN = /eldercare|elder-care|elder_companion|elder-companion|medical-escort|hospital-escort|escort-medical/i;
 
 /** 是否高龄陪伴/陪诊类订单（标题/类目/弹药 id/场景任一命中）。 */
 export function isEldercareCompanionOrder(signals: EldercareOrderSignals): boolean {

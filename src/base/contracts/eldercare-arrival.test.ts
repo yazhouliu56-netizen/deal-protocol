@@ -16,6 +16,17 @@ test("陪诊/看护类标识命中；陪玩交友 companion 与普通家政不�
   assert.equal(isEldercareCompanionOrder({}), false);
 });
 
+test("第4B刀加固：养老陪伴标准名/id 与就医新词全部触发，陪玩/家政反例不变", () => {
+  assert.equal(isEldercareCompanionOrder({ category: "居家轻养老陪伴" }), true);
+  assert.equal(isEldercareCompanionOrder({ category: "养老陪伴" }), true);
+  assert.equal(isEldercareCompanionOrder({ ammoId: "elder_companion" }), true);
+  assert.equal(isEldercareCompanionOrder({ title: "就医陪诊半天" }), true);
+  assert.equal(isEldercareCompanionOrder({ title: "陪同看病取药" }), true);
+  assert.equal(isEldercareCompanionOrder({ title: "陪玩交友逛街", category: "companion" }), false);
+  assert.equal(isEldercareCompanionOrder({ title: "纯聊天陪玩两小时" }), false);
+  assert.equal(isEldercareCompanionOrder({ title: "日常保洁做饭" }), false);
+});
+
 test("门禁：陪诊订单 ARRIVED/STARTED 未勾选且无既有记录 → 拦截；已勾选/有记录 → 放行", () => {
   assert.deepEqual(
     evaluateEldercareArrivalGate({ isEldercare: true, nextStatus: "ARRIVED", confirmedByBody: false }),

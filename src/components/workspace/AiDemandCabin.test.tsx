@@ -156,17 +156,17 @@ describe("AiDemandCabin 对话舱", () => {
 
     // 欢迎与四示例（22A 欢迎态标题，问候语气泡收进开聊后对话区）
     expect(c.textContent).toContain("今天想办什么事");
-    expect(c.textContent).toContain("同城急件跑腿");
-    expect(c.textContent).toContain("医院陪护看护");
-    expect(c.textContent).toContain("卫生间/厨房装修");
-    expect(c.textContent).toContain("90分钟上门按摩");
+    expect(c.textContent).toContain("精致家政保洁");
+    expect(c.textContent).toContain("陪同看病就医");
+    expect(c.textContent).toContain("居家适老小修");
+    expect(c.textContent).toContain("聊天解闷陪伴");
     expect(c.textContent).toContain("语音说");
     // 截图刀：底部信任细字默认居家口径、无 AES 黑话
     expect(c.querySelector('[data-testid="cabin-trust-line"]')?.textContent).toContain("线下服务行程守护");
     expect(c.querySelector('[data-testid="cabin-trust-line"]')?.textContent).not.toContain("AES");
 
     // 点示例跑腿 → 第一轮
-    const chip = [...c.querySelectorAll("button")].find((b) => b.textContent?.includes("同城急件跑腿"))!;
+    const chip = [...c.querySelectorAll("button")].find((b) => b.textContent?.includes("精致家政保洁"))!;
     await act(async () => {
       chip.click();
       await wait(30);
@@ -227,7 +227,7 @@ describe("AiDemandCabin 对话舱", () => {
     });
     const onPublish = vi.fn(async () => ({ ok: true }));
     const c = mount(<AiDemandCabin onPublish={onPublish} />);
-    const chip = [...c.querySelectorAll("button")].find((b) => b.textContent?.includes("同城急件跑腿"))!;
+    const chip = [...c.querySelectorAll("button")].find((b) => b.textContent?.includes("精致家政保洁"))!;
     await act(async () => { chip.click(); await wait(30); });
 
     const advToggle = c.querySelector('[data-testid="advanced-drawer-toggle"]') as HTMLButtonElement | null;
@@ -342,7 +342,7 @@ describe("AiDemandCabin 对话舱", () => {
     const onPublish = vi.fn(async () => ({ ok: true }));
     const c = mount(<AiDemandCabin onPublish={onPublish} />);
     // 22A：欢迎态不渲染草案卡，先点灵感胶囊开聊（队列首响即信息不完备草案）
-    const chip = [...c.querySelectorAll("button")].find((b) => b.textContent?.includes("同城急件跑腿"))!;
+    const chip = [...c.querySelectorAll("button")].find((b) => b.textContent?.includes("精致家政保洁"))!;
     await act(async () => {
       chip.click();
       await wait(30);

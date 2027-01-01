@@ -65,7 +65,7 @@ export const CANONICAL_CATEGORIES: readonly CanonicalCategory[] = [
   {
     id: "care_companion",
     name: "看护陪诊",
-    aliases: ["看护陪诊", "医疗陪护", "陪护看护", "陪诊陪护", "陪诊", "陪护", "看护", "护工", "照护", "康复护理", "care-companion-v1", "care_companion"],
+    aliases: ["看护陪诊", "医疗陪护", "陪护看护", "陪诊陪护", "陪诊", "陪护", "看护", "护工", "照护", "康复护理", "care-companion-v1", "care_companion", "就医陪诊", "陪同看病", "陪同就医"],
     legacyAmmoIds: ["care-companion-v1"],
   },
   {
@@ -236,7 +236,7 @@ const KEYWORD_RULES: ReadonlyArray<readonly [CanonicalCategoryId, readonly strin
   ["design_service", ["平面设计", "海报设计", "logo", "设计海报", "做海报", "视觉设计", "品牌设计", "包装设计", "海报"]],
   ["aging_retrofit", ["适老", "无障碍改造", "防滑改造", "扶手安装", "浴室改造"]],
   ["elder_companion", ["居家轻养老", "轻养老", "养老陪伴", "长辈陪伴", "陪老人", "老人陪伴", "陪长辈", "照护长辈", "居家养老"]],
-  ["care_companion", ["陪诊", "护工", "陪护", "看护", "医疗陪护", "康复护理", "陪同就医", "医院陪同"]],
+  ["care_companion", ["陪诊", "护工", "陪护", "看护", "医疗陪护", "康复护理", "陪同就医", "医院陪同", "就医陪诊", "陪同看病"]],
   ["pc_assembly", ["电脑装机", "装机", "电脑维修", "笔记本维修", "清灰换硅脂", "系统重装"]],
   ["pet_care", ["宠物寄养", "寄养", "宠物喂养", "上门喂猫", "遛狗", "宠物托养"]],
   ["home_organizing", ["全屋整理", "收纳整理", "衣柜收纳", "厨房收纳", "搬家收纳", "断舍离", "整理收纳"]],

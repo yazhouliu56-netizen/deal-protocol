@@ -51,6 +51,8 @@ test("维修四路唯一路由：家电/装修/电脑装机/适老互不抢占",
 
 test("陪护四名与收纳双归属唯一路由", () => {
   for (const raw of ["医疗陪护", "陪护看护", "看护陪诊", "陪诊陪护"]) assert.equal(idOf(raw), "care_companion", raw);
+  // 第4B刀温和化新名归一（04B 胶囊 preset.category 口径）
+  for (const raw of ["就医陪诊", "陪同看病", "陪同看病就医", "陪同就医"]) assert.equal(idOf(raw), "care_companion", raw);
   for (const raw of ["全屋整理收纳", "收纳整理", "衣柜收纳"]) assert.equal(idOf(raw), "home_organizing", raw);
   assert.equal(idOf("家政保洁"), "housekeeping");
   assert.equal(idOf("深度保洁"), "housekeeping");

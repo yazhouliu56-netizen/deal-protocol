@@ -3668,7 +3668,7 @@ if (runModule("m17")) {
         (capsuleText || "").includes("起"),
       `capsule=${capsuleText}`,
     );
-    await guestPage17.getByRole("button", { name: /同城急件跑腿/ }).first().click().catch(() => {});
+    await guestPage17.getByRole("button", { name: /精致家政保洁/ }).first().click().catch(() => {});
     await guestPage17.getByTestId("draft-privacy-note").waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
     const privacyVisible = await guestPage17.getByTestId("draft-privacy-note").isVisible().catch(() => false);
     const privacyText = await guestPage17.getByTestId("draft-privacy-note").textContent().catch(() => "");

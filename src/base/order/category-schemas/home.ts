@@ -17,7 +17,7 @@ export const ELDER_COMPANION_SCHEMA: CategorySchemaDef = {
     { key: "duration", label: "服务时长", widget: "time_slot", required: true, options: ["2小时", "半天", "一天", "连续多天"], step: 1 },
     { key: "elder_mobility", label: "行动情况", widget: "chips", required: true, options: ["可自理", "需搀扶", "坐轮椅", "卧床"], step: 1 },
     { key: "care_focus", label: "照护重点", widget: "chips", required: true, options: ["陪聊天散步", "协助起居", "陪诊陪检", "提醒吃药"], step: 2 },
-    { key: "companionship", label: "陪伴方式", widget: "chips", required: false, options: ["聊天陪伴", "散步活动", "读书看报", "陪逛买菜"], step: 2 },
+    { key: "companionship", label: "陪伴方式", widget: "chips", required: false, options: ["聊天陪伴", "散步活动", "读书看报", "陪逛买菜", "教长辈用手机挂号与防骗"], step: 2 },
     { key: "home_rules", label: "居家禁忌", widget: "chips", required: false, options: [...HOME_RULES_OPTIONS], multiple: true, step: 5 },
   ],
 };
