@@ -47,6 +47,8 @@ function isProtectedRoute(pathname: string): boolean {
     pathname === "/lab" ||
     pathname === "/landing" ||
     pathname === "/offline" ||
+    // 小肥肥 AI 管家工作台（第 1 切片）：游客免墙体验，登录绑定在页内按需引导
+    pathname === "/concierge" ||
     pathname.startsWith("/m20/") ||
     pathname.startsWith("/f20/") ||
     pathname.startsWith("/lab/") ||

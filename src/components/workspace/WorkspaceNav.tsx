@@ -251,6 +251,7 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
 
   if (!user) {
     // 模块1 拆墙：游客在首页 /（下单人）可完整体验对话舱；/?view=provider 与一切子路由仍登录守卫。
+    // 第 1 切片：/concierge 管家工作台同口径放行游客体验（发布/家庭同步时再走登录鉴权）。
     const isHome = pathname === "/";
     const guestProviderAttempt = isHome && view === "provider";
     const guestHeader = (
@@ -300,7 +301,7 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
         )}
       </header>
     );
-    if (isHome && !guestProviderAttempt) {
+    if ((isHome && !guestProviderAttempt) || pathname === "/concierge") {
       return (
         <>
           {guestHeader}
