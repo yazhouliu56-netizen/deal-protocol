@@ -7,28 +7,8 @@ import { extractJsonObject } from "@/base/ai/json-extract";
 import { scrubPiiForModel } from "@/base/risk/pii-scrub";
 import { resolvePiiPlaintext } from "@/base/safe/pii-crypto";
 import { ensurePiiKeyConfigured } from "@/lib/pii-key";
-
-/** 姓名本地比对归一：去空白与常见连接符后等值（仅服务端内存比对，绝不入模/落日志）。 */
-function normalizeName(v: unknown): string {
-  return typeof v === "string" ? v.replace(/[\s·・.]/g, "") : "";
-}
-
-/** 有效期解析：支持 YYYY-MM-DD / YYYY年M月D日 / YYYY/MM/DD；解析不到返回 null（视为未证实）。 */
-function parseCertExpiryDate(raw: unknown): Date | null {
-  if (typeof raw !== "string" || !raw.trim()) return null;
-  const m = raw.match(/(\d{4})\D(\d{1,2})\D(\d{1,2})/);
-  if (!m) return null;
-  const y = Number(m[1]); const mo = Number(m[2]); const d = Number(m[3]);
-  if (!Number.isFinite(y) || mo < 1 || mo > 12 || d < 1 || d > 31) return null;
-  const dt = new Date(Date.UTC(y, mo - 1, d));
-  return Number.isFinite(dt.getTime()) ? dt : null;
-}
-
-function isExpiredLocal(expiry: Date | null, now = new Date()): boolean {
-  if (!expiry) return false;
-  const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
-  return expiry.getTime() < today;
-}
+// 第2-3B刀：四 helper 原样抽至共用工具（行为不变），管理端与自助核验共用同一口径。
+import { extractImages, isExpiredLocal, normalizeName, parseCertExpiryDate } from "@/lib/review/cert-ai-helpers";
 
 /**
  * 模块10 高敏资质 AI 视觉初审官（管理员）：
@@ -38,23 +18,6 @@ function isExpiredLocal(expiry: Date | null, now = new Date()): boolean {
  * POST /api/admin/review/ai-check { profileId, autoApprove? }
  */
 const STATUTORY_HIGH_RISK_RE = /高压电工|电工证|医疗|医生|护士|电梯|燃气|特种作业|驾驶|叉车|焊工证|高空作业/;
-
-function extractImages(raw: unknown): string[] {
-  const out: string[] = [];
-  const items = Array.isArray(raw) ? raw : raw ? [raw] : [];
-  for (const it of items) {
-    if (typeof it === "string") {
-      if (it.startsWith("http") || it.startsWith("data:image/")) out.push(it);
-    } else if (it && typeof it === "object") {
-      const o = it as Record<string, unknown>;
-      const img = [o.image, o.url, o.dataUrl].find(
-        (v): v is string => typeof v === "string" && (v.startsWith("http") || v.startsWith("data:image/")),
-      );
-      if (img) out.push(img);
-    }
-  }
-  return out.slice(0, 3);
-}
 
 export const POST = withAuth(async (req: Request, user) => {
   const svc = getServiceClient();

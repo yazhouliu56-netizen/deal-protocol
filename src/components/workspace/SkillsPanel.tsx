@@ -11,6 +11,7 @@ import { ListSkeleton } from "./Skeletons";
 import { Camera, Plus, Trash2, Wrench } from "lucide-react";
 import { downscalePhotoToDataUrl } from "@/lib/photo";
 import OnboardingExamsCard from "@/components/skills/OnboardingExamsCard";
+import PoliceClearanceCard from "@/components/skills/PoliceClearanceCard";
 
 interface ProfileArchive {
   bio: string | null;
@@ -401,6 +402,9 @@ export default function SkillsPanel() {
 
       {/* 第2-3A刀：上岗考核（红线必考 + AI 共情面试），养老陪伴/陪诊类目接单门禁前置 */}
       <OnboardingExamsCard />
+
+      {/* 第2-3B刀：电子无犯罪记录证明 AI 核验（高信任展示项，暂不加接单硬门禁） */}
+      <PoliceClearanceCard />
 
       {/* 批18 装备清单与作品案例：公开信任信号（名片/报价展示），文案过合规、图片自动压缩 */}
       <section className="rounded-3xl border border-[var(--color-duo-swan)] bg-white p-5 shadow-sm" data-testid="gear-portfolio-section">

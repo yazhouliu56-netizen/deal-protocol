@@ -203,6 +203,17 @@ export async function GET(request: NextRequest) {
       results.push(`maintenance_sweep SKIP: ${msg}`);
     }
 
+    // 3.8 第2-3B刀 每日合规复核（每日段）：资质到期失效/14天提醒 + 透明违约阈值停单（双表+台账+通知，幂等）
+    try {
+      const { sweepQualificationExpiry, sweepViolationSuspensions } = await import("@/lib/safety/provider-compliance-sweep");
+      const expiry = await sweepQualificationExpiry(supabase, now);
+      const violations = await sweepViolationSuspensions(supabase, now);
+      results.push(`compliance_sweep: 过期失效 ${expiry.expired} 到期提醒 ${expiry.warned} 停单 ${violations.suspended}`);
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : String(e);
+      results.push(`compliance_sweep SKIP: ${msg}`);
+    }
+
     }
     if (runHourly) {
     // 3.5 批12 周期契约到期扫描：next_run_at 已到且当期已结算 → 生成下一期（结算钩子兜底）
