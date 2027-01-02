@@ -224,6 +224,16 @@ export async function GET(request: NextRequest) {
       results.push(`compliance_sweep SKIP: ${msg}`);
     }
 
+    // 双边匹配第1切片 软画像每日兜底（每日段）：过期画像与近期活跃服务者批量刷新（失败不影响其余巡检）
+    try {
+      const { batchRefreshProviderSoftProfiles } = await import("@/lib/matching/soft-profile-service");
+      const soft = await batchRefreshProviderSoftProfiles({ limit: 30, staleHours: 24 });
+      results.push(`soft_profile_sweep: 扫描 ${soft.scanned} 刷新 ${soft.refreshed} 失败 ${soft.failed}`);
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : String(e);
+      results.push(`soft_profile_sweep SKIP: ${msg}`);
+    }
+
     }
     if (runHourly) {
     // 3.5 批12 周期契约到期扫描：next_run_at 已到且当期已结算 → 生成下一期（结算钩子兜底）

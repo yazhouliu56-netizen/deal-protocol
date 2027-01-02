@@ -11,6 +11,7 @@ import {
   reviewRevealAt,
   starToPassedCount,
 } from "@/lib/review/reveal";
+import { refreshProviderSoftProfileSafe } from "@/lib/matching/soft-profile-service";
 
 /**
  * 模块7 合同互评统一接口（order_reviews 唯一权威源）：
@@ -158,6 +159,7 @@ export const POST = withAuth(async (req: Request, user, ...args: unknown[]) => {
   // 双方齐评 → 内部揭晓并应用信用（对外仍走批次墙）；到期同理（惰性）
   const rows = await revealContractReviews(svc, contractId);
   const mine = rows.find((r) => r.reviewer_id === user.id);
+  void refreshProviderSoftProfileSafe(revieweeId, contractId);
   return NextResponse.json({
     success: true,
     rating,

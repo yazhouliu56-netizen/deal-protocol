@@ -26,6 +26,7 @@ import { loadComplianceContext } from "@/lib/compliance/context";
 import { logComplianceHit } from "@/lib/compliance/audit-log";
 import { autoFlag } from "@/base/risk/moderation";
 import { maskEvidencePii } from "@/base/ai/evidence-normalize";
+import { refreshProviderSoftProfileSafe } from "@/lib/matching/soft-profile-service";
 
 /** 三勾→星翻译表（默认锁定：3→5 / 2→4 / 1→2 / 0→1，改一行即换）。 */
 const CHECKS_TO_STARS = [1, 2, 4, 5] as const;
@@ -170,6 +171,7 @@ export const POST = withAuth(async (req, user) => {
   // 双方齐评/到期 → 立即揭晓并统一应用信用（与现役合同互评同一助手）
   const revealedRows = await revealContractReviews(supabase, contractId).catch(() => []);
   const mineRow = revealedRows.find((r) => r.reviewer_id === user.id);
+  void refreshProviderSoftProfileSafe(revieweeId, contractId);
   void dimensionScores;
   void reviewDef;
 

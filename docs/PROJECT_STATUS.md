@@ -1,7 +1,7 @@
 # 项目状态档案 — deal-protocol（单一真相源 · 快照卡）
 
 <!-- STATUS-AUTO:BEGIN -->
-> 自动刷新头（sync-status-header.mjs 生成，勿手改）：日期 2027-01-02 ｜ HEAD `1c14554`（feat(concierge): 小肥肥管家第 4 切片（终局收官）——家庭共享协办空间与省心战绩名片）｜ 分支 feat/core-realignment ｜ 声明用例 vitest 1675 条（303 文件）+ node:test 1590 条（175 文件）
+> 自动刷新头（sync-status-header.mjs 生成，勿手改）：日期 2027-01-02 ｜ HEAD `ed68da7`（feat(concierge): 小肥肥管家第 5 切片——工具推理环、自动记忆蒸馏与长对话折叠）｜ 分支 feat/core-realignment ｜ 声明用例 vitest 1699 条（304 文件）+ node:test 1590 条（175 文件）
 <!-- STATUS-AUTO:END -->
 
 > 管辖范围：`deal-protocol/` 单体仓库。技术债唯一事实源 → [`docs/DEBT_CLEANUP_REGISTER.md`](DEBT_CLEANUP_REGISTER.md)。

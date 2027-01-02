@@ -10,6 +10,7 @@ import { computeWarrantyExpiresPatch } from "@/lib/warranty/core";
 import { reviewUnlockPatch } from "@/lib/review/cooldown";
 import { releaseMilestoneRowAtomic } from "@/lib/wallet/wallet-atomic";
 import { CONTRACT_PAUSED_MESSAGE, isContractPaused } from "@/lib/contract/pause-guard";
+import { refreshProviderSoftProfileSafe } from "@/lib/matching/soft-profile-service";
 
 /**
  * 里程碑行级流转（C 全功能 M1 · 用户裁决 2026-09-23）。
@@ -734,6 +735,9 @@ export async function settleContractIfComplete(
   } catch (e) {
     console.warn("[voucher] auto-grant after settle skipped:", e instanceof Error ? e.message : String(e));
   }
+
+  // 软画像飞轮：结案后非阻塞刷新（失败留痕不回滚结算）
+  if (c.provider_id) void refreshProviderSoftProfileSafe(c.provider_id, contractId);
 
   return {
     settled: true,

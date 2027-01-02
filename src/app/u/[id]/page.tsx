@@ -78,6 +78,11 @@ export default async function PublicTrustPage({ params }: { params: Promise<{ id
                   {b}
                 </span>
               ))}
+              {dto.softTags.map((t) => (
+                <span key={t} data-testid="public-soft-tag" className="inline-flex items-center gap-1 rounded-full bg-[var(--color-duo-green)]/20 px-2.5 py-1 text-xs font-bold text-[var(--color-duo-green-ink)]">
+                  {t}
+                </span>
+              ))}
               {dto.badge && (
                 <span data-testid="public-badge" className="inline-flex items-center gap-1 rounded-full bg-amber-400 px-3 py-1 text-xs font-black text-neutral-900">
                   <ShieldCheck className="size-3.5" aria-hidden="true" />

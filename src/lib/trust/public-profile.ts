@@ -13,6 +13,7 @@ import {
 } from "@/lib/review/display-batch";
 import { cleanGearList, cleanPortfolioItems } from "@/lib/profile/portfolio";
 import { evaluateBadgeTier, isColdStart } from "@/lib/trust/badge";
+import { SOFT_TRAIT_LEXICON } from "@/base/matching/soft-profile";
 import { cityBeatPercentile } from "@/lib/feedback/core";
 
 /**
@@ -71,6 +72,8 @@ export interface PublicTrustProfileDto {
   reviewDims: { punctuality: number | null; professionalism: number | null; cleanliness: number | null };
   /** 批21 同城超越百分比：本人与同行只比已生效批次快照均值（无快照/样本不足为 null 不展示；绝不读实时内部评分）。 */
   cityBeatPct: number | null;
+  /** 双边匹配第1切片 软特质徽章：仅公开非敏标签（词典白名单内，最多4枚；无画像空数组不展示）。 */
+  softTags: string[];
 }
 
 const PUBLIC_PROFILE_COLUMNS =
@@ -323,6 +326,17 @@ export async function loadPublicTrustProfile(svc: Svc, id: string): Promise<Publ
     }
   }
 
+  // 双边匹配第1切片：软画像标签仅透出词典白名单内的公开标签（库内异常值不外溢），缺席降级空数组
+  let softTags: string[] = [];
+  try {
+    const { data: sp } = await svc.from("provider_soft_profiles").select("soft_tags").eq("provider_id", id).maybeSingle();
+    const labels = new Set(SOFT_TRAIT_LEXICON.map((t) => t.label));
+    const raw = (sp as { soft_tags?: unknown } | null)?.soft_tags;
+    if (Array.isArray(raw)) softTags = raw.filter((t): t is string => typeof t === "string" && labels.has(t)).slice(0, 4);
+  } catch {
+    softTags = [];
+  }
+
   const createdMs = p.created_at ? Date.parse(p.created_at) : NaN;
   const memberDays = Number.isFinite(createdMs) ? Math.max(0, Math.floor((Date.now() - createdMs) / 86_400_000)) : 0;
 
@@ -357,5 +371,6 @@ export async function loadPublicTrustProfile(svc: Svc, id: string): Promise<Publ
     coldStart,
     reviewDims,
     cityBeatPct,
+    softTags,
   };
 }
