@@ -21,6 +21,8 @@ import type {
 import { buildClientMessageEventKey } from "@/lib/concierge/logic";
 import { streamConciergeChat } from "@/lib/concierge/stream-client";
 import MessageActionCards from "./MessageActionCards";
+import ToolTraceBadge from "./ToolTraceBadge";
+import type { ToolTraceStep } from "@/lib/concierge/types";
 const TRANSITION = "all 300ms cubic-bezier(0.16, 1, 0.3, 1)" as const;
 const INSPIRATIONS: Array<{ label: string; prompt: string }> = [
   { label: "精致家政保洁", prompt: "帮我约一次精致家政保洁" },
@@ -67,6 +69,8 @@ export interface ConciergeChatStreamProps {
   onOpenFeed: () => void;
   /** 云端主线线程 id（登录同步后回填，游客为 null 时不写云）。 */
   mainThreadId: string | null;
+  /** 第 5 切片：工具轨迹同步到舞台步骤条（空数组表示新一轮开始清空）。 */
+  onToolTrace?: (trace: ToolTraceStep[]) => void;
 }
 export default function ConciergeChatStream({
   butlerName,
@@ -83,6 +87,7 @@ export default function ConciergeChatStream({
   onSaveBeforeLogin,
   onOpenFeed,
   mainThreadId,
+  onToolTrace,
 }: ConciergeChatStreamProps) {
   const [input, setInput] = useState("");
   const [busyApproveId, setBusyApproveId] = useState("");
@@ -117,7 +122,7 @@ export default function ConciergeChatStream({
           threadId: mainThreadId,
           role: m.role === "system" ? "system_event" : m.role,
           content: m.content.slice(0, 4000),
-          cardType: m.action?.demand || m.action?.memorySuggestion ? "chat_action" : null,
+          cardType: m.action?.demand || m.action?.memorySuggestion || m.action?.toolTrace ? "chat_action" : null,
           cardPayload: m.action ?? null,
           sourceEventKey: buildClientMessageEventKey(m.id),
         })),
@@ -145,6 +150,8 @@ export default function ConciergeChatStream({
     let yieldedText = false;
     let finalContent = "";
     let finalAction: ConciergeActionPayload | null = null;
+    let toolTraceNow: ToolTraceStep[] = [];
+    onToolTrace?.([]);
     const ensureAssistant = (): string => {
       if (!assistantId) {
         assistantId = newId("ai");
@@ -157,7 +164,13 @@ export default function ConciergeChatStream({
     const result = await streamConciergeChat(
       { message: text, history, currentDraft, guidedFields, butlerName, householdSummary },
       {
-        onStatus: (step, label) => {
+        onStatus: (step, label, trace) => {
+          if (trace?.length) {
+            toolTraceNow = trace;
+            onToolTrace?.(trace);
+            const id = ensureAssistant();
+            patchMsg(id, (m) => ({ ...m, toolTrace: trace }));
+          }
           if (step === "drafting") onMoodStatus("working", label || "正在整理委托卡和待确认事项");
           else onMoodStatus("working", label || "正在对照家里习惯整理需求");
         },
@@ -171,10 +184,12 @@ export default function ConciergeChatStream({
           finalAction = payload;
           if (!finalContent) finalContent = payload.demand?.question || "已为您整理好，请看下方卡片。";
           const id = ensureAssistant();
+          if (payload.toolTrace?.length) toolTraceNow = payload.toolTrace;
           patchMsg(id, (m) => ({
             ...m,
             content: m.content || payload.demand?.question || "已为您整理好，请看下方卡片。",
             action: payload,
+            toolTrace: payload.toolTrace ?? m.toolTrace ?? null,
           }));
           if (payload.demand) onDraftChange(payload.demand.draft, payload.demand.guidedFields);
         },
@@ -197,6 +212,7 @@ export default function ConciergeChatStream({
           content: finalContent || `我是${butlerName}，随时都在。您直接说想办的事，我来帮您办。`,
           ts: assistantTs,
           action: finalAction,
+          toolTrace: toolTraceNow.length ? toolTraceNow : null,
         };
       }
       syncAppendMessages([finalMsg]);
@@ -457,6 +473,7 @@ export default function ConciergeChatStream({
                     </p>
                   </div>
                   <span className="pl-11 text-[10px] leading-none text-[var(--color-duo-hare)]">{timeLabel(msg.ts)}</span>
+                  <ToolTraceBadge trace={msg.toolTrace ?? msg.action?.toolTrace ?? []} />
                   <MessageActionCards
                     msg={msg}
                     memorySaved={savedMemoryIds.has(msg.id)}

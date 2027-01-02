@@ -9,6 +9,7 @@ import { getServiceClient } from "@/lib/supabase-client";
 import { buildCandidateApprovalEventKey, buildContractPendingHeldEventKey } from "./logic";
 import { collectPendingSnapshot, loadWorkspaceRow } from "./cloud-sync-snapshot";
 import { importGuestState, type GuestImportPayload } from "./cloud-sync-import";
+import { parseDistilledMemory } from "./memory-distiller";
 
 export { getPendingOrderSummary } from "./cloud-sync-snapshot";
 export { importGuestState, type GuestImportPayload };
@@ -28,6 +29,8 @@ interface WorkspaceRow {
   household_group_id: string | null;
   current_draft: unknown;
   guided_fields: unknown;
+  distilled_memory?: unknown;
+  compacted_summary?: string | null;
 }
 
 export async function ensureWorkspace(svc: Svc, userId: string): Promise<{ row: WorkspaceRow; existed: boolean }> {
@@ -229,6 +232,8 @@ export async function fetchConciergeState(userId: string, svc?: Svc): Promise<Co
     guidedFields: (Array.isArray(ws.guided_fields) ? ws.guided_fields : []) as ConciergeCloudState["guidedFields"],
     mainThreadId: main.id,
     threads,
+    distilledMemory: parseDistilledMemory(ws.distilled_memory),
+    compactedSummary: typeof ws.compacted_summary === "string" && ws.compacted_summary.trim() ? ws.compacted_summary : null,
   };
 }
 

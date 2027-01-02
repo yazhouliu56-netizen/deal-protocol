@@ -7,7 +7,7 @@
 
 ## 统计口径声明（与指令预期数的差异说明）
 
-- 【2026-12-31 第6批翻新】下行 99/100 口径为 2026-08-15 建档快照，已作废。当前磁盘实测（第6批删除 13 条死路由后）：`src/app/api` 下共 **181 个 `route.ts`**（node 递归计数）；`src/components` 共 **130 个 `.tsx`**（含测试文件）。板块一/二逐行明细为历史建档快照，已删项与失真标注已在各行按第6批口径更正；迁移待办以文末「2026-12-28 云端迁移待办补登」节为准（≥20261214 共 24 份逐行在册，与 check-migrations-registered 门禁同口径）。
+- 【2026-12-31 第6批翻新】下行 99/100 口径为 2026-08-15 建档快照，已作废。当前磁盘实测（第6批删除 13 条死路由后）：`src/app/api` 下共 **181 个 `route.ts`**（node 递归计数）；`src/components` 共 **130 个 `.tsx`**（含测试文件）。板块一/二逐行明细为历史建档快照，已删项与失真标注已在各行按第6批口径更正；迁移待办以文末「2026-12-28 云端迁移待办补登」节为准（≥20261214 共 25 份逐行在册，与 check-migrations-registered 门禁同口径）。
 - 历史口径存档（仅溯源，勿再引用）：建档时实际盘点 99 个 route.ts，65 活跃 + 26 孤儿 + 9 基础设施 = 100 条路由记录。
 - 本台账按**真实盘点**逐行全量建档：**65 活跃 + 26 孤儿 + 9 基础设施 = 100 条路由记录（99 route.ts + 1 条合并展开）**。编号按 A/B/C 前缀分组，全部逐行，无概括缩写。
 
@@ -493,7 +493,7 @@
 
 > **云端事实裁决（2026-12-28）**：云端 Supabase 自会话初期暂停至今从未解冻，`supabase/migrations/` 下 `20261210`–`20270104` 全部 50 份新增迁移（含全站重整第1~5批的 20261231 与 20270101–20270104）均为【未上云待执行】。既有登记（本台账云端 DDL 同步两处范围表述）覆盖 `20261210`–`20261213` 共 32 份；本节补登 `20261214`–`20261229` 共 12 份逐文件状态。执行通道：云端解冻后在 SQL Editor 按文件名顺序手工执行，或合并 master 后经 `.github/workflows/db-migration.yml`（Management API 应用）；**严禁裸 `supabase db push`**（`package.json` 的 `db:migrate` 脚本已于工程治理批准移除）。`20261214` 起新增迁移文件必须先登记入本节清单再提交，由 `scripts/check-migrations-registered.mjs` 物理拦截（check:quick + pre-commit 同步执行）。
 
-### 云端迁移待办清单（补登，共 24 份 ≥20261214 逐行在册）
+### 云端迁移待办清单（补登，共 25 份 ≥20261214 逐行在册）
 
 | 迁移文件 | 云端状态 |
 |---|---|
@@ -521,6 +521,7 @@
 | `20270108_concierge_threads_and_events.sql` | 未上云待执行（小肥肥管家第 2 切片：concierge_workspaces/threads/messages 三表 + RLS 仅 service_role + 事件幂等部分唯一索引；须在 20270107 之后执行） |
 | `20270109_concierge_goals.sql` | 未上云待执行（小肥肥管家第 3 切片：concierge_goals 长期周期委托表 + RLS 仅 service_role + 到期/用户索引；须在 20270108 之后执行） |
 | `20270110_concierge_shared_spaces.sql` | 未上云待执行（小肥肥管家第 4 切片：concierge_shared_spaces 协办空间表 + RLS 仅 service_role + token 部分索引；须在 20270109 之后执行） |
+| `20270111_concierge_memory_bank.sql` | 未上云待执行（小肥肥管家第 5 切片：concierge_workspaces 增列 distilled_memory/compacted_summary/compacted_until_at，继承既有 RLS；须在 20270110 之后执行） |
 
 > 🔴 **上云顺序红旗（第 3 刀 · 2026-12-28 补记）**：`20261213_provider_payout_accounts.sql`（唯一 CREATE TABLE）**必须先于** `20261213_module7_wallet_reviews.sql`（其 `:10` DELETE / `:18` 唯一索引引用 provider_payout_accounts）执行，**不可按字典序**（m < p，module7 会先撞不存在的表）。`.github/workflows/db-migration.yml` 的 ALL 手工模式按 `ls | sort` 字典序、`scripts/apply-migration-api.mjs` 按传入顺序逐个执行，均无依赖排序——解冻窗口须显式分批：先单独应用 provider_payout_accounts，再应用 module7，其余按序；`20261230` 通知白名单重建兜底全部 20261213 同日文件（contract_expired/pay/sos_alert 不再被后序 DROP 抹除），须最后执行。
 

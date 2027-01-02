@@ -22,6 +22,7 @@ export default function ConciergeWorkspace() {
     onMoodStatus, onOpenSideChat, saveBeforeLogin, mainThreadId, onUseIdea, onCreateGoalFromIdea,
     goalPrefill, onGoalTriggered, sideTopics, activeSideId, setActiveSideId, sideOpen, setSideOpen,
     createTopic, onAppendSideMessages, onDeleteTopic, onBringBack, onSyncSideMessage, onHouseholdChange,
+    onToolTraceTrace, toolTraceCount,
   } = useConciergeWorkspace();
 
   return (
@@ -36,6 +37,7 @@ export default function ConciergeWorkspace() {
         onOpenMemory={() => setActiveTab("memory")}
         onRename={onRename}
         onResetDraft={onResetDraft}
+        toolTraceCount={toolTraceCount}
         preferFixedProvider={preferFixedProvider}
         onTogglePreferFixed={onTogglePreferFixed}
       />
@@ -58,6 +60,7 @@ export default function ConciergeWorkspace() {
               onSaveBeforeLogin={saveBeforeLogin}
               onOpenFeed={() => setActiveTab("feed")}
               mainThreadId={mainThreadId}
+              onToolTrace={onToolTraceTrace}
             />
           )}
           {activeTab === "ideas" && (

@@ -127,6 +127,8 @@ export interface ButlerAvatarStageProps {
   onTogglePreferFixed?: () => void;
   /** 第 4 切片：移动端家庭记忆直达（桌面端右侧常驻面板替代页签位，避免顶栏过挤）。 */
   onOpenMemory?: () => void;
+  /** 第 5 切片：本轮真实工具查阅项数（步骤按钮据此显影）。 */
+  toolTraceCount?: number;
 }
 
 export default function ButlerAvatarStage({
@@ -141,6 +143,7 @@ export default function ButlerAvatarStage({
   preferFixedProvider = true,
   onTogglePreferFixed,
   onOpenMemory,
+  toolTraceCount = 0,
 }: ButlerAvatarStageProps) {
   const [editing, setEditing] = useState(false);
   const [draftName, setDraftName] = useState(butlerName);
@@ -227,7 +230,7 @@ export default function ButlerAvatarStage({
               className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-[var(--color-duo-swan)] bg-white px-3 text-xs font-bold text-[var(--color-duo-blue-ink)]"
               style={{ transition: TRANSITION }}
             >
-              {stepsOpen ? "收起步骤" : "查看正在做的步骤"}
+              {stepsOpen ? "收起步骤" : toolTraceCount > 0 ? `查看步骤（已核查${toolTraceCount}项）` : "查看正在做的步骤"}
               <ChevronDown
                 className="size-4"
                 aria-hidden="true"

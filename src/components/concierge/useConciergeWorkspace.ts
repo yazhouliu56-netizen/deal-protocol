@@ -15,7 +15,7 @@ import { convertCloudMessage, fetchCloudState, mergeCloudMessages, newId } from 
 import { useRealtimeSync } from "@/lib/realtime/useRealtimeSync";
 import type {
   ButlerMood, ConciergeCloudState, ConciergeIdea, ConciergeMessage, ConciergePersistedState as PersistedStateView,
-  ConciergeTab, SideTopic,
+  ConciergeTab, SideTopic, ToolTraceStep,
 } from "@/lib/concierge/types";
 import type { ButlerStep } from "./ButlerAvatarStage";
 import type { GoalPrefill } from "./ConciergeGoalsPanel";
@@ -39,6 +39,7 @@ export function useConciergeWorkspace() {
   const [preferFixedProvider, setPreferFixedProvider] = useState(true);
   const [goalPrefill, setGoalPrefill] = useState<GoalPrefill | null>(null);
   const [mainThreadId, setMainThreadId] = useState<string | null>(null);
+  const [liveToolTrace, setLiveToolTrace] = useState<ToolTraceStep[]>([]);
   const refreshInFlightRef = useRef(false);
   const stateRef = useRef<PersistedStateView>(defaultPersistedState());
   useEffect(() => {
@@ -211,7 +212,10 @@ export function useConciergeWorkspace() {
     if (out.address) out.address = maskPublicArea(out.address);
     return out;
   }, [householdSummary]);
+  const onToolTraceTrace = useCallback((trace: ToolTraceStep[]) => setLiveToolTrace(trace), []);
   const steps = useMemo<ButlerStep[]>(() => {
+    // 第 5 切片：本轮有真实工具查阅时，步骤条直接展示真实轨迹（不再只是泛化文案）。
+    if (liveToolTrace.length) return liveToolTrace.map((t) => ({ label: `${t.label}：${t.summary}`, state: "done" as const }));
     const hasPrice = messages.some((m) => !!m.action?.demand?.priceSuggestion);
     const hasPublished = messages.some((m) => m.content.includes("已为您正式发起委托"));
     const busy = mood === "listening" || mood === "working";
@@ -222,7 +226,7 @@ export function useConciergeWorkspace() {
       step("测算参考报价", hasPrice ? "done" : mood === "working" ? "active" : "pending"),
       step(hasPublished ? "已正式发起委托" : "等待主人拍板", hasPublished ? "done" : mood === "ready" ? "active" : "pending"),
     ];
-  }, [householdGroupId, mood, currentDraft.category, messages]);
+  }, [householdGroupId, mood, currentDraft.category, messages, liveToolTrace]);
   const createTopic = useCallback(
     (title?: string, source?: ConciergeMessage) => {
       const id = newId("side-topic");
@@ -395,5 +399,6 @@ export function useConciergeWorkspace() {
     onMoodStatus, onOpenSideChat, saveBeforeLogin, mainThreadId, onUseIdea, onCreateGoalFromIdea,
     goalPrefill, onGoalTriggered, sideTopics, activeSideId, setActiveSideId, sideOpen, setSideOpen,
     createTopic, onAppendSideMessages, onDeleteTopic, onBringBack, onSyncSideMessage, onHouseholdChange,
+    onToolTraceTrace, toolTraceCount: liveToolTrace.length,
   };
 }

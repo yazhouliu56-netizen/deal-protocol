@@ -3,12 +3,12 @@
  * 供主对话与旁支小窗共用同一流式阅读器；中止由调用方 AbortController 控制，
  * 已收到的增量保留在调用方消息态里，不因中止丢失。
  */
-import type { ConciergeActionPayload, ConciergeChatRequest } from "./types";
+import type { ConciergeActionPayload, ConciergeChatRequest, ToolTraceStep } from "./types";
 
 export interface ConciergeStreamHandlers {
   onDelta?: (text: string) => void;
   onAction?: (payload: ConciergeActionPayload) => void;
-  onStatus?: (step: string, label: string) => void;
+  onStatus?: (step: string, label: string, toolTrace?: ToolTraceStep[]) => void;
   onDone?: (meta: { guestRemaining?: number }) => void;
 }
 
@@ -85,6 +85,7 @@ export async function streamConciergeChat(
             handlers.onStatus?.(
               typeof data.step === "string" ? data.step : "",
               typeof data.label === "string" ? data.label : "",
+              Array.isArray(data.toolTrace) ? (data.toolTrace as ToolTraceStep[]) : undefined,
             );
           } else if (frame.event === "done") {
             if (typeof data.guestRemaining === "number") guestRemaining = data.guestRemaining;

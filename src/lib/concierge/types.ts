@@ -19,6 +19,9 @@ export type ButlerMood = "idle" | "listening" | "working" | "ready";
 export type ConciergeTab = "chat" | "ideas" | "goals" | "feed" | "spaces" | "memory";
 
 export type { ConciergeIdea } from "@/base/concierge/proactive-engine";
+/** 第 5 切片：工具推理环轨迹行与蒸馏备忘条目（纯核 harness 真源）。 */
+export type { DistilledMemoryItem, ToolTraceStep } from "@/base/concierge/harness";
+import type { DistilledMemoryItem, ToolTraceStep } from "@/base/concierge/harness";
 import type { PublicImpactStats } from "@/base/concierge/space-projector";
 export type { PublicImpactStats, PublicSharedSpaceSnapshot } from "@/base/concierge/space-projector";
 
@@ -207,6 +210,8 @@ export interface ConciergeActionPayload {
   contractReady?: ContractReadyPayload | null;
   goalSaveSuggestion?: GoalSaveSuggestionPayload | null;
   goalDueProposal?: GoalDueProposalPayload | null;
+  /** 第 5 切片：本轮真实工具查阅轨迹（随 action 落云，刷新后胶囊仍可展开）。 */
+  toolTrace?: ToolTraceStep[] | null;
 }
 
 export interface ConciergeMessage {
@@ -215,6 +220,8 @@ export interface ConciergeMessage {
   content: string;
   ts: number;
   action?: ConciergeActionPayload | null;
+  /** 第 5 切片：本条回复触发的真实工具查阅轨迹（气泡下方折叠胶囊数据源）。 */
+  toolTrace?: ToolTraceStep[] | null;
 }
 
 export interface SideTopic {
@@ -289,6 +296,10 @@ export interface ConciergeCloudState {
   guidedFields: GuidedField[];
   mainThreadId: string | null;
   threads: ConciergeCloudThread[];
+  /** 第 5 切片：自动蒸馏习惯备忘（concierge_workspaces.distilled_memory）。 */
+  distilledMemory?: DistilledMemoryItem[];
+  /** 第 5 切片：长对话折叠摘要（concierge_workspaces.compacted_summary）。 */
+  compactedSummary?: string | null;
 }
 
 export const DEFAULT_BUTLER_NAME = "小肥肥";

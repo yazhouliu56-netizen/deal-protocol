@@ -43,12 +43,13 @@ import { conciergeClientIp, loadServerHouseholdSummary, resolveOptionalUser } fr
 import { getPendingOrderSummary } from "@/lib/concierge/cloud-sync-snapshot";
 import { getServiceClient } from "@/lib/supabase-client";
 import { detectRecurringGoalIntent } from "@/base/concierge/proactive-engine";
-
+import { planToolCalls } from "@/lib/concierge/tool-plan";
+import { executeConciergeTools } from "@/lib/concierge/tool-runner";
+import { distillAndCompactWorkspace, loadMemoryContext } from "@/lib/concierge/memory-distiller";
+import type { ToolTraceStep } from "@/base/concierge/harness";
 configureLlmCompleteText(completeText);
-
 export const runtime = "nodejs";
 export const maxDuration = 60;
-
 /**
  * 小肥肥管家对话（第 1 切片）：SSE 双轨响应。
  * 六圈定位：L3 会话理解层（复用 publish-interpret 装配）+ L1 触达（管家工作台）。
@@ -58,26 +59,21 @@ export const maxDuration = 60;
  */
 const RULE_CONCIERGE = { windowMs: 60_000, maxRequests: 6 };
 const GUEST_CONCIERGE_LIMIT = { windowMs: 24 * 60 * 60 * 1000, maxRequests: 10 } as const;
-
 const clientIp = conciergeClientIp;
-
 export async function POST(req: Request) {
   const lim = checkRateLimit(`concierge:chat:${clientIp(req)}`, RULE_CONCIERGE);
   if (!lim.allowed) return rateLimitResponse(lim.resetAt);
   const authedUserId = await resolveOptionalUser();
   const isGuest = !authedUserId;
-
   let body: Record<string, unknown>;
   try {
     body = (await req.json()) as Record<string, unknown>;
   } catch {
     return NextResponse.json({ error: "bad request" }, { status: 400 });
   }
-
   const message =
     typeof body.message === "string" ? body.message.trim().slice(0, isGuest ? GUEST_INTERPRET_MAX_TEXT : 800) : "";
   if (!message) return NextResponse.json({ error: "message required" }, { status: 400 });
-
   const history = normalizeHistory(body.history);
   const prev = normalizeDraft(body.currentDraft ?? emptyDraft());
   const guidedStatus = normalizeGuidedFields(body.guidedFields);
@@ -86,7 +82,6 @@ export async function POST(req: Request) {
     body.deliveryMode === "online" || body.deliveryMode === "onsite" || body.deliveryMode === "buddy"
       ? body.deliveryMode
       : undefined;
-
   // 三级合规前置（与 interpret/demands 同口径）：违法红线当场拦截，绝不放行生成。
   {
     const comp = checkTextsCompliance(collectStrings(body), {
@@ -110,7 +105,6 @@ export async function POST(req: Request) {
       );
     }
   }
-
   // 游客日配额（复刻 interpret 防刷口径，独立键位互不挤占）：超额走本地规则装配零 LLM。
   let guestRemaining: number | undefined;
   let guestQuotaExceeded = false;
@@ -123,19 +117,19 @@ export async function POST(req: Request) {
     }
   }
   const useLlm = !guestQuotaExceeded;
-
   const clientSummary = sanitizeHouseholdSummary(body.householdSummary);
   const serverSummary = authedUserId ? await loadServerHouseholdSummary(authedUserId) : {};
   const householdSummary = { ...clientSummary, ...serverSummary };
   const householdLines = buildHouseholdPromptLines(householdSummary);
   // 第 2 切片：登录用户把待拍板报价数/待托管合同概要（非敏感摘要）喂进管家上下文，语气自然衔接。
   const orderLines = authedUserId ? await getPendingOrderSummary(authedUserId, getServiceClient()).catch(() => [] as string[]) : [];
+  // 第 5 切片：个人蒸馏备忘 + 长对话折叠摘要（登录专属，失败按空记忆降级）。
+  const memoryCtx = authedUserId ? await loadMemoryContext(authedUserId, getServiceClient()).catch(() => null) : null;
   const memorySuggestion = detectMemorySuggestion(message);
   const serviceInitial = isServiceIntent(message, prev.category);
   // 第 3 切片：长期委托意图（周期词 + 服务诉求）命中时，在 action 附一键保存建议。
   const goalIntent = detectRecurringGoalIntent(message);
   const goalSaveSuggestion = serviceInitial && goalIntent ? goalIntent : null;
-
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
@@ -145,8 +139,18 @@ export async function POST(req: Request) {
       };
       const aborted = () => req.signal.aborted;
       try {
-        send("status", { step: "reading_memory", label: "正在对照家里习惯整理需求" });
-
+        send("status", { step: "reading_memory", label: "正在智能检索真实记录" });
+        // 第 5 切片工具环：快轨优先，未命中且查询类才轻量规划（8s 兜底）；执行后立即亮轨迹。
+        const toolPlan = await planToolCalls({ message, isGuest, useLlm }).catch(() => []);
+        const toolResult = toolPlan.length
+          ? await executeConciergeTools({ toolCalls: toolPlan, userId: authedUserId, householdGroupId: body.householdGroupId && typeof body.householdGroupId === "string" ? body.householdGroupId : null, messageText: message, svc: getServiceClient() }).catch(() => null)
+          : null;
+        const toolTrace: ToolTraceStep[] = toolResult?.toolTrace ?? [];
+        if (toolTrace.length) send("status", { step: "tool_trace", label: `已核查 ${toolTrace.length} 项真实记录`, toolTrace });
+        // 轻记忆蒸馏：回复生成期间非阻塞运行，收口前有界等待（不阻塞人话回复）。
+        const distillPromise = authedUserId
+          ? distillAndCompactWorkspace(authedUserId, getServiceClient(), { extraMessages: [{ role: "user", content: message }] }).catch(() => null)
+          : null;
         // 服务需求装配：与 interpret 路由同源（预解析类目 → jsonChat 补丁 → 确定性装配）。
         const preCanonical = resolveCanonicalCategory(prev.category || message);
         const effectiveDeliveryMode: DeliveryMode =
@@ -206,13 +210,17 @@ export async function POST(req: Request) {
               note: assembled.draft.note,
             })
           : null;
-
         send("status", { step: "drafting", label: "正在整理委托卡和待确认事项" });
-
         // 人话回复：流式优先，失败依次回落 jsonChat 与本地模板，保证接口永不挂死。
         let yielded = false;
+        // 第 5 切片入模附加层：蒸馏备忘 + 折叠摘要 + 真实工具观测（皆服务端脱敏后文本）。
+        const memoryPromptParts: string[] = [];
+        if (memoryCtx?.distilledMemory.length) memoryPromptParts.push(`【小肥肥记住的习惯】${memoryCtx.distilledMemory.slice(0, 8).map((m) => m.summary).join("；")}`);
+        if (memoryCtx?.compactedSummary) memoryPromptParts.push(`【更早对话摘要】${memoryCtx.compactedSummary.slice(0, 900)}`);
+        if (toolResult?.promptObservations) memoryPromptParts.push(`【真实记录核查结果，请据此自然回答，不要编造】\n${toolResult.promptObservations}`);
         const chatMessages: unknown[] = [
           { role: "system", content: buildButlerSystemPrompt(butlerName, householdLines, orderLines) },
+          ...(memoryPromptParts.length ? [{ role: "system", content: memoryPromptParts.join("\n") }] : []),
           ...history.map((h) => ({ role: h.role, content: h.content })),
           { role: "user", content: message },
         ];
@@ -284,7 +292,6 @@ export async function POST(req: Request) {
             }),
           });
         }
-
         const action: ConciergeActionPayload = {
           ...(includeDemand
             ? {
@@ -311,11 +318,14 @@ export async function POST(req: Request) {
             : {}),
           ...(memorySuggestion ? { memorySuggestion } : {}),
           ...(goalSaveSuggestion ? { goalSaveSuggestion } : {}),
+          ...(toolTrace.length ? { toolTrace } : {}),
         };
-        if (includeDemand || memorySuggestion || goalSaveSuggestion) send("action", action);
+        if (includeDemand || memorySuggestion || goalSaveSuggestion || toolTrace.length) send("action", action);
+        if (distillPromise) await Promise.race([distillPromise, new Promise((r) => setTimeout(r, 2500))]).catch(() => {});
         send("done", {
           ...(isGuest ? { guestRemaining: guestRemaining ?? 0, guestQuotaExceeded } : {}),
           hasMemorySuggestion: !!memorySuggestion,
+          toolCount: toolTrace.length,
         });
       } catch {
         // 流内兜底：任何异常都回落模板回复并正常收口，绝不让 SSE 断在半路。
@@ -342,7 +352,6 @@ export async function POST(req: Request) {
       }
     },
   });
-
   return new Response(stream, {
     headers: {
       "Content-Type": "text/event-stream; charset=utf-8",

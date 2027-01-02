@@ -11,6 +11,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { House, ShieldCheck, Star, Trash2 } from "lucide-react";
 import { SHARED_ASSET_KEYS, type SharedAssetKey } from "@/lib/household/core";
+import type { DistilledMemoryItem } from "@/lib/concierge/types";
 
 const TRANSITION = "all 300ms cubic-bezier(0.16, 1, 0.3, 1)" as const;
 
@@ -85,6 +86,9 @@ export default function HouseholdMemoryDrawer({ userId, sessionLoading = false, 
   const [fixedProviders, setFixedProviders] = useState<FixedRow[]>([]);
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
+  const [distilledMemory, setDistilledMemory] = useState<DistilledMemoryItem[]>([]);
+  const [compactedSummary, setCompactedSummary] = useState<string | null>(null);
+  const [memoryDraft, setMemoryDraft] = useState("");
   const notifyRef = useRef(onHouseholdChange);
   useEffect(() => {
     notifyRef.current = onHouseholdChange;
@@ -161,6 +165,76 @@ export default function HouseholdMemoryDrawer({ userId, sessionLoading = false, 
     const t = window.setTimeout(() => void loadHouseholds(), 0);
     return () => window.clearTimeout(t);
   }, [userId, loadHouseholds]);
+
+  const loadMemoryBank = useCallback(async () => {
+    try {
+      const r = await fetch("/api/concierge/memory", { cache: "no-store" });
+      const j = (await r.json().catch(() => null)) as { distilledMemory?: DistilledMemoryItem[]; compactedSummary?: string | null } | null;
+      if (r.ok && j) {
+        setDistilledMemory(Array.isArray(j.distilledMemory) ? j.distilledMemory : []);
+        setCompactedSummary(j.compactedSummary ?? null);
+      }
+    } catch { /* 备忘读取失败保留上次内容 */ }
+  }, []);
+
+  useEffect(() => {
+    if (!userId) return;
+    const t = window.setTimeout(() => void loadMemoryBank(), 0);
+    return () => window.clearTimeout(t);
+  }, [userId, loadMemoryBank]);
+
+  // 对话产生新蒸馏后回看抽屉时，于窗口聚焦/可见性恢复时静默刷新备忘区。
+  useEffect(() => {
+    if (!userId) return;
+    const refresh = () => { if (document.visibilityState === "visible") void loadMemoryBank(); };
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => { window.removeEventListener("focus", refresh); document.removeEventListener("visibilitychange", refresh); };
+  }, [userId, loadMemoryBank]);
+
+  const addDistilled = async () => {
+    const summary = memoryDraft.trim();
+    if (!summary || busy) return;
+    setBusy(true);
+    try {
+      const r = await fetch("/api/concierge/memory", {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ summary }),
+      });
+      const j = (await r.json().catch(() => ({}))) as { distilledMemory?: DistilledMemoryItem[]; reason?: string; error?: string };
+      if (!r.ok) { setStatus(`备忘没存进去：${j.reason || j.error || "请稍后再试"}`); return; }
+      if (j.distilledMemory) setDistilledMemory(j.distilledMemory);
+      setMemoryDraft("");
+      setStatus("已记住这条习惯，以后办事我会先对照。");
+    } catch { setStatus("网络不太顺畅，备忘没存进去。"); } finally { setBusy(false); }
+  };
+
+  const removeDistilled = async (id: string) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const r = await fetch("/api/concierge/memory", {
+        method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ id }),
+      });
+      const j = (await r.json().catch(() => ({}))) as { distilledMemory?: DistilledMemoryItem[] };
+      if (!r.ok) { setStatus("删除没成功，请稍后再试。"); return; }
+      if (j.distilledMemory) setDistilledMemory(j.distilledMemory);
+      else setDistilledMemory((rows) => rows.filter((row) => row.id !== id));
+      setStatus("已删除这条备忘，我不会再按它办事。");
+    } catch { setStatus("网络不太顺畅，删除没成功。"); } finally { setBusy(false); }
+  };
+
+  const resetCompaction = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const r = await fetch("/api/concierge/memory", {
+        method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ resetSummary: true }),
+      });
+      if (!r.ok) { setStatus("重置没成功，请稍后再试。"); return; }
+      setCompactedSummary(null);
+      setStatus("历史折叠摘要已重置，之后的对话会重新整理。");
+    } catch { setStatus("网络不太顺畅，重置没成功。"); } finally { setBusy(false); }
+  };
 
   const createHousehold = async () => {
     setBusy(true);
@@ -378,6 +452,79 @@ export default function HouseholdMemoryDrawer({ userId, sessionLoading = false, 
                 ))}
               </ul>
             )}
+          </div>
+        </div>
+      )}
+
+      {userId && (
+        <div className="mt-4 space-y-2 border-t border-[var(--color-duo-swan)] pt-3" data-testid="concierge-distilled-panel">
+          <h3 className="flex items-center gap-1.5 text-sm font-black text-[var(--color-duo-eel)]">
+            <Star className="size-4 text-[var(--color-duo-orange-ink)]" aria-hidden="true" />
+            小肥肥平时记住的习惯
+          </h3>
+          <p className="text-xs leading-relaxed text-[var(--color-duo-wolf)]">这些是从日常对话里提炼的非敏感习惯，随时可以删掉或自己补充。</p>
+          {distilledMemory.length === 0 ? (
+            <p className="text-sm text-[var(--color-duo-wolf)]">还没有记住的习惯。您在对话里说过偏好后，我会把稳妥的习惯记在这里。</p>
+          ) : (
+            <ul className="space-y-2" data-testid="concierge-distilled-list">
+              {distilledMemory.map((item) => (
+                <li key={item.id} data-testid="concierge-distilled-item" className="flex items-center gap-2 rounded-2xl bg-[var(--color-duo-polar)] px-3 py-2">
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-sm font-bold text-[var(--color-duo-eel)]">{item.summary}</span>
+                    <span className="block text-[10px] text-[var(--color-duo-hare)]">{item.category} · {item.source}</span>
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="concierge-distilled-delete"
+                    aria-label="删除这条备忘"
+                    disabled={busy}
+                    onClick={() => void removeDistilled(item.id)}
+                    className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full border border-[var(--color-duo-swan)] bg-white text-[var(--color-duo-wolf)] disabled:opacity-40"
+                  >
+                    <Trash2 className="size-4" aria-hidden="true" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="flex gap-2">
+            <input
+              data-testid="concierge-distilled-input"
+              value={memoryDraft}
+              onChange={(e) => setMemoryDraft(e.target.value.slice(0, 120))}
+              maxLength={120}
+              placeholder="手动记一条习惯，例如：尽量周末上午约"
+              aria-label="手动新增习惯备忘"
+              className="min-h-[44px] min-w-0 flex-1 rounded-2xl border border-[var(--color-duo-swan)] bg-white px-3 py-2 text-base text-[var(--color-duo-eel)] outline-none focus:border-[var(--color-duo-blue)]"
+            />
+            <button
+              type="button"
+              data-testid="concierge-distilled-add"
+              disabled={busy || !memoryDraft.trim()}
+              onClick={() => void addDistilled()}
+              className="inline-flex min-h-[44px] shrink-0 items-center rounded-2xl bg-[var(--color-duo-green)] px-3.5 text-sm font-bold text-[var(--color-duo-eel)] disabled:opacity-40"
+              style={{ transition: TRANSITION }}
+            >
+              记住
+            </button>
+          </div>
+          <div className="rounded-2xl bg-[var(--color-duo-polar)] px-3 py-2">
+            <p className="text-xs font-bold text-[var(--color-duo-eel)]">长对话折叠状态</p>
+            {compactedSummary ? (
+              <p className="mt-1 whitespace-pre-wrap text-xs leading-relaxed text-[var(--color-duo-wolf)]" data-testid="concierge-compacted-summary">{compactedSummary.slice(0, 300)}</p>
+            ) : (
+              <p className="mt-1 text-xs text-[var(--color-duo-wolf)]">暂无折叠摘要，对话还不需要压缩。</p>
+            )}
+            <button
+              type="button"
+              data-testid="concierge-compacted-reset"
+              disabled={busy || !compactedSummary}
+              onClick={() => void resetCompaction()}
+              className="mt-2 inline-flex min-h-[36px] items-center rounded-full border border-[var(--color-duo-swan)] bg-white px-3 text-xs font-bold text-[var(--color-duo-blue-ink)] disabled:opacity-40"
+              style={{ transition: TRANSITION }}
+            >
+              重置历史摘要
+            </button>
           </div>
         </div>
       )}
