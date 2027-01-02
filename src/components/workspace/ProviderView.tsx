@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useSession } from "@/components/SessionProvider";
@@ -27,8 +27,10 @@ import { geoFromName } from "@/base/geo/geo";
 import RecurringPlans from "./RecurringPlans";
 import ScheduleWeek from "./ScheduleWeek";
 import OnboardingChecklist from "./OnboardingChecklist";
-import { Bot, CalendarDays, LayoutGrid, Map as MapIcon, MapPin, MessageCircle, Mic, Monitor, ShieldCheck, SlidersHorizontal, Sparkles, Square, Target, TriangleAlert, Volume2 } from "lucide-react";
+import { CalendarDays, LayoutGrid, Map as MapIcon, MapPin, MessageCircle, Mic, Monitor, ShieldCheck, SlidersHorizontal, Sparkles, Square, Target, TriangleAlert, Volume2 } from "lucide-react";
 import { type CommissionPolicy, type CommissionValueType } from "@/base/pricing/commission"; import HallPerfSprintStrip from "./HallPerfSprintStrip"; import { hallCardArea, hallNetPreviewFor } from "@/lib/hall/net-preview"; import { deriveDemandWindow, windowsOverlap } from "@/base/dispatch/timeslot-conflict"; import HallWaveDeclineButton from "./HallWaveDeclineButton"; import HallTaboosBadge from "./HallTaboosBadge";
+import ProviderQuoteFormPanel from "./ProviderQuoteFormPanel";
+import ProviderSoftProfileStrip from "./ProviderSoftProfileStrip";
 
 const MapViewLazy = dynamic(() => import("@/components/shared/MapView"), {
   ssr: false,
@@ -152,10 +154,7 @@ export default function ProviderView({ ordersOnly = false }: { ordersOnly?: bool
   const [quoteAmountText, setQuoteAmountText] = useState("");
   const [quoteMsgText, setQuoteMsgText] = useState("");
   const [quoteBusy, setQuoteBusy] = useState(false);
-  // 模块10 AI 报价智囊：展开报价窗时按类目/距离取服务端估价区间
-  const [quoteAdvice, setQuoteAdvice] = useState<{ minYuan: number; maxYuan: number; recommendedYuan: number; floorYuan: number } | null>(null);
-  const [quoteWriteBusy, setQuoteWriteBusy] = useState(false);
-  const quoteAdviceForRef = useRef<string | null>(null);
+  // 模块10 AI 报价智囊状态已随报价表单外拆至 ProviderQuoteFormPanel（展开时自取估价区间与副驾洞察）
   // 批14 档期视图标签（大厅/我的档期），支持 ?view=schedule 深链（挂载后读取避水合）
   const [providerTab, setProviderTab] = useState<"hall" | "schedule">("hall");
   useEffect(() => {
@@ -177,35 +176,6 @@ export default function ProviderView({ ordersOnly = false }: { ordersOnly?: bool
     const t = setInterval(beat, 5 * 60_000);
     return () => clearInterval(t);
   }, [user?.id]);
-  useEffect(() => {
-    if (!quoteForId || quoteAdviceForRef.current === quoteForId) return;
-    const demand = hall.find((x) => x.id === quoteForId);
-    if (!demand) return;
-    quoteAdviceForRef.current = quoteForId;
-    let cancelled = false;
-    void (async () => {
-      try {
-        const r = await fetch("/api/pricing/estimate", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            category: demand.focus?.scene ?? demand.title,
-            note: demand.description ?? "",
-            distanceKm: demand.distanceKm ?? undefined,
-            guidedValues: {},
-            extras: [],
-          }),
-        });
-        const j = (await r.json().catch(() => null)) as { suggestion?: { minYuan: number; maxYuan: number; recommendedYuan: number; floorYuan: number } } | null;
-        if (!cancelled && r.ok && j?.suggestion) setQuoteAdvice(j.suggestion);
-      } catch {
-        /* 智囊不可用不阻断手填报价 */
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [quoteForId, hall]);
   const [myQuoteStatus, setMyQuoteStatus] = useState<string | null>(null);
   // 批11 三维抽佣试算：大厅下发策略后报价窗/接单确认/卡面预计到手用同一纯函数试算（与结算快照分毫不差）
   const [commissionPolicy, setCommissionPolicy] = useState<CommissionPolicy | null>(null);
@@ -711,6 +681,7 @@ export default function ProviderView({ ordersOnly = false }: { ordersOnly?: bool
         <h2 className="text-lg font-bold text-[var(--color-duo-eel)]">需求大厅（可接单）</h2>
         <p className="mt-1 text-sm text-[var(--color-duo-wolf)]">点【立即接单】即确认接下这单；接单要点源自下单人要约，AI 只是辅助整理成协议，跳到协议页与下单人确认后付款到平台暂存。</p>
         <HallPerfSprintStrip />
+        <ProviderSoftProfileStrip />
         {/* 22A 一条吸顶筛选栏：定位状态 + 搜索/语音 + 筛选与雷达抽屉 + 列表/地图切换 */}
         <div className="sticky top-16 z-30 mt-3 rounded-2xl border border-[var(--color-duo-swan)] bg-white/85 p-2 shadow-sm backdrop-blur-xl" data-testid="hall-filter-bar">
           <div className="flex flex-wrap items-center gap-2">
@@ -1150,100 +1121,19 @@ export default function ProviderView({ ordersOnly = false }: { ordersOnly?: bool
                     </button>
                   )}
                   {quoteForId === d.id && (
-                    <div className="w-64 space-y-2 rounded-2xl border border-[var(--color-duo-swan)] bg-[var(--color-duo-polar)] p-3 sm:w-72" data-testid="quote-form">
-                      <input
-                        aria-label="报价金额（元）"
-                        data-testid="quote-amount-input"
-                        inputMode="decimal"
-                        value={quoteAmountText}
-                        onChange={(e) => setQuoteAmountText(e.target.value.replace(/[^\d.]/g, ""))}
-                        placeholder="报价金额（元）"
-                        className="min-h-[44px] w-full rounded-2xl border border-[var(--color-duo-swan)] bg-white px-3 text-base text-[var(--color-duo-eel)] outline-none focus:border-[var(--color-duo-blue)]"
-                      />
-                      {quoteAdvice && (
-                        <div className="rounded-2xl bg-[var(--color-duo-blue-mist)] px-3 py-2 text-xs leading-5 text-[var(--color-duo-blue-ink)]" data-testid="quote-ai-advice">
-                          <span>
-                            <Bot className="mr-1 inline size-3.5" aria-hidden="true" />AI 建议报价区间 ¥{quoteAdvice.minYuan}–¥{quoteAdvice.maxYuan}（建议价 ¥{quoteAdvice.recommendedYuan} · 平台地板 ¥{quoteAdvice.floorYuan}）
-                          </span>
-                          <button
-                            type="button"
-                            data-testid="quote-ai-adopt"
-                            onClick={() => setQuoteAmountText(String(quoteAdvice.recommendedYuan))}
-                            className="ml-1.5 inline-flex min-h-[32px] items-center rounded-full bg-[var(--color-duo-blue)] px-3 font-bold text-white"
-                          >
-                            一键采用
-                          </button>
-                        </div>
-                      )}
-                      {Number(quoteAmountText) > 0 && (
-                        <p className="text-xs font-bold text-[var(--color-duo-green-ink)]" data-testid="quote-net-preview">
-                          扣除平台服务费 {formatYuan(netPreviewFor(d, Number(quoteAmountText)).fee)}（约 {Math.round(netPreviewFor(d, Number(quoteAmountText)).rate * 1000) / 10}%）后，您预计实得 {formatYuan(netPreviewFor(d, Number(quoteAmountText)).net)}
-                        </p>
-                      )}
-                      <input
-                        aria-label="报价说明"
-                        data-testid="quote-message-input"
-                        value={quoteMsgText}
-                        onChange={(e) => setQuoteMsgText(e.target.value)}
-                        placeholder="方案说明（工期/材料/优势）"
-                        className="min-h-[44px] w-full rounded-2xl border border-[var(--color-duo-swan)] bg-white px-3 text-base text-[var(--color-duo-eel)] outline-none focus:border-[var(--color-duo-blue)]"
-                      />
-                      <button
-                        type="button"
-                        data-testid="quote-ai-write"
-                        disabled={quoteWriteBusy}
-                        onClick={() => {
-                          setQuoteWriteBusy(true);
-                          void (async () => {
-                            try {
-                              const r = await fetch("/api/provider/quote-advice", {
-                                method: "POST",
-                                headers: { "content-type": "application/json" },
-                                body: JSON.stringify({ demandId: d.id, distanceKm: d.distanceKm ?? undefined }),
-                              });
-                              const j = (await r.json().catch(() => null)) as { message?: string } | null;
-                              if (r.ok && j?.message) setQuoteMsgText(j.message);
-                              else setErrorMsg("AI 帮写失败，请手填方案说明");
-                            } catch {
-                              setErrorMsg("AI 帮写失败，请手填方案说明");
-                            } finally {
-                              setQuoteWriteBusy(false);
-                            }
-                          })();
-                        }}
-                        className="inline-flex min-h-[36px] items-center rounded-full bg-[var(--color-duo-blue-mist)] px-3 text-xs font-bold text-[var(--color-duo-blue-ink)] disabled:opacity-50"
-                      >
-                        {quoteWriteBusy ? "AI 撰写中…" : (<span className="inline-flex items-center gap-1"><Sparkles className="size-3.5" aria-hidden="true" />AI 帮写专业接单方案</span>)}
-                      </button>
-                      <div className="flex flex-wrap gap-1.5">
-                        <button
-                          type="button"
-                          data-testid="quote-submit"
-                          disabled={quoteBusy}
-                          onClick={() => void submitQuote(d)}
-                          className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--color-duo-green)] px-4 text-sm font-bold text-neutral-900 shadow-sm hover:brightness-105 disabled:opacity-50"
-                        >
-                          {quoteBusy ? "提交中…" : d.quoteMode === "B" ? "提交报价" : "报价并接单（待买家确认）"}
-                        </button>
-                        {d.quoteMode === "B" && myQuoteStatus === "pending" && (
-                          <button
-                            type="button"
-                            onClick={() => void withdrawMyQuote(d)}
-                            className="inline-flex min-h-[44px] items-center rounded-full border border-red-300 bg-white px-3 text-xs font-bold text-red-700 hover:bg-red-50"
-                          >
-                            撤回报价
-                          </button>
-                        )}
-                      </div>
-                      {d.quoteMode === "B" && myQuoteStatus && (
-                        <p className="text-[11px] text-[var(--color-duo-wolf)]">
-                          当前报价状态：{myQuoteStatus === "pending" ? "待买家选定（可更新或撤回）" : myQuoteStatus === "withdrawn" ? "已撤回（可重新提交）" : myQuoteStatus}
-                        </p>
-                      )}
-                      {d.quoteMode === "A2" && (
-                        <p className="text-[11px] leading-4 text-[var(--color-duo-wolf)]">将按您的报价生成待确认合同，买家确认后锁付；拒绝则合同作废、单子回大厅。</p>
-                      )}
-                    </div>
+                    <ProviderQuoteFormPanel
+                      demand={d}
+                      quoteAmountText={quoteAmountText}
+                      onAmountChange={setQuoteAmountText}
+                      quoteMsgText={quoteMsgText}
+                      onMessageChange={setQuoteMsgText}
+                      quoteBusy={quoteBusy}
+                      myQuoteStatus={myQuoteStatus}
+                      commissionPolicy={commissionPolicy}
+                      onSubmit={() => void submitQuote(d)}
+                      onWithdraw={() => void withdrawMyQuote(d)}
+                      onWriteError={(msg) => setErrorMsg(msg)}
+                    />
                   )}
                 </div>
               </div>

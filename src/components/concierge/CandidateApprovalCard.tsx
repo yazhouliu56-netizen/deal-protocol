@@ -100,6 +100,11 @@ export default function CandidateApprovalCard({ payload, lockedContractId, busy 
               {selected.aiSummary}
             </p>
           )}
+          {selected.note && (
+            <p className="mt-1.5 line-clamp-2 rounded-xl border border-[var(--color-duo-swan)] bg-[var(--color-duo-polar)] px-2.5 py-1.5 text-xs leading-relaxed text-[var(--color-duo-wolf)]" data-testid="candidate-quote-note">
+              服务者留言：{selected.note}
+            </p>
+          )}
         </div>
         <p className="shrink-0 text-right">
           <span className="block text-[10px] font-bold text-[var(--color-duo-hare)]">报价</span>
@@ -140,6 +145,11 @@ export default function CandidateApprovalCard({ payload, lockedContractId, busy 
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-sm font-bold text-[var(--color-duo-eel)]">{c.displayName}</span>
                         <Badges quote={c} />
+                        {c.note && (
+                          <span className="mt-0.5 block line-clamp-2 text-[11px] leading-relaxed text-[var(--color-duo-wolf)]" data-testid="candidate-quote-note">
+                            留言：{c.note}
+                          </span>
+                        )}
                       </span>
                       <span className="shrink-0 text-sm font-black text-[var(--color-duo-eel)]">¥{c.quoteAmount}</span>
                       {active && <Check className="size-4 shrink-0 text-[var(--color-duo-green-dark)]" aria-hidden="true" />}

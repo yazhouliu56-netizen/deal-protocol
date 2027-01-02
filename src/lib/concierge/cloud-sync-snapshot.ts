@@ -28,6 +28,14 @@ export async function loadWorkspaceRow(svc: Svc, userId: string): Promise<Worksp
   return (data as WorkspaceRowLite | null) ?? null;
 }
 
+/** 报价留言二次清洗：掩码手机号/长数字串/邮箱 + 门牌号模式（楼/栋/单元/室）后截 200 字。 */
+function scrubQuoteNote(text: string): string {
+  return maskEvidencePii(text)
+    .replace(/\d+\s*(号楼|栋|幢|单元|室|号)/g, "***")
+    .replace(/第?[一二三四五六七八九十\d]+\s*(楼|单元|室)/g, "***")
+    .slice(0, 200);
+}
+
 function maskedDisplayName(pf: Record<string, unknown> | undefined): string {
   if (!pf) return "OTO 用户";
   const nm = typeof pf.name === "string" ? pf.name.trim() : "";
@@ -192,7 +200,7 @@ export async function collectPendingSnapshot(svc: Svc, userId: string): Promise<
         creditScore: typeof pf?.credit_score === "number" ? pf.credit_score : 0,
         isFixedProvider: fixedSet.has(pid),
         householdServiceCount: dealCountByProvider.get(pid) ?? 0,
-        note: typeof q.message === "string" ? q.message.slice(0, 200) : undefined,
+        note: typeof q.message === "string" && q.message.trim() ? scrubQuoteNote(q.message) : undefined,
         softTags: soft?.soft_tags?.slice(0, 3),
         traitScores: soft?.trait_scores,
         responseReliability: soft ? Number(soft.response_reliability) : null,

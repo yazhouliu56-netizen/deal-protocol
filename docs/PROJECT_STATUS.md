@@ -1,7 +1,7 @@
 # 项目状态档案 — deal-protocol（单一真相源 · 快照卡）
 
 <!-- STATUS-AUTO:BEGIN -->
-> 自动刷新头（sync-status-header.mjs 生成，勿手改）：日期 2027-01-02 ｜ HEAD `fa02471`（feat(matching): 双边智能匹配第 1 切片——服务者软语义画像与履约反哺飞轮）｜ 分支 feat/core-realignment ｜ 声明用例 vitest 1719 条（305 文件）+ node:test 1590 条（175 文件）
+> 自动刷新头（sync-status-header.mjs 生成，勿手改）：日期 2027-01-02 ｜ HEAD `010d858`（feat(matching): 双边智能匹配第 2 切片——混合语义波次重排与审批卡软契合透出）｜ 分支 feat/core-realignment ｜ 声明用例 vitest 1733 条（306 文件）+ node:test 1590 条（175 文件）
 <!-- STATUS-AUTO:END -->
 
 > 管辖范围：`deal-protocol/` 单体仓库。技术债唯一事实源 → [`docs/DEBT_CLEANUP_REGISTER.md`](DEBT_CLEANUP_REGISTER.md)。
