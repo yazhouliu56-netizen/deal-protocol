@@ -120,6 +120,10 @@ export interface CandidateQuoteLite {
   note?: string;
   score: number;
   reasons: string[];
+  /** 第2切片软特质徽章（公开非敏标签，最多 3 枚；无画像为空数组）。 */
+  softTags?: string[];
+  /** 第2切片一句话脱敏画像摘要（已 PII 清洗；无则 null）。 */
+  aiSummary?: string | null;
 }
 
 /** 后台代谈候选审批卡负载（ranked[0] 为主推，candidates 为全序对比列表）。 */
@@ -129,6 +133,8 @@ export interface CandidateApprovalPayload {
   candidates: CandidateQuoteLite[];
   topQuoteId: string;
   quoteCount: number;
+  /** 第2切片反先发偏差善意提示（满足条件时非空，不阻断锁单）。 */
+  waitHint?: string | null;
 }
 
 /** 待托管付款合同卡负载（覆盖 Mode A 直签与 Mode B 选标成约）。 */

@@ -3,7 +3,25 @@
  * source_event_key 幂等键生成、按事件键去重、候选摘要脱敏口径。
  * 全部纯逻辑，不触 DB/LLM/网络。
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("@/lib/matching/soft-profile-service", () => ({
+  loadProviderSoftProfilesMap: async (ids: string[]) =>
+    new Map(
+      ids.map((id) => [
+        id,
+        {
+          provider_id: id,
+          soft_tags: ["宠物友好", "耐心温和", "细节用心", "收尾利落"],
+          trait_scores: { pet_friendly: 0.9, patient_gentle: 0.85 },
+          wave1_sent_count: 4, wave1_matched_count: 3, wave1_declined_count: 0,
+          response_reliability: 0.9,
+          ai_summary: "耐心温和，电话13812345678，细致周到",
+          last_source_contract_id: null, refreshed_at: "", updated_at: "",
+        },
+      ]),
+    ),
+}));
 import { rankCandidates, badgeLabels, type RankCandidateInput } from "@/base/concierge/candidate-ranker";
 import {
   buildCandidateApprovalEventKey,
@@ -13,6 +31,7 @@ import {
   summarizeCandidateApproval,
 } from "@/lib/concierge/logic";
 import type { CandidateApprovalPayload } from "@/lib/concierge/types";
+import { collectPendingSnapshot } from "@/lib/concierge/cloud-sync-snapshot";
 
 function cand(overrides: Partial<RankCandidateInput>): RankCandidateInput {
   return {
@@ -84,7 +103,7 @@ describe("rankCandidates 优先级", () => {
   });
 
   it("空候选与非法金额返回空推荐", () => {
-    expect(rankCandidates([], {})).toEqual({ recommended: null, alternatives: [], ranked: [] });
+    expect(rankCandidates([], {})).toEqual({ recommended: null, alternatives: [], ranked: [], waitHint: null });
     expect(rankCandidates([cand({ quoteAmount: 0 })], {}).recommended).toBeNull();
   });
 });
@@ -131,5 +150,92 @@ describe("summarizeCandidateApproval", () => {
     expect(text).toContain("李师傅");
     expect(text).toContain("家庭固定熟人");
     expect(text).not.toContain("138");
+  });
+});
+
+describe("collectPendingSnapshot 第2切片 preferredGender 修复与软透出", () => {
+  type Row = Record<string, unknown>;
+  function fakeSvc(stores: Record<string, Row[]>) {
+    const builder = (table: string) => {
+      const rows = (stores[table] ??= []);
+      const eqs: Array<[string, unknown]> = [];
+      let inIds: unknown[] | null = null;
+      let inCol = "";
+      let orderCol = "";
+      let limitN: number | null = null;
+      const filtered = () =>
+        rows.filter((r) => {
+          for (const [k, v] of eqs) if (r[k] !== v) return false;
+          if (inIds && !inIds.includes(r[inCol])) return false;
+          return true;
+        });
+      const finish = () => {
+        let out = filtered();
+        if (orderCol) out = [...out].sort((a, b) => String(a[orderCol] ?? "").localeCompare(String(b[orderCol] ?? "")));
+        if (limitN !== null) out = out.slice(0, limitN);
+        return out;
+      };
+      const b: Record<string, unknown> = {
+        select: () => b,
+        eq: (c: string, v: unknown) => { eqs.push([c, v]); return b; },
+        in: (c: string, vals: unknown[]) => { inCol = c; inIds = vals; return b; },
+        order: (c: string) => { orderCol = c; return b; },
+        limit: (n: number) => { limitN = n; return b; },
+        is: () => b,
+        maybeSingle: async () => ({ data: finish()[0] ?? null, error: null }),
+        then: (res: (v: unknown) => unknown) => Promise.resolve({ data: finish(), error: null }).then(res),
+      };
+      return b;
+    };
+    return { from: (t: string) => builder(t) } as never;
+  }
+
+  function snapStores(quotes: Row[], createdAtIso: string, description: string): Record<string, Row[]> {
+    return {
+      concierge_workspaces: [],
+      demands: [{ id: "dem1", title: "陪伴单", description, price: 300, protocol_id: "proto1", status: "OPEN", demander_id: "buyer1", created_at: createdAtIso }],
+      protocols: [{ id: "proto1", category: "陪伴", category_fields: { bizParams: { quoteMode: "B" } } }],
+      demand_quotes: quotes,
+      profiles: [
+        { id: "buyer1", name: "买家", verified_gender: "female", verification_status: "approved", credit_score: 90, avatar_preset: "mint", verification_real_name: null },
+        { id: "pm", name: "男师傅", verified_gender: "male", verification_status: "approved", credit_score: 80, avatar_preset: "mint", verification_real_name: null },
+        { id: "pf", name: "女师傅", verified_gender: "female", verification_status: "approved", credit_score: 80, avatar_preset: "mint", verification_real_name: null },
+      ],
+      provider_qualifications: [],
+      household_fixed_providers: [],
+      contracts: [],
+      group_members: [],
+      account_groups: [],
+    };
+  }
+
+  it("需求方性别注入 preferredGender：同性别候选主推命中理由，软标签截3且摘要脱敏透出", async () => {
+    const stores = snapStores(
+      [
+        { id: "q-m", demand_id: "dem1", provider_id: "pm", amount: 200, message: "", status: "pending", created_at: "2027-01-02T00:00:00.000Z" },
+        { id: "q-f", demand_id: "dem1", provider_id: "pf", amount: 200, message: "", status: "pending", created_at: "2027-01-02T00:01:00.000Z" },
+      ],
+      new Date(Date.now() - 60 * 60000).toISOString(),
+      "优先同性别服务者，家里有猫",
+    );
+    const snap = await collectPendingSnapshot(fakeSvc(stores), "buyer1");
+    const bd = snap.bDemands[0];
+    expect(bd).toBeTruthy();
+    expect(bd!.ranked[0]?.providerId).toBe("pf");
+    expect(bd!.ranked[0]?.reasons).toContain("同性别优先匹配");
+    expect(bd!.ranked[0]?.reasons).toContain("响应可靠积极");
+    expect(bd!.ranked[0]?.softTags).toHaveLength(3);
+    expect(bd!.ranked[0]?.aiSummary).not.toContain("13812345678");
+    expect(bd!.waitHint).toBeNull();
+  });
+
+  it("单报价新需求时 waitHint 透传到快照", async () => {
+    const stores = snapStores(
+      [{ id: "q-m", demand_id: "dem1", provider_id: "pm", amount: 200, message: "", status: "pending", created_at: "2027-01-02T00:00:00.000Z" }],
+      new Date(Date.now() - 3 * 60000).toISOString(),
+      "家里有一只猫",
+    );
+    const snap = await collectPendingSnapshot(fakeSvc(stores), "buyer1");
+    expect(snap.bDemands[0]?.waitHint).toContain("刚收到首份报价");
   });
 });

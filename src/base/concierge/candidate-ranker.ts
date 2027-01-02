@@ -5,6 +5,9 @@
  * 优先级：家庭固定熟人 > 双核资质（实名+无犯罪）> 同性别匹配 > 预算友好/信用。
  */
 
+import { scoreSoftTraitFit } from "../matching/soft-profile";
+import { evaluateFirstProposalBias } from "../matching/hybrid-rerank";
+
 export type RankedGender = "male" | "female";
 
 export interface RankCandidateInput {
@@ -20,6 +23,11 @@ export interface RankCandidateInput {
   isFixedProvider: boolean;
   householdServiceCount: number;
   note?: string;
+  /** 第2切片软画像透出（服务端脱敏字段，全部可缺省；缺省按中性计分）。 */
+  softTags?: string[];
+  traitScores?: Record<string, number>;
+  responseReliability?: number | null;
+  aiSummary?: string | null;
 }
 
 export interface RankContext {
@@ -31,17 +39,25 @@ export interface RankContext {
   preferredGender?: RankedGender | null;
   /** 是否优先匹配家庭固定熟人（默认 true）。 */
   preferFixedProvider?: boolean;
+  /** 需求侧软期望信号（服务端抽取的特质键数组）；缺省不计软契合分。 */
+  demandSoftSignals?: string[];
+  /** 需求创建至今分钟数（反先发偏差轻提示判定）；未知传 null 不提示。 */
+  demandAgeMinutes?: number | null;
 }
 
 export interface RankedCandidate extends RankCandidateInput {
   score: number;
   reasons: string[];
+  /** 软契合分（仅上下文带软信号时产出，供首报轻提示判定与审计）。 */
+  softFitScore?: number;
 }
 
 export interface RankResult {
   recommended: RankedCandidate | null;
   alternatives: RankedCandidate[];
   ranked: RankedCandidate[];
+  /** 反先发偏差善意提示（满足条件时为温和提示文案，否则 null；绝不阻断锁单）。 */
+  waitHint: string | null;
 }
 
 const SCORE = {
@@ -54,7 +70,18 @@ const SCORE = {
   budgetWithin: 10,
   budgetNear: 4,
   budgetUnknown: 5,
+  softFitMax: 12,
+  reliabilityMax: 4,
 } as const;
+
+/** 摘要清洗：邮箱/长数字串/手机号掩码后截断（服务端已清洗时幂等，纯核再兜一层）。 */
+function scrubSummary(text: string): string {
+  return text
+    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "***@***")
+    .replace(/(?<!\d)(?:\d{17}[\dXx]|\d{15,19})(?!\d)/g, (m) => `${m.slice(0, 4)}********${m.slice(-4)}`)
+    .replace(/(?<!\d)1[3-9]\d{9}(?!\d)/g, (m) => `${m.slice(0, 3)}****${m.slice(-4)}`)
+    .slice(0, 140);
+}
 
 function clampCredit(score: unknown): number {
   const n = typeof score === "number" && Number.isFinite(score) ? score : 0;
@@ -108,7 +135,25 @@ function scoreCandidate(c: RankCandidateInput, ctx: RankContext): RankedCandidat
     reasons.push(`合作过 ${serviceCount} 次`);
   }
 
-  return { ...c, score: Math.round(score * 10) / 10, reasons };
+  // 5) 第2切片软契合 + 响应可靠度（仅可选字段存在时计分；绝不按报价提交顺序/数组下标加分）
+  let softFitScore: number | undefined;
+  const signals = Array.isArray(ctx.demandSoftSignals) ? ctx.demandSoftSignals : [];
+  if (signals.length > 0) {
+    const fit = scoreSoftTraitFit(signals, { softTags: c.softTags, traitScores: c.traitScores });
+    softFitScore = fit.score;
+    score += ((fit.score - 50) / 50) * SCORE.softFitMax;
+    for (const r of fit.reasons) if (!reasons.includes(r)) reasons.push(r);
+  }
+  const rel = typeof c.responseReliability === "number" && Number.isFinite(c.responseReliability)
+    ? Math.min(1, Math.max(0, c.responseReliability))
+    : null;
+  if (rel !== null) {
+    score += Math.min(SCORE.reliabilityMax, Math.max(-SCORE.reliabilityMax, (rel - 0.75) * 16));
+    if (rel >= 0.85 && !reasons.includes("响应可靠积极")) reasons.push("响应可靠积极");
+  }
+  const softTags = (c.softTags ?? []).filter((t): t is string => typeof t === "string" && !!t).slice(0, 3);
+  const aiSummary = typeof c.aiSummary === "string" && c.aiSummary.trim() ? scrubSummary(c.aiSummary) : null;
+  return { ...c, softTags, aiSummary, softFitScore, score: Math.round(score * 10) / 10, reasons };
 }
 
 /**
@@ -127,10 +172,18 @@ export function rankCandidates(candidates: RankCandidateInput[], ctx: RankContex
       if (b.creditScore !== a.creditScore) return b.creditScore - a.creditScore;
       return a.quoteId < b.quoteId ? -1 : a.quoteId > b.quoteId ? 1 : 0;
     });
+  const top = ranked[0] ?? null;
+  const bias = evaluateFirstProposalBias({
+    demandAgeMinutes: typeof ctx.demandAgeMinutes === "number" && Number.isFinite(ctx.demandAgeMinutes) ? ctx.demandAgeMinutes : null,
+    quoteCount: ranked.length,
+    isFixedProvider: top?.isFixedProvider ?? false,
+    softFitScore: top?.softFitScore ?? 50,
+  });
   return {
-    recommended: ranked[0] ?? null,
+    recommended: top,
     alternatives: ranked.slice(1),
     ranked,
+    waitHint: bias.shouldShowWaitHint ? bias.reasonText : null,
   };
 }
 

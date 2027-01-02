@@ -139,9 +139,12 @@ export async function syncConciergeOrderEvents(userId: string, svc?: Svc): Promi
         note: c.note,
         score: c.score,
         reasons: c.reasons,
+        softTags: c.softTags ?? [],
+        aiSummary: c.aiSummary ?? null,
       })),
       topQuoteId: top.quoteId,
       quoteCount: bd.quoteCount,
+      waitHint: bd.waitHint ?? null,
     };
     const ok = await insertMessageIdempotent(client, {
       userId,

@@ -368,3 +368,62 @@ describe("第2-4A刀 波次同性别软加权（池内重排）", () => {
     expect(stores2.demand_dispatch_waves[0].wave1_ids).toEqual(["opp1", "same1", "opp2"]);
   });
 });
+
+describe("第2切片 波次混合重排注入（同档生效/抛错回落/B路）", () => {
+  function hybridStores(): Record<string, Row[]> {
+    const nowIso = new Date().toISOString();
+    const ids = ["other1", "fav1", "other2", "fixed1", "other3"];
+    return {
+      demand_dispatch_waves: [],
+      notifications: [],
+      demands: [{ id: "dem1", status: "OPEN", demander_id: "buyer1", customer_id: "buyer1", account_group_id: "fam1", title: "保洁单", description: "家里有猫" }],
+      protocols: [{ id: "proto1", category_fields: { bizParams: {} } }],
+      profiles: ids.map((id) => ({ id, is_online: true, last_seen_at: nowIso })),
+      provider_categories: ids.map((user_id) => ({ user_id, is_online: true })),
+      metric_events: [],
+      household_fixed_providers: [{ group_id: "fam1", provider_id: "fixed1" }],
+      favorite_providers: [{ user_id: "buyer1", provider_id: "fav1" }],
+    };
+  }
+
+  it("注入重排仅同档生效：档位映射正确，固定/收藏守序，普通档按注入序切波", async () => {
+    const stores = hybridStores();
+    const svc = makeSvc(stores);
+    let seenTiers: Record<string, number> = {};
+    await dispatchMatchedWaves(svc, {
+      demandId: "dem1", protocolId: "proto1", title: "保洁单", isMultiQuote: false,
+      infos: [info("other1"), info("fav1"), info("other2"), info("fixed1"), info("other3")],
+      rerankHybrid: async (req) => {
+        seenTiers = Object.fromEntries(req.candidates.map((c) => [c.providerId, c.tier]));
+        return ["fixed1", "fav1", "other3", "other2", "other1"].map((providerId) => ({ providerId }));
+      },
+    });
+    expect(seenTiers).toMatchObject({ fixed1: 3, fav1: 2, other1: 0, other2: 0, other3: 0 });
+    expect(stores.demand_dispatch_waves[0].wave1_ids).toEqual(["fixed1", "fav1", "other3"]);
+    expect(stores.demand_dispatch_waves[0].wave2_ids).toEqual(["other2", "other1"]);
+  });
+
+  it("B 单注入重排后截取 Top8 推送", async () => {
+    const stores = hybridStores();
+    const svc = makeSvc(stores);
+    const ids = ["b1", "b2", "b3", "b4", "b5", "b6", "b7", "b8", "b9"];
+    await dispatchMatchedWaves(svc, {
+      demandId: "dem1", protocolId: "proto1", title: "报价单", isMultiQuote: true,
+      infos: ids.map(info),
+      rerankHybrid: async (req) => [...req.candidates].reverse().map((c) => ({ providerId: c.providerId })),
+    });
+    expect((stores.notifications ?? []).map((n) => n.user_id)).toEqual(["b9", "b8", "b7", "b6", "b5", "b4", "b3", "b2"]);
+  });
+
+  it("注入抛错回落原四档序且照常落行", async () => {
+    const stores = hybridStores();
+    const svc = makeSvc(stores);
+    await dispatchMatchedWaves(svc, {
+      demandId: "dem1", protocolId: "proto1", title: "保洁单", isMultiQuote: false,
+      infos: [info("other1"), info("fav1"), info("other2"), info("fixed1"), info("other3")],
+      rerankHybrid: async () => { throw new Error("rerank boom"); },
+    });
+    expect(stores.demand_dispatch_waves).toHaveLength(1);
+    expect(stores.demand_dispatch_waves[0].wave1_ids).toEqual(["fixed1", "fav1", "other1"]);
+  });
+});

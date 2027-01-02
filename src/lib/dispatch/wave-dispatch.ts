@@ -439,6 +439,58 @@ function rankWaveOrder<T>(
     .map((d) => d.x);
 }
 
+/** 双边匹配第2切片混合重排注入契约（可选注入保单测零 DB 耦合；缺省动态装配服务层，失败回落原序）。 */
+export interface HybridRerankRequest {
+  candidates: Array<{ providerId: string; tier: number; distanceM?: number | null }>;
+  context: { title?: unknown; description?: unknown; homeRules?: unknown; householdTaboos?: unknown }; }
+export type HybridRerankerFn = (req: HybridRerankRequest) => Promise<Array<{ providerId: string }>>;
+async function defaultHybridReranker(req: HybridRerankRequest): Promise<Array<{ providerId: string }>> {
+  const m = await import("@/lib/matching/hybrid-rerank-service");
+  return (await m.buildHybridWaveOrder(req)).map((s) => ({ providerId: s.providerId })); }
+
+/** 档内混合重排应用：注入优先、异常全捕获回原序；结果缺项按原序补尾，绝不丢人/引入池外人。 */
+async function applyHybridWaveOrder(
+  infos: WaveCandidateInfo[], tierOf: (providerId: string) => number,
+  context: HybridRerankRequest["context"], rerank?: HybridRerankerFn,
+): Promise<WaveCandidateInfo[]> {
+  if (infos.length === 0) return infos;
+  try {
+    const scored = await (rerank ?? defaultHybridReranker)({
+      candidates: infos.map((i) => ({ providerId: i.providerId, tier: tierOf(i.providerId), distanceM: i.distanceM })),
+      context,
+    });
+    const byId = new Map(infos.map((i) => [i.providerId, i]));
+    const seen = new Set<string>();
+    const out: WaveCandidateInfo[] = [];
+    for (const s of scored ?? []) {
+      const info = byId.get(s.providerId);
+      if (info && !seen.has(s.providerId)) { seen.add(s.providerId); out.push(info); }
+    }
+    for (const info of infos) if (!seen.has(info.providerId)) out.push(info);
+    return out.length ? out : infos;
+  } catch { return infos; }
+}
+/** B 单软信号上下文（标题/描述/协议家庭约定摘要）；任一读取失败回落仅标题，绝不阻断推单。 */
+async function loadHybridContext(
+  svc: Svc, demandId: string | null, protocolId: string, title: string,
+): Promise<HybridRerankRequest["context"]> {
+  const ctx: HybridRerankRequest["context"] = { title };
+  try {
+    if (demandId) {
+      const { data } = await svc.from("demands").select("title, description").eq("id", demandId).maybeSingle();
+      const d = data as { title?: unknown; description?: unknown } | null;
+      if (typeof d?.title === "string" && d.title) ctx.title = d.title;
+      if (typeof d?.description === "string") ctx.description = d.description;
+    }
+    if (protocolId) {
+      const { data } = await svc.from("protocols").select("category_fields").eq("id", protocolId).maybeSingle();
+      const cf = (data as { category_fields?: unknown } | null)?.category_fields;
+      if (cf != null) { ctx.homeRules = cf; ctx.householdTaboos = cf; }
+    }
+  } catch { /* 上下文缺席按仅标题抽取信号 */ }
+  return ctx;
+}
+
 /**
  * 波次分发主编排（demands/route autoMatch 调用）：B 单直推 Top8；A 单 Top3 首波 +
  * 持久化/提前合并/60s 定时器/CAS 防重。落行失败回落旧进程内定时器（行为等价）。
@@ -451,11 +503,15 @@ export async function dispatchMatchedWaves(
     title: string;
     isMultiQuote: boolean;
     infos: WaveCandidateInfo[];
+    rerankHybrid?: HybridRerankerFn;
   },
 ): Promise<void> {
   const { demandId, protocolId, title, isMultiQuote, infos } = input;
   if (isMultiQuote) {
-    await notifyWaveCandidates(svc, { infos: infos.slice(0, 8), title, protocolId, demandId, wave: 1, isMultiQuote: true });
+    // 第2切片 B 路升级：全名单单档混合重排后再截 Top8（无画像中性回落原序）
+    const bCtx = await loadHybridContext(svc, demandId, protocolId, title);
+    const bInfos = await applyHybridWaveOrder(infos, () => 0, bCtx, input.rerankHybrid);
+    await notifyWaveCandidates(svc, { infos: bInfos.slice(0, 8), title, protocolId, demandId, wave: 1, isMultiQuote: true });
     return;
   }
   // 第2-2A刀：切分前在合格候选池内按「家庭固定 → 个人收藏 → 原静态分」稳定重排（池外熟人不引入）。
@@ -464,19 +520,21 @@ export async function dispatchMatchedWaves(
     try {
       const { data: dRow } = await svc
         .from("demands")
-        .select("demander_id, customer_id, account_group_id")
+        .select("demander_id, customer_id, account_group_id, title, description")
         .eq("id", demandId)
         .maybeSingle();
-      const d = dRow as { demander_id?: string | null; customer_id?: string | null; account_group_id?: string | null } | null;
+      const d = dRow as { demander_id?: string | null; customer_id?: string | null; account_group_id?: string | null; title?: unknown; description?: unknown } | null;
       const buyerId = d?.customer_id ?? d?.demander_id ?? null;
       if (buyerId) {
         const { fixed, favorites } = await loadFamiliarProviderIds(svc, buyerId, d?.account_group_id ?? null);
         // 第2-4A刀同性别软加权（第三档）：需求含「优先同性别服务者」且买家性别可得时，
         // 与买家 verified_gender 同性别的池内候选列为第三档；无性别/无同性别候选时第三档为空集回落原序。
         const sameGender = new Set<string>();
+        let genderCf: unknown = null;
         try {
           const { data: pRow } = await svc.from("protocols").select("category_fields").eq("id", protocolId).maybeSingle();
           const cf = (pRow as { category_fields?: unknown } | null)?.category_fields;
+          genderCf = cf ?? null;
           if (demandRequestsSameGender(cf)) {
             const genders = await loadVerifiedGenders(svc, [buyerId, ...infos.map((i) => i.providerId)]);
             const buyerGender = genders.get(buyerId);
@@ -492,6 +550,14 @@ export async function dispatchMatchedWaves(
           sameGender,
           (i) => i.providerId,
         );
+        // 第2切片 A 路升级：四档硬序之上仅同档内混合重排（tier: 固定3/收藏2/同性别1/普通0）
+        const tierOf = (pid: string) => (fixed.has(pid) ? 3 : favorites.has(pid) ? 2 : sameGender.has(pid) ? 1 : 0);
+        ordered = await applyHybridWaveOrder(ordered, tierOf, {
+          title: typeof d?.title === "string" ? d.title : title,
+          description: d?.description,
+          homeRules: genderCf,
+          householdTaboos: genderCf,
+        }, input.rerankHybrid);
       }
     } catch {
       ordered = infos;

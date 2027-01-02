@@ -8,6 +8,9 @@ import { resolvePiiPlaintext } from "@/base/safe/pii-crypto";
 import { ensurePiiKeyConfigured } from "@/lib/pii-key";
 import { suggestPrice } from "@/base/pricing/suggest-price";
 import { rankCandidates, type RankedCandidate } from "@/base/concierge/candidate-ranker";
+import { extractDemandSoftSignals } from "@/base/matching/soft-profile";
+import { maskEvidencePii } from "@/base/ai/evidence-normalize";
+import { loadProviderSoftProfilesMap, type ProviderSoftProfileRow } from "@/lib/matching/soft-profile-service";
 
 type Svc = SupabaseClient;
 
@@ -50,7 +53,7 @@ interface PendingContractLite {
 
 export interface PendingSnapshot {
   preferFixedProvider: boolean;
-  bDemands: Array<{ demandId: string; title: string; ranked: RankedCandidate[]; quoteCount: number }>;
+  bDemands: Array<{ demandId: string; title: string; ranked: RankedCandidate[]; quoteCount: number; waitHint: string | null }>;
   contracts: PendingContractLite[];
 }
 
@@ -60,7 +63,7 @@ export async function collectPendingSnapshot(svc: Svc, userId: string): Promise<
 
   const { data: demandRows } = await svc
     .from("demands")
-    .select("id, title, description, price, protocol_id, status")
+    .select("id, title, description, price, protocol_id, status, created_at")
     .eq("demander_id", userId)
     .in("status", ["OPEN", "BOOKED"])
     .order("created_at", { ascending: false })
@@ -140,6 +143,19 @@ export async function collectPendingSnapshot(svc: Svc, userId: string): Promise<
     /* 合作次数查不到按 0 计 */
   }
 
+  // 第2切片：批量读取报价者软画像（失败回空 Map 按中性计分，不阻断同步主链）
+  const softMap = await loadProviderSoftProfilesMap(providerIds).catch(() => new Map<string, ProviderSoftProfileRow>());
+
+  // 第2切片修复：同性别命中所需的期望性别 = 需求方本人性别（仅服务端排序因子，绝不下发前端/载荷）
+  let demanderGender: "male" | "female" | null = null;
+  try {
+    const { data: meRow } = await svc.from("profiles").select("verified_gender").eq("id", userId).maybeSingle();
+    const g = (meRow as { verified_gender?: unknown } | null)?.verified_gender;
+    if (g === "male" || g === "female") demanderGender = g;
+  } catch {
+    demanderGender = null;
+  }
+
   const bDemands: PendingSnapshot["bDemands"] = [];
   for (const d of bDemandsRaw) {
     const demandId = String(d.id);
@@ -152,9 +168,18 @@ export async function collectPendingSnapshot(svc: Svc, userId: string): Promise<
     const priceCap = typeof d.price === "number" && d.price > 0 ? d.price : null;
     const cfCap = typeof cf.budgetMax === "number" && cf.budgetMax > 0 ? cf.budgetMax : typeof cf.budget === "number" && cf.budget > 0 ? cf.budget : null;
     const budgetCapYuan = priceCap ?? cfCap ?? suggestPrice({ category: `${String(d.title ?? "")} ${String(d.description ?? "")}` }).maxYuan;
+    const demandSoftSignals = extractDemandSoftSignals({
+      title: d.title,
+      description: d.description,
+      homeRules: cf,
+      householdTaboos: taboosText,
+    });
+    const createdMs = d.created_at ? Date.parse(String(d.created_at)) : NaN;
+    const demandAgeMinutes = Number.isFinite(createdMs) ? Math.max(0, (Date.now() - createdMs) / 60000) : null;
     const inputs = dQuotes.map((q) => {
       const pid = String(q.provider_id);
       const pf = profileById.get(pid);
+      const soft = softMap.get(pid);
       return {
         quoteId: String(q.id),
         providerId: pid,
@@ -168,11 +193,23 @@ export async function collectPendingSnapshot(svc: Svc, userId: string): Promise<
         isFixedProvider: fixedSet.has(pid),
         householdServiceCount: dealCountByProvider.get(pid) ?? 0,
         note: typeof q.message === "string" ? q.message.slice(0, 200) : undefined,
+        softTags: soft?.soft_tags?.slice(0, 3),
+        traitScores: soft?.trait_scores,
+        responseReliability: soft ? Number(soft.response_reliability) : null,
+        aiSummary: soft?.ai_summary ? maskEvidencePii(soft.ai_summary).slice(0, 140) : null,
       };
     });
-    const ranked = rankCandidates(inputs, { budgetCapYuan, sameGenderRequested, preferredGender: null, preferFixedProvider }).ranked;
+    const rankResult = rankCandidates(inputs, {
+      budgetCapYuan,
+      sameGenderRequested,
+      preferredGender: sameGenderRequested ? demanderGender : null,
+      preferFixedProvider,
+      demandSoftSignals,
+      demandAgeMinutes,
+    });
+    const ranked = rankResult.ranked;
     if (ranked.length) {
-      bDemands.push({ demandId, title: String(d.title ?? "委托"), ranked, quoteCount: dQuotes.length });
+      bDemands.push({ demandId, title: String(d.title ?? "委托"), ranked, quoteCount: dQuotes.length, waitHint: rankResult.waitHint });
     }
   }
 

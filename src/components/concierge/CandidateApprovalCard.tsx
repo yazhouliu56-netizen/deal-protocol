@@ -86,6 +86,20 @@ export default function CandidateApprovalCard({ payload, lockedContractId, busy 
           {selected.reasons.length > 0 && (
             <p className="mt-1 text-xs leading-relaxed text-[var(--color-duo-wolf)]">{selected.reasons.join(" · ")}</p>
           )}
+          {selected.softTags && selected.softTags.length > 0 && (
+            <span className="mt-1.5 flex flex-wrap gap-1.5" data-testid="concierge-candidate-soft-tags">
+              {selected.softTags.slice(0, 3).map((t) => (
+                <span key={t} className="rounded-full border border-[var(--color-duo-green)] px-2 py-0.5 text-[10px] font-bold text-[var(--color-duo-green-ink)]">
+                  {t}
+                </span>
+              ))}
+            </span>
+          )}
+          {selected.aiSummary && (
+            <p className="mt-1 text-xs leading-relaxed text-[var(--color-duo-wolf)]" data-testid="concierge-candidate-summary">
+              {selected.aiSummary}
+            </p>
+          )}
         </div>
         <p className="shrink-0 text-right">
           <span className="block text-[10px] font-bold text-[var(--color-duo-hare)]">报价</span>
@@ -136,6 +150,12 @@ export default function CandidateApprovalCard({ payload, lockedContractId, busy 
             </ul>
           )}
         </>
+      )}
+
+      {!lockedContractId && payload.waitHint && (
+        <p className="mt-3 rounded-2xl bg-[var(--color-duo-polar)] px-3 py-2 text-xs leading-relaxed text-[var(--color-duo-wolf)]" data-testid="concierge-candidate-wait-hint">
+          {payload.waitHint}
+        </p>
       )}
 
       {lockedContractId ? (
